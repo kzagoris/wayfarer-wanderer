@@ -429,8 +429,11 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             ReleaseNotesView view = Assert.IsType<ReleaseNotesView>(window.WhatsNewShown);
             window.UpdateLayout();
             var descendants = view.GetLogicalDescendants();
-            var rows = descendants.OfType<DockPanel>().Where(panel => panel.Children.FirstOrDefault() is Border { Child: Image }).ToList();
-            Assert.Equal(JsonMembers.Items(data.RootElement, "highlights").Count, rows.Count);
+            var rows = descendants.OfType<DockPanel>().Where(panel => panel.Children.FirstOrDefault() is Border { Child: Image or ScrollViewer { Content: Image } }).ToList();
+            var items = JsonMembers.Items(data.RootElement, "highlights");
+            Assert.Equal(items.Count, rows.Count);
+            Assert.Equal(items.Count(item => item.TryGetProperty("framesSha256", out _)),
+                descendants.OfType<ReleasePlayer>().Count());
             Assert.InRange(rows.Count, 1, 3);
             if (view.Versions.Count > 1)
             {

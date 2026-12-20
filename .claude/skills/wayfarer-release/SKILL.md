@@ -41,11 +41,15 @@ task title and one or two sentences naming the action and what happens. Reuse sc
 For a new feature, add a scenario to that table and capture its real control with `ReleasePictures.CaptureAsync`
 in a headless UI test after asserting the expected state. Use neutral fixture data and crop relative to that control.
 
-Run `python tools/release-media.py` with Pillow installed. Inspect every WebP for readable text, correct UI, clipped
-controls and private data. Remove stale pictures from the new version's folder. Rebuild and run
-`dotnet test tests/WayfarerWanderer.Tests -c Debug --filter FullyQualifiedName~BundledHighlights` with
-`WAYFARER_RELEASE_PICTURES` set to an existing scratch directory. Inspect overview.png and narrow.png there.
-Include the manifest, WebPs and new scenarios in the release commit. Only the current version's media ships.
+Use [What's New media](../../../docs/development.md#whats-new-media) for the frame sequence and inspection commands.
+For each clip add `video` with the scenario's MP4 filename and allow the filename in `ReleaseVideo.Resolve`.
+Leave it out for screenshots. Before the release commit run `python tools/release-media.py --prepare` then
+`python tools/release-media.py --verify`. Rebuild and inspect the posters, both pane widths, clips, enlarged view
+and offline fallback as described there. Commit the manifest with its generated hashes, posters and scenarios.
+Keep the exact ignored MP4s and strips in `artifacts/release-media/X.Y.Z/` through publication. Never regenerate
+on the tag. Use links.json there for tagged poster URLs and versioned MP4 links in the notes, README or site.
+Reuse the poster for a fitting announcement card or attach the MP4 to the draft. Only use URLs for assets
+that will ship. Leave the installer download table and the site's large screenshots for their existing purposes.
 
 ## README
 
@@ -53,7 +57,7 @@ Bring `README.md` up to the release before it is tagged, in the `wayfarer-copy` 
 
 - **Version:** the "Latest release" line under the banner and the sentence above the Download table name `X.Y.Z` and
   link `docs/releases/X.Y.Z.md`; the tag link is `releases/tag/vX.Y.Z`. Set `version` in `site/data/product.yaml` too.
-- **Downloads:** the table lists every public file the Verify step names except the nupkg, feed, `SHA256SUMS` and
+- **Downloads:** the table lists every platform file the Verify step names except the nupkg, feed, `SHA256SUMS` and
   `WayfarerWanderer-release.json`. The links use `releases/latest/download/<file>`, so they change only when a file is
   added, renamed or dropped.
 - **Features:** a notes heading whose change a user would look for (a tool window, a dialog, a new kind of project)
@@ -67,16 +71,15 @@ Bring `README.md` up to the release before it is tagged, in the `wayfarer-copy` 
   location such as `D:\Projects` instead of a home or temp folder. Convert to WebP (Pillow, quality 90) under the old
   name, update the `alt` text to what the new picture shows, then delete the temporary test and any files it made.
 
-Commit the version change, the notes and the README together, then push `main`.
+Commit the version change, prepared highlights, notes and README together, then push `main`.
 
 ## Publish
 
 Build Windows and Linux locally and only macOS in CI: CI minutes and watching runs cost far more than a local build.
-`tools/package-release.py` packages both from Windows or from Linux; macOS needs `hdiutil` and `codesign`. The release
-runs no tests, locally or in CI: the workflow only builds, packages and checks each package's version and portable
-start.
+`tools/package-release.py` packages both from Windows or from Linux; macOS needs `hdiutil` and `codesign`. Local preparation runs the capture tests.
+Packaging checks each embedded manifest. The workflow also checks the version and portable start.
 
-Run `git status --porcelain` (empty) and `git log -1 origin/main` (the release commit). Tag that exact commit and start
+Run `git status --porcelain` (empty) and `git log -1 origin/main` (the release commit). Run `python tools/release-media.py --verify` again. Tag that exact commit and start
 the macOS build:
 
 ```sh
@@ -94,16 +97,16 @@ python tools/package-release.py --rid linux-x64 --output artifacts/rel-linux/Way
 
 Collect the public files in one new folder: from `rel-win` the installer, `-portable.zip`, the `-full.nupkg` and
 `releases.win-x64.json`; from `rel-linux` the AppImage and archive; and the macOS DMG and ZIP from
-`gh run download "$run_id" -n package-osx-arm64 -D "$dir"`. Check that `releases.win-x64.json` names the nupkg with its
-SHA-256 and this version, write `sha256sum * > SHA256SUMS`, write the release manifest with
-`python3 -I tools/release-file.py "$version" "$dir"` (after `SHA256SUMS`, so the manifest lists `SHA256SUMS` and
-`SHA256SUMS` leaves the manifest out), then publish:
+`gh run download "$run_id" -n package-osx-arm64 -D "$dir"`. Run the assembly check on those eight files. It validates the
+feed, adds the declared clips and strips, writes and verifies `SHA256SUMS`, then writes the update manifest
+`WayfarerWanderer-release.json` (through `tools/release-file.py`). Stop on any error. Publish the entire checked directory.
 
 ```sh
+python tools/release-media.py --assemble "$dir"
 gh release create "v$version" "$dir"/* --verify-tag --title "Wayfarer Wanderer $version" --notes-file "docs/releases/$version.md"
 ```
 
-The workflow can still build and publish everything in CI (`-f target=all -f publish=true` on the tag) when no local
+Only releases without videos can publish directly in CI (`-f target=all -f publish=true` on the tag) when no local
 machine is available.
 
 ## Failure
@@ -119,7 +122,7 @@ Download into a new empty directory outside the checkout and check it:
 
 ```sh
 gh release download "v$version" --dir "$dir"
-(cd "$dir" && sha256sum -c SHA256SUMS)
+python tools/release-media.py --verify --downloads "$dir"
 gh release view "v$version" --json isDraft,isPrerelease,isLatest,url,body
 ```
 
@@ -127,7 +130,8 @@ Done means the release is published as latest, not a draft or prerelease; every 
 are exactly the installer, portable, Velopack and manifest set that the assemble job produces
 (`WayfarerWanderer-windows-x64.exe`, `-windows-x64-portable.zip`, `-macos-arm64.dmg`, `-macos-arm64.zip`,
 `-linux-x64.AppImage`, `-linux-x64.tar.gz`, `WayfarerWanderer-X.Y.Z-win-x64-full.nupkg`, `releases.win-x64.json`,
-`SHA256SUMS`, `WayfarerWanderer-release.json`); and the body matches the notes file. The in-app updater reads
+`SHA256SUMS`, `WayfarerWanderer-release.json`) plus exactly one MP4 and one `.frames.webp` per declared clip. Check
+playback from a fresh session and compare the body with the notes file. The in-app updater reads
 `WayfarerWanderer-release.json` first and uses these names (`src/WayfarerWanderer.App/Updates/Releases.cs`), so a
 missing one breaks updates for that platform. Report the release URL.
 

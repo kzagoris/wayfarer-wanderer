@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import mmap
 import os
 import platform
 import re
@@ -313,6 +314,10 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()
 
+    check = "--manifest-only" if os.environ.get("GITHUB_ACTIONS") == "true" else "--verify"
+    command([sys.executable, "tools/release-media.py", check])
+    highlights = ROOT / "docs/releases" / version() / "highlights.json"
+    prepared = highlights.read_bytes() if highlights.exists() else None
     output = arguments.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     publish = ROOT / "artifacts" / "publish" / "WayfarerWanderer.App" / f"release_{arguments.rid}"
@@ -325,6 +330,16 @@ def main():
         "dotnet", "publish", "src/WayfarerWanderer.App", "-c", "Release", "-r", arguments.rid,
         "--self-contained", "--no-restore",
     ])
+    if prepared != (highlights.read_bytes() if highlights.exists() else None):
+        raise SystemExit("Highlights changed during publish. Verify the release inputs and rebuild.")
+    if prepared is not None:
+        with (publish / "WayfarerWanderer.App.dll").open("rb") as dll, mmap.mmap(dll.fileno(), 0, access=mmap.ACCESS_READ) as app:
+            if app.find(prepared) < 0:
+                raise SystemExit("Published app lacks the prepared highlights manifest. Clean and rebuild.")
+            for item in json.loads(prepared)["highlights"]:
+                poster = (highlights.parent / item["image"]).read_bytes()
+                if hashlib.sha256(poster).hexdigest() != item["imageSha256"] or app.find(poster) < 0:
+                    raise SystemExit("Published app lacks the verified poster " + item["image"])
     inventory = output.parent / f"{output.stem}-inventory.json"
     command([sys.executable, "tools/check-publish.py", publish, inventory])
     appimage = None

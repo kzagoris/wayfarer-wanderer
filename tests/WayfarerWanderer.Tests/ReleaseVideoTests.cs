@@ -11,6 +11,69 @@ namespace WayfarerWanderer.Tests;
 
 public sealed class ReleaseVideoTests
 {
+    private sealed class Handler(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            return Task.FromResult(respond(request.RequestUri!));
+        }
+    }
+
+    private static HttpResponseMessage Redirect(string target) =>
+        new(System.Net.HttpStatusCode.Found) { Headers = { Location = new Uri(target) } };
+
+    [Theory]
+    [InlineData("https://release-assets.githubusercontent.com.example.org/file")]
+    [InlineData("http://release-assets.githubusercontent.com/file")]
+    [InlineData("https://release-assets.githubusercontent.com:8443/file")]
+    [InlineData("https://user@release-assets.githubusercontent.com/file")]
+    public async Task RefusesOtherRedirects(string target)
+    {
+        Handler handler = new(_ => Redirect(target));
+        using HttpClient client = new(handler);
+        var load = new ReleaseVideo(client).Resolve("0.6.3", "git-history.mp4", new string('a', 64))!;
+        await Assert.ThrowsAsync<HttpRequestException>(() => load(TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task OnlyVerifiedStripsReplayOffline()
+    {
+        byte[] bytes = [1, 2, 3];
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        int attempts = 0;
+        Handler handler = new(url =>
+        {
+            if (url.Host == "github.com")
+            {
+                Assert.EndsWith("/download/v0.6.3/git-history.frames.webp", url.AbsolutePath, StringComparison.Ordinal);
+                return Redirect("https://release-assets.githubusercontent.com/file");
+            }
+            return ++attempts switch
+            {
+                1 => Redirect("https://release-assets.githubusercontent.com/again"),
+                2 => new() { Content = new ByteArrayContent(new byte[1048577]) },
+                3 => new() { Content = new ByteArrayContent([0]) },
+                _ => new() { Content = new ByteArrayContent(bytes) },
+            };
+        });
+        using HttpClient client = new(handler);
+        ReleaseVideo video = new(client);
+        var load = video.Resolve("0.6.3", "git-history.mp4", hash)!;
+        Assert.Equal(0, handler.Calls);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => load(new CancellationToken(true)));
+        await Assert.ThrowsAsync<HttpRequestException>(() => load(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidDataException>(() => load(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidDataException>(() => load(TestContext.Current.CancellationToken));
+        Assert.Equal(bytes, await load(TestContext.Current.CancellationToken));
+        Assert.Equal(bytes, await video.Resolve("0.6.3", "git-history.mp4", hash)!(TestContext.Current.CancellationToken));
+        Assert.Equal(8, handler.Calls);
+    }
+
     [Fact]
     public void OnlyKnownPublishedAssetsUnderVersionTags()
     {
@@ -52,10 +115,14 @@ public sealed class ReleaseVideoTests
             player.Advance();
             Assert.Equal(0, Assert.IsType<CroppedBitmap>(image.Source).SourceRect.Y);
             await player.ToggleAsync();
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 5; i++)
             {
                 player.Advance();
             }
+            await player.ToggleAsync();
+            await player.ToggleAsync();
+            Assert.Equal(800, Assert.IsType<CroppedBitmap>(image.Source).SourceRect.Y);
+            player.Advance();
             Assert.Equal("Replay", play.Content);
             Assert.Equal(800, Assert.IsType<CroppedBitmap>(image.Source).SourceRect.Y);
             await player.ToggleAsync();
@@ -67,6 +134,22 @@ public sealed class ReleaseVideoTests
             window.Close();
         }
         Assert.Null(image.Source);
+    }
+
+    [AvaloniaFact]
+    public async Task TimeoutKeepsPosterAndAllowsRetry()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(10), ReleaseFeed.ShortTimeout);
+        using RenderTargetBitmap poster = new(new PixelSize(10, 10));
+        Image image = new() { Source = poster };
+        ReleasePlayer player = new(image, "History", cancel =>
+        {
+            Assert.True(cancel.CanBeCanceled);
+            return Task.FromException<byte[]>(new TaskCanceledException());
+        }, _ => { });
+        await player.ToggleAsync();
+        Assert.Same(poster, image.Source);
+        Assert.Equal("Retry", ((Button)player.Children[0]).Content);
     }
 
     [AvaloniaFact]
@@ -112,18 +195,22 @@ public sealed class ReleaseVideoTests
             return;
         }
         ReleaseNotes notes = ReleaseNotes.Carried;
-        ReleaseNotesView view = new(notes, notes.Read()!, _ => { }, (_, video, _) => video switch
-        {
-            "git-history.mp4" or "base-symbols.mp4" => cancel =>
-                File.ReadAllBytesAsync(Path.Combine(folder, video[..^4] + ".frames.webp"), cancel),
-            _ => null,
-        });
+        bool offline = true;
+        Handler handler = new(url => offline ? new(System.Net.HttpStatusCode.NotFound) :
+            new() { Content = new ByteArrayContent(File.ReadAllBytes(Path.Combine(folder, Path.GetFileName(url.AbsolutePath)))) });
+        using HttpClient client = new(handler);
+        ReleaseNotesView view = new(notes, notes.Read()!, _ => { }, new ReleaseVideo(client).Resolve);
         Window window = new() { Content = view, Width = 960, Height = 920 };
         window.Show();
         try
         {
             ReleasePlayer[] players = view.GetLogicalDescendants().OfType<ReleasePlayer>().ToArray();
-            Assert.Equal(2, players.Length);
+            Assert.Equal(0, handler.Calls);
+            Assert.NotEmpty(players);
+            await players[0].ToggleAsync();
+            Assert.Equal("Retry", ((Button)players[0].Children[0]).Content);
+            Save("offline");
+            offline = false;
             foreach (ReleasePlayer player in players)
             {
                 await player.ToggleAsync();

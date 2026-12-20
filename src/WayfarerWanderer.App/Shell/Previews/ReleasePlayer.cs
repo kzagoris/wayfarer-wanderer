@@ -47,7 +47,6 @@ internal sealed class ReleasePlayer : WrapPanel
             {
                 Resize(false);
             }
-            ToolTip.SetTip(play, null);
             Label("Play");
         };
 
@@ -63,6 +62,9 @@ internal sealed class ReleasePlayer : WrapPanel
     private void Label(string label)
     {
         play.Content = label;
+        string? failure = label == "Retry" ? "Could not load the video. Check your connection and try again." : null;
+        AutomationProperties.SetHelpText(play, failure ?? string.Empty);
+        ToolTip.SetTip(play, failure);
         AutomationProperties.SetName(play, $"{label} {title}");
     }
 
@@ -106,7 +108,6 @@ internal sealed class ReleasePlayer : WrapPanel
                 if (loading == request)
                 {
                     Label("Retry");
-                    ToolTip.SetTip(play, "Could not load the video. Check your connection and try again.");
                 }
                 return;
             }
@@ -122,7 +123,6 @@ internal sealed class ReleasePlayer : WrapPanel
         {
             index = 0;
         }
-        ToolTip.SetTip(play, null);
         Label("Pause");
         ShowFrame();
         timer.Start();
@@ -148,6 +148,6 @@ internal sealed class ReleasePlayer : WrapPanel
     private void ShowFrame() => image.Source = new CroppedBitmap
     {
         Source = frames,
-        SourceRect = new PixelRect(0, index * 200, 720, 200),
+        SourceRect = new PixelRect(0, Math.Min(index, 4) * 200, 720, 200),
     };
 }

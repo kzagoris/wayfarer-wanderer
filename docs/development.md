@@ -27,38 +27,87 @@ python3 tools/check-trx.py artifacts/test-results/editorhost.trx \
 
 ## What's New media
 
-After the Debug build, run these commands from the repository root with Pillow installed.
-The first command alone regenerates the bundled screenshots and needs no video tools.
-For clips, put FFmpeg with libx264 and ffprobe on PATH.
+Use Python 3.11+ and Pillow locally. For demonstrations install FFmpeg with libx264 and
+ffprobe too. The package checks need only Python's standard library. Work on the new
+version before committing or tagging it.
+
+1. Choose up to three distinct changes from the notes that benefit from seeing the IDE.
+   Omit `docs/releases/X.Y.Z/highlights.json` for a maintenance release without highlights.
+   Otherwise follow [0.6.3](releases/0.6.3/highlights.json). Use a task title and describe the
+   action and result in text so the demonstration remains optional. Omit `video` and both
+   video hashes for a screenshot. Quick fixes is screenshot-only.
+2. Register each new scenario in `SCENARIOS` in [release-media.py](../tools/release-media.py).
+   Supply a unique test suffix and a crop relative to the final control. In a headless test
+   use neutral fixture data, assert the result and call `ReleasePictures.CaptureAsync` with
+   the scenario name. For a clip, allow its literal MP4 filename in `ReleaseVideo.Resolve`,
+   set `video` to `<scenario>.mp4`, and capture `-0` through `-3` under
+   `ReleasePictures.Recording`. See `FileHistoryTests.SelectionHistoryPicture` and
+   `ReleasePictures.ChooseAsync`. The final capture supplies both the poster and the last
+   frame. Keep the editor and result crops 33 pixels above the subject and popups at their origin.
+3. After the locked Debug build run the preparation and verification commands.
 
 ```sh
-python3 tools/release-media.py --no-build
-python3 tools/test_release_media.py
-python3 tools/release-media.py --videos --no-build
-media="$PWD/artifacts/release-media/0.6.3"
+python3 tools/release-media.py --prepare
+python3 tools/release-media.py --verify
+```
+
+Preparation runs the relevant UI tests together. It decodes the posters and lossless
+720 × 1000 strips, checks the silent H.264 stream (720 × 200, 8 to 15 seconds) and limits
+each file to 1 MiB. Five views last two seconds each, with two extra seconds for the
+result. It writes the posters and SHA-256 values into the release folder, keeping the
+MP4s and strips in `artifacts/release-media/X.Y.Z/`. Verification checks these exact bytes.
+Both commands accept a missing manifest. For iteration only, omit flags for posters or use
+`--videos` for clips. Neither updates hashes. Run `--prepare` again before committing.
+Run `python3 tools/test_release_media.py` to exercise the tooling.
+
+Rebuild after preparation so the preview uses the new embedded manifest. For a video release
+run the following from the root with `version` set. Omit the video variable for posters alone.
+
+```sh
+media="$PWD/artifacts/release-media/$version"
 WAYFARER_VIDEO_PREVIEW="$media" WAYFARER_RELEASE_PICTURES="$media" \
-  dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build \
+  dotnet test tests/WayfarerWanderer.Tests -c Debug \
   --filter 'FullyQualifiedName~ReleaseVideoTests|FullyQualifiedName~BundledHighlights'
 ```
 
-For 0.6.3 inspect both MP4s, the injected previews (`wide.png`, `narrow-video.png`, `enlarged.png`)
-and the bundled page (`overview.png`, `narrow.png`).
-Check the selected method, the caret on Square, the Find Action results and the final Git and Find
-rows. Look for clipped text, notifications and local paths. Quick fixes has only a poster.
+Inspect the MP4s, posters, overview.png and narrow.png. Check wide.png, narrow-video.png,
+enlarged.png, narrow-enlarged.png and offline.png for playback. The preview substitutes
+local HTTP responses and exercises the real digest check. Look for clipped results,
+notifications, personal paths and unreadable text. For a local 0.6.3 rehearsal check the
+selected method, the caret on Square, both Find Action searches and the Git and Find rows.
+Keep the generated files for inspection and restore the original 0.6.3 manifest and posters
+after the rehearsal. Its released tag has no demonstrations. Never commit its playback hashes.
 
-The optional `video` field names a silent MP4. Each headless scenario supplies five views,
-two seconds each with four seconds for the result. The generator checks the single H.264
-stream, 720 × 200 dimensions, 8 to 15 second duration and 1 MiB per asset limit.
-It writes the same views to a lossless `.frames.webp` strip. The IDE plays that strip with
-Avalonia on Windows, Linux and macOS. This supports these timed demonstrations only.
-It avoids relying on system H.264 codecs or adding native player binaries and their
-licensing obligations to each installer. FFmpeg and libx264 stay on the generation machine.
+### Packaging and publication
 
-The IDE offers playback only when the bundled manifest includes the verified strip's
-`framesSha256` printed by the generator. Leave it out for the unpublished 0.6.3 demos.
-Play requests the strip under the matching GitHub release tag, with a ten-second timeout
-and a digest check before decoding. Offline readers keep the local WebP and text.
-Phase 3 covers publishing the assets, CI verification and reuse outside the IDE.
+Commit the prepared manifest, posters and scenarios with the release notes. Keep the exact
+generated files until publication. Git times and renderers can change the bytes on recapture.
+If files are lost, recover the matching originals or prepare a new release commit before
+tagging. Follow the [release skill](../.claude/skills/wayfarer-release/SKILL.md) for publication.
+
+- Tag the verified commit. Build Windows and Linux locally in the same checkout and dispatch
+  the existing manual macOS job on that tag. Each package checks the published DLL against
+  the manifest. The runners check committed hashes and posters without generating clips.
+  Direct CI publication is available only for releases without clips.
+- Collect the eight platform files in an empty directory. Run
+  `python3 tools/release-media.py --assemble "$dir"` to check the Velopack feed, add only
+  the declared MP4s and strips and create and check SHA256SUMS. Upload the entire directory
+  with the notes. Download into a fresh directory and run
+  `python3 tools/release-media.py --verify --downloads "$download"` against the tagged checkout.
+  This checks the exact file list, feed, checksums and media hashes independently of local clips.
+  Check Play and Replay from a fresh installed session.
+- Use the tagged poster URLs and MP4 download links in the generated `links.json` for the
+  README, GitHub notes or existing website links. Use descriptive alt text. Attach the same
+  local MP4 to social drafts or use its poster on the announcement card. Keep the website's
+  large screenshots at their existing resolution. Leave strips, previews and links.json out
+  of editorial content. The URLs work only after the tag and assets are public.
+
+The IDE uses Avalonia's WebP decoder on every platform. Play fetches just the strip with a
+ten-second deadline including at most one redirect to GitHub's HTTPS release asset host.
+Only bytes matching the embedded digest enter the process cache (three strips, at most
+3 MiB). Closing the tab cancels work and releases decoded frames. Reopening it offline
+can replay a cached strip until exit. A fresh offline start still has the posters and text.
+FFmpeg stays on the generation machine.
 
 ## Passenger copy
 
