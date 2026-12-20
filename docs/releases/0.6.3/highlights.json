@@ -1,0 +1,23 @@
+{
+  "version": "0.6.3",
+  "highlights": [
+    {
+      "title": "Trace selected lines in Git",
+      "description": "Select a method and choose Show History for Selection to see which commits changed it.",
+      "scenario": "git-history",
+      "image": "git-history.webp"
+    },
+    {
+      "title": "Follow a type to its bases",
+      "description": "Place the caret on a Java or Kotlin type and choose Navigate › Base Symbols. The Find window lists multiple matches, nearest first.",
+      "scenario": "base-symbols",
+      "image": "base-symbols.webp"
+    },
+    {
+      "title": "Spot quick fixes in the gutter",
+      "description": "Click the light bulb beside the current line to see available fixes. An outlined bulb means you can refactor the code.",
+      "scenario": "quick-fixes",
+      "image": "quick-fixes.webp"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Text;
@@ -406,6 +407,57 @@ public sealed class PreviewsAndExplorerTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task BundledHighlightsLeadToTheFullNotesAndStackInANarrowEditor()
+    {
+        ReleaseNotes notes = ReleaseNotes.Carried;
+        using Stream? manifest = typeof(ReleaseNotesView).Assembly.GetManifestResourceStream("Highlights/highlights.json");
+        if (manifest is null)
+        {
+            Assert.False(File.Exists(Repo.At("docs", "releases", notes.Version, "highlights.json")));
+            return;
+        }
+        using JsonDocument data = JsonDocument.Parse(manifest);
+        Assert.Equal(notes.Version, JsonMembers.Text(data.RootElement, "version"));
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.Width = 1280;
+            window.Height = 1080;
+            window.ToolDock.Hide(ToolWindowIds.Build);
+            window.Notes = notes;
+            Assert.Null(await window.ShowWhatsNewAsync());
+            ReleaseNotesView view = Assert.IsType<ReleaseNotesView>(window.WhatsNewShown);
+            window.UpdateLayout();
+            var descendants = view.GetLogicalDescendants();
+            var rows = descendants.OfType<DockPanel>().Where(panel => panel.Children.FirstOrDefault() is Border { Child: Image }).ToList();
+            Assert.Equal(JsonMembers.Items(data.RootElement, "highlights").Count, rows.Count);
+            Assert.InRange(rows.Count, 1, 3);
+            if (view.Versions.Count > 1)
+            {
+                Expander previous = Assert.Single(descendants.OfType<Expander>());
+                Assert.False(previous.IsExpanded);
+                previous.IsExpanded = true;
+                Assert.Contains(ReleaseNotes.HeadingOf(view.Versions[1]), view.Text, StringComparison.Ordinal);
+                previous.IsExpanded = false;
+            }
+            Assert.All(rows, row => Assert.Equal(Dock.Left, DockPanel.GetDock(row.Children[0])));
+            await ReleasePictures.CaptureAsync("overview", window, view);
+            Button jump = descendants.OfType<Button>().Single(b => b.Content is "Full release notes ↓");
+            jump.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.True(view.Offset.Y > 0);
+            view.ScrollToHome();
+            view.Width = 410;
+            window.UpdateLayout();
+            Assert.All(rows, row => Assert.Equal(Dock.Top, DockPanel.GetDock(row.Children[0])));
+            await ReleasePictures.CaptureAsync("narrow", window, view);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task WhatsNewShowsTheCarriedNotesInAnEditorTabOrReadsThemFromTheRelease()
     {
         string notes = Directory.CreateDirectory(Path.Combine(state, "notes")).FullName;
@@ -426,6 +478,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             Assert.True(window.EditorTabs.Active is { IsReleaseNotes: true, IsReadOnly: true, HoldsText: false });
             Assert.Equal("What's New in Wayfarer Wanderer 0.4.1", shown.Title);
             Assert.Equal(["0.4.1", "0.4.0"], shown.Versions);
+            Assert.DoesNotContain(shown.GetLogicalDescendants().OfType<Button>(), b => b.Content is "Full release notes ↓");
             Assert.Contains("Fixes for the editor.", shown.Text, StringComparison.Ordinal);
             Assert.Contains("What's New in Wayfarer Wanderer 0.4.0", shown.Text, StringComparison.Ordinal);
             Assert.DoesNotContain("Older.", shown.Text, StringComparison.Ordinal);

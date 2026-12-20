@@ -660,14 +660,14 @@ public sealed class SitePicturesTests
         }
     }
 
-    private static void SaveFrame(Avalonia.Controls.Window window, string path)
+    internal static void SaveFrame(Avalonia.Controls.Window window, string path)
     {
         using WriteableBitmap? frame = window.CaptureRenderedFrame();
         Assert.NotNull(frame);
         frame.Save(path, PngBitmapEncoderOptions.Default);
     }
 
-    private static async Task SettleAsync(Avalonia.Controls.Window window, int rounds)
+    internal static async Task SettleAsync(Avalonia.Controls.Window window, int rounds)
     {
         for (int i = 0; i < rounds; i++)
         {

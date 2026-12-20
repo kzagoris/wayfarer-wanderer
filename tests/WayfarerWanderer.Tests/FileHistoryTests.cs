@@ -45,6 +45,35 @@ public sealed class FileHistoryTests : IDisposable
         WorkspaceTrust.Trust(root);
     }
 
+    [AvaloniaFact]
+    public async Task SelectionHistoryPicture()
+    {
+        if (Environment.GetEnvironmentVariable("WAYFARER_RELEASE_PICTURES") is null)
+        {
+            return;
+        }
+        string path = Write("Route.java", Lines("class Route {", "    int stops;", "}"));
+        Git("add", ".");
+        Git("commit", "-qm", "Count stops on a route");
+        Write("Route.java", Lines("class Route {", "    private int stops;", "}"));
+        Git("commit", "-qam", "Keep the stop count private");
+        Write("Route.java", Lines("class Route {", "    private final int stops = 0;", "}"));
+        Git("commit", "-qam", "Start with an empty route");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(path);
+            GitLogView tab = Assert.IsType<GitLogView>(await window.ShowSelectionHistoryAsync(path, 1, 1));
+            await tab.LoadAsync();
+            Assert.Equal(3, tab.Rows.Count);
+            await ReleasePictures.CaptureAsync("git-history", window, tab);
+        }
+        finally
+        {
+            Closed(window);
+        }
+    }
+
     public void Dispose()
     {
         foreach (string folder in (string[])[root, .. others])

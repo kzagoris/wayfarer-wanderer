@@ -1,6 +1,9 @@
 // From Passenger 914d39e52 src/Passenger.App/Editors/ReleaseNotesView.cs, MIT (notices/Passenger/LICENSE): English alone
 // (no language put in force to follow), Wayfarer's mark, and notes the build does not carry given as fetched from
 // Wayfarer's GitHub releases, rendered in an editor tab of their own (EditorWindow.WhatsNew.cs).
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -36,13 +39,14 @@ public sealed class ReleaseNotesView : ScrollViewer
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         page = new StackPanel { Classes = { StyleClasses.NotesPage } };
         List<Markdown.Block> blocks = [.. Markdown.Parse(text)];
+        List<Markdown.Block> previous = [];
         List<string> laid = [notes.Version];
         foreach (ReleaseNotes before in notes.Earlier())
         {
             if (before.Read() is { } earlier)
             {
                 laid.Add(before.Version);
-                blocks.AddRange([new Markdown.Rule(), new Markdown.Heading(1, ReleaseNotes.HeadingOf(before.Version)), .. Markdown.Parse(earlier)]);
+                previous.AddRange([new Markdown.Rule(), new Markdown.Heading(1, ReleaseNotes.HeadingOf(before.Version)), .. Markdown.Parse(earlier)]);
             }
         }
         Versions = laid;
@@ -53,19 +57,124 @@ public sealed class ReleaseNotesView : ScrollViewer
         hero.Children.Add(mark);
         string followed = laid.Count == 1 ? "Help › What's New shows these notes again."
             : $"{Plural.Listed([.. laid.Skip(1).Select(v => $"{v}'s")])} follow. Help › What's New shows these notes again.";
-        hero.Children.Add(new StackPanel
+        StackPanel heading = new()
         {
             [Grid.ColumnProperty] = 1,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
                 new TextBlock { Classes = { StyleClasses.NotesTitle }, Text = Title, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Classes = { StyleClasses.NotesSubtitle }, Text = followed, TextWrapping = TextWrapping.Wrap },
             },
-        });
+        };
+        hero.Children.Add(heading);
         page.Children.Add(hero);
+        bool highlights = AddHighlights(notes.Version);
+        if (!highlights)
+        {
+            heading.Children.Add(new TextBlock { Classes = { StyleClasses.NotesSubtitle }, Text = followed, TextWrapping = TextWrapping.Wrap });
+            blocks.AddRange(previous);
+        }
         Markdown.Render(blocks, page, browse);
+        if (highlights && previous.Count > 0)
+        {
+            StackPanel older = new() { Spacing = 12 };
+            Markdown.Render(previous, older, browse);
+            page.Children.Add(new Expander { Header = "Previous releases", Content = older, HorizontalAlignment = HorizontalAlignment.Stretch });
+        }
         Content = page;
+    }
+
+    private sealed record Manifest(string Version, Highlight[] Highlights);
+    private sealed record Highlight(string Title, string Description, string Image);
+
+    private static Stream? Resource(string name) =>
+        typeof(ReleaseNotesView).Assembly.GetManifestResourceStream("Highlights/" + name);
+
+    private bool AddHighlights(string version)
+    {
+        using Stream? source = Resource("highlights.json");
+        if (source is null)
+        {
+            return false;
+        }
+        Manifest? manifest;
+        try
+        {
+            manifest = JsonSerializer.Deserialize<Manifest>(source, JsonSerializerOptions.Web);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        if (manifest?.Version != version || manifest.Highlights is not { Length: >= 1 and <= 3 })
+        {
+            return false;
+        }
+        StackPanel rows = new() { Spacing = 8 };
+        foreach (Highlight item in manifest.Highlights)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Title) || string.IsNullOrWhiteSpace(item.Description))
+            {
+                continue;
+            }
+            using Stream? picture = Resource(item.Image);
+            if (picture is null)
+            {
+                continue;
+            }
+            Bitmap bitmap;
+            try
+            {
+                bitmap = new Bitmap(picture);
+            }
+            catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                continue;
+            }
+            Image image = new() { Source = bitmap, Stretch = Stretch.Uniform, MaxWidth = 340 };
+            AutomationProperties.SetName(image, item.Title);
+            RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
+            Border frame = new() { Child = image, CornerRadius = new CornerRadius(5), ClipToBounds = true };
+            DockPanel row = new()
+            {
+                Children =
+                {
+                    frame,
+                    new StackPanel
+                    {
+                        VerticalAlignment = VerticalAlignment.Center, Spacing = 6,
+                        Children =
+                        {
+                            new TextBlock { Text = item.Title, FontSize = 17, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                            new TextBlock { Text = item.Description, FontSize = 14, LineHeight = 21, TextWrapping = TextWrapping.Wrap },
+                        },
+                    },
+                },
+            };
+            row.SizeChanged += (_, e) =>
+            {
+                bool narrow = e.NewSize.Width < 550;
+                DockPanel.SetDock(frame, narrow ? Dock.Top : Dock.Left);
+                frame.Width = narrow ? double.NaN : Math.Min(340, e.NewSize.Width * 0.46);
+                frame.Margin = narrow ? new Thickness(0, 0, 0, 10) : new Thickness(0, 0, 24, 0);
+                frame.HorizontalAlignment = HorizontalAlignment.Left;
+            };
+            rows.Children.Add(row);
+            rows.Children.Add(new Border { Classes = { StyleClasses.MdRule } });
+        }
+        if (rows.Children.Count == 0)
+        {
+            return false;
+        }
+        TextBlock full = Section("Full release notes");
+        Button jump = new() { Classes = { StyleClasses.Link }, Content = "Full release notes ↓", HorizontalAlignment = HorizontalAlignment.Right };
+        jump.Click += (_, _) => Offset = new Vector(0, full.Bounds.Y + page.Margin.Top);
+        page.Children.Add(new DockPanel { Children = { Section("Highlights"), jump } });
+        page.Children.Add(rows);
+        page.Children.Add(full);
+        return true;
+
+        static TextBlock Section(string title) => new() { Text = title, FontSize = 20, FontWeight = FontWeight.Bold };
     }
 
     /// <summary>The page's heading: what the notes are of.</summary>

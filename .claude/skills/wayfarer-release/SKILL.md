@@ -29,6 +29,24 @@ short headings, name the downloads as [`docs/releases/0.1.0.md`](../../../docs/r
 link `https://github.com/kzagoris/wayfarer-wanderer/compare/$previous_tag...vX.Y.Z`, using the final tag so the notes
 commit before the tag exists.
 
+## What's New highlights
+
+While writing the notes, select highlights from the same verified changes. Group related actions. Score each group
+from 0 to 5 on everyday usefulness (35%), new capability (25%), visual clarity (20%), breadth of audience (15%)
+and how easily a developer would miss it (5%). Take the two or three highest weighted totals that teach distinct
+workflows. Use fewer when appropriate. For maintenance releases with nothing worth demonstrating, omit the manifest.
+
+Write `docs/releases/X.Y.Z/highlights.json` following `docs/releases/0.6.3/highlights.json`. Give each item a short
+task title and one or two sentences naming the action and what happens. Reuse scenarios in `tools/release-media.py`.
+For a new feature, add a scenario to that table and capture its real control with `ReleasePictures.CaptureAsync`
+in a headless UI test after asserting the expected state. Use neutral fixture data and crop relative to that control.
+
+Run `python tools/release-media.py` with Pillow installed. Inspect every WebP for readable text, correct UI, clipped
+controls and private data. Remove stale pictures from the new version's folder. Rebuild and run
+`dotnet test tests/WayfarerWanderer.Tests -c Debug --filter FullyQualifiedName~BundledHighlights` with
+`WAYFARER_RELEASE_PICTURES` set to an existing scratch directory. Inspect overview.png and narrow.png there.
+Include the manifest, WebPs and new scenarios in the release commit. Only the current version's media ships.
+
 ## README
 
 Bring `README.md` up to the release before it is tagged, in the `wayfarer-copy` voice:

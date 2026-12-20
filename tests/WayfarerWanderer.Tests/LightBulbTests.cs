@@ -52,6 +52,7 @@ public sealed class LightBulbTests
             Assert.Equal("Show Context Actions", Avalonia.Automation.AutomationProperties.GetName(bulb));
             Assert.Equal($"Show Context Actions ({ActionTips.Keys(AppActions.QuickFix)})", ToolTip.GetTip(bulb) as string);
             Assert.Equal(textAt, window.Editor.PointOf(0).X);
+            await ReleasePictures.CaptureAsync("quick-fixes", window, mark);
 
             // Away and back to the very caret: asked again would ask again, and it does not.
             Place(window, 2, 4);

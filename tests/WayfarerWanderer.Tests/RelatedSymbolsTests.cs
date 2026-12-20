@@ -129,6 +129,7 @@ public sealed class RelatedSymbolsTests
             await Wait.UntilAsync(() => window.StatusText == "Found 2 base symbols of 'Square'", now: () => window.StatusText ?? "");
             // The nearest first, and the first gone to as Go to Implementation goes to it.
             Assert.Equal(["Polygon.java", "Shape.java"], window.FindTool.Matches.Select(m => Path.GetFileName(m.Path)));
+            await ReleasePictures.CaptureAsync("base-symbols", window, window.FindTool);
             Assert.True(PathNames.Same(files.Polygon, window.SourcePath!));
         }
         finally

@@ -28,6 +28,9 @@
     <!-- Wayfarer's release notes, which What's New shows (Updates/ReleaseNotes.cs), as release-notes/X.Y.Z.md. -->
     <Content Include="../../docs/releases/*.md" Link="release-notes/%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../docs/releases/$(Version)/highlights.json;../../docs/releases/$(Version)/*.webp"
+                      Condition="Exists('../../docs/releases/$(Version)/highlights.json')"
+                      LogicalName="Highlights/%(Filename)%(Extension)" />
     <Content Include="../../templates/jvm/**/*" Link="templates/jvm/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../vendor/passenger/THIRD_PARTY_NOTICES.md;../../vendor/passenger/LICENSE;../../vendor/passenger/src/Passenger.Editor/Fonts/OFL.txt"
