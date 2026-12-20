@@ -271,6 +271,7 @@ public sealed class DiffEditingTests : IDisposable
             DiffView view = await DiffAsync(window);
             Assert.Equal(2, view.Hunks.Count);
             Assert.False(Wrapped(view.Left) || Wrapped(view.Right));
+            AssertSoftWrapChordInSettings(view, view.SettingsButton, $"diff-settings-menu-{place}");
             Choose(view.SettingsButton, "Soft-Wrap");
             Settle(view);
             Assert.True(Wrapped(view.Left) && Wrapped(view.Right));
@@ -339,6 +340,8 @@ public sealed class DiffEditingTests : IDisposable
             view.Result.Focus();
             Press(view, Key.D, Command | KeyModifiers.Shift);
             Assert.True(view.SettingsButton.ContextMenu!.IsOpen);
+            Assert.Equal(ExpectedSoftWrapChord(), ReadMenuKeys(view.SettingsButton.ContextMenu, "Soft-Wrap"));
+            Picture(view, "merge-settings-menu");
             view.SettingsButton.ContextMenu.Close();
             Choose(view.SettingsButton, "Soft-Wrap");
             Settle(view);
@@ -361,6 +364,46 @@ public sealed class DiffEditingTests : IDisposable
             merge.Close();
             await Wait.UntilAsync(() => merging.IsCompleted);
         });
+    }
+
+    [AvaloniaFact]
+    public void ListMenusShowsChordAndMouseShortcutsFromActiveKeymap()
+    {
+        Keymap keymap = new("Test");
+        keymap.Bind("test.chord", "control K , C");
+        keymap.Bind("test.mouse", "control button1");
+        keymap.Bind("test.both", "F12", "control button2");
+
+        MenuItem chordItem = WayfarerWanderer.App.Shell.ToolWindows.ListMenus.Item("Chord Action", () => { });
+        ActionRegistry.ShowKeys(chordItem, keymap, "test.chord");
+        MenuItem mouseItem = WayfarerWanderer.App.Shell.ToolWindows.ListMenus.Item("Mouse Action", () => { });
+        ActionRegistry.ShowKeys(mouseItem, keymap, "test.mouse");
+        MenuItem bothItem = WayfarerWanderer.App.Shell.ToolWindows.ListMenus.Item("Both Action", () => { });
+        ActionRegistry.ShowKeys(bothItem, keymap, "test.both");
+        MenuItem keyedWrap = WayfarerWanderer.App.Shell.ToolWindows.ListMenus.Keyed("Soft-Wrap", AppActions.SoftWrap, () => { });
+
+        ContextMenu menu = new() { ItemsSource = (Control[])[chordItem, mouseItem, bothItem, keyedWrap] };
+        Button anchor = new() { Content = "Menu", ContextMenu = menu };
+        Window window = new() { Width = 360, Height = 220, Content = anchor };
+        window.Show();
+        try
+        {
+            Settle(anchor);
+            menu.Open(anchor);
+            Settle(anchor);
+            Assert.Null(chordItem.InputGesture);
+            Assert.Equal(KeyWords.Of(keymap.ShortcutsFor("test.chord")[0]), ReadMenuKeys(menu, "Chord Action"));
+            Assert.Null(mouseItem.InputGesture);
+            Assert.Equal(KeyWords.Of(keymap.MouseShortcutsFor("test.mouse")[0]), ReadMenuKeys(menu, "Mouse Action"));
+            Assert.NotNull(bothItem.InputGesture);
+            Assert.Equal($"{KeyWords.Of(Key.F12, KeyModifiers.None)}, {KeyWords.Of(keymap.MouseShortcutsFor("test.both")[0])}", ReadMenuKeys(menu, "Both Action"));
+            Assert.Equal(ExpectedSoftWrapChord(), ReadMenuKeys(menu, "Soft-Wrap"));
+            menu.Close();
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     /// <summary>The file's text: 120 lines, <paramref name="changed"/> in the first's place.</summary>
@@ -453,6 +496,29 @@ public sealed class DiffEditingTests : IDisposable
         Press(view, Key.W);
         Settle(view);
     }
+
+    private static string ExpectedSoftWrapChord()
+    {
+        Shortcut wrapKeys = AppActions.Keymap().ShortcutsFor(AppActions.SoftWrap)[0];
+        Assert.NotNull(wrapKeys.Second);
+        return KeyWords.Of(wrapKeys);
+    }
+
+    private static void AssertSoftWrapChordInSettings(Control view, Button settings, string pictureName)
+    {
+        string expected = ExpectedSoftWrapChord();
+        settings.ContextMenu!.Open(settings);
+        Settle(view);
+        string? shown = ReadMenuKeys(settings.ContextMenu, "Soft-Wrap");
+        Picture(view, pictureName);
+        settings.ContextMenu.Close();
+        Assert.True(shown == expected,
+            $"The Settings menu shows '{shown}' beside Soft-Wrap where the keymap gives it '{expected}'");
+    }
+
+    private static string? ReadMenuKeys(ContextMenu menu, string header) =>
+        menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, header))
+            .GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Name == "PART_InputGestureText")?.Text;
 
     private static void Choose(Button settings, string item)
     {

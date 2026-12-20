@@ -21,6 +21,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Frozen memory table columns (`873631443`, #3309, 2026-12-20)** — Ported `ColumnTitles.Across` (`Sideways`, `FrozenCells`) into `src/WayfarerWanderer.App/Shell/ColumnTitles.cs` and wired all six `MemoryView` tables (including snapshot comparison) to it. When wider than the viewport and the first column takes at most half the width, the first column, its title and the chosen row's mark stay pinned at the left edge; scrolled-past number columns drop whole only once the frozen edge reaches their words; the last column clears the vertical scrollbar; and keyboard navigation leaves horizontal scroll unchanged. Left out Code Metrics (declined .NET feature).
 
+- **Path trimming & menu chords (`3639bfb3b`, `344332059`, `ea297eeaa`, 2026-12-20)** — Ported `PathTrimming.LastNames`, `FittingWords`, and `ListMenus` chord/mouse shortcuts through `ActionRegistry.ShowKeys`. Replaced `PathSegmentEllipsis` across shell and dialog path labels, added `ListRow.BesideText(path: true)` for Conflicts, switched Remotes and ThemePicker sources onto `PathTrimming.LastNames`, and left out declined NuGet, Godot and Code Clones callers.
+
 - **Persistent split editors (2026-12-20)** — Adapted the group ownership, active editor and registration hooks from `EditorArea`, `EditorGroup` and `MainWindow.Settings` at `a14a9c681`. Wayfarer retains its document store, JVM lifecycle and designers. [Ownership and teardown](development.md#split-editor-ownership) cover the merged guides and ruler wiring too. No vendor update or detached windows.
 
 - **Editor guides (`24ddc10d3`, 2026-12-19)** — Connected the vendored renderer to Wayfarer’s languages, editor settings, splits, diff and merge panes, Find in Files previews and theme colours. The ruler respects `max_line_length` in open files. Search previews show indentation guides alone.
@@ -76,7 +78,7 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 
 ### Optional ports reviewed through `873631443`
 - Relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
-- JVM-aware Refresh Problems (`2a2da6d75`), path trimming and menu chords (`3639bfb3b`, `344332059`, `ea297eeaa`).
+- JVM-aware Refresh Problems (`2a2da6d75`).
 - Rate-limit-resistant update checks (`929484b25`) require a Wayfarer release manifest.
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
