@@ -14,7 +14,7 @@ Sync Passenger on a fixed cadence (**once per minor release or weekly**), or whe
 ## Phase 1 — Incremental Triage (Read-Only / Plan First)
 
 1. **Read the ledger first:**
-   - [`docs/passenger-triage.md`](../../../docs/passenger-triage.md) (`last-triaged-commit`, declined categories, queued fixes).
+   - [`docs/passenger-triage.md`](../../../docs/passenger-triage.md) (**Last commit triage**, declined categories, queued fixes).
    - [`vendor/passenger.json`](../../../vendor/passenger.json) (pinned vendored commit and `keep` paths).
 2. **Inspect ONLY commits since the last triaged commit** (never re-audit Passenger from scratch):
    - Refresh the upstream mirror:
@@ -73,7 +73,7 @@ Sync Passenger on a fixed cadence (**once per minor release or weekly**), or whe
    dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build
    ```
 2. Update [`docs/passenger-triage.md`](../../../docs/passenger-triage.md):
-   - Bump `Vendored copy` (if changed) and `Last full feature/action audit` commit + date.
+   - Bump `Vendored copy` (if changed) and `Last full feature/action audit` commit + date. Bump `Last commit triage` after every review, including one that ports nothing.
    - Record newly ported items in Section 1, newly declined items (with reasons) in Section 2, and remaining deferred items in Section 3.
 3. Update `docs/todo.md` if any ported item closes an existing todo or leaves a documented caveat.
 4. Commit cleanly (imperative subject + blank line + concise bullets).

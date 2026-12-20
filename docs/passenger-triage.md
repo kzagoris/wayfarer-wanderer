@@ -10,10 +10,11 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 |---|---|
 | Vendored copy (`vendor/passenger.json`) | `873631443bc4a9caeb828b3a589fa985c67ae390` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
+| Last commit triage | `d346150f2` (2026-12-20, 72 commits after `873631443`, from messages and touched files; diffs not compared with Wayfarer’s copies) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
 
-Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/SKILL.md) to run an incremental sync from `last-triaged-commit..HEAD`.
+Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/SKILL.md) to run an incremental sync from the **Last commit triage** commit to `HEAD`. Section 3 holds what that triage queued.
 
 ---
 
@@ -63,6 +64,14 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Profiler filter worker (`c00b8bad7`)** — Wayfarer already cancels superseded passes and waits for filtering before opening a selection.
 - **Database tab close tracking (`8e1a3b076`)** — applies to excluded database consoles.
 
+### Reviewed in `873631443..d346150f2` (2026-12-20)
+- **DB Deck (`52aefa1ad`, `81ae77921`)** — excluded subsystem.
+- **XAML value diagnostics (`8b7362dab`, `22a8a4b39`, `8e429cbe4`)** — .NET designers only.
+- **Solution, `dotnet new` and ASP.NET changes (`999ac4e88`, `003259fb8`, `cb5343711`, `0a914e641`, `56e4dded7`, `c615a2046`)** — Wayfarer has its own JVM templates and builds.
+- **`--click-name` by action id (`0d337e388`)** — the launch option is already declined.
+- **Svg.Skia 6.0.0 (`12c3f4a75`)** — not a Wayfarer dependency.
+- **Upstream’s website, glossaries, `CLAUDE.md`, flake notes, version pins and test-only commits** — nothing to port.
+
 ### Large Subsystems — Declined for Routine Syncs (Require Dedicated User-Requested Plan)
 Do not bundle these into Passenger sync plans unless the user explicitly asks to build one as its own project:
 
@@ -83,6 +92,25 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 ### Optional ports reviewed through `873631443`
 - Relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
 
+### Queued from `873631443..d346150f2`
+Suggested for the next sync, not yet approved. Compare each diff with Wayfarer’s copy first.
+
+| Change | Commits |
+|---|---|
+| Diffs open at the first change; a new or deleted file’s diff uses the full width | `dd8681b5f`, `269f50f7b` |
+| `--mcp-attach` joins the right window, brings none forward and keeps live connections | `1f938cdb2`, `b3d6ff421` |
+| Tabs that don’t fit go behind Hidden Tabs instead of being cut | `d784f1f97`, `51228c005`, `5a36eca93`, `9d9a8016f` |
+| Long Markdown paragraphs scroll and edit faster, with selection and accessibility kept | `9eec3b3c5`, `f5aa10f95` |
+| Windows files in two-byte code pages (GBK, Big5, Shift_JIS, 949) open and save correctly | `ab245f6ee` |
+| Windows program input uses the encoding the program writes (Wayfarer does not call `ChildEncoding` yet, so this needs wiring) | `667a31c16` |
+| Cubicle’s bottom tool windows share one place | `4a7f8882d` |
+
+Needs a product decision:
+- **Commit window model** (`fcdc6ee3f`, `872a04ae2`, `6802a515e`, `192739eb0`, `501166c35`) — remembers unticked files in a Held Back group and drops the Staged/Unstaged split Wayfarer has now. Plan it on its own.
+- **Agent tool permissions** (`8259e5ec1`, `3c62e77db`) — Allow Once, Allow until Close and Allow Always, with questions in plain words.
+
+Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) mostly arrives with the next vendor update and shows nothing until Vim mode is wired. Expect overlap in `CodeEditor.Input.cs` and `CodeEditor.Rows.cs`, which Wayfarer changed for gutter hover (`d03991b`).
+
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
 - **Completion documentation card** beside the completion popup.
@@ -95,6 +123,6 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 ## 4. Ledger Maintenance Rules
 
 Every time a Passenger sync or audit finishes:
-1. Update **Vendored copy** (if `vendor/passenger.json` changed) and **Last full feature/action audit** commit + date.
+1. Update **Vendored copy** (if `vendor/passenger.json` changed) and **Last full feature/action audit** commit + date. For a review of commits alone, update **Last commit triage** and leave the full audit as it is.
 2. Move ported items from Section 3 into Section 1.
 3. Add any newly reviewed and rejected upstream commits/features to Section 2 with a one-line reason so future sessions never re-audit them.

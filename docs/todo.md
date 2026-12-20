@@ -438,3 +438,11 @@ Left to do, roughly in order of use:
   workspace's source roots (`EditorWindow.MaxKotlinWorkspacePullFiles`). In a Kotlin project with more
   than 200 closed `.kt` files, closed files past the cap are not pulled during Refresh Problems until
   opened or until `kotlin-lsp` adds `workspace/diagnostic`.
+
+## Next release: what only a real release can prove (2026-12-20)
+
+- **The update manifest.** `WayfarerWanderer-release.json` is written by `tools/release-media.py --assemble`, or by the
+  Release workflow's `assemble` job, and checked by `--verify --downloads`. Releases up to 0.6.3 have none, so update
+  checks use GitHub's API until the next release. Then confirm that a check reads the manifest without asking the API.
+- **What's New demonstrations.** Windows and Linux packages were rehearsed with simulated downloads. macOS packaging with
+  a prepared manifest, and playback from GitHub's own downloads, are still to be checked. 0.6.3 stays without playback.
