@@ -332,6 +332,14 @@ public sealed partial class CodeEditor : Control
         return new Point(left + (width / 2), TopOf(line) - scroll.Y + (metrics.LineHeight / 2));
     }
 
+    /// <summary>The rectangle of a host's column of the gutter at a line's first row, in the editor's coordinates: what a
+    /// popup opened from a mark there is anchored to.</summary>
+    public Rect GutterColumnRect(IGutterColumn column, int line)
+    {
+        (double left, double width) = StripOf(column);
+        return new Rect(left, TopOf(line) - scroll.Y, width, metrics.LineHeight);
+    }
+
     /// <summary>The middle of a fold's chevron at a line, in the editor's coordinates.</summary>
     public Point FoldPoint(int line) => new(GutterWidth - (FoldWidth / 2), TopOf(line) - scroll.Y + (metrics.LineHeight / 2));
 

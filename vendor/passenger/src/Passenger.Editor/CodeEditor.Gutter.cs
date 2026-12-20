@@ -226,6 +226,62 @@ public sealed partial class CodeEditor
         return row == 0 && line < document.Snapshot.LineCount ? line : -1;
     }
 
+    private void RefreshGutterHover()
+    {
+        if (HoveredGutterCell() != frameHoveredGutterCell)
+        {
+            RequestFrame();
+        }
+    }
+
+    private (IGutterColumn Column, int Line)? HoveredGutterCell() =>
+        pointer is { } at ? HoveredGutterCellAt(at) : null;
+
+    private (IGutterColumn Column, int Line)? HoveredGutterCellAt(Point at)
+    {
+        if (!ShowsNumbers || drag.Mode != DragMode.None || standing.IsPointerOver
+            || at.X < 0 || at.X >= GutterWidth || at.Y < 0 || at.Y >= Bounds.Height || at.Y + scroll.Y < 0)
+        {
+            return null;
+        }
+        int rowIndex = RowAtY(at.Y);
+        if (rowIndex >= RowCount)
+        {
+            return null;
+        }
+        (int line, int row) = Rows.LineOfRow(rowIndex);
+        if (row != 0 || line < 0 || line >= document.Snapshot.LineCount)
+        {
+            return null;
+        }
+        foreach (IGutterColumn column in Columns())
+        {
+            (double left, double width) = StripOf(column);
+            if (width > 0 && at.X >= left && at.X < left + width)
+            {
+                return column.IsInteractive(line) ? (column, line) : null;
+            }
+        }
+        return null;
+    }
+
+    private Cursor GutterCursorAt(Point position) =>
+        drag.Mode == DragMode.None && HoveredGutterCellAt(position) is not null ? HandCursor : Cursor.Default;
+
+    private int GutterColumnIndex(IGutterColumn column)
+    {
+        int index = 0;
+        foreach (IGutterColumn candidate in Columns())
+        {
+            if (ReferenceEquals(candidate, column))
+            {
+                return index;
+            }
+            index++;
+        }
+        return -1;
+    }
+
     /// <summary>A token's brush in the look in force, immutable, kept until the look changes; transparent for one the look
     /// lacks.</summary>
     internal IBrush GutterBrush(string key)
@@ -361,7 +417,8 @@ public sealed partial class CodeEditor
         {
             double width = rightColumns[i].Width(font);
             x -= width;
-            frame.Strip(x, width);
+            int hoveredLine = firstRow && frameHoveredGutterCell is { } hovered && ReferenceEquals(hovered.Column, rightColumns[i]) ? hovered.Line : -1;
+            frame.Strip(x, width, hoveredLine);
             rightColumns[i].Draw(frame);
         }
         x = columnRoom.Left;
@@ -372,7 +429,8 @@ public sealed partial class CodeEditor
         for (int i = 0; i < leftColumns.Count; i++)
         {
             double width = leftColumns[i].Width(font);
-            frame.Strip(x, width);
+            int hoveredLine = firstRow && frameHoveredGutterCell is { } hovered && ReferenceEquals(hovered.Column, leftColumns[i]) ? hovered.Line : -1;
+            frame.Strip(x, width, hoveredLine);
             leftColumns[i].Draw(frame);
             x += width;
         }

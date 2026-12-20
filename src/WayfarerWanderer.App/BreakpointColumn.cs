@@ -103,6 +103,8 @@ public sealed class BreakpointColumn(BreakpointMarks marks, Action<int> clickLin
 
     public double Width(GutterFont font) => font.LineHeight;
 
+    public bool IsInteractive(int line) => selectedPath is not null;
+
     public void Draw(GutterFrame frame) => Draw(frame, selectedPath == null ? [] : Model.In(selectedPath), ExecutionLine);
 
     private static void Draw(GutterFrame frame, IEnumerable<LineBreakpoint> lines, int execution)
@@ -110,6 +112,12 @@ public sealed class BreakpointColumn(BreakpointMarks marks, Action<int> clickLin
         foreach (var line in frame.Lines)
         {
             var center = new Point(frame.Left + frame.Width / 2, line.Top + frame.LineHeight / 2);
+            bool hovered = frame.IsHovered(line.Line);
+            if (hovered)
+            {
+                Rect pill = new(frame.Left + 1, line.Top + 1, Math.Max(0, frame.Width - 2), Math.Max(0, frame.LineHeight - 2));
+                frame.Context.DrawRectangle(frame.Brush(TokenKeys.Hover), null, pill, 4, 4);
+            }
             if (lines.FirstOrDefault(p => p.Shown == line.Line) is { } point)
             {
                 double radius = Math.Min(6, frame.LineHeight / 3);
@@ -133,6 +141,12 @@ public sealed class BreakpointColumn(BreakpointMarks marks, Action<int> clickLin
                     var label = frame.Label("?", TokenKeys.Editor_Caret, bold: true);
                     label.Draw(frame.Context, new Point(center.X - label.Width / 2, center.Y - label.Height / 2));
                 }
+            }
+            else if (hovered && line.Line != execution)
+            {
+                double radius = Math.Min(6, frame.LineHeight / 3);
+                using var opacity = frame.Context.PushOpacity(0.35);
+                frame.Context.DrawEllipse(frame.Brush(TokenKeys.Editor_Breakpoint), null, center, radius, radius);
             }
             if (line.Line == execution)
             {

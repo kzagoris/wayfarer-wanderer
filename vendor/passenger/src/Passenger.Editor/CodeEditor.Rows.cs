@@ -53,6 +53,7 @@ public sealed partial class CodeEditor
     private double frameScrollY = double.NaN;
 
     private int frameHoveredNumberLine = -1;
+    private (IGutterColumn Column, int Line)? frameHoveredGutterCell;
 
     /// <summary>The top of the gutter's row being drawn, in the text's rows: where the columns' frame measures a line from.</summary>
     private double gutterTop;
@@ -131,7 +132,10 @@ public sealed partial class CodeEditor
         (Size, double, double, bool, Palette?, Metrics, bool, LineNumbering) drawing = (size, gutter, scroll.X, focused, palette, metrics, overGutter, lineNumbers);
         bool stale = rowsStale || drawing != drawnWith;
         int hoveredNumberLine = HoveredNumberLine();
-        bool moved = frameText is null || scroll.Y != frameScrollY || rowsChanged || hoveredNumberLine != frameHoveredNumberLine;
+        (IGutterColumn Column, int Line)? hoveredGutterCell = HoveredGutterCell();
+        bool moved = frameText is null || scroll.Y != frameScrollY || rowsChanged
+            || hoveredNumberLine != frameHoveredNumberLine
+            || hoveredGutterCell != frameHoveredGutterCell;
         if (!stale && !moved)
         {
             // The carets' blink or the fold preview: the rows and what they were drawn with stand.
@@ -149,6 +153,7 @@ public sealed partial class CodeEditor
         drawnWith = drawing;
         frameScrollY = scroll.Y;
         frameHoveredNumberLine = hoveredNumberLine;
+        frameHoveredGutterCell = hoveredGutterCell;
         Frames++;
         int row = Math.Max(0, (int)(scroll.Y / lineHeight));
         long now = ++frameNumber;
@@ -496,6 +501,7 @@ public sealed partial class CodeEditor
         key.Add(line);
         key.Add(span.Row);
         key.Add(span.Row == 0 && line == frameHoveredNumberLine);
+        key.Add(span.Row == 0 && frameHoveredGutterCell is { } hoveredCell && hoveredCell.Line == line ? GutterColumnIndex(hoveredCell.Column) : -1);
         key.Add(span.Length);
         key.Add(span.IsLast);
         key.Add(span.Indent);

@@ -373,11 +373,12 @@ public sealed partial class CodeEditor
         base.OnPointerMoved(e);
         Point position = e.GetPosition(this);
         RestartHover(position);
-        Cursor = position.X < GutterWidth || drag.Mode == DragMode.Gutter ? Cursor.Default : IbeamCursor;
+        Cursor = position.X < GutterWidth || drag.Mode == DragMode.Gutter ? GutterCursorAt(position) : IbeamCursor;
         FollowLinks(position, drag.Mode != DragMode.None && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed);
         FollowAbove(position);
         pointer = position;
         RefreshNumberHover();
+        RefreshGutterHover();
         FollowGesture(e.KeyModifiers);
         bool inGutter = position.X < GutterWidth;
         if (inGutter != overGutter)
@@ -435,6 +436,11 @@ public sealed partial class CodeEditor
         drag = default;
         e.Pointer.Capture(null);
         RefreshNumberHover();
+        RefreshGutterHover();
+        if (pointer is { } at && at.X < GutterWidth)
+        {
+            Cursor = GutterCursorAt(at);
+        }
         if (released.Clicked is { } clicked && Stayed(released.Start, e.GetPosition(this)))
         {
             Click(released, clicked);
@@ -472,6 +478,8 @@ public sealed partial class CodeEditor
         HideFoldPreview();
         hovered.Release();
         pointer = null;
+        RefreshNumberHover();
+        RefreshGutterHover();
         DropReach();
         if (aboveHovered is not null)
         {
