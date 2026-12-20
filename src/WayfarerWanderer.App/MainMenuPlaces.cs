@@ -146,6 +146,8 @@ public static class MainMenuPlaces
         [AppActions.ParameterInfo] = [new("Code", 2, 1)],
         // Code's Reformat Code, after Folding, as IntelliJ IDEA lists it.
         [AppActions.Reformat] = [new("Code", 4, 0)],
+        // Refresh Problems: rereads disk files, reloads changed build inputs and refreshes JVM diagnostics.
+        [AppActions.RefreshProblems] = [new("Code", 5, 0)],
         // Code's Folding (3, 0), its levels' submenus at (0, 3) and (0, 4).
         [EditorKeys.Unfold] = [new("Code/Folding", 0, 0)],
         [EditorKeys.UnfoldAll] = [new("Code/Folding", 0, 1)],

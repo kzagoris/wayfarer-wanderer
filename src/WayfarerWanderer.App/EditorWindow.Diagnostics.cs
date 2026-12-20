@@ -97,10 +97,15 @@ public sealed partial class EditorWindow
     {
         client.DiagnosticsChanged += (path, version, list) => UiThread.Post(() =>
         {
-            if (languageClients.ContainsValue(client)) ApplyDiagnostics(path, list, version);
+            if (IsActiveLanguageClient(client)) ApplyDiagnostics(path, list, version);
+        });
+        client.CheckingChanged += () => UiThread.Post(() =>
+        {
+            if (IsActiveLanguageClient(client)) FollowChecking();
         });
         // What it published while it started, before anyone listened.
         foreach ((string path, IReadOnlyList<JvmDiagnostic> list) in client.Diagnostics) ApplyDiagnostics(path, list, null);
+        FollowChecking();
     }
 
     /// <summary>Whether some of the shown file's diagnostics wait for typing to pause.</summary>
@@ -225,6 +230,13 @@ public sealed partial class EditorWindow
         {
             editedLinePause?.Restart();
         }
+    }
+
+    /// <summary>An explicit Refresh Problems reveals held diagnostics immediately.</summary>
+    private void ReleaseHeldDiagnosticsForRefresh()
+    {
+        diagnosticsPause?.Stop();
+        LeaveEditedLine();
     }
 
     /// <summary>An explicit Save or Save All reveals held errors and warnings in the saved file immediately, even if the

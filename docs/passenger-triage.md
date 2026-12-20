@@ -25,6 +25,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Rate-limit-resistant update checks (`929484b25`, 2026-12-20)** — Update checks now read `WayfarerWanderer-release.json` from `releases/latest/download/` first (written by `tools/release-file.py` in `.github/workflows/release.yml` after `SHA256SUMS`), falling back to GitHub's API only when the manifest is missing or unreadable, with ETag/304 caching and `Retry-After` / rate-limit reset backoff persisted in `UpdatesState`.
 
+- **JVM-aware Refresh Problems (`2a2da6d75`, 2026-12-20)** — Added `Refresh Problems` beside the Problems filter, in `Code`, `ActionRegistry` and Find Action, with concrete `WhyNot` tooltips and a 1 s delayed progress ring for background re-analysis. Rereads clean open files on disk without overwriting unsaved edits, reloads the Maven/Gradle/IntelliJ build only when build inputs changed (never in untrusted folders), rebuilds Java diagnostics via JDT LS (`wayfarer.refreshDiagnostics` with `java/buildWorkspace` fallback) and pulls Kotlin diagnostics via `textDocument/diagnostic`.
+
 - **Persistent split editors (2026-12-20)** — Adapted the group ownership, active editor and registration hooks from `EditorArea`, `EditorGroup` and `MainWindow.Settings` at `a14a9c681`. Wayfarer retains its document store, JVM lifecycle and designers. [Ownership and teardown](development.md#split-editor-ownership) cover the merged guides and ruler wiring too. No vendor update or detached windows.
 
 - **Editor guides (`24ddc10d3`, 2026-12-19)** — Connected the vendored renderer to Wayfarer’s languages, editor settings, splits, diff and merge panes, Find in Files previews and theme colours. The ruler respects `max_line_length` in open files. Search previews show indentation guides alone.
@@ -80,7 +82,6 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 
 ### Optional ports reviewed through `873631443`
 - Relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
-- JVM-aware Refresh Problems (`2a2da6d75`).
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.

@@ -18,6 +18,7 @@ public sealed record JavaModelApplied(long Revision, string NewestJava, int Crea
 public sealed partial class JvmLanguageClient
 {
     private const string ModelCommand = "wayfarer.applyWorkspaceModel";
+    private const string RefreshCommand = "wayfarer.refreshDiagnostics";
     private const string ModelFile = "wayfarer-model.json";
 
     private static readonly JsonSerializerOptions ModelJson = new(JsonSerializerDefaults.Web);
@@ -71,6 +72,7 @@ public sealed partial class JvmLanguageClient
     private async Task<bool> PublishModelAsync(CancellationToken cancel)
     {
         await publishing.WaitAsync(cancel).ConfigureAwait(false);
+        using IDisposable checking = BeginChecking();
         bool taken = false;
         try
         {
@@ -232,6 +234,35 @@ public sealed partial class JvmLanguageClient
         }
         if (all || changes.Count > MostToldApart) await PublishModelAsync(cancel).ConfigureAwait(false);
         else if (changes.Count > 0) await NotifyAsync("workspace/didChangeWatchedFiles", new { changes }, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>Refreshes every Java project's disk files, performs a full workspace rebuild so closed-file diagnostics
+    /// reflect disk state, and re-analyses open working copies while preserving unsaved text. Falls back to
+    /// <c>java/buildWorkspace</c> when Wayfarer's JDT LS bundle is absent (or over an in-memory test transport).</summary>
+    public async Task RefreshJavaDiagnosticsAsync(bool modelJustReloaded, CancellationToken cancel)
+    {
+        if (language != "java" || HasExited)
+        {
+            return;
+        }
+        if (!IsReady)
+        {
+            await WaitUntilReadyAsync(cancel).ConfigureAwait(false);
+        }
+        using IDisposable checking = BeginChecking();
+        if (state is not null && BundleProblem is null)
+        {
+            // Link any newly created or removed source roots before rebuilding.
+            if (!modelJustReloaded && snapshot is not null && javaRoots.Any(root => Directory.Exists(root.Key) != root.Value))
+            {
+                await PublishModelAsync(cancel).ConfigureAwait(false);
+            }
+            await RequestAsync("workspace/executeCommand", new { command = RefreshCommand }, cancel, TimeSpan.FromMinutes(10)).ConfigureAwait(false);
+        }
+        else
+        {
+            await RequestAsync("java/buildWorkspace", true, cancel).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Takes the folders of classes compiled of other languages than Java, by the id of their source set. Answers whether every project has them: one

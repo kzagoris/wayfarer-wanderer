@@ -119,14 +119,24 @@ public sealed class FilteredRows<T>
 /// under them.</summary>
 public static class FilterBar
 {
-    /// <summary>The bar of <paramref name="summary"/> and <paramref name="filter"/>, docked atop its window.</summary>
-    public static Border Of(Control? summary, TextBox filter)
+    /// <summary>The bar of <paramref name="summary"/> and <paramref name="filter"/> (with an optional button beside the
+    /// filter), docked atop its window.</summary>
+    public static Border Of(Control? summary, TextBox filter, Control? beside = null)
     {
         filter.Width = 220;
         filter.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
         DockPanel row = new();
-        DockPanel.SetDock(filter, Dock.Right);
-        row.Children.Add(filter);
+        Control right = beside is null
+            ? filter
+            : new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                Spacing = Gaps.Tight,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Children = { filter, beside },
+            };
+        DockPanel.SetDock(right, Dock.Right);
+        row.Children.Add(right);
         if (summary is not null)
         {
             summary.Margin = new Avalonia.Thickness(0, 0, Gaps.Normal, 0);

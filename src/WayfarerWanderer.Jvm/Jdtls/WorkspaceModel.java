@@ -31,6 +31,7 @@ import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRoot;
+import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
@@ -64,6 +65,7 @@ import org.eclipse.jdt.ls.core.internal.ProjectUtils;
  */
 public final class WorkspaceModel implements IDelegateCommandHandler {
     public static final String COMMAND = "wayfarer.applyWorkspaceModel";
+    public static final String REFRESH_COMMAND = "wayfarer.refreshDiagnostics";
 
     private static final String VM_TYPE = "org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType";
     private static final String OUTPUT = "bin";
@@ -104,6 +106,9 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
 
     @Override
     public Object executeCommand(String command, List<Object> arguments, IProgressMonitor monitor) throws Exception {
+        if (REFRESH_COMMAND.equals(command)) {
+            return refreshDiagnostics(monitor);
+        }
         if (!COMMAND.equals(command)) {
             throw new UnsupportedOperationException(command);
         }
@@ -114,6 +119,62 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         // A file open in the editor keeps the problems it had until it is looked at again.
         ProjectUtils.refreshDiagnostics(monitor);
         return applied[0];
+    }
+
+    /** Refreshes every linked source root from disk, rebuilds the workspace from scratch so closed-file markers reflect
+     * disk state, and re-analyses open working copies while preserving unsaved editor text. */
+    private static boolean refreshDiagnostics(IProgressMonitor monitor) throws CoreException {
+        if (monitor.isCanceled()) {
+            return false;
+        }
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        IWorkspaceRoot root = workspace.getRoot();
+        workspace.run(inside -> refreshDisk(root, inside), root, IWorkspace.AVOID_UPDATE, monitor);
+        if (monitor.isCanceled()) {
+            return false;
+        }
+        workspace.build(IncrementalProjectBuilder.CLEAN_BUILD, monitor);
+        if (monitor.isCanceled()) {
+            return false;
+        }
+        workspace.build(IncrementalProjectBuilder.FULL_BUILD, monitor);
+        if (monitor.isCanceled()) {
+            return false;
+        }
+        ProjectUtils.refreshDiagnostics(monitor);
+        return true;
+    }
+
+    private static void refreshDisk(IWorkspaceRoot root, IProgressMonitor monitor) throws CoreException {
+        List<IJavaElement> stands = new ArrayList<>();
+        for (IProject project : root.getProjects()) {
+            if (monitor.isCanceled()) {
+                return;
+            }
+            if (!project.isOpen() || !project.hasNature(WayfarerNature.ID)) {
+                continue;
+            }
+            refreshLinks(project.members(), monitor);
+            stands.add(JavaCore.create(project));
+        }
+        if (!stands.isEmpty() && !monitor.isCanceled()) {
+            JavaCore.create(root).refreshExternalArchives(stands.toArray(IJavaElement[]::new), monitor);
+        }
+    }
+
+    private static void refreshLinks(IResource[] members, IProgressMonitor monitor) throws CoreException {
+        for (IResource member : members) {
+            if (monitor.isCanceled()) {
+                return;
+            }
+            if (member instanceof IFolder folder) {
+                if (folder.isLinked()) {
+                    folder.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+                } else if (folder.getName().equals("shared")) {
+                    refreshLinks(folder.members(), monitor);
+                }
+            }
+        }
     }
 
     private static Applied apply(Path file, IProgressMonitor monitor) throws CoreException {

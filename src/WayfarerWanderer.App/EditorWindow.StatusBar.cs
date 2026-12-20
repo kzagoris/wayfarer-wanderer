@@ -47,13 +47,14 @@ public sealed partial class EditorWindow
 
     /// <summary>The status bar's mark for connected agents, running agent work, or a waiting consent question.</summary>
     public Button AgentButton { get; } = new() { Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false };
+    private readonly WorkingRing problemsWorking = new() { Width = 12, Height = 12, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock problemsText = new() { Classes = { StyleClasses.Status }, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button problemsButton = StatusWidget();
     private readonly Button caretButton = StatusWidget();
     private readonly Button lineSeparatorButton = StatusWidget();
     private readonly Button encodingButton = StatusWidget();
     private readonly Button indentButton = StatusWidget();
 
-    private TextBlock problemsText => (TextBlock)problemsButton.Content!;
     private TextBlock caretText => (TextBlock)caretButton.Content!;
     private TextBlock lineEndingText => (TextBlock)lineSeparatorButton.Content!;
     private TextBlock encodingText => (TextBlock)encodingButton.Content!;
@@ -160,6 +161,10 @@ public sealed partial class EditorWindow
                 ShowJavaImportMenu(statusMessage);
         };
         updateButton.Click += (_, _) => IdeErrors.Observe(OpenUpdateNoticeAsync());
+        problemsButton.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 5, Children = { problemsWorking, problemsText },
+        };
         problemsButton.Click += (_, _) => ToolDock.Activate(ToolWindowIds.Problems);
         caretButton.Click += (_, _) => Actions.TryExecute(A.GoToLine);
         lineSeparatorButton.Click += (_, _) => ShowLineSeparatorMenu();
@@ -384,6 +389,8 @@ public sealed partial class EditorWindow
         UsagesWhenServerChanged();
         SignpostsWhenServerChanged();
         LightBulbWhenServerChanged();
+        FollowActionButtons();
+        FollowChecking();
     }
 
     /// <summary>The read-only lock clicked: asked, the file made writable and editable.</summary>

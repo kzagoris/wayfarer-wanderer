@@ -4,6 +4,7 @@
    <extension point="org.eclipse.jdt.ls.core.delegateCommandHandler">
       <delegateCommandHandler class="wayfarer.jdtls.WorkspaceModel">
          <command id="wayfarer.applyWorkspaceModel"/>
+         <command id="wayfarer.refreshDiagnostics"/>
       </delegateCommandHandler>
    </extension>
    <extension point="org.eclipse.jdt.ls.core.buildSupport">

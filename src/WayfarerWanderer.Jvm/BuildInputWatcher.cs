@@ -42,6 +42,27 @@ public sealed class BuildInputWatcher : IDisposable
 
     public IReadOnlyCollection<string> Files => watched.Keys;
 
+    /// <summary>Whether any file <paramref name="snapshot"/>'s build evaluation read has changed on disk since, or a root
+    /// build file that was absent has appeared.</summary>
+    public static bool HaveChanged(WorkspaceSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.BuildInputs.Any(input => !WorkspaceModelCache.Stands(input)))
+        {
+            return true;
+        }
+        HashSet<string> known = new(snapshot.BuildInputs.Select(input => Path.GetFullPath(input.Path)), PathNames.Comparer);
+        foreach (string name in RootFiles)
+        {
+            string rootFile = Path.GetFullPath(Path.Combine(snapshot.Root, name));
+            if (!known.Contains(rootFile) && File.Exists(rootFile))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void Watch(string folder)
     {
         // The nearest folder that exists, so a file whose folder comes later (gradle/libs.versions.toml) is still seen.

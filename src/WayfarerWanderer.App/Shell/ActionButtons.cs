@@ -37,8 +37,20 @@ public static class ActionButtons
     {
         button.Click += (_, _) => request(id);
         ActionTips.Set(button, id, ToolTip.GetTip(button) as string ?? actions[id]?.Title ?? id);
+        Greys(button, id, actions);
+    }
+
+    /// <summary>Has a button that asks for its action its own way (a tool window's, made by <see cref="ToolButtons.Of(string, string, string, Action{string})"/>,
+    /// its tip naming the action's keys already) grey as the action does and show its work, as a bound one does.</summary>
+    public static void Greys(Button button, string id, ActionRegistry actions)
+    {
+        ToolTip.SetShowOnDisabled(button, true);
         Show(button, id, actions);
         Bound.GetOrCreateValue(actions).Add((button, id));
+        if (!IsWorking(button))
+        {
+            Grey(button, id, actions, actions.Context());
+        }
     }
 
     /// <summary>Each button bound to the window's actions greyed as its action is now, in the window's context, its tip
@@ -92,7 +104,6 @@ public static class ActionButtons
     {
         button.SetValue(ActionProperty, id);
         string? tip = ToolTip.GetTip(button) as string;
-        Panel? shown = null;
         void Show()
         {
             Working? under = actions.Work.Of(actions[id]?.WorkId ?? id);
@@ -100,21 +111,7 @@ public static class ActionButtons
             // A tip naming the action's keys names those of the keymap in force now.
             string? words = ActionTips.Of(button) ?? tip;
             ToolTip.SetTip(button, under is null ? ToolButtons.Refusing(button, words) : $"{words}: {under.Stage}");
-            if (under is not null && shown is null && button.Content is Control icon)
-            {
-                // Over the icon, standing out past it without growing the button, so nothing on the toolbar moves.
-                WorkingRing ring = new() { Margin = new Thickness(-RingOutset), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
-                button.Content = null;
-                shown = new Panel { Children = { icon, ring } };
-                button.Content = shown;
-            }
-            else if (under is null && shown is not null)
-            {
-                Control own = shown.Children[0];
-                shown.Children.Clear();
-                button.Content = own;
-                shown = null;
-            }
+            Ring(button, under is not null);
             if (under is null && Bound.TryGetValue(actions, out var bound) && bound.Contains((button, id)))
             {
                 Grey(button, id, actions, actions.Context());
@@ -127,5 +124,28 @@ public static class ActionButtons
                 Show();
             }
         };
+        if (actions.Work.Of(actions[id]?.WorkId ?? id) is not null)
+        {
+            Show();
+        }
+    }
+
+    /// <summary>Shows a ring turning round a button's icon, or takes it away: over the icon, standing out past it without
+    /// growing the button, so nothing beside it moves. A working action's button shows it (<see cref="Bind"/>), as does a
+    /// button while background checking runs.</summary>
+    public static void Ring(Button button, bool on)
+    {
+        if (on && button.Content is Control icon and not Panel { Children: [_, WorkingRing] })
+        {
+            // Over the icon, standing out past it without growing the button, so nothing on the toolbar moves.
+            WorkingRing ring = new() { Margin = new Thickness(-RingOutset), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            button.Content = null;
+            button.Content = new Panel { Children = { icon, ring } };
+        }
+        else if (!on && button.Content is Panel { Children: [Control own, WorkingRing] } shown)
+        {
+            shown.Children.Clear();
+            button.Content = own;
+        }
     }
 }

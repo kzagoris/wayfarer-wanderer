@@ -46,6 +46,31 @@ public sealed record JvmDiagnostic(
         {
             return (path, version, []);
         }
+        return (path, version, ParseItems(path, items));
+    }
+
+    /// <summary>Parses a <c>textDocument/diagnostic</c> report (<c>kind: "full"</c>, <c>items: [...]</c>) for
+    /// <paramref name="path"/>; returns null for an <c>"unchanged"</c> report or a non-object answer.</summary>
+    public static IReadOnlyList<JvmDiagnostic>? ParseDocumentReport(string path, JsonElement report)
+    {
+        if (report.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        if (report.TryGetProperty("kind", out JsonElement kind) && kind.ValueKind == JsonValueKind.String
+            && string.Equals(kind.GetString(), "unchanged", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        if (!report.TryGetProperty("items", out JsonElement items) || items.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+        return ParseItems(PathNames.Canonical(path), items);
+    }
+
+    private static List<JvmDiagnostic> ParseItems(string path, JsonElement items)
+    {
         List<JvmDiagnostic> list = [];
         foreach (JsonElement item in items.EnumerateArray())
         {
@@ -82,6 +107,6 @@ public sealed record JvmDiagnostic(
                 ? dataEl.GetRawText() : null;
             list.Add(new JvmDiagnostic(path, startLine, startCol, endLine, endCol, severity, message, code, source, unnecessary, data));
         }
-        return (path, version, list);
+        return list;
     }
 }

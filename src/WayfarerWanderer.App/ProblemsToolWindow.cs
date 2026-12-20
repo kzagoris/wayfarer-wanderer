@@ -109,9 +109,13 @@ public sealed class ProblemsToolWindow : UserControl
     /// <summary>The filter over the list, which Find gives the keys.</summary>
     public TextBox Filter { get; } = SearchBox.Finding("Filter problems");
 
+    /// <summary>Refresh, asking for <see cref="AppActions.RefreshProblems"/>, its ring turning while problems are checked again.</summary>
+    public Button Refresh { get; }
+
     public ProblemsToolWindow()
     {
         summary.Text = "No problems";
+        Refresh = ToolButtons.Of(AppActions.RefreshProblems, IconKeys.Rerun, "Refresh Problems", action => ActionRequested?.Invoke(this, action));
         list = new TreeList { Classes = { StyleClasses.Tree }, ItemsSource = rows };
         ReusedRows.Use(list, Row);
         TreeKeys.Attach<ProblemRow>(list, Toggle, row =>
@@ -131,8 +135,11 @@ public sealed class ProblemsToolWindow : UserControl
             }
         };
         ListFilter.Over(Filter, list, () => rows.FirstOrDefault(r => r is ProblemItemRow), OpenSelected);
-        Content = new DockPanel { Children = { FilterBar.Of(summary, Filter), list } };
+        Content = new DockPanel { Children = { FilterBar.Of(summary, Filter, Refresh), list } };
     }
+
+    /// <summary>A button of the view asked for one of the window's actions.</summary>
+    public event EventHandler<string>? ActionRequested;
 
     public event EventHandler<JvmDiagnostic>? ProblemChosen;
 
@@ -163,7 +170,7 @@ public sealed class ProblemsToolWindow : UserControl
         int warnings = items.Count(d => d.Severity == JvmDiagnosticSeverity.Warning);
         Counts = (errors, warnings);
         summary.Text = FormatCounts(errors, warnings, items.Count);
-        Refresh();
+        RefreshRows();
     }
 
     public void Reset() => Update([], null);
@@ -189,7 +196,7 @@ public sealed class ProblemsToolWindow : UserControl
     {
         if (closed.Remove(diagnostic.Path))
         {
-            Refresh();
+            RefreshRows();
         }
         if (files.TryGetValue(diagnostic.Path, out var file) && file.Problems.Find(r => r.Diagnostic == diagnostic) is { } row)
         {
@@ -202,7 +209,7 @@ public sealed class ProblemsToolWindow : UserControl
     public void ExpandAll()
     {
         closed.Clear();
-        Refresh();
+        RefreshRows();
     }
 
     /// <summary>Closes every file's row, as the header's Collapse All asks, a problem chosen under one giving its choice to
@@ -210,7 +217,7 @@ public sealed class ProblemsToolWindow : UserControl
     public void CollapseAll()
     {
         closed.UnionWith(items.Select(d => d.Path));
-        Refresh();
+        RefreshRows();
     }
 
     public static string FormatCounts(int errors, int warnings, int total)
@@ -238,7 +245,7 @@ public sealed class ProblemsToolWindow : UserControl
         {
             closed.Remove(file.Path);
         }
-        Refresh();
+        RefreshRows();
     }
 
     /// <summary>The filter's text taken: it opens the closed files holding a problem it matches, and once cleared closes
@@ -264,7 +271,7 @@ public sealed class ProblemsToolWindow : UserControl
             closedBefore ??= new HashSet<string>(closed, PathNames.Comparer);
             closed.ExceptWith(items.Where(Passes).Select(d => d.Path));
         }
-        Refresh();
+        RefreshRows();
     }
 
     private bool Passes(JvmDiagnostic problem) => filter.Length == 0 || FilteredRows<JvmDiagnostic>.Matches(WordsOf(problem), filter);
@@ -290,7 +297,7 @@ public sealed class ProblemsToolWindow : UserControl
     /// <summary>The rows made again from the problems, the filter and the files closed: the rows of files and problems
     /// listed before are kept, so the row chosen stays chosen while it is listed; under a file closed, it gives its choice
     /// to the file's row.</summary>
-    private void Refresh()
+    private void RefreshRows()
     {
         ProblemRow? chosen = list.SelectedItem as ProblemRow;
         shown = filter.Length == 0 ? items : [.. items.Where(Passes)];

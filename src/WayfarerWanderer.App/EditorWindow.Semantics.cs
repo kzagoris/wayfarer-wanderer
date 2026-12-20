@@ -139,6 +139,7 @@ public sealed partial class EditorWindow
         CloseParameterInfo();
         CloseQuickDoc();
         ClearDiagnostics();
+        ResetCheckingRing();
         ClearMissingLanguageServers();
         ForgetGeneratedSources();
         ClearHierarchy();
@@ -165,6 +166,7 @@ public sealed partial class EditorWindow
             UnawaitedWork.Observe(ending.DisposeAsync().AsTask());
             languageSession = null;
         }
+        languageSessionInjected = false;
         LightBulbWhenServerChanged();
         lastRename = null;
     }
@@ -293,7 +295,13 @@ public sealed partial class EditorWindow
         {
             languageSession = value;
             languageSessionInjected = value is not null;
-            if (value is not null) value.ApplyEditHandler = HandleWorkspaceApplyEditAsync;
+            if (value is not null)
+            {
+                value.ApplyEditHandler = HandleWorkspaceApplyEditAsync;
+                if (value.Running("java") is { } java) FollowDiagnostics(java);
+                if (value.Running("kotlin") is { } kotlin) FollowDiagnostics(kotlin);
+            }
+            FollowActionButtons();
         }
     }
 
@@ -396,6 +404,14 @@ public sealed partial class EditorWindow
         string language = Language(path)!;
         JvmLanguageClient client = LanguageSession.Running(language) ?? await StartedClientAsync(language).WaitAsync(token);
         client.ApplyEditHandler = HandleWorkspaceApplyEditAsync;
+        await SyncOpenSourcesForClientAsync(client, language, token);
+        return client;
+    }
+
+    /// <summary>Sends every open source of <paramref name="language"/> to <paramref name="client"/> whose text has changed
+    /// since the last send. Serialized by <see cref="sourceSync"/> so document versions arrive in order.</summary>
+    private async Task SyncOpenSourcesForClientAsync(JvmLanguageClient client, string language, CancellationToken token)
+    {
         await sourceSync.WaitAsync(token);
         try
         {
@@ -433,7 +449,6 @@ public sealed partial class EditorWindow
         }
         finally { sourceSync.Release(); }
         token.ThrowIfCancellationRequested();
-        return client;
     }
 
     /// <summary>The status words of each language server start running now, so a start that ends never puts back another's

@@ -67,6 +67,9 @@ public sealed partial class EditorWindow : Window
     /// failed import.</summary>
     public NoticeStack Notices { get; } = new();
 
+    /// <summary>Optional workspace importer replacing the default JVM project host in headless tests.</summary>
+    internal IWorkspaceImporter? WorkspaceImporter { get; set; }
+
     public EditorWindow(TextDocument? document) : this(document, null)
     {
     }
@@ -112,6 +115,7 @@ public sealed partial class EditorWindow : Window
         AddSignposts();
         AddQuickDocumentation();
         AddProblemNavigation();
+        AddRefreshProblems();
         AddEditedLineHold();
         AddQuickFixes();
         AddLightBulb();
@@ -331,7 +335,7 @@ public sealed partial class EditorWindow : Window
         findTool?.Reset();
         CloseInlineDiff();
         lastLaunch = null;
-        ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
+        ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool, evaluates: WorkspaceImporter);
         opened.DebuggerSettingsProvider = () => SettingsKept.Value;
         Session = opened;
         Commands.Clear();
@@ -636,6 +640,9 @@ public sealed partial class EditorWindow : Window
     {
         ProblemsToolWindow tool = problemsTool = new ProblemsToolWindow();
         tool.ProblemChosen += (_, diagnostic) => NavigateTo(diagnostic.Path, new TextPosition(diagnostic.StartLine, diagnostic.StartColumn));
+        tool.ActionRequested += (_, action) => RunFromMenu(action);
+        ActionButtons.Greys(tool.Refresh, AppActions.RefreshProblems, Actions.Registry);
+        tool.Refresh.AttachedToVisualTree += (_, _) => ShowChecking();
         if (workspaceDiagnostics.Count > 0)
         {
             tool.Update(workspaceDiagnostics.Values.SelectMany(d => d), Session?.Root);

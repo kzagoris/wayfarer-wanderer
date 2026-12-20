@@ -454,6 +454,10 @@ public static class AppActions
     public const string ShowFind = "app.showFind";
     public const string ToggleSolutionAnalysis = "app.toggleSolutionAnalysis";
 
+    // Problems' Refresh: rereads files on disk, reloads changed build inputs and asks the language servers for fresh
+    // diagnostics. No default key binding.
+    public const string RefreshProblems = "app.problems.refresh";
+
     // The C# language server started again in place of the one running, or of one left stopped for ending too often: no
     // key of Rider's.
     public const string RestartCSharpServer = "app.restartCSharpServer";

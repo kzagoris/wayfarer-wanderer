@@ -426,3 +426,15 @@ Left to do, roughly in order of use:
   ends in "Unresolved compilation problem: GreetingKt cannot be resolved", which is the Eclipse compiler's
   wording, so JDT LS's build probably overwrote Maven's class in `target/classes` in a mixed Java and Kotlin
   project; cause not confirmed.
+
+## Refresh Problems: Kotlin language server limits (2026-12-20)
+
+- **Workspace-wide Kotlin refresh is capped at 200 closed `.kt` files.** `kotlin-lsp` advertises
+  `workspaceDiagnostics: false` and does not implement `workspace/diagnostic` or
+  `workspace/didChangeWatchedFiles` (it watches files internally and answers per-document
+  `textDocument/diagnostic` requests). Refresh Problems therefore rereads clean open files on disk,
+  clears stale diagnostics for deleted closed `.kt` files, and pulls `textDocument/diagnostic` for all
+  open `.kt` files, all previously diagnosed `.kt` files and up to 200 closed `.kt` files under the
+  workspace's source roots (`EditorWindow.MaxKotlinWorkspacePullFiles`). In a Kotlin project with more
+  than 200 closed `.kt` files, closed files past the cap are not pulled during Refresh Problems until
+  opened or until `kotlin-lsp` adds `workspace/diagnostic`.

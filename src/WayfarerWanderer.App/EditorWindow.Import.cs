@@ -96,6 +96,7 @@ public sealed partial class EditorWindow
             }
         }
         SayImport();
+        FollowActionButtons();
     }
 
     private string ImportStage()

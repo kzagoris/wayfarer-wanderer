@@ -57,12 +57,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// the language-session tests' server, answering through <see cref="InMemoryLanguageTransport"/>.</summary>
     internal static JvmLanguageClient Attach(ILanguageTransport transport, string language, string root, WorkspaceSnapshot? snapshot = null,
         IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true,
-        JavaFormatterSelection? formatterChoice = null, bool ready = true, bool hasTypeDefinition = true)
+        JavaFormatterSelection? formatterChoice = null, bool ready = true, bool hasTypeDefinition = true,
+        bool? hasDocumentDiagnostics = null)
     {
         JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, formatterChoice)
         {
             HasHover = true, HasReferences = true, HasImplementation = true, HasTypeDefinition = hasTypeDefinition, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
-            HasDocumentHighlights = true, HasSelectionRange = true,
+            HasDocumentHighlights = true, HasSelectionRange = true, HasDocumentDiagnostics = hasDocumentDiagnostics ?? language == "kotlin",
             Formats = true, FormatsRanges = true, HasInlayHints = true, ResolvesInlayHints = true, HasSignatureHelp = hasSignatureHelp,
             HasCodeActions = hasCodeActions,
             Commands = commands?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal),
@@ -156,6 +157,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client.HasTypeHierarchy = Offered(capabilities, "typeHierarchyProvider");
             client.HasCallHierarchy = Offered(capabilities, "callHierarchyProvider");
             client.HasCodeActions = Offered(capabilities, "codeActionProvider");
+            client.HasDocumentDiagnostics = Offered(capabilities, "diagnosticProvider");
             client.Formats = Offered(capabilities, "documentFormattingProvider");
             client.FormatsRanges = Offered(capabilities, "documentRangeFormattingProvider");
             if (capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("executeCommandProvider", out JsonElement runs)
@@ -370,6 +372,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             else if (method.ValueEquals("textDocument/codeAction")) HasCodeActions = on;
             else if (method.ValueEquals("textDocument/documentHighlight")) HasDocumentHighlights = on;
             else if (method.ValueEquals("textDocument/selectionRange")) HasSelectionRange = on;
+            else if (method.ValueEquals("textDocument/diagnostic")) HasDocumentDiagnostics = on;
         }
     }
 
@@ -385,6 +388,59 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     /// <summary>Whether the server offers code actions (<c>textDocument/codeAction</c>): quick fixes and refactorings.</summary>
     public bool HasCodeActions { get; private set; }
+
+    /// <summary>Whether the server supports per-document pull diagnostics (<c>textDocument/diagnostic</c>).</summary>
+    public bool HasDocumentDiagnostics { get; private set; }
+
+    /// <summary>The language this client serves (<c>"java"</c> or <c>"kotlin"</c>).</summary>
+    public string Language => language;
+
+    private int checkingDepth;
+
+    /// <summary>Whether the server is running a re-check or reload round after initial readiness.</summary>
+    public bool IsChecking => Volatile.Read(ref checkingDepth) > 0;
+
+    /// <summary>Raised (possibly off the UI thread) when <see cref="IsChecking"/> changes.</summary>
+    public event Action? CheckingChanged;
+
+    private IDisposable BeginChecking()
+    {
+        if (!IsReady)
+        {
+            return NoopChecking.Instance;
+        }
+        if (Interlocked.Increment(ref checkingDepth) == 1)
+        {
+            CheckingChanged?.Invoke();
+        }
+        return new CheckingScope(this);
+    }
+
+    private void EndChecking()
+    {
+        if (Interlocked.Decrement(ref checkingDepth) == 0)
+        {
+            CheckingChanged?.Invoke();
+        }
+    }
+
+    private sealed class NoopChecking : IDisposable
+    {
+        public static readonly NoopChecking Instance = new();
+        public void Dispose() { }
+    }
+
+    private sealed class CheckingScope(JvmLanguageClient owner) : IDisposable
+    {
+        private int disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) == 0)
+            {
+                owner.EndChecking();
+            }
+        }
+    }
 
     /// <summary>The characters the server asks to be told it was typed for a signature (<c>signatureHelpProvider.triggerCharacters</c>).</summary>
     public IReadOnlyList<string> SignatureHelpTriggerCharacters { get; private set; } = [];
@@ -443,6 +499,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         if (language == "java") await PublishModelAsync(cancel).ConfigureAwait(false);
         else
         {
+            using IDisposable checking = BeginChecking();
             await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
             MarkKotlinReady();
         }
@@ -570,6 +627,36 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             throw;
         }
         finally { pending.TryRemove(id, out _); }
+    }
+
+    /// <summary>Pulls fresh diagnostics for <paramref name="path"/> via <c>textDocument/diagnostic</c> when the server
+    /// supports pull diagnostics (such as kotlin-lsp). Returns null when unsupported or unchanged.</summary>
+    public async Task<IReadOnlyList<JvmDiagnostic>?> PullDiagnosticsAsync(string path, CancellationToken cancel)
+    {
+        if (!HasDocumentDiagnostics || HasExited)
+        {
+            return null;
+        }
+        using IDisposable checking = BeginChecking();
+        JsonElement answer = await RequestAsync("textDocument/diagnostic", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+        }, cancel).ConfigureAwait(false);
+        IReadOnlyList<JvmDiagnostic>? list = JvmDiagnostic.ParseDocumentReport(path, answer);
+        if (list is null)
+        {
+            return null;
+        }
+        string canonical = PathNames.Canonical(path);
+        if (list.Count == 0)
+        {
+            diagnostics.TryRemove(canonical, out _);
+        }
+        else
+        {
+            diagnostics[canonical] = list;
+        }
+        return list;
     }
 
     /// <summary>The project's own classes and members <paramref name="query"/> names, as <c>workspace/symbol</c> answers.
@@ -735,6 +822,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         if (Interlocked.Exchange(ref ended, 1) != 0) return;
         ready.TrySetException(error);
         serving.TrySetException(error);
+        if (Interlocked.Exchange(ref checkingDepth, 0) > 0)
+        {
+            CheckingChanged?.Invoke();
+        }
         StatusChanged?.Invoke();
         foreach (var answer in pending.Values)
             answer.TrySetException(error);
