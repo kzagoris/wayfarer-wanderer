@@ -2,7 +2,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Media;
 using WayfarerWanderer.App.Shell.State;
 using Passenger.Core;
 
@@ -63,8 +62,7 @@ public sealed class TrustedFoldersTable : EditableTable
 
     private void Add(string folder, bool trusted)
     {
-        TextBlock name = new() { Text = folder, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0), TextTrimming = TextTrimming.PathSegmentEllipsis };
-        ToolTip.SetTip(name, folder);
+        TextBlock name = new() { Text = folder, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0), TextTrimming = PathTrimming.LastNames };
         CheckBox box = CheckRows.Box();
         box.IsChecked = trusted;
         Avalonia.Automation.AutomationProperties.SetLabeledBy(box, name);

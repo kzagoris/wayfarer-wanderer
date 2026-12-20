@@ -1,4 +1,4 @@
-// From Passenger 72f86ac4 src/Passenger.App/Welcome/WelcomeView.cs, MIT (notices/Passenger/LICENSE): its solutions and
+// From Passenger 3639bfb3b src/Passenger.App/Welcome/WelcomeView.cs, MIT (notices/Passenger/LICENSE): its solutions and
 // projects cut to folders, with Wayfarer's mark, New Project, Open and Clone Repository.
 using Avalonia;
 using Avalonia.Controls;
@@ -287,7 +287,7 @@ public sealed class WelcomeView : UserControl
     {
         Border badge = Tags.Initials(out TextBlock letters);
         TextBlock name = new() { Classes = { StyleClasses.WelcomeRowName }, TextTrimming = TextTrimming.CharacterEllipsis };
-        TextBlock where = new() { Classes = { StyleClasses.Muted, StyleClasses.WelcomeRowPath }, TextTrimming = TextTrimming.PathSegmentEllipsis };
+        TextBlock where = new() { Classes = { StyleClasses.Muted, StyleClasses.WelcomeRowPath }, TextTrimming = PathTrimming.LastNames };
         DockPanel line = new() { Classes = { StyleClasses.WelcomeRow } };
         DockPanel.SetDock(badge, Dock.Left);
         line.Children.Add(badge);

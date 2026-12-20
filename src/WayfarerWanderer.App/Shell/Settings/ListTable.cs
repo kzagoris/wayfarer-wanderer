@@ -1,8 +1,7 @@
-// From Passenger ad005598 src/Passenger.App/Settings/ListTable.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 3639bfb3b src/Passenger.App/Settings/ListTable.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Media;
 
 namespace WayfarerWanderer.App.Shell.Settings;
 
@@ -57,8 +56,7 @@ public sealed class ListTable : EditableTable
     /// <summary>A name's row, kept with its × greyed where <paramref name="keptWhy"/> says why.</summary>
     private void Add(string name, string? keptWhy)
     {
-        TextBlock said = new() { Text = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0), TextTrimming = TextTrimming.PathSegmentEllipsis };
-        ToolTip.SetTip(said, name);
+        TextBlock said = new() { Text = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0), TextTrimming = PathTrimming.LastNames };
         Button remove = ToolButtons.Glyph(IconKeys.Close, removeTip);
         remove.VerticalAlignment = VerticalAlignment.Center;
         Border view = Ruled(said, remove);

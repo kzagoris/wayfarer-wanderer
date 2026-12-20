@@ -88,7 +88,7 @@ public sealed class ProjectTrustDialog : IdeWindow
         TextBlock pathText = new TextBlock
         {
             Text = RecentRow.Home(Trusting),
-            TextTrimming = TextTrimming.PathSegmentEllipsis,
+            TextTrimming = PathTrimming.LastNames,
             VerticalAlignment = VerticalAlignment.Center,
         }.InCodeFont();
         ToolTip.SetTip(pathText, Trusting);

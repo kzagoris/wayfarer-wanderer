@@ -1,4 +1,4 @@
-// From Passenger 018932bc src/Passenger.App/Vcs/RemotesDialog.cs, MIT (notices/Passenger/LICENSE): English literals in
+// From Passenger 344332059 src/Passenger.App/Vcs/RemotesDialog.cs, MIT (notices/Passenger/LICENSE): English literals in
 // place of Words.
 using System.Collections.ObjectModel;
 using Avalonia;
@@ -142,7 +142,7 @@ public sealed class RemotesDialog : IdeWindow
     private static Control Row()
     {
         TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0, 0, 0), [DockPanel.DockProperty] = Dock.Left };
-        TextBlock url = new() { Classes = { StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0, Gaps.Normal, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        TextBlock url = new() { Classes = { StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0, Gaps.Normal, 0), TextTrimming = PathTrimming.LastNames };
         DockPanel line = new() { Height = ListRow.Height, Children = { name, url } };
         return line.Showing<RemoteInfo>(remote =>
         {

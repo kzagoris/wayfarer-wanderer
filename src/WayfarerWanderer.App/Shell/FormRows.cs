@@ -72,6 +72,6 @@ public static class FormRows
         Classes = { StyleClasses.Muted, StyleClasses.Caption },
         Text = words,
         TextWrapping = path ? TextWrapping.NoWrap : TextWrapping.Wrap,
-        TextTrimming = path ? TextTrimming.PathSegmentEllipsis : TextTrimming.None,
+        TextTrimming = path ? PathTrimming.LastNames : TextTrimming.None,
     };
 }
