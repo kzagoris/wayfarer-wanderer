@@ -1,10 +1,9 @@
 ---
 name: run-wayfarer
-description: Run, launch or screenshot Wayfarer to see a UI change working — a picture of a window, dialog, menu or popup, or the real app opened on a project. Use before reaching for computer-use or starting WayfarerWanderer.App.exe.
+description: Run, launch, screenshot, or record a short demo video of Wayfarer to see a UI change or showcase a completed new feature — a headless picture, an MP4 feature walkthrough, or the real app opened on a project. Use before reaching for computer-use or starting WayfarerWanderer.App.exe.
 ---
 
-Two ways to see the app. Take a **headless picture** to check how something looks; open the **real window** only when the
-check needs interaction the tests can't drive, or the user asked to see it running.
+Three ways to show the app. Take a **headless picture** for a quick visual check; record a **feature demo video** when a thread or session completes a **new user-facing feature**; open the **real window** only when the check needs interaction the tests can't drive, or the user asked to see it running.
 
 ## Headless picture
 
@@ -20,6 +19,51 @@ running process to lock the build.
 
 `tools/first-start-pictures.py` is a different job: it regenerates the committed first-start assets. Run it only after a
 change to the shell's look or themes.
+
+## Feature demo video
+
+When a thread or session finishes building a **new user-facing feature**, produce a short demo video (`.mp4`, typically
+5–20 seconds) showing the feature in action and **embed it in your final reply** so it plays directly in chat.
+
+**Scope:** Required for **new user-facing features**. Skip for bug fixes, internal refactors, pure backend/CLI/doc
+changes, or mid-plan intermediate phases where the visible feature is not finished yet.
+
+### Preferred: headless frames → MP4
+
+Headless capture works in any worktree without stealing desktop focus or needing computer-use access, and renders exact
+pixels.
+
+1. Reuse a headless `[AvaloniaFact]` for the feature or write a temporary one that drives the real user flow on a
+   realistic fixture (`tests/fixtures/jvm/maven`, `gradle`, …) at a clean desktop size (e.g. `1280×800` or `1152×702`).
+2. After each step (initial state → invoking the action/menu/shortcut → interacting/typing/selecting → finished result),
+   let layout and rendering settle (`Dispatcher.UIThread.RunJobs()`, `window.UpdateLayout()`,
+   `window.CaptureRenderedFrame()`) and save numbered PNGs under `artifacts/demo/<slug>-frames/` (via
+   `WAYFARER_TEST_OUTPUT`):
+   - **Storyboard pacing (default):** name files `001.png`, `002.png`, … (holds each frame 1.5s by default), or append
+     per-frame durations right in the filename (`001-1.2s.png`, `002-350ms.png`, `003-2.0s.png`), or write a
+     `frames.json` list of `{"file": "001.png", "duration": 1.5}` (or `"ms": 1500`) alongside the PNGs.
+   - **Smooth animation / typing bursts:** dump consecutive frames and pass `--fps 15` (with `--end-hold 1.5` so the
+     final frame stays readable).
+3. Encode a browser/T3-Code-compatible H.264 `.mp4` (`yuv420p`, `+faststart`, even dimensions):
+   ```sh
+   python3 tools/demo-video.py artifacts/demo/<slug>-frames artifacts/demo/<slug>.mp4 --label "<Feature> demo"
+   ```
+4. Delete any temporary capture test (and revert any temporary test edits) before committing so git stays clean. Keep
+   the `.mp4` under `artifacts/demo/` (which is gitignored).
+5. **Embed the video in your final reply** using Markdown image syntax with the **absolute** path:
+   ```md
+   ![<Feature> demo](/abs/path/to/artifacts/demo/<slug>.mp4)
+   ```
+
+### Fallback: real window recording
+
+Use only when the feature genuinely cannot be driven headlessly (e.g. native OS dialogs, live hardware-rendered JavaFX
+windows, or compositor-specific behavior).
+
+1. Launch the app using the **Real window** steps below.
+2. Record the window (e.g. `wf-recorder` on Wayland or `ffmpeg -f x11grab` on X11) into `artifacts/demo/<slug>.mp4`,
+   transcoding if needed to H.264 `yuv420p` with `-movflags +faststart`.
+3. Stop the running app cleanly and embed the `.mp4` with its absolute path as above.
 
 ## Real window
 

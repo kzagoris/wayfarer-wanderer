@@ -55,7 +55,8 @@ Front-load these into every implementation prompt and adversarial review:
 
 ## UI, Visuals & Skills
 
-- **Seeing a UI change** (headless picture or running window): [`.claude/skills/run-wayfarer/SKILL.md`](.claude/skills/run-wayfarer/SKILL.md).
+- **Seeing a UI change** (headless picture, feature demo video, or running window): [`.claude/skills/run-wayfarer/SKILL.md`](.claude/skills/run-wayfarer/SKILL.md).
+- **Feature completion video (new features only):** When a thread or session finishes a **new user-facing feature**, record a short demo video (`.mp4`) showing the feature working end-to-end and embed it directly in your final reply (`![<Feature> demo](/abs/path/to/demo.mp4)`). Follow [`.claude/skills/run-wayfarer/SKILL.md`](.claude/skills/run-wayfarer/SKILL.md) (headless Avalonia frames + `python3 tools/demo-video.py`, or real-window capture only if headless cannot drive the flow). Keep videos under `artifacts/demo/` (gitignored) and delete any throwaway capture test before committing. Skip for bug fixes, refactors, pure backend/CLI/doc changes, or incomplete intermediate phases of a multi-phase plan.
 - **Visual UI choices** go to the user as side-by-side mockup PNGs (e.g., HTML rendered via headless browser) so layouts can be compared visually before choosing. Non-visual technical options go directly in text.
 - **Multi-phase orchestration:** Use [`.claude/skills/orchestrate-plan/SKILL.md`](.claude/skills/orchestrate-plan/SKILL.md) (risk-based model routing, max 2–3 review hops, cap 2–3 phases per thread, **mandatory `task_cancel` before swapping or taking over any stalled/rate-limited delegate**).
 - **Finish state:** Respect the requested finish state (`commit` vs `commit+push`, `fast tests` vs `full suite`). Default when unspecified: commit cleanly on the current branch/worktree, do not push.
