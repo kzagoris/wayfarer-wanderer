@@ -67,6 +67,16 @@ class ReleaseMediaTests(unittest.TestCase):
             downloads, _ = self.packages(folder)
             media["inventory"](folder, folder / "out", downloads, True)
             self.assertEqual(8, len((downloads / "SHA256SUMS").read_text().splitlines()))
+            manifest = downloads / "WayfarerWanderer-release.json"
+            record = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual("v1.2.3", record["tag"])
+            self.assertEqual(9, len(record["files"]))
+            # CI writes the two files in separate steps before the same check.
+            media["inventory"](folder, None, downloads, False)
+            for change in (dict(tag="v1.2.4"), dict(format=2), dict(files=record["files"][1:])):
+                manifest.write_text(json.dumps(record | change), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    media["inventory"](folder, None, downloads, False)
             (folder / "git-history.webp").write_bytes(b"bad")
             with self.assertRaises(ValueError):
                 media["verify"](folder, None)
@@ -82,7 +92,8 @@ class ReleaseMediaTests(unittest.TestCase):
             self.assertTrue(links[0]["poster"].endswith("/v1.2.3/docs/releases/1.2.3/git-history.webp"))
             downloads, package = self.packages(folder)
             media["inventory"](folder, out, downloads, True)
-            for name in ("git-history.frames.webp", "git-history.mp4", "SHA256SUMS", package):
+            for name in ("git-history.frames.webp", "git-history.mp4", "SHA256SUMS",
+                         "WayfarerWanderer-release.json", package):
                 asset = downloads / name
                 original = asset.read_bytes()
                 asset.unlink()

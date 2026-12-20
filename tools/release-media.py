@@ -8,12 +8,14 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests/WayfarerWanderer.Tests"
+UPDATES = "WayfarerWanderer-release.json"  # Written by release-file.py and read first by the in-app updater.
 # Fully qualified test suffix, then the crop relative to the control in ReleasePictures.CaptureAsync.
 SCENARIOS = {
     "git-history": ("FileHistoryTests.SelectionHistoryPicture", (0, -33, 350, 148)),
@@ -157,7 +159,7 @@ def inventory(folder, assets, directory, assemble):
         "windows-x64.exe", "windows-x64-portable.zip", "macos-arm64.dmg", "macos-arm64.zip",
         "linux-x64.tar.gz", "linux-x64.AppImage")}
     sums = directory / "SHA256SUMS"
-    expected = packages if assemble else packages | set(media) | {sums.name}
+    expected = packages if assemble else packages | set(media) | {sums.name, UPDATES}
     difference = expected ^ {file.name for file in directory.iterdir()}
     if difference:
         raise ValueError(f"Missing or unexpected downloads: {sorted(difference)}")
@@ -173,10 +175,21 @@ def inventory(folder, assets, directory, assemble):
         for name in media:
             shutil.copyfile(assets / name, directory / name)
         sums.write_text(checks, encoding="ascii", newline="\n")
+        # After SHA256SUMS: the manifest lists it, and it leaves the manifest out.
+        subprocess.run([sys.executable, "-I", str(ROOT / "tools/release-file.py"), version, str(directory),
+                        str(folder.parent)], check=True, timeout=60)
         inventory(folder, assets, directory, False)
     elif (sums.is_symlink() or sums.stat().st_size > 16384
           or sorted(sums.read_bytes().splitlines()) != sorted(checks.encode().splitlines())):
         raise ValueError("SHA256SUMS doesn't match the release inventory")
+    else:
+        manifest = directory / UPDATES
+        if manifest.is_symlink() or manifest.stat().st_size > 1024 * 1024:
+            raise ValueError("Unexpected update manifest")
+        record = json.loads(manifest.read_text(encoding="utf-8"))
+        files = [{"name": name, "size": (directory / name).stat().st_size} for name in sorted(expected - {UPDATES})]
+        if not isinstance(record, dict) or record.get("format") != 1 or record.get("tag") != "v" + version or record.get("files") != files:
+            raise ValueError(UPDATES + " doesn't match the release inventory")
 
 
 def channel_links(data):
@@ -262,7 +275,7 @@ def main():
     mode.add_argument("--videos", action="store_true", help="Preview clips without editing the manifest")
     mode.add_argument("--prepare", action="store_true", help="Capture posters and clips and seal the manifest")
     mode.add_argument("--verify", action="store_true", help="Check local media or --downloads DIR")
-    mode.add_argument("--assemble", type=Path, help="Add media and SHA256SUMS to a folder of packages")
+    mode.add_argument("--assemble", type=Path, help="Add media, SHA256SUMS and the update manifest to a folder of packages")
     mode.add_argument("--manifest-only", action="store_true", help="Validate tagged package inputs on CI")
     mode.add_argument("--ci-publish", action="store_true", help="Refuse CI publication if local assets are needed")
     parser.add_argument("--downloads", type=Path)

@@ -91,7 +91,8 @@ tagging. Follow the [release skill](../.claude/skills/wayfarer-release/SKILL.md)
   Direct CI publication is available only for releases without clips.
 - Collect the eight platform files in an empty directory. Run
   `python3 tools/release-media.py --assemble "$dir"` to check the Velopack feed, add only
-  the declared MP4s and strips and create and check SHA256SUMS. Upload the entire directory
+  the declared MP4s and strips, create and check SHA256SUMS and write the update manifest
+  `WayfarerWanderer-release.json`. Upload the entire directory
   with the notes. Download into a fresh directory and run
   `python3 tools/release-media.py --verify --downloads "$download"` against the tagged checkout.
   This checks the exact file list, feed, checksums and media hashes independently of local clips.
