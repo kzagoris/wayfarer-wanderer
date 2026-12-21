@@ -131,14 +131,15 @@ public final class MavenModel implements Function<Object[], String> {
         execution.setUserProperties(user);
         execution.setUserSettingsFile(userSettings);
         execution.setGlobalSettingsFile(globalSettings);
-        execution.setActiveProfiles(new ArrayList<>(request.activeProfiles));
-        execution.setInactiveProfiles(new ArrayList<>(request.inactiveProfiles));
         if (request.localRepository != null) {
             execution.setLocalRepositoryPath(new File(request.localRepository));
         }
         execution.setOffline(request.offline);
         MavenExecutionRequestPopulator populator = plexus.lookup(MavenExecutionRequestPopulator.class);
         populator.populateFromSettings(execution, settings);
+        // After the settings', whose active profiles take the place of what the request has, as Maven's own command line adds its.
+        request.activeProfiles.forEach(execution::addActiveProfile);
+        request.inactiveProfiles.forEach(execution::addInactiveProfile);
         populator.populateDefaults(execution);
 
         DefaultMaven maven = (DefaultMaven) plexus.lookup(Maven.class);

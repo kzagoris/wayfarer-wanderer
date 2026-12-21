@@ -64,16 +64,10 @@ Seconds until Go to Declaration answered, the server's own import / `workspace.j
 Found by the comparisons of phase 0 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md). Each has a
 skipped test that states what the build does and was seen to fail without its `Skip`.
 
-### Maven import: profiles turned on, and generated folders
+### Maven import: generated folders, and modules beside an unreadable POM
 
-- A profile the project turns on (`mavenProfiles` in `.wayfarer/project.json`, or `-P` in `.mvn/maven.config`) is not active in
-  the import, though it is in Build, Test and Run. Of a small project with the reproducer's profile, Maven 3.9.11's
-  `dependency:tree -Pspelled` lists the library the import lacks.
-  Turning one off works. The cause: `MavenModel` sets the active profiles before `populateFromSettings`, which sets those of
-  settings.xml over them. `WorkspaceImportTests.AMavenProfileTurnedOnIsActiveInTheImport`.
 - A folder that build-helper's `add-source` adds below `target` is the project's own source (`MainJava`), where Gradle's import
   calls one in its build folder generated. `WorkspaceImportTests.ASourceFolderMavenAddsInItsBuildFolderIsGenerated`.
-
 - While an aggregator's POM cannot be read, the modules it listed are kept from the last import only where they lie below its folder.
   Those it lists beside it (`../core`) leave the model until the POM is repaired, as the model does not say which POM lists a module.
 

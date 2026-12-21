@@ -450,7 +450,7 @@ public sealed class WorkspaceImportTests
 
     /// <summary>A profile the project turns on (<c>.wayfarer/project.json</c>, Maven's <c>-P</c>) brings its library to the import
     /// as it does to a build.</summary>
-    [Fact(Skip = "The import never turns on a profile chosen for the project. See docs/todo.md, \"Maven import: profiles turned on, and generated folders\".")]
+    [Fact]
     public async Task AMavenProfileTurnedOnIsActiveInTheImport()
     {
         string root = Copy("maven");
@@ -473,7 +473,7 @@ public sealed class WorkspaceImportTests
     }
 
     /// <summary>A source folder a plugin adds below <c>target</c> is generated, as one in Gradle's build folder is.</summary>
-    [Fact(Skip = "The import has such a folder as the project's own sources. See docs/todo.md, \"Maven import: profiles turned on, and generated folders\".")]
+    [Fact(Skip = "The import has such a folder as the project's own sources. See docs/todo.md, \"Maven import: generated folders, and modules beside an unreadable POM\".")]
     public async Task ASourceFolderMavenAddsInItsBuildFolderIsGenerated()
     {
         string root = Copy("maven");
