@@ -84,6 +84,14 @@ from how IntelliJ works, not run against it here. `WorkspaceImportTests.AnIntell
 `WorkspaceSnapshot.KeepingWhatFailed` puts back a broken module as the last import had it, but `Tasks` and `MainClasses` of the
 snapshot are worked out once, before, and leave its own out. `EffectiveContextsTests.AModuleKeptFromTheLastImportIsInTheProjectsLists`.
 
+## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
+
+`python3 tools/build-jvm-host.py --test` fails on Windows at `:compose-previewer:compileTestJava`, and so it did at `0577b18e`. The tests
+take Compose's and Skiko's natives of the system they run on (`composePlatform`), and `jvm/compose-previewer/gradle.lockfile` locks
+the ones for `linux-x64`. With those left out of the lock (`dependencyLocking.ignoredDependencies`), Gradle still refuses the
+Windows ones: `gradle/verification-metadata.xml` has no checksums of them. Both are to be settled together, with checksums for each
+system taken from a trusted source. Until then run the others with `-x :compose-previewer:compileTestJava -x :compose-previewer:test`.
+
 ## Kotlin server: its index cache grows (2026-12-17)
 
 kotlin-lsp keeps its indexes in `~/.cache/JetBrains/IntelliJServer/workspaces` whatever `--system-path` says: 22 GB for 67 folders
