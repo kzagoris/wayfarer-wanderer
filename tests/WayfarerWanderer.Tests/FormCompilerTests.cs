@@ -153,11 +153,12 @@ public sealed class FormCompilerTests
             JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 17, null);
             JvmModule core = new("core", "core", Path.Combine(root, "core"), [new JvmSourceRoot(coreSource, JvmSourceKind.MainJava)],
                 new JvmClasspath([], [], [coreOutput]), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("core") };
-            JvmModule app = new("app", "app", Path.Combine(root, "app"), [new JvmSourceRoot(appSource, JvmSourceKind.MainJava)],
-                new JvmClasspath([coreOutput], [], [appOutput, coreOutput]), toolchain, toolchain, toolchain, ["classes"], [])
+            JvmClasspathEntry usesCore = new(coreOutput, null, "core:main");
+            JvmModule app = new("app", "app", Path.Combine(root, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes"], [])
             {
                 Key = TestKeys.Module("app"),
-                SourceSets = [new JvmSourceSet("app:main", "main", false, [], [appOutput], [new JvmClasspathEntry(coreOutput, null, "core:main")], []) { Key = TestKeys.Set("app:main") }],
+                SourceSets = [new JvmSourceSet("app:main", "main", false, [new JvmSourceRoot(appSource, JvmSourceKind.MainJava)], [appOutput], [usesCore],
+                    [new JvmClasspathEntry(appOutput, null, "app:main"), usesCore]) { Key = TestKeys.Set("app:main") }],
             };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, Path.Combine(root, "app", "app.iml"), toolchain, [app, core]);
 
@@ -199,13 +200,15 @@ public sealed class FormCompilerTests
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?><form xmlns=\"http://www.intellij.com/uidesigner/form/\" version=\"1\" bind-to-class=\"DoesNotExist\"/>\n", cancel);
 
             JvmModule original = Assert.Single(snapshot.Modules);
+            // The module's folders are its sets'.
             JvmModule updated = original with
             {
-                SourceRoots =
+                SourceSets =
                 [
-                    .. original.SourceRoots,
-                    new JvmSourceRoot(resources, JvmSourceKind.MainResources),
-                    new JvmSourceRoot(nestedTest, JvmSourceKind.TestJava),
+                    .. original.SourceSets.Select(set => set.Name != "main" ? set : set with
+                    {
+                        Roots = [.. set.Roots, new JvmSourceRoot(resources, JvmSourceKind.MainResources), new JvmSourceRoot(nestedTest, JvmSourceKind.TestJava)],
+                    }),
                 ],
             };
             WorkspaceSnapshot withResources = snapshot with { Modules = [updated] };

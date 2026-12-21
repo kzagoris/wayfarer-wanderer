@@ -12,7 +12,7 @@ namespace WayfarerWanderer.Jvm;
 /// </summary>
 public static class HostProtocol
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>The longest answer the host writes and the app reads, in characters (Protocol.LONGEST_ANSWER, the same number, of
     /// bytes). An import's is by far the longest: 62 million for Elasticsearch's 543 modules, 47 for Spring Boot's 467 and 0.7 for
@@ -109,7 +109,8 @@ public sealed record HostBuildTarget(
     IReadOnlyList<string>? ActiveProfiles,
     IReadOnlyList<string>? AbsentLibraries,
     string? Problem,
-    IReadOnlyList<HostSibling>? Siblings = null);
+    IReadOnlyList<HostSibling>? Siblings = null,
+    IReadOnlyList<HostCompilation>? Compilations = null);
 
 /// <summary>A JDK a module compiles or runs with; <see cref="Required"/> is what it asks for, and a null
 /// <see cref="JavaHome"/> with one means no JDK in the table meets it.</summary>
@@ -134,7 +135,8 @@ public sealed record HostRequirement(string? Name, int? Feature, string? Vendor,
 }
 
 /// <summary>A source set: <see cref="Key"/> is which of its module's it is, and <see cref="Id"/> and <see cref="Name"/> are
-/// what it is called.</summary>
+/// what it is called. <see cref="Compile"/> names the compilation of the module that makes its Java's classes, whose settings and
+/// JDK are the set's and are sent there alone; <see cref="Compiler"/> and <see cref="Jdk"/> are for a set that has none.</summary>
 public sealed record HostSourceSet(
     string Id,
     string Key,
@@ -146,7 +148,24 @@ public sealed record HostSourceSet(
     HostCompiler? Compiler = null,
     HostJvmEnvironment? Jdk = null,
     IReadOnlyList<HostLanguageSources>? Languages = null,
-    IReadOnlyList<HostGenerator>? Generators = null);
+    IReadOnlyList<HostGenerator>? Generators = null,
+    string? Compile = null);
+
+/// <summary>A run of a compiler, by the build tool's own name of it, over the source sets of those keys
+/// (<see cref="JvmCompilation"/>).</summary>
+public sealed record HostCompilation(
+    string Name,
+    string Language,
+    string Target,
+    bool Test,
+    IReadOnlyList<string> SourceSets,
+    string? Unplaced = null,
+    string? Selector = null,
+    IReadOnlyList<string>? Outputs = null,
+    HostCompiler? Compiler = null,
+    string? Unknown = null,
+    HostJvmEnvironment? Jdk = null,
+    bool Observed = false);
 
 /// <summary>A folder of sources the build writes, there yet or not, and the Gradle tasks or Maven goals that write them.</summary>
 public sealed record HostGenerator(string Path, IReadOnlyList<string> Producers);
@@ -157,13 +176,15 @@ public sealed record HostSibling(string Module, string Type, string Classifier, 
 /// <summary>A set's sources in a JVM language other than Java and Kotlin, and the Gradle task that compiles them.</summary>
 public sealed record HostLanguageSources(string Language, IReadOnlyList<string> Folders, string? Task);
 
-/// <summary>How a source set's Java is compiled, as the build has it; <see cref="JvmCompilerSettings.From"/> reads it.</summary>
+/// <summary>How Java is compiled, as the build has it; <see cref="JvmCompilerSettings.From"/> reads it. What the build does not
+/// say is null. <see cref="Origin"/> is where what it says is from (<see cref="JvmOptionOrigin"/>, in lower case), except of the
+/// fields <see cref="Origins"/> names.</summary>
 public sealed record HostCompiler(
     string? Source = null,
     string? Target = null,
     string? Release = null,
-    bool Preview = false,
-    bool Parameters = false,
+    bool? Preview = null,
+    bool? Parameters = null,
     string? Encoding = null,
     IReadOnlyList<string>? Includes = null,
     IReadOnlyList<string>? Excludes = null,
@@ -171,7 +192,9 @@ public sealed record HostCompiler(
     string? Proc = null,
     IReadOnlyList<string>? ProcessorPath = null,
     IReadOnlyList<string>? Processors = null,
-    string? Generated = null);
+    string? Generated = null,
+    string? Origin = null,
+    IReadOnlyDictionary<string, string>? Origins = null);
 
 public sealed record HostSourceItem(string Uri, string Kind, bool Generated);
 
@@ -217,7 +240,7 @@ public static class HostModel
     /// <summary>What each module of an answer is, and what a reference to one names.</summary>
     private sealed class Identities
     {
-        private sealed record Known(JvmModuleKey Key, HostBuildTarget Target, Dictionary<string, JvmSourceSetKey> Sets);
+        private sealed record Known(JvmModuleKey Key, HostBuildTarget Target, Dictionary<string, JvmSourceSetKey> Sets, Dictionary<string, JvmCompilationKey> Compilations);
 
         private readonly Dictionary<string, JvmBuildKey> builds = new(StringComparer.Ordinal);
         private readonly Dictionary<JvmModuleKey, Known> modules = [];
@@ -241,7 +264,7 @@ public static class HostModel
                 foreach (HostSourceSet set in target.SourceSets ?? [])
                     if (!sets.TryAdd(Said(set?.Key, $"the key of a source set of module {id}"), new(key, set!.Key)))
                         throw new InvalidDataException($"module {id} has two source sets {set.Key}");
-                if (!modules.TryAdd(key, new(key, target, sets)))
+                if (!modules.TryAdd(key, new(key, target, sets, Compilations(target, key, sets))))
                     throw new InvalidDataException($"modules {modules[key].Target.Id} and {id} are both {target.Path} of the build {target.Build}");
             }
             Builds = [.. builds.Select(build => new JvmWorkspaceBuild(build.Value, build.Key))];
@@ -249,10 +272,56 @@ public static class HostModel
 
         public IReadOnlyList<JvmWorkspaceBuild> Builds { get; }
 
-        public (JvmModuleKey Key, Dictionary<string, JvmSourceSetKey> Sets) Of(HostBuildTarget target)
+        /// <summary>What a module's compilations are. Each is one, of a language and target Wayfarer knows, of sets the module has, each
+        /// once, or of none with the reason; one whose options are not there says why. A set's own compiles that set's Java.</summary>
+        private static Dictionary<string, JvmCompilationKey> Compilations(HostBuildTarget target, JvmModuleKey module, Dictionary<string, JvmSourceSetKey> sets)
+        {
+            Dictionary<string, JvmCompilationKey> known = new(StringComparer.Ordinal);
+            Dictionary<string, HostCompilation> named = new(StringComparer.Ordinal);
+            foreach (HostCompilation one in target.Compilations ?? [])
+            {
+                string name = Said(one?.Name, $"the name of a compilation of module {target.Id}");
+                if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException($"a compilation of module {target.Id} has a blank name");
+                if (!known.TryAdd(name, new(module, name))) throw new InvalidDataException($"module {target.Id} has two compilations {name}");
+                named[name] = one!;
+                if (Said(one!.Language, $"the language of compilation {name} of module {target.Id}") is not ("java" or "kotlin"))
+                    throw new InvalidDataException($"compilation {name} of module {target.Id} is of an unknown language {one.Language}");
+                if (Said(one.Target, $"the target of compilation {name} of module {target.Id}") != "jvm")
+                    throw new InvalidDataException($"compilation {name} of module {target.Id} is for an unknown target {one.Target}");
+                HashSet<string> members = new(StringComparer.Ordinal);
+                foreach (string set in Said(one.SourceSets, $"the source sets of compilation {name} of module {target.Id}"))
+                {
+                    if (!sets.ContainsKey(Said(set, $"the key of a source set of compilation {name}")))
+                        throw new InvalidDataException($"compilation {name} is of the source set {set}, which module {target.Id} does not have");
+                    if (!members.Add(set)) throw new InvalidDataException($"compilation {name} of module {target.Id} names the source set {set} twice");
+                }
+                if (members.Count == 0 && string.IsNullOrWhiteSpace(one.Unplaced))
+                    throw new InvalidDataException($"compilation {name} of module {target.Id} is of no source set, and does not say why");
+                if (one.Compiler is null && string.IsNullOrWhiteSpace(one.Unknown))
+                    throw new InvalidDataException($"compilation {name} of module {target.Id} has no options, and does not say why");
+                Arguments(one.Compiler, $"compilation {name} of module {target.Id}");
+            }
+            foreach (HostSourceSet set in target.SourceSets ?? [])
+            {
+                Arguments(set.Compiler, $"the source set {set.Key} of module {target.Id}");
+                if (set.Compile is not { } own) continue;
+                if (!named.TryGetValue(own, out HostCompilation? compile) || !compile.SourceSets.Contains(set.Key))
+                    throw new InvalidDataException($"module {target.Id} has no compilation {own} of the source set {set.Key}");
+                if (compile.Language != "java")
+                    throw new InvalidDataException($"the source set {set.Key} of module {target.Id} names {own}, which compiles {compile.Language} and not its Java");
+            }
+            return known;
+        }
+
+        private static void Arguments(HostCompiler? compiler, string of)
+        {
+            if (compiler?.Arguments is { } arguments && arguments.Contains(null!)) throw new InvalidDataException($"an argument of the compiler of {of} is null");
+        }
+
+        public (JvmModuleKey Key, Dictionary<string, JvmSourceSetKey> Sets, Dictionary<string, JvmCompilationKey> Compilations) Of(HostBuildTarget target)
         {
             Known known = modules[new(builds[target.Build], target.Path)];
-            return (known.Key, known.Sets);
+            return (known.Key, known.Sets, known.Compilations);
         }
 
         public (JvmModuleKey? Target, string? Unresolved) Module(HostReference? reference)
@@ -284,21 +353,13 @@ public static class HostModel
 
     private static JvmModule ToModule(HostBuildTarget target, JvmToolchain import, Identities known)
     {
-        (JvmModuleKey key, Dictionary<string, JvmSourceSetKey> keys) = known.Of(target);
-        List<JvmSourceSet> sets = [.. (target.SourceSets ?? []).Select(set => ToSourceSet(set, keys[set.Key], known))];
-        JvmSourceSet? main = sets.FirstOrDefault(set => set.Name == "main");
-        JvmSourceSet? test = sets.FirstOrDefault(set => set.Name == "test") ?? sets.FirstOrDefault(set => set.IsTest);
-        List<JvmSourceRoot> roots = [.. sets.SelectMany(set => set.Roots)];
-        JvmClasspath classpath = new(
-            Paths(main?.CompileClasspath),
-            Paths(test?.RuntimeClasspath),
-            Paths(main?.RuntimeClasspath));
+        (JvmModuleKey key, Dictionary<string, JvmSourceSetKey> keys, Dictionary<string, JvmCompilationKey> compilations) = known.Of(target);
         return new JvmModule(
             target.Id,
             target.DisplayName,
             target.BaseDirectory,
-            roots,
-            classpath,
+            [],
+            new JvmClasspath([], [], []),
             import,
             Toolchain(target.JvmBuildTarget),
             Toolchain(target.RunEnvironment ?? target.JvmBuildTarget),
@@ -310,7 +371,17 @@ public static class HostModel
             })])
         {
             Key = key,
-            SourceSets = sets,
+            Compilations = [.. (target.Compilations ?? []).Select(one => new JvmCompilation(compilations[one.Name], one.Language, one.Target, one.Test, [.. one.SourceSets.Select(set => keys[set])])
+            {
+                Selector = one.Selector,
+                Outputs = one.Outputs ?? [],
+                Options = one.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
+                Jdk = one.Jdk is { } jdk ? Toolchain(jdk) : null,
+                Unknown = one.Unknown is { } unknown ? Secrets.WithoutUsers(unknown) : null,
+                Unplaced = one.Unplaced is { } unplaced ? Secrets.WithoutUsers(unplaced) : null,
+                Observed = one.Observed,
+            })],
+            SourceSets = [.. (target.SourceSets ?? []).Select(set => ToSourceSet(set, keys[set.Key], set.Compile is { } own ? compilations[own] : null, known))],
             Problem = target.Problem is { } problem ? Secrets.WithoutUsers(problem) : null,
             ActiveProfiles = target.ActiveProfiles ?? [],
             AbsentLibraries = target.AbsentLibraries ?? [],
@@ -324,7 +395,7 @@ public static class HostModel
         return new(sibling.Module, sibling.Type, sibling.Classifier, sibling.Scope) { Target = target, Unresolved = unresolved };
     }
 
-    private static JvmSourceSet ToSourceSet(HostSourceSet set, JvmSourceSetKey key, Identities known)
+    private static JvmSourceSet ToSourceSet(HostSourceSet set, JvmSourceSetKey key, JvmCompilationKey? compile, Identities known)
     {
         bool test = set.Test;
         IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>> modules =
@@ -339,6 +410,7 @@ public static class HostModel
             Entries(modules, "runtime", known))
         {
             Key = key,
+            Compile = compile,
             Unresolved = [.. Unresolved(modules, "compile"), .. Unresolved(modules, "runtime")],
             Compiler = set.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
             Jdk = set.Jdk is { } jdk ? Toolchain(jdk) : null,
@@ -378,7 +450,4 @@ public static class HostModel
         environment is null
             ? new JvmToolchain(null, null, null)
             : new JvmToolchain(environment.JavaHome, environment.JavaVersion, environment.Vendor) { Requirement = environment.Required?.ToRequirement() };
-
-    private static IReadOnlyList<string> Paths(IReadOnlyList<JvmClasspathEntry>? entries) =>
-        entries is null ? [] : [.. entries.Select(entry => entry.Path)];
 }

@@ -2,6 +2,7 @@ package wayfarer.maven;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -45,10 +46,66 @@ final class Compiles {
     record Extra(String name, List<String> roots, String output, Compiler settings, Targets.Requirement jdk) {
     }
 
+    /** A goal of an execution that the build runs, called as Maven's command line calls it after the plugin: {@code compile@java9}. */
+    record Run(String name, boolean test, PluginExecution execution) {
+    }
+
+    /**
+     * What the build runs of the compiler: each goal of each execution, in the model's order. One bound to no phase never runs,
+     * nor does one that {@code maven.main.skip} or {@code maven.test.skip} turns off.
+     */
+    List<Run> runs() {
+        List<Run> runs = new ArrayList<>();
+        for (PluginExecution execution : plugin == null ? List.<PluginExecution>of() : plugin.getExecutions()) {
+            for (boolean test : new boolean[] {false, true}) {
+                if (runs(execution, goal(test)) && !skips(execution, test)) {
+                    runs.add(new Run(goal(test) + "@" + execution.getId(), test, execution));
+                }
+            }
+        }
+        return runs;
+    }
+
+    /** Whether a compile is turned off. The Kotlin plugin's of tests is by the same, and its other never. */
+    boolean skips(PluginExecution execution, boolean test) {
+        return Boolean.parseBoolean(test ? value(execution, "skip", "maven.test.skip") : value(execution, "skipMain", "maven.main.skip"));
+    }
+
+    /** The one of {@code runs} that compiles the module's main or test sources; null where none does. */
+    Run own(List<Run> runs, boolean test) {
+        PluginExecution main = main(test);
+        return runs.stream().filter(run -> run.execution() == main && run.test() == test).findFirst().orElse(null);
+    }
+
+    private static String goal(boolean test) {
+        return test ? "testCompile" : "compile";
+    }
+
     /** The folders the main or test compile is given in place of the project's own; null where it names none. */
     List<String> roots(boolean test) {
-        List<String> roots = list(main(test), "compileSourceRoots");
+        return roots(main(test));
+    }
+
+    /** The folders an execution is given in place of the project's own; null where it names none. */
+    List<String> roots(PluginExecution execution) {
+        List<String> roots = list(execution, "compileSourceRoots");
         return roots.isEmpty() ? null : roots.stream().map(root -> Targets.absolute(project, root)).toList();
+    }
+
+    /** Where a run writes classes; none for one that only processes annotations, as its settings and then its arguments say. */
+    List<String> outputs(Run run, Compiler settings) {
+        String proc = settings.proc;
+        for (String argument : settings.arguments == null ? List.<String>of() : settings.arguments) {
+            if (argument.startsWith("-proc:")) {
+                proc = argument.substring("-proc:".length());
+            }
+        }
+        return "only".equals(proc) ? List.of() : List.of(output(run.execution(), run.test()));
+    }
+
+    /** Whether a compile's processor path could not be had without asking the repositories again. */
+    static boolean isPathUnknown(Compiler settings) {
+        return settings != null && settings.origins != null && "unknown".equals(settings.origins.get("processorPath"));
     }
 
     /** The compile of the module's main or test sources; its processors resolved by {@code processors}, null for none. */
@@ -57,8 +114,8 @@ final class Compiles {
         return settings(execution, test, processors);
     }
 
-    /** The other main compiles that name folders the main one does not have. One that compiles the same folder again, for a
-     * newer Java, adds nothing an editor can show: the main compile owns the file. */
+    /** The other main compiles that name folders the main one does not have, each of which is a source set. One that compiles
+     * the same folder again, for a newer Java, is none: it is a compilation of the main set ({@link #runs()}). */
     List<Extra> extras(Processors processors) {
         List<Extra> extras = new ArrayList<>();
         PluginExecution main = main(false);
@@ -77,16 +134,19 @@ final class Compiles {
                 }
             }
             if (!roots.isEmpty()) {
-                extras.add(new Extra(execution.getId(), roots, output(execution), settings(execution, false, processors), jdk(execution)));
+                extras.add(new Extra(execution.getId(), roots, output(execution, false), settings(execution, false, processors), jdk(execution)));
             }
         }
         return extras;
     }
 
-    private String output(PluginExecution execution) {
+    private String output(PluginExecution execution, boolean test) {
         String named = text(child(execution, "outputDirectory"));
         if (named != null) {
             return Targets.absolute(project, named);
+        }
+        if (test) {
+            return project.getBuild().getTestOutputDirectory();
         }
         String release = value(execution, "release", "maven.compiler.release");
         String main = project.getBuild().getOutputDirectory();
@@ -99,7 +159,7 @@ final class Compiles {
         if (plugin == null) {
             return null;
         }
-        String goal = test ? "testCompile" : "compile";
+        String goal = goal(test);
         PluginExecution first = null;
         for (PluginExecution execution : plugin.getExecutions()) {
             if (!runs(execution, goal)) {
@@ -126,35 +186,56 @@ final class Compiles {
         return execution.getGoals().contains(goal) && !"none".equals(execution.getPhase());
     }
 
-    private Compiler settings(PluginExecution execution, boolean test, Processors processors) {
+    /** What an execution compiles with. What the build does not say is null, and what is a default of the plugin's is said to be. */
+    Compiler settings(PluginExecution execution, boolean test, Processors processors) {
         Compiler settings = new Compiler();
+        Map<String, String> origins = new LinkedHashMap<>();
         settings.source = test ? first(value(execution, "testSource", "maven.compiler.testSource"), value(execution, "source", "maven.compiler.source"))
                 : value(execution, "source", "maven.compiler.source");
         settings.target = test ? first(value(execution, "testTarget", "maven.compiler.testTarget"), value(execution, "target", "maven.compiler.target"))
                 : value(execution, "target", "maven.compiler.target");
         settings.release = test ? first(value(execution, "testRelease", "maven.compiler.testRelease"), value(execution, "release", "maven.compiler.release"))
                 : value(execution, "release", "maven.compiler.release");
-        if (settings.release == null) {
-            settings.source = first(settings.source, defaultLevel());
-            settings.target = first(settings.target, defaultLevel());
+        String level = settings.release == null ? defaultLevel() : null;
+        if (level != null && settings.source == null) {
+            settings.source = level;
+            origins.put("source", INFERRED);
         }
-        settings.preview = Boolean.parseBoolean(value(execution, "enablePreview", "maven.compiler.enablePreview"));
-        settings.parameters = Boolean.parseBoolean(value(execution, "parameters", "maven.compiler.parameters"));
+        if (level != null && settings.target == null) {
+            settings.target = level;
+            origins.put("target", INFERRED);
+        }
+        settings.preview = flag(value(execution, "enablePreview", "maven.compiler.enablePreview"));
+        settings.parameters = flag(value(execution, "parameters", "maven.compiler.parameters"));
         settings.encoding = first(value(execution, "encoding", "encoding"), property("project.build.sourceEncoding"));
         settings.includes = list(execution, test ? "testIncludes" : "includes");
         settings.excludes = list(execution, test ? "testExcludes" : "excludes");
         settings.arguments = arguments(execution, test);
         settings.proc = value(execution, "proc", "maven.compiler.proc");
         settings.processors = list(execution, "annotationProcessors");
-        settings.generated = first(value(execution, test ? "generatedTestSourcesDirectory" : "generatedSourcesDirectory", null),
-                new File(project.getBuild().getDirectory(), test ? "generated-test-sources/test-annotations" : "generated-sources/annotations").getPath());
+        settings.generated = value(execution, test ? "generatedTestSourcesDirectory" : "generatedSourcesDirectory", null);
+        if (settings.generated == null) {
+            settings.generated = new File(project.getBuild().getDirectory(), test ? "generated-test-sources/test-annotations" : "generated-sources/annotations").getPath();
+            origins.put("generated", INFERRED);
+        }
         settings.generated = Targets.absolute(project, settings.generated);
         Xpp3Dom paths = child(execution, "annotationProcessorPaths");
+        // An empty list is as none to the plugin, which then looks on the classpath, and is read so.
         if (paths != null && paths.getChildCount() > 0) {
             settings.processorPath = processors.resolve(project, paths,
                     Boolean.parseBoolean(text(child(execution, "annotationProcessorPathsUseDepMgmt"))));
+            if (settings.processorPath == null) {
+                origins.put("processorPath", "unknown");
+            }
         }
+        settings.origins = origins.isEmpty() ? null : origins;
         return settings;
+    }
+
+    private static final String INFERRED = "inferred";
+
+    private static Boolean flag(String value) {
+        return value == null ? null : Boolean.valueOf(value);
     }
 
     /** What the main or test compile's own {@code jdkToolchain} asks for; null where it has none, and the module's JDK compiles. */
@@ -162,10 +243,11 @@ final class Compiles {
         return jdk(main(test));
     }
 
-    private static Targets.Requirement jdk(PluginExecution execution) {
+    static Targets.Requirement jdk(PluginExecution execution) {
         return Targets.requirement(child(execution, "jdkToolchain"));
     }
 
+    /** The arguments as the plugin gives them to javac; null where the build has no list of them. */
     private static List<String> arguments(PluginExecution execution, boolean test) {
         List<String> arguments = new ArrayList<>();
         // The plugin's order: the map, the one argument, then the list.
@@ -186,8 +268,9 @@ final class Compiles {
         if (one != null) {
             arguments.add(one);
         }
-        arguments.addAll(list(execution, test && child(execution, "testCompilerArgs") != null ? "testCompilerArgs" : "compilerArgs"));
-        return arguments;
+        String list = test && child(execution, "testCompilerArgs") != null ? "testCompilerArgs" : "compilerArgs";
+        arguments.addAll(list(execution, list));
+        return map == null && one == null && child(execution, list) == null ? null : arguments;
     }
 
     /** The level a compile that names none has, by the plugin's version. */
@@ -260,13 +343,27 @@ final class Compiles {
         private final RepositorySystemSession session;
         private final Map<String, List<String>> known;
         private final Consumer<String> problem;
+        private final boolean asks;
 
         /** {@code known} keeps what was resolved, as the modules of a build mostly share one processor path. */
         Processors(RepositorySystem repositories, RepositorySystemSession session, Map<String, List<String>> known, Consumer<String> problem) {
+            this(repositories, session, known, problem, true);
+        }
+
+        private Processors(RepositorySystem repositories, RepositorySystemSession session, Map<String, List<String>> known, Consumer<String> problem, boolean asks) {
             this.repositories = repositories;
             this.session = session;
             this.known = known;
             this.problem = problem;
+            this.asks = asks;
+        }
+
+        /**
+         * These, for a compile beside the module's main and test ones: what was resolved already is had, and nothing else is asked of
+         * the repositories, so the import resolves no more than it did before such compiles were read. A path not had is null.
+         */
+        Processors knownOnly() {
+            return new Processors(repositories, session, known, problem, false);
         }
 
         List<String> resolve(MavenProject project, Xpp3Dom paths, boolean managedToo) {
@@ -279,6 +376,9 @@ final class Compiles {
                 String type = first(text(path.getChild("type")), "jar");
                 String version = first(text(path.getChild("version")), managed(project, group, artifact, classifier, type));
                 if (group == null || artifact == null || version == null) {
+                    if (!asks) {
+                        return null;
+                    }
                     problem.accept("annotation processor " + group + ":" + artifact + " has no version");
                     continue;
                 }
@@ -304,6 +404,9 @@ final class Compiles {
             String key = named + " " + collect.getManagedDependencies() + " " + collect.getRepositories();
             if (known.containsKey(key)) {
                 return known.get(key);
+            }
+            if (!asks) {
+                return null;
             }
             DependencyResult resolved;
             try {
@@ -346,15 +449,17 @@ final class Compiles {
         String source;
         String target;
         String release;
-        boolean preview;
-        boolean parameters;
+        Boolean preview;
+        Boolean parameters;
         String encoding;
         List<String> includes = List.of();
         List<String> excludes = List.of();
-        List<String> arguments = List.of();
+        List<String> arguments;
         String proc;
         List<String> processorPath;
         List<String> processors = List.of();
         String generated;
+        final String origin = "declared";
+        Map<String, String> origins;
     }
 }

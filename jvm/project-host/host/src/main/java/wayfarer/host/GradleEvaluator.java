@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -139,6 +140,7 @@ final class GradleEvaluator {
                 targets.add(target);
                 context.partial(new Protocol.TargetEvaluated(target));
             }
+            targets = withoutSharedSelectors(targets);
             String settings = Files.isRegularFile(root.resolve("settings.gradle.kts")) ? root.resolve("settings.gradle.kts").toString()
                     : Files.isRegularFile(root.resolve("settings.gradle")) ? root.resolve("settings.gradle").toString()
                     : Files.isRegularFile(root.resolve("build.gradle.kts")) ? root.resolve("build.gradle.kts").toString()
@@ -160,6 +162,30 @@ final class GradleEvaluator {
         } finally {
             closeQuietly(output);
         }
+    }
+
+    /**
+     * The targets with no selector of a compilation that another of the workspace has too: an included build's root project and a
+     * project of the build that includes it may have one path, and the command line would run one of them.
+     */
+    static List<Protocol.BuildTarget> withoutSharedSelectors(List<Protocol.BuildTarget> targets) {
+        Map<String, Integer> counted = new HashMap<>();
+        for (Protocol.BuildTarget target : targets) {
+            for (Protocol.Compilation compilation : target.compilations() == null ? List.<Protocol.Compilation>of() : target.compilations()) {
+                if (compilation.selector() != null) {
+                    counted.merge(compilation.selector(), 1, Integer::sum);
+                }
+            }
+        }
+        if (counted.values().stream().allMatch(count -> count == 1)) {
+            return targets;
+        }
+        List<Protocol.BuildTarget> kept = new ArrayList<>();
+        for (Protocol.BuildTarget target : targets) {
+            kept.add(target.compilations() == null ? target : target.with(target.jvmBuildTarget(), target.runEnvironment(), target.sourceSets(), target.mainClasses(),
+                    target.compilations().stream().map(one -> one.selector() != null && counted.get(one.selector()) > 1 ? one.withoutSelector() : one).toList()));
+        }
+        return kept;
     }
 
     /** A folder as the disk has it, links followed and in its own case; as it was given where the disk does not say. */
@@ -219,7 +245,7 @@ final class GradleEvaluator {
         Protocol.Requirement jdk = missingJdk(failure);
         Protocol.JvmEnvironment environment = jdk == null ? target.jvmBuildTarget() : new Protocol.JvmEnvironment(null, jdk.feature(), null, jdk);
         return new Protocol.BuildTarget(target.id(), target.build(), target.path(), target.displayName(), target.baseDirectory(), target.languageIds(), environment, environment,
-                List.of(), target.tasks(), List.of(), target.activeProfiles(), target.absentLibraries(), deepest(failure), target.siblings());
+                List.of(), target.tasks(), List.of(), target.activeProfiles(), target.absentLibraries(), deepest(failure), target.siblings(), List.of());
     }
 
     private static final Pattern TOOLCHAIN = Pattern.compile("languageVersion=(\\d+)(?:, vendor=([^,}]+))?");
@@ -295,8 +321,7 @@ final class GradleEvaluator {
     private static Protocol.BuildTarget withImportHome(Protocol.BuildTarget target, Protocol.Jvm importJvm) {
         Protocol.JvmEnvironment compile = fill(target.jvmBuildTarget(), importJvm);
         Protocol.JvmEnvironment run = fill(target.runEnvironment(), importJvm);
-        return new Protocol.BuildTarget(target.id(), target.build(), target.path(), target.displayName(), target.baseDirectory(), target.languageIds(), compile, run,
-                target.sourceSets(), target.tasks(), target.mainClasses(), target.activeProfiles(), target.absentLibraries(), target.problem(), target.siblings());
+        return target.with(compile, run, target.sourceSets(), target.mainClasses(), target.compilations());
     }
 
     private static Protocol.JvmEnvironment fill(Protocol.JvmEnvironment environment, Protocol.Jvm importJvm) {

@@ -16,7 +16,7 @@ import java.util.Map;
  * {@code path} there are its own alone, and are what a {@link Reference} names.
  */
 public final class Protocol {
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     public static final String IMPORT = "import";
     public static final String CANCEL = "cancel";
@@ -162,7 +162,47 @@ public final class Protocol {
             List<String> activeProfiles,
             List<String> absentLibraries,
             String problem,
-            List<Sibling> siblings) {
+            List<Sibling> siblings,
+            List<Compilation> compilations) {
+        /** This one with what an evaluator or a later step makes anew of it; the rest is as it was. */
+        BuildTarget with(JvmEnvironment compile, JvmEnvironment run, List<SourceSet> sets, List<MainClass> mains, List<Compilation> compiled) {
+            return new BuildTarget(id, build, path, displayName, baseDirectory, languageIds, compile, run, sets, tasks, mains, activeProfiles, absentLibraries,
+                    problem, siblings, compiled);
+        }
+    }
+
+    /**
+     * One run of a compiler that the build has. {@code name} is the build tool's own of what runs it, which no other of the module
+     * has: Gradle's task ("compileJava"), Maven's goal and execution ("compile@java9") or IntelliJ's "main" and "test"; where only
+     * the set is known, its language and that set's ("kotlin:main"). {@code language} is java or kotlin and {@code target} jvm.
+     *
+     * <p>{@code sourceSets} are the {@link SourceSet#key}s whose sources it takes, and {@code unplaced} says what of them is in no
+     * set and why. {@code selector} runs it alone on the build tool's command line, null where nothing is known to.
+     * {@code compiler} is what it compiles with, null where {@code unknown} says why that is not known. {@code jdk} is what it runs
+     * on, null for the module's; one with neither a home nor a requirement is not known. {@code observed} says its sets were told
+     * by the files there at import, as of a Gradle task that is no set's own: a file added since may be in another.
+     */
+    public record Compilation(
+            String name,
+            String language,
+            String target,
+            boolean test,
+            List<String> sourceSets,
+            String unplaced,
+            String selector,
+            List<String> outputs,
+            Compiler compiler,
+            String unknown,
+            JvmEnvironment jdk,
+            boolean observed) {
+        Compilation with(JvmEnvironment other) {
+            return new Compilation(name, language, target, test, sourceSets, unplaced, selector, outputs, compiler, unknown, other, observed);
+        }
+
+        /** This one with no selector, as another would have the same. */
+        Compilation withoutSelector() {
+            return new Compilation(name, language, target, test, sourceSets, unplaced, null, outputs, compiler, unknown, jdk, observed);
+        }
     }
 
     /**
@@ -189,8 +229,9 @@ public final class Protocol {
 
     /**
      * {@code key} tells the set from the module's others, which its {@code name} may not: "main", or "execution:main" for what a
-     * Maven execution of that name compiles. {@code jdk} is the JDK the set's own compile runs on, where that may be another than its module's (a multi-release
-     * jar's {@code main22}); null for the module's.
+     * Maven execution of that name compiles. {@code compile} is the {@link Compilation#name} of the compilation that makes its
+     * Java's classes: how, and on which JDK, is said there alone. A set that has none says in {@code compiler} and {@code jdk}
+     * how it would be compiled, for the editor to read it by; null for nothing said.
      */
     public record SourceSet(
             String id,
@@ -203,7 +244,11 @@ public final class Protocol {
             Compiler compiler,
             JvmEnvironment jdk,
             List<LanguageSources> languages,
-            List<Generator> generators) {
+            List<Generator> generators,
+            String compile) {
+        SourceSet with(JvmEnvironment other) {
+            return new SourceSet(id, key, name, test, sources, outputs, dependencyModules, compiler, other, languages, generators, compile);
+        }
     }
 
     /**
@@ -221,17 +266,21 @@ public final class Protocol {
     }
 
     /**
-     * How the build compiles a source set's Java: the configuration of the one compile that makes its outputs, as the build
-     * has it. {@code arguments} are the compiler's raw ones and may say more of what the other fields do (--release,
-     * -proc:none). {@code proc} is the processing the build names, null where it leaves it to javac; {@code processorPath}
-     * null where processors come from the compile classpath; {@code generated} the folder their sources go to.
+     * How the build compiles Java, as it has it: what it does not say is null. {@code arguments} are the compiler's raw ones, in
+     * order, and may say more of what the other fields do (--release, -proc:none). {@code proc} is the processing the build
+     * names, null where it leaves it to javac; {@code processorPath} null where processors come from the compile classpath;
+     * {@code generated} the folder their sources go to.
+     *
+     * <p>{@code origin} is where what is said is from: declared (the build's files name it), effective (the build tool evaluated
+     * it, and does not tell who set it) or inferred (a default worked out for it); {@code origins} are the fields, by name, for
+     * which it is another, unknown among them where a part could not be read. Null for none.
      */
     public record Compiler(
             String source,
             String target,
             String release,
-            boolean preview,
-            boolean parameters,
+            Boolean preview,
+            Boolean parameters,
             String encoding,
             List<String> includes,
             List<String> excludes,
@@ -239,7 +288,15 @@ public final class Protocol {
             String proc,
             List<String> processorPath,
             List<String> processors,
-            String generated) {
+            String generated,
+            String origin,
+            Map<String, String> origins) {
+        /** Its words without its arguments, any of which may be a secret: a record holding it says it through this. */
+        @Override
+        public String toString() {
+            return "Compiler[source=" + source + ", target=" + target + ", release=" + release + ", arguments="
+                    + (arguments == null ? "null" : arguments.size() + " withheld") + ", proc=" + proc + ", origin=" + origin + "]";
+        }
     }
 
     /** A source or resource root; {@code kind} is java, kotlin or resources. */

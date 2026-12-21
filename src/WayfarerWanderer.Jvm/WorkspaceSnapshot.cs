@@ -106,12 +106,26 @@ public sealed record JvmSourceSet(
     /// <summary>What its classpaths lack of what the build says it uses.</summary>
     public IReadOnlyList<JvmUnresolvedEntry> Unresolved { get; init; } = [];
 
-    /// <summary>How the build compiles the set's Java; null where it compiles none.</summary>
-    public JvmCompilerSettings? Compiler { get; init; }
+    /// <summary>The compilation of its module that makes the set's classes of its Java (<see cref="JvmModule.Compilations"/>); null
+    /// where the build runs none for it. Others may compile it too.</summary>
+    public JvmCompilationKey? Compile { get; init; }
+
+    /// <summary>How the set's Java is compiled: the <see cref="JvmCompilation.Options"/> of <see cref="Compile"/> in a set its module
+    /// has, whatever was given here. Where it has no compilation it is what was given: how the build would compile it, for the editor to
+    /// read it by, and null where nothing says so.</summary>
+    public JvmCompilerSettings? Compiler { get => compiled is { } by ? by.Options : field; init; }
 
     /// <summary>The JDK the set's own compile runs on, where the build may give it another than its module's
-    /// (Elasticsearch's <c>main22</c>); null for the module's.</summary>
-    public JvmToolchain? Jdk { get; init; }
+    /// (Elasticsearch's <c>main22</c>); null for the module's. That of <see cref="Compile"/>, as <see cref="Compiler"/> is.</summary>
+    public JvmToolchain? Jdk { get => compiled is { } by ? by.Jdk : field; init; }
+
+    /// <summary>Its own compilation, as its module has it; null where it has none. Apart from what was given, which a set whose
+    /// compilation is gone has again.</summary>
+    private JvmCompilation? compiled;
+
+    /// <summary>This set compiled by <paramref name="own"/>; with none, with no <see cref="Compile"/> and what it was given.</summary>
+    internal JvmSourceSet CompiledBy(JvmCompilation? own) =>
+        ReferenceEquals(compiled, own) && (own is not null || Compile is null) ? this : this with { compiled = own, Compile = own?.Key };
 
     /// <summary>The set's sources in languages other than Java and Kotlin, whose classes its Java may use.</summary>
     public IReadOnlyList<JvmLanguageSources> Languages { get; init; } = [];
@@ -119,6 +133,41 @@ public sealed record JvmSourceSet(
     /// <summary>The folders the build writes sources of the set to, and what writes them; <see cref="GeneratedSources"/> says
     /// which are there.</summary>
     public IReadOnlyList<JvmGenerator> Generators { get; init; } = [];
+}
+
+/// <summary>One run of a compiler that the build has, over the sources of one set, several, or none that is known. It is there
+/// because the build runs it, or the project's files say it is, and never because of what a folder is called. A set may be in
+/// several, as a multi-release jar's sources are.</summary>
+/// <param name="Key">Which one it is.</param>
+/// <param name="Language">What it compiles: <c>java</c> or <c>kotlin</c>.</param>
+/// <param name="Target">What it compiles for: <c>jvm</c>.</param>
+/// <param name="IsTest">Whether it compiles tests.</param>
+/// <param name="Sets">The sets of its module whose sources it takes, in the build's order; empty where none is known to hold them.</param>
+public sealed record JvmCompilation(JvmCompilationKey Key, string Language, string Target, bool IsTest, IReadOnlyList<JvmSourceSetKey> Sets)
+{
+    /// <summary>What runs it alone on the build tool's command line (<c>:core:compileJava</c>, <c>compiler:compile@java9</c>), or
+    /// Wayfarer's own task for an IntelliJ module; null where nothing is known to.</summary>
+    public string? Selector { get; init; }
+
+    /// <summary>The folders it writes classes to; none where that is not known, and for one that only runs annotation processors.</summary>
+    public IReadOnlyList<string> Outputs { get; init; } = [];
+
+    /// <summary>What it compiles with; null where that is not known (<see cref="Unknown"/>).</summary>
+    public JvmCompilerSettings? Options { get; init; }
+
+    /// <summary>The JDK it runs on; null for its module's, or where nothing tells it from that. One with neither a home nor a
+    /// requirement is not known: the build tool would have to look for it, and may download one.</summary>
+    public JvmToolchain? Jdk { get; init; }
+
+    /// <summary>Why its options, or some of them, are not known; null where they all are.</summary>
+    public string? Unknown { get; init; }
+
+    /// <summary>Which of its sources are in no set, and why; null where <see cref="Sets"/> has all.</summary>
+    public string? Unplaced { get; init; }
+
+    /// <summary>Whether its sets were told by the files there at import, as a Gradle task's that is no set's own are: a file added
+    /// since may be in another, which a new import says.</summary>
+    public bool Observed { get; init; }
 }
 
 /// <summary>A folder of generated sources and its producers: Gradle's tasks by path, or Maven's goals
@@ -163,9 +212,58 @@ public sealed record JvmModule(
     /// <summary>Library jars named by an IntelliJ module whose files are not on disk.</summary>
     public IReadOnlyList<string> AbsentLibraries { get; init; } = [];
 
-    /// <summary>The module's source sets as the build evaluates them; <see cref="SourceRoots"/> and
-    /// <see cref="Classpath"/> are made of its main and test sets.</summary>
-    public IReadOnlyList<JvmSourceSet> SourceSets { get; init; } = [];
+    // The sets and compilations as they were given, whichever order a copy gives them in, and what is made of them once asked for.
+    private readonly IReadOnlyList<JvmSourceSet> sets = [];
+    private readonly IReadOnlyList<JvmCompilation> compilations = [];
+    private readonly IReadOnlyList<JvmSourceRoot> roots = SourceRoots;
+    private readonly JvmClasspath classpath = Classpath;
+    private Made made = new();
+
+    /// <summary>The module's source sets as the build evaluates them, each compiled as its own compilation here is.</summary>
+    public IReadOnlyList<JvmSourceSet> SourceSets
+    {
+        get => Of.Sets;
+        init
+        {
+            sets = value;
+            made = new();
+        }
+    }
+
+    /// <summary>The folders of the module's sets in order, for what takes a module whole. Derived from <see cref="SourceSets"/>, and
+    /// what was given only for a module that has none.</summary>
+    public IReadOnlyList<JvmSourceRoot> SourceRoots
+    {
+        get => Of.Roots;
+        init
+        {
+            roots = value;
+            made = new();
+        }
+    }
+
+    /// <summary>The compile and runtime classpaths of the module's main set and the runtime one of its tests, for what runs and tests
+    /// a module whole. Derived from <see cref="SourceSets"/>, and what was given only for a module that has none.</summary>
+    public JvmClasspath Classpath
+    {
+        get => Of.Classpath;
+        init
+        {
+            classpath = value;
+            made = new();
+        }
+    }
+
+    /// <summary>What the build compiles of the module, each of sets the module has; one that is there twice is had once.</summary>
+    public IReadOnlyList<JvmCompilation> Compilations
+    {
+        get => Of.Compilations;
+        init
+        {
+            compilations = value;
+            made = new();
+        }
+    }
 
     /// <summary>Why part of the module could not be evaluated (a dependency that does not resolve, a missing toolchain)
     /// while the rest of it stands; null when it evaluated whole.</summary>
@@ -182,6 +280,51 @@ public sealed record JvmModule(
 
     public JvmSourceSet? SourceSet(string name) =>
         SourceSets.FirstOrDefault(set => string.Equals(set.Name, name, StringComparison.Ordinal));
+
+    private static IReadOnlyList<JvmSourceRoot> RootsOf(IReadOnlyList<JvmSourceSet> sets) => [.. sets.SelectMany(set => set.Roots)];
+
+    private static JvmClasspath ClasspathOf(IReadOnlyList<JvmSourceSet> sets)
+    {
+        JvmSourceSet? main = sets.FirstOrDefault(set => set.Name == "main"), test = sets.FirstOrDefault(set => set.Name == "test") ?? sets.FirstOrDefault(set => set.IsTest);
+        static IReadOnlyList<string> Paths(IReadOnlyList<JvmClasspathEntry>? entries) => entries is null ? [] : [.. entries.Select(entry => entry.Path)];
+        return new(Paths(main?.CompileClasspath), Paths(test?.RuntimeClasspath), Paths(main?.RuntimeClasspath));
+    }
+
+    private Views Of => made.Views ??= Normalized();
+
+    /// <summary>What is made of what was given: no compilation of a set the module lacks, and each set with its own compilation where
+    /// that is one of its Java and compiles it, else with none.</summary>
+    private Views Normalized()
+    {
+        HashSet<JvmSourceSetKey> keys = [.. sets.Select(set => set.Key)];
+        Dictionary<JvmCompilationKey, JvmCompilation> byKey = [];
+        List<JvmCompilation> kept = [];
+        foreach (JvmCompilation compilation in compilations)
+        {
+            if (byKey.ContainsKey(compilation.Key)) continue;
+            JvmSourceSetKey[] members = [.. compilation.Sets.Where(keys.Contains).Distinct()];
+            JvmCompilation one = members.Length == compilation.Sets.Count ? compilation
+                : compilation with { Sets = members, Unplaced = compilation.Unplaced ?? "a source set it compiled is not the module's" };
+            byKey[one.Key] = one;
+            kept.Add(one);
+        }
+        JvmSourceSet[] compiled = [.. sets.Select(set => set.CompiledBy(set.Compile is { } key && byKey.TryGetValue(key, out JvmCompilation? own)
+            && own.Language == "java" && own.Sets.Contains(set.Key) ? own : null))];
+        return new(compiled, kept, compiled.Length > 0 ? RootsOf(compiled) : roots, compiled.Length > 0 ? ClasspathOf(compiled) : classpath);
+    }
+
+    private sealed record Views(IReadOnlyList<JvmSourceSet> Sets, IReadOnlyList<JvmCompilation> Compilations, IReadOnlyList<JvmSourceRoot> Roots, JvmClasspath Classpath);
+
+    /// <summary>Where the views are kept once made: a copy that changes what they are made of has a new one. It is no part of what a
+    /// module is, so any two are equal.</summary>
+    private sealed class Made
+    {
+        public Views? Views { get; set; }
+
+        public override bool Equals(object? obj) => obj is Made;
+
+        public override int GetHashCode() => 0;
+    }
 }
 
 public sealed record WorkspaceSnapshot(

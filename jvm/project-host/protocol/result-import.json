@@ -37,10 +37,11 @@
                 { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
               ]
             },
-            "compiler": { "source": null, "target": null, "release": "17", "preview": false, "parameters": false, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/app/build/generated/sources/annotationProcessor/java/main" },
-            "jdk": { "javaHome": null, "javaVersion": 22, "vendor": null, "required": { "name": null, "feature": 22, "vendor": "temurin", "source": "gradle-toolchain" } },
+            "compiler": null,
+            "jdk": null,
             "languages": [{ "language": "aspectj", "folders": ["/work/layouts/core/src/main/java"], "task": ":core:compileAspectj" }],
-            "generators": [{ "path": "/work/layouts/core/build/generated/sources/version/java", "producers": [":core:generateVersion"] }]
+            "generators": [{ "path": "/work/layouts/core/build/generated/sources/version/java", "producers": [":core:generateVersion"] }],
+            "compile": "compileJava"
           }
         ],
         "tasks": ["build", "classes", "test"],
@@ -48,7 +49,51 @@
         "activeProfiles": [],
         "absentLibraries": [],
         "problem": "Could not resolve org.example:missing:1.0",
-        "siblings": [{ "module": "app", "type": "test-jar", "classifier": "tests", "scope": "test", "target": { "build": ":", "module": ":app", "sourceSet": null, "unresolved": null } }]
+        "siblings": [{ "module": "app", "type": "test-jar", "classifier": "tests", "scope": "test", "target": { "build": ":", "module": ":app", "sourceSet": null, "unresolved": null } }],
+        "compilations": [
+          {
+            "name": "compileJava",
+            "language": "java",
+            "target": "jvm",
+            "test": false,
+            "sourceSets": ["main"],
+            "unplaced": null,
+            "selector": ":core:compileJava",
+            "outputs": ["/work/layouts/core/build/classes/java/main"],
+            "compiler": { "source": null, "target": null, "release": "17", "preview": null, "parameters": null, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/core/build/generated/sources/annotationProcessor/java/main", "origin": "effective", "origins": null },
+            "unknown": null,
+            "jdk": { "javaHome": null, "javaVersion": 22, "vendor": null, "required": { "name": null, "feature": 22, "vendor": "temurin", "source": "gradle-toolchain" } },
+            "observed": false
+          },
+          {
+            "name": "compileJava21Java",
+            "language": "java",
+            "target": "jvm",
+            "test": false,
+            "sourceSets": ["main"],
+            "unplaced": null,
+            "selector": ":core:compileJava21Java",
+            "outputs": ["/work/layouts/core/build/classes/java/main/META-INF/versions/21"],
+            "compiler": { "source": null, "target": null, "release": "21", "preview": null, "parameters": null, "encoding": null, "includes": [], "excludes": [], "arguments": ["-Xplugin:Gen", "-proc:none"], "proc": null, "processorPath": null, "processors": [], "generated": null, "origin": "effective", "origins": { "arguments": "unknown" } },
+            "unknown": null,
+            "jdk": { "javaHome": null, "javaVersion": null, "vendor": null, "required": null },
+            "observed": true
+          },
+          {
+            "name": "compileKotlin",
+            "language": "kotlin",
+            "target": "jvm",
+            "test": false,
+            "sourceSets": [],
+            "unplaced": "/work/layouts/core/src/shared/kotlin/Shared.kt is in no source set",
+            "selector": ":core:compileKotlin",
+            "outputs": [],
+            "compiler": null,
+            "unknown": "Kotlin's options are not imported yet",
+            "jdk": null,
+            "observed": false
+          }
+        ]
       }
     ],
     "buildInputs": [

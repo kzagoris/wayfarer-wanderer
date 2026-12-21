@@ -15,7 +15,7 @@ public sealed record CachedWorkspaceModel(WorkspaceSnapshot Snapshot, bool Curre
 /// </summary>
 public static class WorkspaceModelCache
 {
-    public const int Version = 9;
+    public const int Version = 10;
 
     public const string FileName = "workspace-model.json";
 
@@ -138,15 +138,25 @@ public static class WorkspaceModelCache
     }
 
     /// <summary>Whether a JDK the model lacked is on this machine now. The machine's JDKs are looked for only where it lacks one.</summary>
-    private static bool IsJdkFound(WorkspaceSnapshot snapshot) =>
-        snapshot.Modules.Any(module => module.CompileToolchain.Missing || module.RuntimeToolchain.Missing || module.SourceSets.Any(set => set.Jdk is { Missing: true }))
-        && JdkEnvironment.Current is var jdks && jdks.Missing(snapshot) is var missing && jdks.All() is var all
-        && missing.Any(jdk => JdkResolution.Choose(jdk.Requirement, all) is not null);
+    private static bool IsJdkFound(WorkspaceSnapshot snapshot)
+    {
+        // Loops, as HasPaths is written.
+        List<JdkRequirement> missing = [];
+        void Add(JvmToolchain? jdk) { if (jdk is { Missing: true }) missing.Add(jdk.Requirement!); }
+        foreach (JvmModule module in snapshot.Modules)
+        {
+            Add(module.CompileToolchain);
+            Add(module.RuntimeToolchain);
+            foreach (JvmSourceSet set in module.SourceSets) Add(set.Jdk);
+            foreach (JvmCompilation one in module.Compilations) Add(one.Jdk);
+        }
+        return missing.Count > 0 && JdkEnvironment.Current.All() is var all && missing.Any(jdk => JdkResolution.Choose(jdk, all) is not null);
+    }
 
     /// <summary>The JDKs an answer has, the one it was imported with and the host's, with the versions they had when it was asked for:
     /// those of the JDKs it was given to choose from (<paramref name="given"/>), and of any other as it is now.</summary>
     internal static IReadOnlyList<HostJvm> JdksOf(HostWorkspaceResult result, HostJvm toolingJvm, IReadOnlyList<HostJdk> given) =>
-        [.. result.Targets.SelectMany(target => (target.SourceSets ?? []).Select(set => set.Jdk).Append(target.JvmBuildTarget).Append(target.RunEnvironment))
+        [.. result.Targets.SelectMany(target => (target.SourceSets ?? []).Select(set => set.Jdk).Concat((target.Compilations ?? []).Select(one => one.Jdk)).Append(target.JvmBuildTarget).Append(target.RunEnvironment))
             .Select(jdk => jdk?.JavaHome).Append(result.ImportJvm?.Home).Append(toolingJvm.Home).OfType<string>().Distinct(PathNames.Comparer)
             .Select(home => new HostJvm(home, given.FirstOrDefault(jdk => PathNames.Same(jdk.Home, home))?.Version ?? JdkRelease.At(home)?.Version, null, null))];
 
@@ -189,16 +199,20 @@ public static class WorkspaceModelCache
     private static (HostWorkspaceResult Result, bool Withheld) WithoutSecrets(HostWorkspaceResult result)
     {
         bool withheld = false;
-        HostSourceSet Set(HostSourceSet set)
+        HostCompiler? Compiler(HostCompiler? compiler)
         {
-            if (set.Compiler is not { Arguments: { } arguments } compiler || Secrets.Without(arguments) is var left && left.Count == arguments.Count) return set;
+            if (compiler is not { Arguments: { } arguments } || Secrets.Without(arguments) is var left && left.Count == arguments.Count) return compiler;
             withheld = true;
-            return set with { Compiler = compiler with { Arguments = left } };
+            return compiler with { Arguments = left };
         }
+        string? Words(string? said) => said is null ? null : Secrets.WithoutUsers(said);
         IReadOnlyList<HostBuildTarget> targets = [.. result.Targets.Select(target => target with
         {
-            SourceSets = target.SourceSets is { } sets ? [.. sets.Select(Set)] : null,
-            Problem = target.Problem is { } problem ? Secrets.WithoutUsers(problem) : null,
+            // Every place a compiler's arguments travel in: a set has them where no compilation of it is known.
+            SourceSets = target.SourceSets is { } sets ? [.. sets.Select(set => set with { Compiler = Compiler(set.Compiler) })] : null,
+            Compilations = target.Compilations is { } compilations
+                ? [.. compilations.Select(one => one with { Compiler = Compiler(one.Compiler), Unknown = Words(one.Unknown), Unplaced = Words(one.Unplaced) })] : null,
+            Problem = Words(target.Problem),
         })];
         return (result with { Targets = targets }, withheld);
     }
@@ -224,12 +238,17 @@ public static class WorkspaceModelCache
                 foreach (JvmLanguageSources language in set.Languages)
                     if (!ArePaths(language.Folders)) return false;
                 if (!ArePaths(set.Outputs)) return false;
-                if (set.Compiler is { } compiler && (compiler.GeneratedSources is { } generated && !IsPath(generated) || compiler.SourceOutput is { } written && !IsPath(written)
-                    || !ArePaths(compiler.ProcessorPath) || !ArePaths(compiler.ModulePath))) return false;
+                if (!HasPaths(set.Compiler)) return false;
             }
+            foreach (JvmCompilation one in module.Compilations)
+                if (!ArePaths(one.Outputs) || !HasPaths(one.Options)) return false;
         }
         return true;
     }
+
+    private static bool HasPaths(JvmCompilerSettings? compiler) => compiler is null
+        || (compiler.GeneratedSources is not { } generated || IsPath(generated)) && (compiler.SourceOutput is not { } written || IsPath(written))
+        && ArePaths(compiler.ProcessorPath) && ArePaths(compiler.ModulePath);
 
     private static bool ArePaths(IReadOnlyList<string>? paths)
     {

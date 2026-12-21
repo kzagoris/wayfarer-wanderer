@@ -120,7 +120,7 @@ public sealed class JavaFxLaunchTests : IDisposable
         string classes = Directory.CreateDirectory(Path.Combine(root, "build", "classes", "java", "main")).FullName;
         string resources = Directory.CreateDirectory(Path.Combine(root, "build", "resources", "main")).FullName;
         string notBuilt = Path.Combine(root, "build", "classes", "kotlin", "main");
-        JvmSourceSet main = new("app:main", "main", false, [], [classes, resources, notBuilt], [], []) { Key = TestKeys.Set("app:main") };
+        JvmSourceSet main = new("app:main", "main", false, [], [classes, resources, notBuilt], [], [new JvmClasspathEntry(classes, null, "app:main")]) { Key = TestKeys.Set("app:main") };
 
         ProcessStartInfo start = Command([classes], sets: [main]);
 

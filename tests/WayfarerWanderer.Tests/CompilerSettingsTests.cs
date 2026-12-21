@@ -53,6 +53,74 @@ public sealed class CompilerSettingsTests
         Assert.Equal(JvmProcessing.On, Of(new(Proc: "full")));
         Assert.Equal(JvmProcessing.On, Of(new(ProcessorPath: ["a.jar"])));
         Assert.Equal(JvmProcessing.Off, Of(new(ProcessorPath: [])));
+        // Only the processors, and no classes, which is not running them as well.
+        Assert.Equal(JvmProcessing.Only, Of(new(Proc: "only")));
+        Assert.Equal(JvmProcessing.Only, Of(new(Proc: "full", Arguments: ["-proc:only"])));
+        Assert.Equal(JvmProcessing.Off, Of(new(Proc: "only", Arguments: ["-proc:none"])));
+    }
+
+    /// <summary>An empty value after <c>=</c> is that option's, and the argument after it is one of its own. Before phase 3 the next
+    /// argument was taken for the value: <c>-parameters</c> was the module path and parameter names were not kept.</summary>
+    [Fact]
+    public void AnEmptyValueAfterTheEqualsSignIsTheOptionsOwn()
+    {
+        JvmCompilerSettings read = Read("--module-path=", "-parameters");
+        Assert.Empty(read.ModulePath!);
+        Assert.True(read.Parameters);
+        Assert.Empty(read.OtherArguments);
+    }
+
+    [Fact]
+    public void WhatNoSettingSaysIsKeptInOrder()
+    {
+        string[] arguments = ["-Xplugin:Gen level=3", "-parameters", "-XDfoo", "-d", "out", "--release", "seventeen", "--module-path=", "-Akey=value", "-proc:none", "-encoding"];
+        JvmCompilerSettings read = Read(arguments);
+        Assert.Equal(arguments, read.Arguments);
+        Assert.Equal(["-Xplugin:Gen level=3", "-XDfoo", "-d", "out", "--release", "seventeen", "-encoding"], read.OtherArguments);
+        // An empty value is one, and not the argument after it.
+        Assert.Equal("value", read.ProcessorOptions["key"]);
+        Assert.Empty(read.ModulePath!);
+        Assert.Equal((8, null), (read.Source, read.Release));
+        // No list, and one with nothing in it.
+        Assert.Null(JvmCompilerSettings.From(new()).Arguments);
+        Assert.Empty(Read().Arguments!);
+        Assert.Empty(Read().OtherArguments);
+    }
+
+    [Fact]
+    public void EachSettingSaysWhereItIsFromAndWhatItWinsOver()
+    {
+        static JvmOptionSource Of(HostCompiler said, JvmOption option) => JvmCompilerSettings.From(said).OriginOf(option);
+        JvmOptionSource unknown = new(JvmOptionOrigin.Unknown), declared = new(JvmOptionOrigin.Declared), inferred = new(JvmOptionOrigin.Inferred);
+        HostCompiler said = new(Source: "21", Target: "21", Encoding: "UTF-8", Arguments: ["--release", "17", "-encoding", "ISO-8859-1", "-parameters", "-s", "made"], Parameters: false,
+            ProcessorPath: ["a.jar"], Generated: "made-before", Origin: "declared", Origins: new Dictionary<string, string> { ["generated"] = "inferred" });
+        Assert.Equal(declared with { Overrides = "source 21, target 21" }, Of(said, JvmOption.Release));
+        Assert.Equal(Of(said, JvmOption.Release), Of(said, JvmOption.Level));
+        Assert.Equal(unknown, Of(said, JvmOption.Source));
+        Assert.Equal(declared with { Overrides = "encoding UTF-8" }, Of(said, JvmOption.Encoding));
+        Assert.Equal(declared with { Overrides = "parameters false" }, Of(said, JvmOption.Parameters));
+        Assert.Equal(unknown, Of(said, JvmOption.Preview));
+        Assert.Equal(inferred, Of(said, JvmOption.GeneratedSources));
+        Assert.Equal(declared with { Overrides = "generated made-before" }, Of(said, JvmOption.SourceOutput));
+        Assert.Equal((declared, declared), (Of(said, JvmOption.Processing), Of(said, JvmOption.ProcessorPath)));
+        // What says the same as an argument is not won over, and a release said beside a source is.
+        Assert.Equal(declared, Of(said with { Arguments = ["--release", "21"] }, JvmOption.Release));
+        Assert.Equal(declared with { Overrides = "source 21, target 21" }, Of(said with { Arguments = null, Release = "8" }, JvmOption.Release));
+        // A default worked out, an argument the build names all the same.
+        HostCompiler level = new(Source: "1.8", Arguments: ["-target", "11"], Origin: "declared", Origins: new Dictionary<string, string> { ["source"] = "inferred" });
+        Assert.Equal((inferred, declared), (Of(level, JvmOption.Source), Of(level, JvmOption.Target)));
+
+        // Turned off, and nothing said.
+        Assert.Equal(declared with { Overrides = "the processor path" }, Of(said with { Arguments = ["-proc:none"] }, JvmOption.Processing));
+        Assert.Equal(declared with { Overrides = "proc full" }, Of(new(Proc: "full", Arguments: ["-proc:none"], Origin: "declared"), JvmOption.Processing));
+        Assert.Equal(declared, Of(new(Proc: "none", Origin: "declared"), JvmOption.Processing));
+        Assert.Equal(declared, Of(new(ProcessorPath: [], Origin: "declared"), JvmOption.Processing));
+        Assert.Equal(declared, Of(new(Arguments: ["-processor", "a.One"], Origin: "declared"), JvmOption.Processing));
+        Assert.Equal(unknown, Of(new(Origin: "declared"), JvmOption.Processing));
+        Assert.Equal((null, 0), (JvmCompilerSettings.From(new()).ProcessorPath, JvmCompilerSettings.From(new(ProcessorPath: [])).ProcessorPath!.Count));
+        // A list that lacks some of what the build gives: what it has is read all the same.
+        HostCompiler part = new(Arguments: ["-parameters"], Origin: "effective", Origins: new Dictionary<string, string> { ["arguments"] = "unknown" });
+        Assert.Equal((unknown, new(JvmOptionOrigin.Effective)), (Of(part, JvmOption.Arguments), Of(part, JvmOption.Parameters)));
     }
 
     /// <summary>Guava compiles one folder twice, the second time with its module-info.java; a multi-release jar compiles another

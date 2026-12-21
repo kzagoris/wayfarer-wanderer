@@ -1419,7 +1419,7 @@ public sealed class WorkspaceImportTests
             || !folders.Contains(Path.GetRelativePath(snapshot.Root, at.Path).Replace('\\', '/'), StringComparer.Ordinal))];
         return snapshot with { Modules = [.. snapshot.Modules.Select(module => module with
         {
-            SourceRoots = Others(module.SourceRoots), SourceSets = [.. module.SourceSets.Select(set => set with { Roots = Others(set.Roots) })],
+            SourceSets = [.. module.SourceSets.Select(set => set with { Roots = Others(set.Roots) })],
         })] };
     }
 

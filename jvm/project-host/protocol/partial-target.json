@@ -32,10 +32,11 @@
               { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
             ]
           },
-          "compiler": { "source": null, "target": null, "release": "17", "preview": false, "parameters": false, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/app/build/generated/sources/annotationProcessor/java/main" },
+          "compiler": null,
           "jdk": null,
           "languages": [],
-          "generators": []
+          "generators": [],
+          "compile": "compileJava"
         }
       ],
       "tasks": ["build", "classes", "run", "test"],
@@ -43,7 +44,23 @@
       "activeProfiles": [],
       "absentLibraries": [],
       "problem": null,
-      "siblings": []
+      "siblings": [],
+      "compilations": [
+        {
+          "name": "compileJava",
+          "language": "java",
+          "target": "jvm",
+          "test": false,
+          "sourceSets": ["main"],
+          "unplaced": null,
+          "selector": ":app:compileJava",
+          "outputs": ["/work/layouts/app/build/classes/java/main"],
+          "compiler": { "source": null, "target": null, "release": "17", "preview": null, "parameters": null, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/app/build/generated/sources/annotationProcessor/java/main", "origin": "effective", "origins": null },
+          "unknown": null,
+          "jdk": null,
+          "observed": false
+        }
+      ]
     }
   }
 }

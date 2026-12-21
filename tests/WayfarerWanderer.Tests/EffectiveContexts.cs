@@ -10,7 +10,7 @@ namespace WayfarerWanderer.Tests;
 /// <summary>What each source set of a build is compiled and run with, as lines of text: a refactoring of the model that changes
 /// none of it leaves every line as it was. A line says whose it is and its place in its list, so a changed order, an entry twice
 /// or one too many are each a different text. The project's folder is <c>&lt;root&gt;</c>, and the generation and the files' stamps
-/// are left out, and an annotation processor's options are told by a hash, as one may be a secret; everything else stands as the
+/// are left out, and an annotation processor's options and a compiler's arguments are told by a hash, as one may be a secret; everything else stands as the
 /// model has it.</summary>
 internal static class EffectiveContexts
 {
@@ -44,6 +44,7 @@ internal static class EffectiveContexts
             to.List($"{of} module compile", module.Classpath.Compile, to.At);
             to.List($"{of} module test", module.Classpath.Test, to.At);
             to.List($"{of} module runtime", module.Classpath.Runtime, to.At);
+            foreach (JvmCompilation compilation in module.Compilations) Compilation(to, module, compilation);
         }
         return to.Lines;
     }
@@ -104,7 +105,33 @@ internal static class EffectiveContexts
         to.Line($"{of} JDK", to.Jdk(set.Jdk));
         to.List($"{of} generator", set.Generators, generator => $"{to.At(generator.Path)} by [{string.Join(", ", generator.Producers)}]");
         to.List($"{of} language", set.Languages, language => $"{language.Language} by {language.Task ?? "-"} in [{string.Join(", ", language.Folders.Select(to.At))}]");
-        if (set.Compiler is not { } compiler)
+        if (set.Compile is { } own) to.Line($"{of} own compilation", own.Name);
+        Compiler(to, of, set.Compiler);
+    }
+
+    /// <summary>What the build compiles, beside the sets, which read as they did before it was said. Its arguments are told by a
+    /// hash each, as one may be a secret.</summary>
+    private static void Compilation(Writer to, JvmModule module, JvmCompilation compilation)
+    {
+        string of = $"{module.Id} compilation {compilation.Key.Name}";
+        to.Line(of, $"{compilation.Language} for {compilation.Target} test {compilation.IsTest} by {compilation.Selector ?? "-"}");
+        to.Line($"{of} key", $"{compilation.Key.Name} of {to.Module(compilation.Key.Module)}");
+        to.List($"{of} set", compilation.Sets, to.Set);
+        to.Line($"{of} unplaced", compilation.Unplaced is { } unplaced ? to.Text(unplaced) : "none");
+        to.List($"{of} output", compilation.Outputs, to.At);
+        to.Line($"{of} JDK", to.Jdk(compilation.Jdk));
+        to.Line($"{of} unknown", compilation.Unknown is { } unknown ? to.Text(unknown) : "nothing");
+        Compiler(to, of, compilation.Options);
+        if (compilation.Options is not { } options) return;
+        to.List($"{of} argument", options.Arguments, to.Hash);
+        to.List($"{of} other argument", options.OtherArguments, to.Hash);
+        foreach (JvmOption option in Enum.GetValues<JvmOption>())
+            if (options.OriginOf(option) is { Origin: not JvmOptionOrigin.Unknown } source) to.Line($"{of} origin", $"{option} {source.Origin} over {to.Text(source.Overrides ?? "nothing")}");
+    }
+
+    private static void Compiler(Writer to, string of, JvmCompilerSettings? compiler)
+    {
+        if (compiler is null)
         {
             to.Line($"{of} compiler", "-");
             return;
@@ -170,6 +197,8 @@ internal static class EffectiveContexts
 
         /// <summary>A processor's options by name, as a map has no order of its own, each value a short hash of it.</summary>
         public string[]? Options(IReadOnlyDictionary<string, string>? options) => options is null ? null : [.. options.OrderBy(option => option.Key, StringComparer.Ordinal)
-            .Select(option => $"{option.Key} sha256 {Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Text(option.Value))))[..12]}")];
+            .Select(option => $"{option.Key} {Hash(option.Value)}")];
+
+        public string Hash(string value) => $"sha256 {Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Text(value))))[..12]}";
     }
 }

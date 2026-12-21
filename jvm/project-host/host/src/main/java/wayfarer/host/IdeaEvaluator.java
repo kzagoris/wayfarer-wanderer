@@ -155,24 +155,31 @@ final class IdeaEvaluator {
                     }
                 }
             }
-            // As IdeaJvmBuildAdapter runs javac: for the module's level, in UTF-8, with no processor but those on its classpath.
+            // As IdeaJvmBuildAdapter runs javac: for the module's level, in UTF-8, with no processor but those on its classpath. The
+            // project's files name the level alone, and that for IntelliJ's own build.
             String level = module.level == null ? null : String.valueOf(module.level);
-            Protocol.Compiler compiler = new Protocol.Compiler(null, null, level, false, false, "UTF-8", List.of(), List.of(), List.of(), null, null, List.of(), null);
+            Protocol.Compiler compiler = new Protocol.Compiler(null, null, level, null, null, "UTF-8", List.of(), List.of(), List.of("-g"), null, null, List.of(), null,
+                    "inferred", null);
+            List<Protocol.Compilation> compilations = new ArrayList<>();
+            boolean mainJava = compilations(module, "main", module.main, module.classes, compiler, compilations);
+            boolean testJava = compilations(module, "test", module.test, module.testClasses, compiler, compilations);
             List<Protocol.SourceSet> sets = new ArrayList<>();
             Map<String, List<Protocol.DependencyModule>> mainModules = new LinkedHashMap<>();
             mainModules.put("compile", mainCompile);
             mainModules.put("runtime", mainRuntime);
-            sets.add(new Protocol.SourceSet(module.id + ":main", "main", "main", false, module.main, List.of(module.classes), mainModules, compiler, null, List.of(), List.of()));
+            sets.add(new Protocol.SourceSet(module.id + ":main", "main", "main", false, module.main, List.of(module.classes), mainModules, mainJava ? null : compiler, null, List.of(), List.of(),
+                    mainJava ? "main" : null));
             if (!module.test.isEmpty()) {
                 Map<String, List<Protocol.DependencyModule>> testModules = new LinkedHashMap<>();
                 testModules.put("compile", testCompile);
                 testModules.put("runtime", testRuntime);
-                sets.add(new Protocol.SourceSet(module.id + ":test", "test", "test", true, module.test, List.of(module.testClasses), testModules, compiler, null, List.of(), List.of()));
+                sets.add(new Protocol.SourceSet(module.id + ":test", "test", "test", true, module.test, List.of(module.testClasses), testModules, testJava ? null : compiler, null, List.of(), List.of(),
+                        testJava ? "test" : null));
             }
             List<String> languages = module.kotlin ? List.of("java", "kotlin") : List.of("java");
             String problem = module.problems.isEmpty() ? null : String.join("; ", module.problems);
             targets.add(MainScan.withDiscovered(new Protocol.BuildTarget(module.id, Protocol.ROOT_BUILD, module.path, module.name, module.dir.toString(), languages, module.jvm, module.jvm,
-                    sets, List.of("classes"), List.of(), List.of(), module.absent, problem, List.of())));
+                    sets, List.of("classes"), List.of(), List.of(), module.absent, problem, List.of(), compilations)));
             if (importJvm == null) {
                 importJvm = new Protocol.Jvm(module.home, module.level == null ? null : String.valueOf(module.level), module.level, module.jdkName);
             }
@@ -216,6 +223,8 @@ final class IdeaEvaluator {
         Integer level;
         String jdkName;
         boolean kotlin;
+        /** Whether the module has Kotlin's facet, which IntelliJ compiles its Kotlin by. */
+        boolean kotlinFacet;
     }
 
     /** An order entry: a library (named at a level, or inline) or another module, with its scope and export. */
@@ -281,6 +290,7 @@ final class IdeaEvaluator {
             for (Element facet : children(facets, "facet")) {
                 if (facet.getAttribute("type").startsWith("kotlin")) {
                     module.kotlin = true;
+                    module.kotlinFacet = true;
                 }
             }
         }
@@ -480,6 +490,26 @@ final class IdeaEvaluator {
         } catch (IOException gone) {
             return path.toAbsolutePath().normalize();
         }
+    }
+
+    /**
+     * Adds what is compiled of a module's main or test folders, and says whether that is Java, by what the module declares and
+     * never by the files there, which change with no file of the project's changing: a folder of sources that is not generated is
+     * compiled as Java, and as Kotlin too where it is a Kotlin folder or the module has Kotlin's facet. IdeaJvmBuildAdapter
+     * compiles no tests, which IntelliJ does, so nothing is named to run them.
+     */
+    private static boolean compilations(Module module, String set, List<Protocol.SourceItem> sources, String output, Protocol.Compiler compiler, List<Protocol.Compilation> found) {
+        boolean test = set.equals("test");
+        List<Protocol.SourceItem> code = sources.stream().filter(source -> !"resources".equals(source.kind()) && !source.generated()).toList();
+        boolean java = !code.isEmpty();
+        if (java) {
+            found.add(new Protocol.Compilation(set, "java", "jvm", test, List.of(set), null, test ? null : "classes", List.of(output), compiler, null, null, false));
+        }
+        if (code.stream().anyMatch(source -> "kotlin".equals(source.kind())) || java && module.kotlinFacet) {
+            found.add(new Protocol.Compilation("kotlin:" + set, "kotlin", "jvm", test, List.of(set), null, null, List.of(output), null,
+                    "Kotlin's options are not imported yet, and what compiles it is not known", null, false));
+        }
+        return java;
     }
 
     private static List<Protocol.DependencyModule> jarEntries(Entry entry) {

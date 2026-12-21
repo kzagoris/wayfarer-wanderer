@@ -60,9 +60,7 @@ public final class MainScan {
         }
         // A configured main found in the sources takes its file from there.
         List<Protocol.MainClass> merged = new ArrayList<>(mains.values());
-        return new Protocol.BuildTarget(target.id(), target.build(), target.path(), target.displayName(), target.baseDirectory(), target.languageIds(),
-                target.jvmBuildTarget(), target.runEnvironment(), target.sourceSets(), target.tasks(), merged,
-                target.activeProfiles(), target.absentLibraries(), target.problem(), target.siblings());
+        return target.with(target.jvmBuildTarget(), target.runEnvironment(), target.sourceSets(), merged, target.compilations());
     }
 
     private static void scan(Path root, String sourceSet, Map<String, Protocol.MainClass> mains) {

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.IntPredicate;
+import java.util.function.UnaryOperator;
 import org.gradle.util.GradleVersion;
 
 /** The JDK a build tool runs on during import, recorded as the snapshot's import toolchain. */
@@ -82,20 +83,18 @@ final class ImportJvms {
                 + " rather than " + old.home() + " (Java " + old.feature() + ")");
         List<Protocol.BuildTarget> targets = new ArrayList<>();
         for (Protocol.BuildTarget t : result.targets()) {
-            List<Protocol.SourceSet> sets = null;
-            if (t.sourceSets() != null) {
-                sets = new ArrayList<>();
-                for (Protocol.SourceSet s : t.sourceSets()) {
-                    sets.add(new Protocol.SourceSet(s.id(), s.key(), s.name(), s.test(), s.sources(), s.outputs(), s.dependencyModules(), s.compiler(),
-                            moved(s.jdk(), old, best), s.languages(), s.generators()));
-                }
-            }
-            targets.add(new Protocol.BuildTarget(t.id(), t.build(), t.path(), t.displayName(), t.baseDirectory(), t.languageIds(), moved(t.jvmBuildTarget(), old, best),
-                    moved(t.runEnvironment(), old, best), sets, t.tasks(), t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem(),
-                    t.siblings()));
+            Protocol.Jvm to = best;
+            targets.add(onJdks(t, jdk -> moved(jdk, old, to), jdk -> moved(jdk, old, to)));
         }
         return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(), best, result.builds(), targets,
                 result.buildInputs(), result.outputRoot());
+    }
+
+    /** A module with each JDK it names given by {@code module}, and each that a set's or a compilation's own compile runs on by {@code own}. */
+    private static Protocol.BuildTarget onJdks(Protocol.BuildTarget t, UnaryOperator<Protocol.JvmEnvironment> module, UnaryOperator<Protocol.JvmEnvironment> own) {
+        return t.with(module.apply(t.jvmBuildTarget()), module.apply(t.runEnvironment()),
+                t.sourceSets() == null ? null : t.sourceSets().stream().map(set -> set.with(own.apply(set.jdk()))).toList(), t.mainClasses(),
+                t.compilations() == null ? null : t.compilations().stream().map(one -> one.with(own.apply(one.jdk()))).toList());
     }
 
     /** An environment on {@code from}'s home put on {@code to}'s; any other as it is. */
@@ -317,25 +316,11 @@ final class ImportJvms {
     static Protocol.WorkspaceResult settle(Protocol.WorkspaceResult result, Protocol.ImportParams params) {
         List<Protocol.BuildTarget> targets = new ArrayList<>();
         for (Protocol.BuildTarget t : result.targets()) {
-            targets.add(new Protocol.BuildTarget(t.id(), t.build(), t.path(), t.displayName(), t.baseDirectory(), t.languageIds(),
-                    settle(t.jvmBuildTarget(), params), settle(t.runEnvironment(), params), settleSets(t.sourceSets(), params), t.tasks(),
-                    t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem(), t.siblings()));
+            // A compile that asks for a JDK the build tool did not find is given one of the table, where one meets it.
+            targets.add(onJdks(t, jdk -> settle(jdk, params), jdk -> jdk == null || jdk.required() == null ? jdk : settle(jdk, params)));
         }
         return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(),
                 result.importJvm(), result.builds(), targets, result.buildInputs(), result.outputRoot());
-    }
-
-    /** Each set whose compile asks for a JDK the build tool did not find given one of the table, where one meets it. */
-    private static List<Protocol.SourceSet> settleSets(List<Protocol.SourceSet> sets, Protocol.ImportParams params) {
-        if (sets == null) {
-            return null;
-        }
-        List<Protocol.SourceSet> settled = new ArrayList<>();
-        for (Protocol.SourceSet s : sets) {
-            settled.add(s.jdk() == null || s.jdk().required() == null ? s : new Protocol.SourceSet(s.id(), s.key(), s.name(), s.test(), s.sources(),
-                    s.outputs(), s.dependencyModules(), s.compiler(), settle(s.jdk(), params), s.languages(), s.generators()));
-        }
-        return settled;
     }
 
     /** The table's JDKs whose homes still hold a JDK. */

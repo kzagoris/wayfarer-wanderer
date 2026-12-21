@@ -76,6 +76,14 @@ skipped test that states what the build does and was seen to fail without its `S
 IntelliJ gives a module's tests the test classes of the modules it depends on; the import gives them the main classes alone. Taken
 from how IntelliJ works, not run against it here. `WorkspaceImportTests.AnIntelliJModulesTestsSeeTheTestsOfTheModulesItUses`.
 
+### Gradle compile tasks of no source set: which sets they compile is seen, not declared
+
+A `JavaCompile` task that is no set's own (a multi-release jar's `compileJava21Java`) is placed in the sets whose folders hold the
+files it lists at import, at most 10,000 of them, an archive not opened. Nothing the build declares says so, and no file of the
+build changes when a source file is added or deleted, so a kept model keeps the sets it saw until the next import. Such a compilation
+says `Observed`. Phase 4's index of files is the place to settle it: keep the task's folders and patterns and place files by them as
+they come and go. `CompilationModelTests.GradlesCompileTasksAreEachACompilation`.
+
 ## Profiling tests of a Maven project on Windows (2026-12-21)
 
 A profiled test run of a Maven project does not start on Windows, nor did it at `0577b18e`. The JVM options go to Surefire on

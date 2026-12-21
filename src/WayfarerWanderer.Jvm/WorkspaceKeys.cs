@@ -26,6 +26,12 @@ public sealed record JvmModuleKey(JvmBuildKey Build, string Path);
 /// Maven execution that compiles it, which may be <c>main</c> too.</summary>
 public sealed record JvmSourceSetKey(JvmModuleKey Module, string Name);
 
+/// <summary>A compilation of a module, by the build tool's own name of what runs it: Gradle's task (<c>compileJava</c>), Maven's goal
+/// and execution (<c>compile@default-compile</c>, <c>testCompile@java9</c>, the Kotlin plugin's <c>kotlin:compile@compile</c>), or
+/// IntelliJ's <c>main</c> and <c>test</c>. Where only the set it compiles is known, it is the language and that set's
+/// (<c>kotlin:main</c>), which no build tool's name is.</summary>
+public sealed record JvmCompilationKey(JvmModuleKey Module, string Name);
+
 /// <summary>A build and what its build tool calls it from the build that was opened: Gradle's <c>:</c>, <c>:tools</c>,
 /// <c>:lib:buildSrc</c>. One reached by two routes may be there by both.</summary>
 public sealed record JvmWorkspaceBuild(JvmBuildKey Key, string Path);

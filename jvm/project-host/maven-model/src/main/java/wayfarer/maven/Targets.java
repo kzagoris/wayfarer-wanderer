@@ -99,19 +99,22 @@ final class Targets {
         Generators generators = new Generators(projects, session, generatorPhases);
         if (!"pom".equals(project.getPackaging())) {
             List<Dependency> dependencies = orderedDependencies(resolved);
+            List<Compiles.Run> runs = compiles.runs();
             SourceSet main = main(project, kotlin, dependencies, compiles.roots(false));
             main.compiler = compiler;
             main.jdk = environment(compiles.jdk(false));
             main.languages = languages(project, false);
             main.generators = generators.of(project, false);
+            main.own(compiles.own(runs, false));
             target.sourceSets.add(main);
             SourceSet test = test(project, kotlin, dependencies, compiles.roots(true));
             test.compiler = compiles.of(true, processors);
             test.jdk = environment(compiles.jdk(true));
             test.languages = languages(project, true);
             test.generators = generators.of(project, true);
+            test.own(compiles.own(runs, true));
             target.sourceSets.add(test);
-            for (Compiles.Extra extra : compiles.extras(processors)) {
+            for (Compiles.Extra extra : compiles.extras(processors.knownOnly())) {
                 // An execution may be called main, and is not the module's main set.
                 String key = "execution:" + extra.name();
                 SourceSet set = new SourceSet(target.id + ":" + extra.name(), key, extra.name(), false,
@@ -125,12 +128,70 @@ final class Targets {
                 set.dependencyModules.put("runtime", runtime);
                 set.compiler = extra.settings();
                 set.jdk = environment(extra.jdk());
+                set.own(runs.stream().filter(run -> !run.test() && run.execution().getId().equals(extra.name())).findFirst().orElse(null));
                 target.sourceSets.add(set);
+            }
+            for (Compiles.Run run : runs) {
+                target.compilations.add(compilation(project, run, target.sourceSets, compiles, processors));
+            }
+            if (kotlin) {
+                kotlinCompilations(project, main, compiles, target.compilations);
+                kotlinCompilations(project, test, compiles, target.compilations);
             }
         }
         target.problem = problems.isEmpty() ? null : String.join("; ", new LinkedHashSet<>(problems));
         return target;
     }
+
+    /** An execution over the sets whose folders it is given. What its own set, if it has one, would say of it is said here alone. */
+    private static Compilation compilation(MavenProject project, Compiles.Run run, List<SourceSet> sets, Compiles compiles, Compiles.Processors processors) {
+        SourceSet own = sets.stream().filter(set -> run.name().equals(set.compile)).findFirst().orElse(null);
+        List<String> named = compiles.roots(run.execution());
+        List<File> roots = (named != null ? named : run.test() ? project.getTestCompileSourceRoots() : project.getCompileSourceRoots()).stream().map(File::new).toList();
+        Set<File> placed = new LinkedHashSet<>();
+        List<String> of = new ArrayList<>();
+        for (SourceSet set : sets) {
+            List<File> has = set.sources.stream().filter(source -> "java".equals(source.kind())).map(source -> new File(source.uri())).filter(roots::contains).toList();
+            if (set == own || !has.isEmpty()) {
+                of.add(set.key);
+                placed.addAll(has);
+            }
+        }
+        List<String> left = roots.stream().filter(root -> !placed.contains(root)).map(File::getPath).toList();
+        Compiles.Compiler settings = own != null ? own.compiler : compiles.settings(run.execution(), run.test(), processors.knownOnly());
+        Environment jdk = own != null ? own.jdk : environment(Compiles.jdk(run.execution()));
+        if (own != null) {
+            own.compiler = null;
+            own.jdk = null;
+        }
+        String unplaced = !left.isEmpty() ? String.join(", ", left) + (left.size() == 1 ? " is" : " are") + " in no source set"
+                : of.isEmpty() ? "it is given no source folder" : null;
+        return new Compilation(run.name(), "java", run.test(), of, unplaced,
+                "compiler:" + run.name(), compiles.outputs(run, settings), settings,
+                Compiles.isPathUnknown(settings) ? "its processor path is not resolved, as that would ask the repositories again" : null, jdk);
+    }
+
+    /** The Kotlin plugin's compiles of a set: its executions, or, where the plugin binds them as Maven runs, that there is one. */
+    private static void kotlinCompilations(MavenProject project, SourceSet set, Compiles compiles, List<Compilation> found) {
+        String goal = set.test ? "test-compile" : "compile";
+        boolean named = false;
+        for (PluginExecution execution : plugin(project, KOTLIN).getExecutions()) {
+            if (!execution.getGoals().contains(goal)) {
+                continue;
+            }
+            named = true;
+            if (!"none".equals(execution.getPhase()) && !(set.test && compiles.skips(execution, true))) {
+                String name = "kotlin:" + goal + "@" + execution.getId();
+                found.add(new Compilation(name, "kotlin", set.test, List.of(set.key), null, name, set.outputs, null, UNREAD_KOTLIN, null));
+            }
+        }
+        if (!named && set.sources.stream().anyMatch(source -> "kotlin".equals(source.kind()) && Files.isDirectory(Path.of(source.uri())))) {
+            found.add(new Compilation("kotlin:" + set.key, "kotlin", set.test, List.of(set.key), null, null, set.outputs, null,
+                    UNREAD_KOTLIN + ", and the execution that compiles it is not known", null));
+        }
+    }
+
+    private static final String UNREAD_KOTLIN = "Kotlin's options are not imported yet";
 
     /** The folders the Groovy, Scala and AspectJ plugins look in, where the module has them; AspectJ's also among the Java. */
     private static List<LanguageSources> languages(MavenProject project, boolean test) {
@@ -530,6 +591,15 @@ final class Targets {
         List<String> absentLibraries = List.of();
         String problem;
         List<Sibling> siblings = List.of();
+        final List<Compilation> compilations = new ArrayList<>();
+    }
+
+    record Compilation(String name, String language, String target, boolean test, List<String> sourceSets, String unplaced, String selector, List<String> outputs,
+            Compiles.Compiler compiler, String unknown, Environment jdk, boolean observed) {
+        Compilation(String name, String language, boolean test, List<String> sourceSets, String unplaced, String selector, List<String> outputs,
+                Compiles.Compiler compiler, String unknown, Environment jdk) {
+            this(name, language, "jvm", test, sourceSets, unplaced, selector, outputs, compiler, unknown, jdk, false);
+        }
     }
 
     record Environment(String javaHome, Integer javaVersion, String vendor, Requirement required) {
@@ -550,6 +620,12 @@ final class Targets {
         Environment jdk;
         List<LanguageSources> languages = List.of();
         List<Generator> generators = List.of();
+        String compile;
+
+        /** The run that compiles the set; none where it is null, and {@code compiler} is then how it would be. */
+        void own(Compiles.Run run) {
+            compile = run == null ? null : run.name();
+        }
 
         SourceSet(String id, String key, String name, boolean test, List<SourceItem> sources, List<String> outputs) {
             this.id = id;
