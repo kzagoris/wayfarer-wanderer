@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -62,6 +63,56 @@ class IdeaProjectsTest {
         assertNull(app.problem());
         assertEquals(List.of(), app.absentLibraries());
         assertEquals(root.resolve(".idea").resolve("modules.xml").toString(), result.buildFile());
+    }
+
+    /**
+     * Order entries name modules, and two may share a name: each is there, chosen by where its file lies whichever is listed
+     * first, and what names both is of neither, with no file of one in its place.
+     */
+    @Test
+    void modulesOfOneNameAreToldApartAndNoneIsTakenForTheOther(@TempDir Path root) throws IOException {
+        module(root.resolve("one"), "util", "");
+        module(root.resolve("two"), "util", "");
+        module(root.resolve("app"), "app", "<orderEntry type=\"module\" module-name=\"util\" />\n<orderEntry type=\"module\" module-name=\"gone\" />\n");
+        for (List<String> listed : List.of(List.of("one/util.iml", "two/util.iml", "app/app.iml"), List.of("app/app.iml", "two/util.iml", "one/util.iml"))) {
+            idea(root, listed.toArray(String[]::new));
+            List<Protocol.BuildTarget> targets = new IdeaEvaluator().evaluate(root, params(root)).targets();
+            assertEquals(listed, targets.stream().map(Protocol.BuildTarget::path).toList());
+            assertEquals(listed.stream().map(path -> path.equals("app/app.iml") ? "app" : path).toList(), targets.stream().map(Protocol.BuildTarget::id).toList());
+            assertEquals(listed.stream().map(path -> path.equals("app/app.iml") ? "app" : "util").toList(), targets.stream().map(Protocol.BuildTarget::displayName).toList());
+            Protocol.BuildTarget app = targets.get(listed.indexOf("app/app.iml"));
+            String why = "2 modules of the project have the name util: one/util.iml, two/util.iml";
+            assertEquals(List.of(Protocol.DependencyModule.unresolved(null, why), Protocol.DependencyModule.unresolved(null, "the project lists no module gone")),
+                    app.sourceSets().get(0).dependencyModules().get("compile"));
+            assertTrue(app.problem().contains("module app depends on module util, and " + why), app.problem());
+            Protocol.DependencyModule own = targets.get(listed.indexOf("two/util.iml")).sourceSets().get(0).dependencyModules().get("runtime").get(0);
+            assertEquals("two/util.iml:main", own.moduleRef());
+            assertEquals(Protocol.Reference.to("two/util.iml", "main"), own.target());
+        }
+    }
+
+    /** One module file listed by a link and by the folder it leads to is one module, the same by whichever comes first. */
+    @Test
+    void aModuleListedThroughALinkTooIsOne(@TempDir Path root) throws Exception {
+        module(root.resolve("real"), "util", "");
+        Path link = root.resolve("link");
+        if (MavenEvaluator.isWindows()) {
+            Process made = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toString(), root.resolve("real").toString()).redirectErrorStream(true).start();
+            made.getInputStream().transferTo(java.io.OutputStream.nullOutputStream());
+            assumeTrue(made.waitFor() == 0, "no junction can be made here");
+        } else {
+            Files.createSymbolicLink(link, root.resolve("real"));
+        }
+        try {
+            for (String[] listed : new String[][] {{"link/util.iml", "real/util.iml"}, {"real/util.iml", "link/util.iml"}, {"link/util.iml"}}) {
+                idea(root, listed);
+                List<Protocol.BuildTarget> targets = new IdeaEvaluator().evaluate(root, params(root)).targets();
+                assertEquals(List.of("real/util.iml"), targets.stream().map(Protocol.BuildTarget::path).toList());
+                assertEquals("util", targets.get(0).id());
+            }
+        } finally {
+            Files.delete(link);
+        }
     }
 
     @Test

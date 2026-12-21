@@ -371,12 +371,12 @@ public sealed class ExplorerTests : IDisposable
         string app = Path.Combine(root, "app");
         return new WorkspaceSnapshot(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), none,
         [
-            new JvmModule(".", Path.GetFileName(root), root, [], empty, none, none, none, [], []),
+            new JvmModule(".", Path.GetFileName(root), root, [], empty, none, none, none, [], []) { Key = TestKeys.Module(".") },
             new JvmModule("app", "demo-app", app,
             [
                 new JvmSourceRoot(Path.Combine(app, "src", "main", "java"), JvmSourceKind.MainJava),
                 new JvmSourceRoot(Path.Combine(app, "src", "test", "java"), JvmSourceKind.TestJava),
-            ], empty, none, none, none, [], []),
+            ], empty, none, none, none, [], []) { Key = TestKeys.Module("app") },
         ]);
     }
 

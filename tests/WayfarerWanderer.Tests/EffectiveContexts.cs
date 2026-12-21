@@ -18,6 +18,7 @@ internal static class EffectiveContexts
     {
         Writer to = new(snapshot.Root);
         to.Line("workspace", $"{snapshot.BuildSystem} build {to.At(snapshot.BuildFile)} output {to.At(snapshot.OutputRoot)} partly old {snapshot.IsPartlyOld}");
+        to.List("workspace build", snapshot.Builds, build => $"{build.Path} is {to.Build(build.Key)}");
         to.Line("workspace tooling", to.Jdk(snapshot.ToolingToolchain));
         to.List("workspace input", snapshot.BuildInputs, input => to.At(input.Path) + (input.Length < 0 ? " absent" : ""));
         to.List("workspace task", snapshot.Tasks, task => task);
@@ -26,6 +27,7 @@ internal static class EffectiveContexts
         {
             string of = module.Id;
             to.Line(of, $"module {module.Name} in {to.At(module.Root)}");
+            to.Line($"{of} key", to.Module(module.Key));
             to.Line($"{of} problem", module.Problem is { } problem ? to.Text(problem) : "none");
             to.Line($"{of} import JDK", to.Jdk(module.ImportToolchain));
             to.Line($"{of} compile JDK", to.Jdk(module.CompileToolchain));
@@ -33,6 +35,7 @@ internal static class EffectiveContexts
             to.List($"{of} profile", module.ActiveProfiles, profile => profile);
             to.List($"{of} absent library", module.AbsentLibraries, to.At);
             to.List($"{of} sibling", module.Siblings, sibling => $"{sibling.Module} type {sibling.Type} classifier {sibling.Classifier} scope {sibling.Scope}");
+            to.List($"{of} sibling target", module.Siblings, sibling => sibling.Target is { } used ? to.Module(used) : $"unresolved, {sibling.Unresolved}");
             to.List($"{of} task", module.Tasks, task => task);
             to.List($"{of} main", module.MainClasses, main => $"{main.ClassName} of {main.SourceSet} in {to.At(main.SourcePath)}{(main.Configured ? " configured" : "")}");
             foreach (JvmSourceSet set in module.SourceSets) Set(to, set);
@@ -89,10 +92,15 @@ internal static class EffectiveContexts
     {
         string of = set.Id;
         to.Line(of, $"set {set.Name} test {set.IsTest}");
+        to.Line($"{of} key", to.Set(set.Key));
         to.List($"{of} root", set.Roots, root => $"{root.Kind} {to.At(root.Path)}");
         to.List($"{of} output", set.Outputs, to.At);
         to.List($"{of} compile", set.CompileClasspath, to.Entry);
         to.List($"{of} runtime", set.RuntimeClasspath, to.Entry);
+        // Beside the entries, which read as they did before a set had a key.
+        to.List($"{of} compile target", set.CompileClasspath, to.Target);
+        to.List($"{of} runtime target", set.RuntimeClasspath, to.Target);
+        to.List($"{of} unresolved", set.Unresolved, entry => $"{entry.Scope} library {entry.Coordinates ?? "-"}, {to.Text(entry.Why)}");
         to.Line($"{of} JDK", to.Jdk(set.Jdk));
         to.List($"{of} generator", set.Generators, generator => $"{to.At(generator.Path)} by [{string.Join(", ", generator.Producers)}]");
         to.List($"{of} language", set.Languages, language => $"{language.Language} by {language.Task ?? "-"} in [{string.Join(", ", language.Folders.Select(to.At))}]");
@@ -133,6 +141,15 @@ internal static class EffectiveContexts
         }
 
         public string Entry(JvmClasspathEntry entry) => $"{At(entry.Path)} library {entry.Coordinates ?? "-"} set {entry.ModuleRef ?? "-"}";
+
+        /// <summary>Which source set an entry is made of, a library being none's.</summary>
+        public string Target(JvmClasspathEntry entry) => entry.Target is { } used ? Set(used) : entry.Unresolved is { } why ? $"unresolved, {Text(why)}" : "library";
+
+        public string Build(JvmBuildKey key) => $"{At(key.Root)} of {key.Owner.System} {At(key.Owner.Root)} {key.Owner.EntryFile}";
+
+        public string Module(JvmModuleKey key) => $"{key.Path} in {At(key.Build.Root)}";
+
+        public string Set(JvmSourceSetKey key) => $"{key.Name} of {Module(key.Module)}";
 
         public string Jdk(JvmToolchain? jdk) => jdk is null ? "-" : $"{At(jdk.Home)} version {Said(jdk.LanguageVersion)} vendor {jdk.Vendor ?? "-"} asks "
             + (jdk.Requirement is { } asked ? $"{asked.Name ?? "-"} {Said(asked.Feature)} {asked.Vendor ?? "-"} by {asked.Source}" : "nothing");

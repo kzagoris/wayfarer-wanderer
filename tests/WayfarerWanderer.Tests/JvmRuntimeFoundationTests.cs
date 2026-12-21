@@ -145,7 +145,7 @@ public sealed class JvmRuntimeFoundationTests
             toolchain,
             toolchain,
             ["run"],
-            [new JvmMainClass("example.Service", string.Empty)]);
+            [new JvmMainClass("example.Service", string.Empty)]) { Key = TestKeys.Module("service") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [module]);
         JvmLaunchConfiguration configuration = new()
         {
@@ -203,7 +203,7 @@ public sealed class JvmRuntimeFoundationTests
             JvmToolchain chosen = new(jdk, 21, null);
             WorkspaceSnapshot snapshot = Snapshot(root) with
             {
-                Modules = [new JvmModule(".", "app", root, [], new JvmClasspath([], [], []), chosen, chosen, chosen, ["compile"], [new JvmMainClass("example.Main", string.Empty)])],
+                Modules = [new JvmModule(".", "app", root, [], new JvmClasspath([], [], []), chosen, chosen, chosen, ["compile"], [new JvmMainClass("example.Main", string.Empty)]) { Key = TestKeys.Module(".") }],
             };
             Assert.All(snapshot.Modules, module => Assert.Equal(jdk, module.RuntimeToolchain.Home));
 
@@ -514,7 +514,7 @@ public sealed class JvmRuntimeFoundationTests
         {
             JvmToolchain toolchain = new(null, 21, null);
             JvmModule module = new("app", "app", moduleRoot, [], new JvmClasspath([], [], [Path.Combine(moduleRoot, "target", "classes")]),
-                toolchain, toolchain, toolchain, ["compile"], [new JvmMainClass("example.Main", string.Empty)]);
+                toolchain, toolchain, toolchain, ["compile"], [new JvmMainClass("example.Main", string.Empty)]) { Key = TestKeys.Module("app") };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), toolchain, [module]);
             RecordingRunner runner = new(exitCode: 1, stderr: "App.java:6: error: incompatible types");
             JvmLaunchConfiguration configuration = new() { Name = "Run", Module = "app", MainClass = "example.Main" };
@@ -656,7 +656,7 @@ public sealed class JvmRuntimeFoundationTests
     private static WorkspaceSnapshot Snapshot(string root)
     {
         JvmToolchain toolchain = new(null, null, null);
-        JvmModule module = new("app", "app", root, [], new JvmClasspath("", "", ""), toolchain, toolchain, toolchain, ["test"], []);
+        JvmModule module = new("app", "app", root, [], new JvmClasspath("", "", ""), toolchain, toolchain, toolchain, ["test"], []) { Key = TestKeys.Module("app") };
         return new WorkspaceSnapshot(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), toolchain, [module]);
     }
 

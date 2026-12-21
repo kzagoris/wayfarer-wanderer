@@ -31,7 +31,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         JvmToolchain toolchain = new(Path.Combine(root, "temurin-26"), 26, "temurin");
         JvmModule gui = new("gui", "gui", Path.Combine(root, "gui"), [], new JvmClasspath([], [], []),
             toolchain, toolchain, toolchain, ["classes", "hotRun", "runHot"],
-            [new JvmMainClass("io.github.kzagoris.proxenos.gui.MainKt", Path.Combine(root, "gui", "Main.kt"))]);
+            [new JvmMainClass("io.github.kzagoris.proxenos.gui.MainKt", Path.Combine(root, "gui", "Main.kt"))]) { Key = TestKeys.Module("gui") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), toolchain, [gui]);
         JvmLaunchConfiguration config = new() { Name = "Current", Module = "gui", MainClass = "io.github.kzagoris.proxenos.gui.MainKt" };
 
@@ -63,7 +63,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
             [
                 new JvmMainClass("example.runtime.MainKt", Path.Combine(root, "runtime", "Main.kt")) { Configured = true },
                 new JvmMainClass("example.runtime.HelperKt", Path.Combine(root, "runtime", "Helper.kt")) { Configured = false },
-            ]);
+            ]) { Key = TestKeys.Module("runtime") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [runtime]);
 
         foreach (string main in new[] { "example.runtime.MainKt", "example.runtime.HelperKt" })
@@ -87,7 +87,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
             [
                 new JvmMainClass("example.Application", Path.Combine(root, "Application.java")),
                 new JvmMainClass("example.Tool", Path.Combine(root, "Tool.java")),
-            ]);
+            ]) { Key = TestKeys.Module(".") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "build.gradle.kts", toolchain, [app]);
         JvmLaunchConfiguration tool = new()
         {
@@ -120,7 +120,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         CreateGradleWrapper();
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
         JvmModule app = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
-            ["classes", "bootRun"], [new JvmMainClass("example.Application", string.Empty)]);
+            ["classes", "bootRun"], [new JvmMainClass("example.Application", string.Empty)]) { Key = TestKeys.Module(".") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "build.gradle.kts", toolchain, [app]);
         JvmLaunchConfiguration boot = new() { Name = "Boot", Module = ".", MainClass = "example.Application", BuildTask = "bootRun" };
 
@@ -136,8 +136,8 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         CreateGradleWrapper();
         WorkspaceTrust.Trust(root);
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
-        JvmModule rootModule = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes", "test"], []);
-        JvmModule core = new("core", "core", Path.Combine(root, "core"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes"], []);
+        JvmModule rootModule = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes", "test"], []) { Key = TestKeys.Module(".") };
+        JvmModule core = new("core", "core", Path.Combine(root, "core"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("core") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [rootModule, core]);
 
         Assert.Equal(":", JvmBuild.ModuleOnly(snapshot, "."));
@@ -168,9 +168,9 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         string mainOut = Path.Combine(appRoot, "build", "classes", "java", "main");
         string jmhOut = Directory.CreateDirectory(Path.Combine(appRoot, "build", "classes", "java", "jmh")).FullName;
         string jmhLibrary = Path.Combine(root, "jmh-core.jar");
-        JvmSourceSet main = new("app:main", "main", false, [], [mainOut], [], [new JvmClasspathEntry(mainOut, null, "app:main")]);
+        JvmSourceSet main = new("app:main", "main", false, [], [mainOut], [], [new JvmClasspathEntry(mainOut, null, "app:main")]) { Key = TestKeys.Set("app:main") };
         JvmSourceSet jmh = new("app:jmh", "jmh", false, [], [jmhOut], [],
-            [new JvmClasspathEntry(mainOut, null, "app:main"), new JvmClasspathEntry(jmhLibrary, "org.openjdk.jmh:jmh-core:1.37", null)]);
+            [new JvmClasspathEntry(mainOut, null, "app:main"), new JvmClasspathEntry(jmhLibrary, "org.openjdk.jmh:jmh-core:1.37", null)]) { Key = TestKeys.Set("app:jmh") };
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
         JvmModule app = new("app", "app", appRoot, [], new JvmClasspath([mainOut], [], [mainOut]), toolchain, toolchain, toolchain, ["classes"],
             [
@@ -178,7 +178,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
                 new JvmMainClass("demo.Bench", string.Empty) { SourceSet = "jmh" },
                 new JvmMainClass("demo.Gone", string.Empty) { SourceSet = "missing" },
             ])
-        { SourceSets = [main, jmh] };
+        { Key = TestKeys.Module("app"), SourceSets = [main, jmh] };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [app]);
 
         Assert.Equal("jmh", DirectJvmLaunchAdapter.LaunchSourceSet(app, "demo.Bench"));
@@ -204,7 +204,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         }
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
         JvmModule ui = new("ui", "ui", Path.Combine(root, "ui"), [], new JvmClasspath([javaFx], [], [javaFx]), toolchain, toolchain, toolchain,
-            ["classes", "run"], [new JvmMainClass("demo.Launcher", string.Empty) { Configured = true }]);
+            ["classes", "run"], [new JvmMainClass("demo.Launcher", string.Empty) { Configured = true }]) { Key = TestKeys.Module("ui") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [ui]);
 
         JvmLaunchConfiguration fxConfig = new() { Module = "ui", MainClass = "demo.Launcher" };
@@ -232,7 +232,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
             [
                 new JvmMainClass("example.Application", Path.Combine(sources, "Application.java")) { Configured = true },
                 new JvmMainClass("example.Tool", Path.Combine(sources, "Tool.java")),
-            ]);
+            ]) { Key = TestKeys.Module(".") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), toolchain, [app]);
         JvmLaunchConfiguration tool = new() { Name = "Tool", Module = ".", MainClass = "example.Tool" };
 
@@ -274,17 +274,17 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         string tuiMain = Path.Combine(tuiDir, "src", "main", "kotlin", "Main.kt");
 
         JvmModule rootModule = new(".", "proxenos", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
-            ["classes"], [new JvmMainClass("example.RootMainKt", rootMain)]);
+            ["classes"], [new JvmMainClass("example.RootMainKt", rootMain)]) { Key = TestKeys.Module(".") };
         JvmModule gui = new("gui", "gui", guiDir, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
-            ["classes", "hotRun", "runHot"], [new JvmMainClass("example.gui.MainKt", guiMain)]);
+            ["classes", "hotRun", "runHot"], [new JvmMainClass("example.gui.MainKt", guiMain)]) { Key = TestKeys.Module("gui") };
         JvmModule runtime = new("runtime", "runtime", runtimeDir, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
             ["classes", "run"],
             [
                 new JvmMainClass("example.runtime.HelperKt", runtimeHelper) { Configured = false },
                 new JvmMainClass("example.runtime.MainKt", runtimeMain) { Configured = true },
-            ]);
+            ]) { Key = TestKeys.Module("runtime") };
         JvmModule tui = new("tui", "tui", tuiDir, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
-            ["classes", "run"], [new JvmMainClass("example.tui.MainKt", tuiMain) { Configured = true }]);
+            ["classes", "run"], [new JvmMainClass("example.tui.MainKt", tuiMain) { Configured = true }]) { Key = TestKeys.Module("tui") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), toolchain,
             [rootModule, gui, runtime, tui]);
 

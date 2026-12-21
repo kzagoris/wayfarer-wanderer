@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -111,6 +112,8 @@ final class GradleEvaluator {
                 }
             }
             List<Protocol.BuildTarget> targets = new ArrayList<>();
+            Map<String, String> builds = new LinkedHashMap<>();
+            Set<List<String>> known = new HashSet<>();
             Set<String> inputs = new LinkedHashSet<>(rootInputs(root));
             for (String json : models) {
                 JsonObject model = Host.JSON.fromJson(json, JsonObject.class);
@@ -118,8 +121,14 @@ final class GradleEvaluator {
                 if (buildFiles instanceof JsonArray files) {
                     files.forEach(file -> inputs.add(file.getAsString()));
                 }
+                String buildRoot = model.remove("buildRoot").getAsString();
                 Protocol.BuildTarget target = withImportHome(Host.JSON.fromJson(model, Protocol.BuildTarget.class), importJvm);
-                GradleConnectionException failure = failed.get(":" + target.id());
+                String build = builds.computeIfAbsent(target.build(), path -> real(buildRoot));
+                if (!known.add(List.of(build, target.path()))) {
+                    // A build Gradle has twice, its folder reached by a link too: its projects are there already.
+                    continue;
+                }
+                GradleConnectionException failure = Protocol.ROOT_BUILD.equals(target.build()) ? failed.get(target.path()) : null;
                 if (failure != null) {
                     target = unconfigured(target, failure);
                     for (String name : List.of("build.gradle", "build.gradle.kts")) {
@@ -134,7 +143,8 @@ final class GradleEvaluator {
                     : Files.isRegularFile(root.resolve("settings.gradle")) ? root.resolve("settings.gradle").toString()
                     : Files.isRegularFile(root.resolve("build.gradle.kts")) ? root.resolve("build.gradle.kts").toString()
                     : root.resolve("build.gradle").toString();
-            return new Protocol.WorkspaceResult(params.generation(), root.toString(), "gradle", settings, importJvm, targets,
+            return new Protocol.WorkspaceResult(params.generation(), root.toString(), "gradle", settings, importJvm,
+                    builds.entrySet().stream().map(build -> new Protocol.Build(build.getKey(), build.getValue())).toList(), targets,
                     BuildInputs.stamp(inputs), null);
         } catch (GradleConnectionException | IllegalStateException failure) {
             context.cancellation().throwIfCancelled();
@@ -149,6 +159,15 @@ final class GradleEvaluator {
                     : new Problems.Problem(say(root, failure), new Protocol.Failure(Protocol.MISSING_JDK, jdk));
         } finally {
             closeQuietly(output);
+        }
+    }
+
+    /** A folder as the disk has it, links followed and in its own case; as it was given where the disk does not say. */
+    private static String real(String folder) {
+        try {
+            return Path.of(folder).toRealPath().toString();
+        } catch (IOException gone) {
+            return folder;
         }
     }
 
@@ -199,7 +218,7 @@ final class GradleEvaluator {
     private static Protocol.BuildTarget unconfigured(Protocol.BuildTarget target, Throwable failure) {
         Protocol.Requirement jdk = missingJdk(failure);
         Protocol.JvmEnvironment environment = jdk == null ? target.jvmBuildTarget() : new Protocol.JvmEnvironment(null, jdk.feature(), null, jdk);
-        return new Protocol.BuildTarget(target.id(), target.displayName(), target.baseDirectory(), target.languageIds(), environment, environment,
+        return new Protocol.BuildTarget(target.id(), target.build(), target.path(), target.displayName(), target.baseDirectory(), target.languageIds(), environment, environment,
                 List.of(), target.tasks(), List.of(), target.activeProfiles(), target.absentLibraries(), deepest(failure), target.siblings());
     }
 
@@ -276,7 +295,7 @@ final class GradleEvaluator {
     private static Protocol.BuildTarget withImportHome(Protocol.BuildTarget target, Protocol.Jvm importJvm) {
         Protocol.JvmEnvironment compile = fill(target.jvmBuildTarget(), importJvm);
         Protocol.JvmEnvironment run = fill(target.runEnvironment(), importJvm);
-        return new Protocol.BuildTarget(target.id(), target.displayName(), target.baseDirectory(), target.languageIds(), compile, run,
+        return new Protocol.BuildTarget(target.id(), target.build(), target.path(), target.displayName(), target.baseDirectory(), target.languageIds(), compile, run,
                 target.sourceSets(), target.tasks(), target.mainClasses(), target.activeProfiles(), target.absentLibraries(), target.problem(), target.siblings());
     }
 

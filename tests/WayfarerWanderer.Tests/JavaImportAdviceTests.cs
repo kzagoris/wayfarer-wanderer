@@ -177,7 +177,7 @@ public sealed class JavaImportAdviceTests
     {
         JvmToolchain jdk = new(null, java, null);
         JvmModule module = new("untitled2", "untitled2", root,
-            [new(Path.Combine(root, "src", "main", "java"), JvmSourceKind.MainJava)], new([], [], []), jdk, jdk, jdk, [], []);
+            [new(Path.Combine(root, "src", "main", "java"), JvmSourceKind.MainJava)], new([], [], []), jdk, jdk, jdk, [], []) { Key = TestKeys.Module("untitled2") };
         return new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), jdk, [module]);
     }
 }

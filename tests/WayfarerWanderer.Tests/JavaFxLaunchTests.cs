@@ -88,7 +88,7 @@ public sealed class JavaFxLaunchTests : IDisposable
         File.WriteAllText(Path.Combine(root, OperatingSystem.IsWindows() ? "mvnw.cmd" : "mvnw"), "");
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
         JvmModule module = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["compile"],
-            [new JvmMainClass("example.Launcher", string.Empty)]);
+            [new JvmMainClass("example.Launcher", string.Empty)]) { Key = TestKeys.Module(".") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, "pom.xml", toolchain, [module]);
 
         ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot, new JvmLaunchConfiguration
@@ -120,7 +120,7 @@ public sealed class JavaFxLaunchTests : IDisposable
         string classes = Directory.CreateDirectory(Path.Combine(root, "build", "classes", "java", "main")).FullName;
         string resources = Directory.CreateDirectory(Path.Combine(root, "build", "resources", "main")).FullName;
         string notBuilt = Path.Combine(root, "build", "classes", "kotlin", "main");
-        JvmSourceSet main = new("app:main", "main", false, [], [classes, resources, notBuilt], [], []);
+        JvmSourceSet main = new("app:main", "main", false, [], [classes, resources, notBuilt], [], []) { Key = TestKeys.Set("app:main") };
 
         ProcessStartInfo start = Command([classes], sets: [main]);
 
@@ -211,6 +211,7 @@ public sealed class JavaFxLaunchTests : IDisposable
         JvmModule module = new("app", "app", root, [], new JvmClasspath(runtime, [], runtime), toolchain, toolchain, toolchain, ["run"],
             [new JvmMainClass("example.App", string.Empty)])
         {
+            Key = TestKeys.Module("app"),
             SourceSets = sets ?? [],
         };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, "pom.xml", toolchain, [module]);

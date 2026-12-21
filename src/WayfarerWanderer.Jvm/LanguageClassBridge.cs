@@ -68,7 +68,7 @@ public sealed class LanguageClassBridge : IDisposable
         from module in snapshot.Modules
         // A model made by hand may have roots alone: they are its main set's.
         from set in module.SourceSets.Count > 0 ? module.SourceSets
-            : [new JvmSourceSet(module.Id + ":main", "main", false, module.SourceRoots, [], [], [])]
+            : [new JvmSourceSet(module.Id + ":main", "main", false, module.SourceRoots, [], [], []) { Key = new(module.Key, "main") }]
         where set.Languages.Count > 0 || set.Roots.Any(root => root.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin)
         select new Part(module, set);
 

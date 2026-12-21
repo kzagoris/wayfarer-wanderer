@@ -204,8 +204,9 @@ public sealed partial class WayfarerTools
 
     /// <summary>A module's folder by its name, as workspace lists it.</summary>
     private static string ModuleFolder(ProjectSession session, string? module) =>
-        session.Snapshot?.Modules.FirstOrDefault(m => string.Equals(m.Name, module, StringComparison.OrdinalIgnoreCase))?.Root
-        ?? throw new ArgumentException(module is null ? "scope module takes module, a name workspace lists"
+        module is not null && session.Snapshot is { } snapshot && snapshot.Called(module) is { Count: > 0 } called
+        ? called.Count == 1 ? called[0].Root : throw new ArgumentException($"Which module {module} is cannot be told.{snapshot.Meant(module)}")
+        : throw new ArgumentException(module is null ? "scope module takes module, a name workspace lists"
             : $"No module is named {module}: workspace lists them");
 
     [McpServerTool(Name = McpTools.VcsStatus, Title = "Changed files", ReadOnly = true), Description(

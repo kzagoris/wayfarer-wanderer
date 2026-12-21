@@ -1305,7 +1305,7 @@ public sealed class McpProfileTests
         {
             JvmToolchain toolchain = new(null, 21, null);
             JvmModule app = new("app", "app", Path.Combine(workspaceRoot, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
-                [], [new JvmMainClass("example.App", "")]);
+                [], [new JvmMainClass("example.App", "")]) { Key = TestKeys.Module("app") };
             return Task.FromResult(new WorkspaceSnapshot(generation, workspaceRoot, JvmBuildSystem.Maven, "pom.xml", toolchain, [app]));
         }
     }

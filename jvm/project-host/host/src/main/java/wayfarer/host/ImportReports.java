@@ -103,8 +103,14 @@ final class ImportReports {
         partial.accept(new Protocol.StepTaken(step));
     }
 
-    /** Splits what is written into lines (\n, a \r before it dropped) and hands each whole line on, as well as the bytes. */
+    /**
+     * Splits what is written into lines (\n, a \r before it dropped) and hands each whole line on, as well as the bytes. Of a
+     * line longer than {@link #LONGEST} the start is handed on: a person reads it, and the app takes no line without end.
+     */
     static final class Lines extends OutputStream {
+        /** In bytes. */
+        static final int LONGEST = 64 * 1024;
+
         private final OutputStream copy;
         private final Consumer<String> line;
         private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
@@ -120,7 +126,7 @@ final class ImportReports {
             if (b == '\n') {
                 emit();
             } else {
-                pending.write(b);
+                keep(new byte[] {(byte) b}, 0, 1);
             }
         }
 
@@ -130,12 +136,16 @@ final class ImportReports {
             int start = offset;
             for (int i = offset; i < offset + length; i++) {
                 if (bytes[i] == '\n') {
-                    pending.write(bytes, start, i - start);
+                    keep(bytes, start, i - start);
                     emit();
                     start = i + 1;
                 }
             }
-            pending.write(bytes, start, offset + length - start);
+            keep(bytes, start, offset + length - start);
+        }
+
+        private void keep(byte[] bytes, int offset, int length) {
+            pending.write(bytes, offset, Math.min(length, LONGEST - pending.size()));
         }
 
         @Override

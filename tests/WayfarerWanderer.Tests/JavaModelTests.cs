@@ -41,11 +41,11 @@ public sealed class JavaModelTests
                 JvmClasspathEntry Entry(string use) => use.Contains(':') && !Path.IsPathRooted(use) ? new(Output(use), null, use) : new(use, null, null);
                 return new JvmSourceSet($"{name}:{set}", set, isTest, [new(Path.Combine(at, "src", set, "java"), isTest ? JvmSourceKind.TestJava : JvmSourceKind.MainJava)],
                     [Output($"{name}:{set}")], [.. uses.Where(use => use[0] != '~').Select(Entry)], [.. uses.Select(use => Entry(use.TrimStart('~')))])
-                { Compiler = settings ?? new JvmCompilerSettings { Release = 17 } };
+                { Key = TestKeys.Set($"{name}:{set}"), Compiler = settings ?? new JvmCompilerSettings { Release = 17 } };
             }
             JvmSourceSet[] sets = [Set("main", main, compiler), Set("test", test ?? [], testCompiler)];
             Modules.RemoveAll(module => module.Id == name);
-            Modules.Add(new JvmModule(name, name, at, [.. sets.SelectMany(set => set.Roots)], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, [], []) { SourceSets = sets });
+            Modules.Add(new JvmModule(name, name, at, [.. sets.SelectMany(set => set.Roots)], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, [], []) { Key = TestKeys.Module(name), SourceSets = sets });
         }
 
         private string Output(string set) => Path.Combine(Root, set.Split(':')[0], "target", set.EndsWith(":test", StringComparison.Ordinal) ? "test-classes" : "classes");
@@ -377,6 +377,12 @@ public sealed class JavaModelTests
         Assert.Contains(unbuilt.Entries, e => e.Path == innerJar && !e.Closed);
         Assert.Contains(built.Entries, e => e.Path == builtJar && !e.Closed);
         Assert.DoesNotContain(built.Entries, e => e.Path == innerJar);
+
+        // So is that of a build this one includes, whose root project the import names without a colon as it does this one's own.
+        WorkspaceSnapshot snapshot = made.Snapshot();
+        JdtProject composite = JdtWorkspaceModels.Projects(snapshot with { Modules = [.. snapshot.Modules.Select(module => module.Id == "shaded"
+            ? module with { Key = module.Key with { Build = module.Key.Build with { Root = "/work/shaded" }, Path = ":" } } : module)] }).Single(p => p.Set == "uses-built:main");
+        Assert.Equal(built.Entries, composite.Entries);
 
         static void ReplaceMainClasspath(Made made, string moduleId, JvmClasspathEntry[] entries)
         {

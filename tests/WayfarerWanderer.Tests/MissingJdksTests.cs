@@ -78,7 +78,7 @@ public sealed class MissingJdksTests : IDisposable
     private static JvmToolchain Missing(JdkRequirement requirement) => new(null, requirement.Feature, null) { Requirement = requirement };
 
     private static JvmModule Module(string name, JvmToolchain compile, JvmToolchain runtime) =>
-        new(name, name, "/work/" + name, [], new JvmClasspath([], [], []), new JvmToolchain("/jdks/import", 21, null), compile, runtime, [], []);
+        new(name, name, "/work/" + name, [], new JvmClasspath([], [], []), new JvmToolchain("/jdks/import", 21, null), compile, runtime, [], []) { Key = TestKeys.Module(name) };
 
     private static WorkspaceSnapshot Snapshot(params JvmModule[] modules) =>
         new(1, "/work", JvmBuildSystem.Gradle, "/work/settings.gradle.kts", new JvmToolchain("/jdks/tooling", 21, null), modules);

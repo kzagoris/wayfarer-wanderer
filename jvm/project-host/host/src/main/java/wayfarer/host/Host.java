@@ -5,7 +5,6 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
-import java.io.BufferedReader;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -27,7 +26,14 @@ import java.util.concurrent.Executors;
 public final class Host {
     static final Gson JSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
 
+    /**
+     * The longest request read, in characters: far more than any, which name a folder, the IDE's JDKs and IntelliJ's libraries,
+     * some kilobytes in all.
+     */
+    static final int LONGEST_REQUEST = 16 * 1024 * 1024;
+
     private final Replies replies;
+    private final int longest;
     private final Map<Integer, Cancellation> running = new ConcurrentHashMap<>();
     private final ExecutorService workers = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "wayfarer-request");
@@ -37,6 +43,11 @@ public final class Host {
     private final Methods methods;
 
     Host(Replies replies, Methods methods) {
+        this(replies, methods, LONGEST_REQUEST);
+    }
+
+    Host(Replies replies, Methods methods, int longest) {
+        this.longest = longest;
         this.replies = replies;
         this.methods = methods;
     }
@@ -54,11 +65,14 @@ public final class Host {
     }
 
     void run(Reader input) {
-        try (BufferedReader lines = new BufferedReader(input)) {
-            String line;
-            while ((line = lines.readLine()) != null) {
-                if (!line.isBlank()) {
-                    accept(line);
+        try (input) {
+            BoundedLines lines = new BoundedLines(input, longest);
+            BoundedLines.Line line;
+            while ((line = lines.next()) != null) {
+                if (line.cut()) {
+                    refuse(line.text(), "the request is longer than the " + longest + " characters the project host reads");
+                } else if (!line.text().isBlank()) {
+                    accept(line.text());
                 }
             }
         } catch (IOException error) {
@@ -67,16 +81,26 @@ public final class Host {
         running.values().forEach(Cancellation::cancel);
     }
 
+    /** Answers a line that is no request by the id it starts with, or no one would: the app waits for it. */
+    private void refuse(String line, String why) {
+        String head = line.substring(0, Math.min(200, line.length()));
+        System.err.println("wayfarer host: " + why + ": " + head);
+        Integer id = BoundedLines.idOf(line);
+        if (id != null) {
+            replies.error(id, why);
+        }
+    }
+
     private void accept(String line) {
         Protocol.Request request;
         try {
             request = JSON.fromJson(line, Protocol.Request.class);
         } catch (JsonParseException error) {
-            System.err.println("wayfarer host: a request that does not read: " + error.getMessage());
+            refuse(line, "the request does not read");
             return;
         }
         if (request == null || request.method() == null) {
-            System.err.println("wayfarer host: a request without a method: " + line);
+            refuse(line, "the request names no method");
             return;
         }
         switch (request.method()) {

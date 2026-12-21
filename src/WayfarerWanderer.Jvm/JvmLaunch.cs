@@ -64,7 +64,7 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(configuration);
         JvmModule module = snapshot.Module(configuration.Module)
-            ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.");
+            ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.{snapshot.Meant(configuration.Module)}");
         if (!module.MainClasses.Any(main => main.ClassName == configuration.MainClass))
         {
             throw new InvalidDataException($"The main class '{configuration.MainClass}' is not in module '{module.Name}'.");
@@ -128,7 +128,7 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         ArgumentNullException.ThrowIfNull(configuration);
         WorkspaceTrust.Check(snapshot.Root);
         JvmModule module = snapshot.Module(configuration.Module)
-            ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
+            ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.{snapshot.Meant(configuration.Module)}");
         ProcessResult compiled = await (build ?? new JvmBuild()).RunAsync(
             snapshot, CompileRequest(snapshot, module, configuration.MainClass), output, cancellationToken).ConfigureAwait(false);
         if (compiled.ExitCode != 0)
@@ -319,7 +319,7 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(configuration);
         JvmModule module = snapshot.Module(configuration.Module)
-            ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.");
+            ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.{snapshot.Meant(configuration.Module)}");
         if (configuration.BuildTask.Length == 0)
         {
             return snapshot.BuildSystem == JvmBuildSystem.Gradle
@@ -404,7 +404,7 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
             return new JvmPreparedLaunch(Command(snapshot, configuration), null);
         }
         JvmModule module = snapshot.Module(configuration.Module)
-            ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
+            ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.{snapshot.Meant(configuration.Module)}");
         ProcessResult compiled = await new JvmBuild(runner).RunAsync(
             snapshot, DirectJvmLaunchAdapter.CompileRequest(snapshot, module, configuration.MainClass), output, cancellationToken).ConfigureAwait(false);
         if (compiled.ExitCode != 0)
@@ -522,7 +522,7 @@ public sealed class JvmLaunch
         if (snapshot.BuildSystem == JvmBuildSystem.Idea)
         {
             JvmModule module = snapshot.Module(configuration.Module)
-                ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.");
+                ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.{snapshot.Meant(configuration.Module)}");
             ProcessResult compiled = await new JvmBuild(runner).RunAsync(
                 snapshot,
                 DirectJvmLaunchAdapter.CompileRequest(snapshot, module, configuration.MainClass),

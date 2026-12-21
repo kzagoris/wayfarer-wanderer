@@ -5,7 +5,7 @@ import java.util.Set;
 
 /**
  * The methods a request may name beyond ping and cancel. The test methods exist only when the host is started with
- * WAYFARER_HOST_TEST set, for the client's tests of partial answers, errors, cancelling, a crash and a hang.
+ * WAYFARER_HOST_TEST set, for the client's tests of partial answers, errors, answers too long, cancelling, a crash and a hang.
  */
 public final class Methods {
     private static final Set<String> READER_THREAD = Set.of("test.hang");
@@ -47,6 +47,17 @@ public final class Methods {
                     context.partial(i);
                 }
                 return count;
+            }
+            case "test.long" -> {
+                System.err.println("y".repeat(count));
+                if (params.has("partial")) {
+                    context.partial("x".repeat(count));
+                    while (true) {
+                        context.cancellation().throwIfCancelled();
+                        Thread.sleep(20);
+                    }
+                }
+                return "x".repeat(count);
             }
             case "test.fail" -> throw new Problems.Problem(params.has("reason") ? params.get("reason").getAsString() : "failed on purpose");
             case "test.wait" -> {

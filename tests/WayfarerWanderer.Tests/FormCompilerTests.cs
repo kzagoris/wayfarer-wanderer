@@ -152,11 +152,12 @@ public sealed class FormCompilerTests
             string appOutput = Path.Combine(root, "out", "production", "app");
             JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 17, null);
             JvmModule core = new("core", "core", Path.Combine(root, "core"), [new JvmSourceRoot(coreSource, JvmSourceKind.MainJava)],
-                new JvmClasspath([], [], [coreOutput]), toolchain, toolchain, toolchain, ["classes"], []);
+                new JvmClasspath([], [], [coreOutput]), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("core") };
             JvmModule app = new("app", "app", Path.Combine(root, "app"), [new JvmSourceRoot(appSource, JvmSourceKind.MainJava)],
                 new JvmClasspath([coreOutput], [], [appOutput, coreOutput]), toolchain, toolchain, toolchain, ["classes"], [])
             {
-                SourceSets = [new JvmSourceSet("app:main", "main", false, [], [appOutput], [new JvmClasspathEntry(coreOutput, null, "core:main")], [])],
+                Key = TestKeys.Module("app"),
+                SourceSets = [new JvmSourceSet("app:main", "main", false, [], [appOutput], [new JvmClasspathEntry(coreOutput, null, "core:main")], []) { Key = TestKeys.Set("app:main") }],
             };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, Path.Combine(root, "app", "app.iml"), toolchain, [app, core]);
 
@@ -263,7 +264,7 @@ public sealed class FormCompilerTests
             JvmToolchain toolchain = new(jdk8, 8, "1.8");
             string output = Path.Combine(root, "out");
             JvmModule module = new("app", "app", root, [new JvmSourceRoot(src, JvmSourceKind.MainJava)],
-                new JvmClasspath([], [], [output]), toolchain, toolchain, toolchain, ["classes"], []);
+                new JvmClasspath([], [], [output]), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("app") };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, Path.Combine(root, "app.iml"), toolchain, [module]);
 
             var command = new IdeaJvmBuildAdapter().Command(snapshot, new JvmBuildRequest(root, "app", "classes", []));

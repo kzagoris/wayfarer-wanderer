@@ -43,14 +43,20 @@ final class Targets {
     private final Path root;
     private final List<MavenProject> projects;
     private final MavenModel.Request request;
+    private final Reactor reactor;
     private final List<File> failed = new ArrayList<>();
     private final Map<String, List<String>> processorPaths = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> generatorPhases = new LinkedHashMap<>();
 
-    Targets(Path root, List<MavenProject> projects, MavenModel.Request request) {
+    Targets(Path root, List<MavenProject> projects, Reactor reactor, MavenModel.Request request) {
         this.root = root;
         this.projects = projects;
+        this.reactor = reactor;
         this.request = request;
+    }
+
+    private String path(MavenProject project) {
+        return MavenModel.descriptor(root, project.getFile().toPath());
     }
 
     Target of(MavenProject project, DependencyResolutionResult resolved, String problem, RepositorySystem repositories, RepositorySystemSession session) {
@@ -64,6 +70,7 @@ final class Targets {
         Compiles.Compiler compiler = compiles.of(false, processors);
         Path base = project.getBasedir().toPath();
         target.id = MavenModel.relative(root, base);
+        target.path = path(project);
         target.displayName = project.getArtifactId();
         target.baseDirectory = base.toString();
         boolean kotlin = plugin(project, KOTLIN) != null;
@@ -88,7 +95,7 @@ final class Targets {
         }
         target.mainClasses = configuredMains(project);
         target.sourceSets = new ArrayList<>();
-        target.siblings = siblings(project);
+        target.siblings = siblings(project, resolved);
         Generators generators = new Generators(projects, session, generatorPhases);
         if (!"pom".equals(project.getPackaging())) {
             List<Dependency> dependencies = orderedDependencies(resolved);
@@ -105,13 +112,15 @@ final class Targets {
             test.generators = generators.of(project, true);
             target.sourceSets.add(test);
             for (Compiles.Extra extra : compiles.extras(processors)) {
-                SourceSet set = new SourceSet(target.id + ":" + extra.name(), extra.name(), false,
+                // An execution may be called main, and is not the module's main set.
+                String key = "execution:" + extra.name();
+                SourceSet set = new SourceSet(target.id + ":" + extra.name(), key, extra.name(), false,
                         dedupe(extra.roots().stream().map(path -> new SourceItem(path, "java", false)).toList()), List.of(extra.output()));
                 // Compiled over the main classes, which it stands in for on a newer Java.
-                List<DependencyModule> compile = new ArrayList<>(List.of(self(project, main.id, false)));
+                List<DependencyModule> compile = new ArrayList<>(List.of(self(project, false)));
                 compile.addAll(main.dependencyModules.get("compile"));
                 set.dependencyModules.put("compile", compile);
-                List<DependencyModule> runtime = new ArrayList<>(List.of(new DependencyModule(extra.output(), null, set.id)));
+                List<DependencyModule> runtime = new ArrayList<>(List.of(new DependencyModule(extra.output(), null, set.id, Reference.to(target.path, key))));
                 runtime.addAll(main.dependencyModules.get("runtime"));
                 set.dependencyModules.put("runtime", runtime);
                 set.compiler = extra.settings();
@@ -145,6 +154,7 @@ final class Targets {
         Path base = pom.toPath().getParent();
         Target target = new Target();
         target.id = MavenModel.relative(root, base);
+        target.path = MavenModel.descriptor(root, pom.toPath());
         target.displayName = base.getFileName().toString();
         target.baseDirectory = base.toString();
         target.languageIds = List.of("java");
@@ -157,11 +167,11 @@ final class Targets {
     }
 
     /** What the module depends on of the build's other modules, as its model declares it, and what it unpacks of them. */
-    private List<Sibling> siblings(MavenProject project) {
+    private List<Sibling> siblings(MavenProject project, DependencyResolutionResult resolved) {
         Set<Sibling> siblings = new LinkedHashSet<>();
         boolean files = takesFiles(project);
         for (org.apache.maven.model.Dependency dependency : project.getDependencies()) {
-            add(siblings, project, dependency.getGroupId(), dependency.getArtifactId(), dependency.getType(), dependency.getClassifier(),
+            add(siblings, project, resolved, dependency.getGroupId(), dependency.getArtifactId(), dependency.getVersion(), dependency.getType(), dependency.getClassifier(),
                     files ? PACKAGED : dependency.getScope());
         }
         for (Plugin plugin : project.getBuildPlugins()) {
@@ -169,7 +179,7 @@ final class Targets {
                 // maven-dependency-plugin's unpack and copy.
                 Xpp3Dom items = execution.getConfiguration() instanceof Xpp3Dom configuration ? configuration.getChild("artifactItems") : null;
                 for (Xpp3Dom item : items == null || "none".equals(execution.getPhase()) ? new Xpp3Dom[0] : items.getChildren()) {
-                    add(siblings, project, text(item.getChild("groupId")), text(item.getChild("artifactId")), text(item.getChild("type")),
+                    add(siblings, project, resolved, text(item.getChild("groupId")), text(item.getChild("artifactId")), text(item.getChild("version")), text(item.getChild("type")),
                             text(item.getChild("classifier")), PACKAGED);
                 }
             }
@@ -188,13 +198,41 @@ final class Targets {
                 && (execution.getGoals().contains("unpack-dependencies") || execution.getGoals().contains("copy-dependencies")));
     }
 
-    private void add(Set<Sibling> siblings, MavenProject project, String group, String artifact, String type, String classifier, String scope) {
-        for (MavenProject other : projects) {
-            if (other != project && other.getGroupId().equals(group) && other.getArtifactId().equals(artifact)) {
-                siblings.add(new Sibling(MavenModel.relative(root, other.getBasedir().toPath()), type == null ? "jar" : type,
-                        classifier == null ? "" : classifier, scope == null ? "compile" : scope));
+    /** Adds the module of the build that a dependency is, if it is one: of the version it asks for, as the classpath has it. */
+    private void add(Set<Sibling> siblings, MavenProject project, DependencyResolutionResult resolved, String group, String artifact, String version,
+            String type, String classifier, String scope) {
+        List<MavenProject> found = reactor.find(group, artifact, version(project, resolved, group, artifact, version));
+        if (found.isEmpty() || found.size() == 1 && found.get(0) == project) {
+            return;
+        }
+        String coordinates = group + ":" + artifact + ":" + found.get(0).getVersion();
+        siblings.add(new Sibling(found.size() == 1 ? MavenModel.relative(root, found.get(0).getBasedir().toPath()) : coordinates,
+                type == null ? "jar" : type, classifier == null ? "" : classifier, scope == null ? "compile" : scope,
+                found.size() == 1 ? Reference.to(path(found.get(0)), null) : Reference.unresolved(several(coordinates, found))));
+    }
+
+    /** The version a dependency comes to: the one it names, else (a range, or a plugin's item that names none) the one resolved
+     * or managed for the module; null where none says. */
+    private static String version(MavenProject project, DependencyResolutionResult resolved, String group, String artifact, String named) {
+        if (named != null && !named.startsWith("[") && !named.startsWith("(")) {
+            return named;
+        }
+        for (Dependency dependency : resolved == null ? List.<Dependency>of() : resolved.getDependencies()) {
+            if (dependency.getArtifact().getGroupId().equals(group) && dependency.getArtifact().getArtifactId().equals(artifact)) {
+                return dependency.getArtifact().getBaseVersion();
             }
         }
+        for (org.apache.maven.model.Dependency managed : project.getDependencyManagement() == null ? List.<org.apache.maven.model.Dependency>of()
+                : project.getDependencyManagement().getDependencies()) {
+            if (managed.getGroupId().equals(group) && managed.getArtifactId().equals(artifact)) {
+                return managed.getVersion();
+            }
+        }
+        return named;
+    }
+
+    private String several(String coordinates, List<MavenProject> modules) {
+        return modules.size() + " modules of the build are " + coordinates + ": " + String.join(", ", modules.stream().map(this::path).toList());
     }
 
     private SourceSet main(MavenProject project, boolean kotlin, List<Dependency> dependencies, List<String> named) {
@@ -211,10 +249,10 @@ final class Targets {
         }
         helperRoots(project, "add-resource").forEach(path -> sources.add(new SourceItem(path, "resources", false)));
         String id = MavenModel.relative(root, project.getBasedir().toPath());
-        SourceSet set = new SourceSet(id + ":main", "main", false, dedupe(sources),
+        SourceSet set = new SourceSet(id + ":main", "main", "main", false, dedupe(sources),
                 List.of(project.getBuild().getOutputDirectory()));
         set.dependencyModules.put("compile", entries(dependencies, Set.of("compile", "provided", "system"), null));
-        set.dependencyModules.put("runtime", entries(dependencies, Set.of("compile", "runtime"), self(project, id + ":main", false)));
+        set.dependencyModules.put("runtime", entries(dependencies, Set.of("compile", "runtime"), self(project, false)));
         return set;
     }
 
@@ -232,23 +270,35 @@ final class Targets {
         }
         helperRoots(project, "add-test-resource").forEach(path -> sources.add(new SourceItem(path, "resources", false)));
         String id = MavenModel.relative(root, project.getBasedir().toPath());
-        SourceSet set = new SourceSet(id + ":test", "test", true, dedupe(sources),
+        SourceSet set = new SourceSet(id + ":test", "test", "test", true, dedupe(sources),
                 List.of(project.getBuild().getTestOutputDirectory()));
         Set<String> all = Set.of("compile", "provided", "system", "runtime", "test");
         List<DependencyModule> compile = new ArrayList<>();
-        compile.add(self(project, id + ":main", false));
+        compile.add(self(project, false));
         compile.addAll(entries(dependencies, all, null));
         set.dependencyModules.put("compile", compile);
         List<DependencyModule> runtime = new ArrayList<>();
-        runtime.add(self(project, id + ":test", true));
-        runtime.add(self(project, id + ":main", false));
+        runtime.add(self(project, true));
+        runtime.add(self(project, false));
         runtime.addAll(entries(dependencies, all, null));
         set.dependencyModules.put("runtime", runtime);
         return set;
     }
 
-    private static DependencyModule self(MavenProject project, String ref, boolean test) {
-        return new DependencyModule(test ? project.getBuild().getTestOutputDirectory() : project.getBuild().getOutputDirectory(), null, ref);
+    private DependencyModule self(MavenProject project, boolean test) {
+        String set = test ? "test" : "main";
+        return module(project, test ? project.getBuild().getTestOutputDirectory() : project.getBuild().getOutputDirectory(), set, Reference.to(path(project), set));
+    }
+
+    private DependencyModule module(MavenProject project, String file, String set, Reference target) {
+        return new DependencyModule(file, null, MavenModel.relative(root, project.getBasedir().toPath()) + ":" + set, target);
+    }
+
+    /** What an artifact of a module is of it: the set whose folder it is, or a file it packaged, shown by its main set and of no one. */
+    private DependencyModule module(MavenProject project, Artifact artifact) {
+        String set = Reactor.set(artifact);
+        return module(project, artifact.getFile().getPath(), "tests".equals(artifact.getClassifier()) ? "test" : "main",
+                set != null ? Reference.to(path(project), set) : Reference.unresolved(artifact.getFile().getName() + " is a file " + path(project) + " packages"));
     }
 
     private List<DependencyModule> entries(List<Dependency> dependencies, Set<String> scopes, DependencyModule first) {
@@ -257,23 +307,18 @@ final class Targets {
             entries.add(first);
         }
         for (Dependency dependency : dependencies) {
-            if (!scopes.contains(dependency.getScope()) || dependency.getArtifact().getFile() == null) {
+            if (!scopes.contains(dependency.getScope())) {
                 continue;
             }
             Artifact artifact = dependency.getArtifact();
-            String path = artifact.getFile().getPath();
-            MavenProject sibling = projects.stream()
-                    .filter(p -> p.getGroupId().equals(artifact.getGroupId()) && p.getArtifactId().equals(artifact.getArtifactId())
-                            && p.getVersion().equals(artifact.getBaseVersion()))
-                    .findFirst().orElse(null);
-            if (sibling != null) {
-                boolean tests = "tests".equals(artifact.getClassifier());
-                entries.add(new DependencyModule(path, null,
-                        MavenModel.relative(root, sibling.getBasedir().toPath()) + (tests ? ":test" : ":main")));
-            } else {
-                String coordinates = artifact.getGroupId() + ":" + artifact.getArtifactId() + ":" + artifact.getBaseVersion()
-                        + (artifact.getClassifier().isEmpty() ? "" : ":" + artifact.getClassifier());
-                entries.add(new DependencyModule(path, coordinates, null));
+            String coordinates = artifact.getGroupId() + ":" + artifact.getArtifactId() + ":" + artifact.getBaseVersion()
+                    + (artifact.getClassifier().isEmpty() ? "" : ":" + artifact.getClassifier());
+            List<MavenProject> siblings = reactor.find(artifact.getGroupId(), artifact.getArtifactId(), artifact.getBaseVersion());
+            if (siblings.size() > 1) {
+                // No file of either stands in for it, nor one the repository has of an earlier build.
+                entries.add(new DependencyModule(null, coordinates, null, Reference.unresolved(several(coordinates, siblings))));
+            } else if (artifact.getFile() != null) {
+                entries.add(siblings.isEmpty() ? new DependencyModule(artifact.getFile().getPath(), coordinates, null, null) : module(siblings.get(0), artifact));
             }
         }
         return entries;
@@ -471,6 +516,8 @@ final class Targets {
     // The protocol's build target, as JSON field names.
     static final class Target {
         String id;
+        final String build = Reference.BUILD;
+        String path;
         String displayName;
         String baseDirectory;
         List<String> languageIds;
@@ -493,6 +540,7 @@ final class Targets {
 
     static final class SourceSet {
         final String id;
+        final String key;
         final String name;
         final boolean test;
         final List<SourceItem> sources;
@@ -503,8 +551,9 @@ final class Targets {
         List<LanguageSources> languages = List.of();
         List<Generator> generators = List.of();
 
-        SourceSet(String id, String name, boolean test, List<SourceItem> sources, List<String> outputs) {
+        SourceSet(String id, String key, String name, boolean test, List<SourceItem> sources, List<String> outputs) {
             this.id = id;
+            this.key = key;
             this.name = name;
             this.test = test;
             this.sources = sources;
@@ -557,13 +606,26 @@ final class Targets {
     record Generator(String path, List<String> producers) {
     }
 
-    record Sibling(String module, String type, String classifier, String scope) {
+    record Sibling(String module, String type, String classifier, String scope, Reference target) {
     }
 
     record SourceItem(String uri, String kind, boolean generated) {
     }
 
-    record DependencyModule(String path, String coordinates, String moduleRef) {
+    record DependencyModule(String path, String coordinates, String moduleRef, Reference target) {
+    }
+
+    record Reference(String build, String module, String sourceSet, String unresolved) {
+        /** A reactor is one build. */
+        static final String BUILD = ":";
+
+        static Reference to(String module, String sourceSet) {
+            return new Reference(BUILD, module, sourceSet, null);
+        }
+
+        static Reference unresolved(String why) {
+            return new Reference(null, null, null, why);
+        }
     }
 
     record MainClass(String className, String sourcePath, String origin, String sourceSet) {

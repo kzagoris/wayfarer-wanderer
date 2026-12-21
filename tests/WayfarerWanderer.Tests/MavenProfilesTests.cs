@@ -24,13 +24,14 @@ public sealed class MavenProfilesTests : IDisposable
         string core = Path.Combine(root, "core");
         return new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), none,
         [
-            new(".", "top", root, [], new JvmClasspath([], [], []), none, none, none, [], []) { ActiveProfiles = ["auto"] },
+            new(".", "top", root, [], new JvmClasspath([], [], []), none, none, none, [], []) { Key = TestKeys.Module("."), ActiveProfiles = ["auto"] },
             new("core", "core", core, [], new JvmClasspath([], [], []), none, none, none, [], [])
             {
+                Key = TestKeys.Module("core"),
                 SourceSets = [new("core:main", "main", false, [new(Path.Combine(core, "src", "main", "java"), JvmSourceKind.MainJava)], [], [], [])
-                    { Generators = [new(Path.Combine(core, "target", "generated-sources"), ["x:y"])] }],
+                    { Key = TestKeys.Set("core:main"), Generators = [new(Path.Combine(core, "target", "generated-sources"), ["x:y"])] }],
             },
-            new("torn", "torn", Path.Combine(root, "torn"), [], new JvmClasspath([], [], []), none, none, none, [], []) { Problem = "no POM" },
+            new("torn", "torn", Path.Combine(root, "torn"), [], new JvmClasspath([], [], []), none, none, none, [], []) { Key = TestKeys.Module("torn"), Problem = "no POM" },
         ]);
     }
 

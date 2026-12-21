@@ -58,7 +58,7 @@ public static class JvmProjectStructure
         snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
 
     /// <summary>The module file an IntelliJ module is kept in.</summary>
-    public static string ImlOf(JvmModule module) => Path.Combine(module.Root, module.Id + ".iml");
+    public static string ImlOf(JvmModule module) => Path.Combine(module.Root, module.Name + ".iml");
 
     /// <summary>A library root as the Libraries page names it: the jar's or folder's own name, as IntelliJ lists them,
     /// not its whole URL (<c>jar://$PROJECT_DIR$/lib/sqlite-jdbc.jar!/</c> is <c>sqlite-jdbc.jar</c>).</summary>
@@ -200,10 +200,9 @@ public static class JvmProjectStructure
                 ? [rootModule]
                 : throw new ArgumentException($"The project has {snapshot.Modules.Count} modules ({string.Join(", ", snapshot.Modules.Select(m => m.Name))}): specify module", nameof(module));
         }
-        JvmModule? matched = snapshot.Modules.FirstOrDefault(m => m.Id.Equals(module, StringComparison.OrdinalIgnoreCase)
-            || m.Name.Equals(module, StringComparison.OrdinalIgnoreCase));
-        return matched is not null
-            ? [matched]
+        IReadOnlyList<JvmModule> called = snapshot.Called(module);
+        return called.Count == 1 ? called
+            : called.Count > 1 ? throw new ArgumentException($"Which module '{module}' is cannot be told.{snapshot.Meant(module)}", nameof(module))
             : throw new ArgumentException($"No module named '{module}'; modules are: {string.Join(", ", snapshot.Modules.Select(m => m.Name))}", nameof(module));
     }
 

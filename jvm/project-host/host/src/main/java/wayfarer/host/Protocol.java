@@ -10,13 +10,24 @@ import java.util.Map;
  * or {@code {"id":N,"error":"…"}}, with a {@link Failure} under {@code failure} where the window can offer a way out. The first line, id 0, says which protocol and JVM the host runs on, or why it cannot
  * start. Names in the model follow the Build Server Protocol: build targets, sources, dependency modules and JVM
  * environments. The golden examples under {@code protocol/} are read by the tests on both sides.
+ *
+ * <p>What a module is, is said apart from what it is called: a {@link BuildTarget}'s {@code id} and {@code displayName} are
+ * what the person and the build tool's command line name it by, and may be another's too; the {@link Build} it is in and its
+ * {@code path} there are its own alone, and are what a {@link Reference} names.
  */
 public final class Protocol {
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     public static final String IMPORT = "import";
     public static final String CANCEL = "cancel";
     public static final String PING = "ping";
+
+    /**
+     * The longest answer written, in bytes and so no more characters than that, as the app reads no longer one
+     * (HostProtocol.LongestAnswer, the same number): twice what Elasticsearch's 543 modules take, and as much as a host of
+     * 512 MB has room for beside the model it writes.
+     */
+    static final int LONGEST_ANSWER = 128 * 1024 * 1024;
 
     private Protocol() {
     }
@@ -88,6 +99,32 @@ public final class Protocol {
     public record OutputLine(String output) {
     }
 
+    /**
+     * One build of the workspace: {@code path} is what the build tool itself tells it by, {@code root} its folder. Gradle has
+     * one for the build imported (":"), each build it includes (":tools") and each buildSrc (":lib:buildSrc"); Maven and
+     * IntelliJ have the one, ":". Two paths of one root are one build, reached by two routes.
+     */
+    public record Build(String path, String root) {
+    }
+
+    /**
+     * A module of the workspace, or one of its source sets, that another uses: its {@link Build#path}, its
+     * {@link BuildTarget#path} there and the {@link SourceSet#key} (null for the module). Where the importer cannot say
+     * which it is, {@code unresolved} says why.
+     */
+    public record Reference(String build, String module, String sourceSet, String unresolved) {
+        public static Reference to(String module, String sourceSet) {
+            return new Reference(ROOT_BUILD, module, sourceSet, null);
+        }
+
+        public static Reference unresolved(String why) {
+            return new Reference(null, null, null, why);
+        }
+    }
+
+    /** The {@link Build#path} of the build that was opened. */
+    public static final String ROOT_BUILD = ":";
+
     /** The answer to an import: the whole model of one generation. */
     public record WorkspaceResult(
             long generation,
@@ -95,6 +132,7 @@ public final class Protocol {
             String buildSystem,
             String buildFile,
             Jvm importJvm,
+            List<Build> builds,
             List<BuildTarget> targets,
             List<BuildInput> buildInputs,
             String outputRoot) {
@@ -105,11 +143,14 @@ public final class Protocol {
     }
 
     /**
-     * One module. {@code jvmBuildTarget} is the JDK it compiles with and {@code runEnvironment} the JDK it runs on;
+     * One module, {@code path} in the {@code build} of that {@link Build#path}: Gradle's path of the project there (":kit"), or
+     * where its descriptor lies in the build ("core/pom.xml", "core/core.iml"). {@code jvmBuildTarget} is the JDK it compiles with and {@code runEnvironment} the JDK it runs on;
      * {@code problem} says why part of it could not be evaluated while the rest stands.
      */
     public record BuildTarget(
             String id,
+            String build,
+            String path,
             String displayName,
             String baseDirectory,
             List<String> languageIds,
@@ -127,9 +168,9 @@ public final class Protocol {
     /**
      * What a Maven module depends on of another module of its build, by type and classifier ("" for none): its classes, its
      * test jar or another file it packages, each there from another phase. {@code scope} is Maven's, or {@code packaged} where
-     * a plugin takes the file itself.
+     * a plugin takes the file itself. {@code target} is the module {@code module} names.
      */
-    public record Sibling(String module, String type, String classifier, String scope) {
+    public record Sibling(String module, String type, String classifier, String scope, Reference target) {
     }
 
     /**
@@ -147,11 +188,13 @@ public final class Protocol {
     }
 
     /**
-     * {@code jdk} is the JDK the set's own compile runs on, where that may be another than its module's (a multi-release
+     * {@code key} tells the set from the module's others, which its {@code name} may not: "main", or "execution:main" for what a
+     * Maven execution of that name compiles. {@code jdk} is the JDK the set's own compile runs on, where that may be another than its module's (a multi-release
      * jar's {@code main22}); null for the module's.
      */
     public record SourceSet(
             String id,
+            String key,
             String name,
             boolean test,
             List<SourceItem> sources,
@@ -205,9 +248,18 @@ public final class Protocol {
 
     /**
      * One classpath entry, in order: its file, and either the library coordinates (group:artifact:version[:classifier])
-     * or the source set whose outputs it is.
+     * or the source set whose outputs it is: {@code moduleRef} its id, to show, and {@code target} which it is. The {@code path}
+     * is null of what is known to be used and not which file it is: no other's stands in for it.
      */
-    public record DependencyModule(String path, String coordinates, String moduleRef) {
+    public record DependencyModule(String path, String coordinates, String moduleRef, Reference target) {
+        /** A library's file. */
+        public DependencyModule(String path, String coordinates) {
+            this(path, coordinates, null, null);
+        }
+
+        static DependencyModule unresolved(String coordinates, String why) {
+            return new DependencyModule(null, coordinates, null, Reference.unresolved(why));
+        }
     }
 
     /**

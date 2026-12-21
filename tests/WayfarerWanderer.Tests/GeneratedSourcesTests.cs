@@ -29,7 +29,7 @@ public sealed class GeneratedSourcesTests : IDisposable
     }
 
     private static JvmModule Uses(string id, params JvmSibling[] siblings) =>
-        new(id, id, id, [], new JvmClasspath([], [], []), None, None, None, [], []) { Siblings = siblings };
+        new(id, id, id, [], new JvmClasspath([], [], []), None, None, None, [], []) { Key = TestKeys.Module(id), Siblings = siblings };
 
     [Fact]
     public void MavenGoesAsFarAsItsModulesNeedOfEachOther()
@@ -99,7 +99,7 @@ public sealed class GeneratedSourcesTests : IDisposable
             Assert.Equal(["maker-maven-plugin:make"], main.Producers);
             Assert.Equal(Path.Combine(root, "made", "target", "generated-sources"), main.Path, PathNames.Comparer);
             Assert.Equal(["maker-maven-plugin:check"], Assert.Single(made.SourceSet("test")!.Generators).Producers);
-            Assert.Equal([new JvmSibling("maker", "test-jar", "", "test")], made.Siblings);
+            Assert.Equal([new JvmSibling("maker", "test-jar", "", "test") { Target = snapshot.Module("maker")!.Key }], made.Siblings);
             Assert.Empty(snapshot.Module("maker")!.SourceSet("main")!.Generators);
 
             GeneratedSourceRoot State() => GeneratedSources.Of(snapshot).Single(at => at.Set.Id == "made:main");

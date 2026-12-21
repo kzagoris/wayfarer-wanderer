@@ -86,15 +86,15 @@ final class ImportJvms {
             if (t.sourceSets() != null) {
                 sets = new ArrayList<>();
                 for (Protocol.SourceSet s : t.sourceSets()) {
-                    sets.add(new Protocol.SourceSet(s.id(), s.name(), s.test(), s.sources(), s.outputs(), s.dependencyModules(), s.compiler(),
+                    sets.add(new Protocol.SourceSet(s.id(), s.key(), s.name(), s.test(), s.sources(), s.outputs(), s.dependencyModules(), s.compiler(),
                             moved(s.jdk(), old, best), s.languages(), s.generators()));
                 }
             }
-            targets.add(new Protocol.BuildTarget(t.id(), t.displayName(), t.baseDirectory(), t.languageIds(), moved(t.jvmBuildTarget(), old, best),
+            targets.add(new Protocol.BuildTarget(t.id(), t.build(), t.path(), t.displayName(), t.baseDirectory(), t.languageIds(), moved(t.jvmBuildTarget(), old, best),
                     moved(t.runEnvironment(), old, best), sets, t.tasks(), t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem(),
                     t.siblings()));
         }
-        return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(), best, targets,
+        return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(), best, result.builds(), targets,
                 result.buildInputs(), result.outputRoot());
     }
 
@@ -317,12 +317,12 @@ final class ImportJvms {
     static Protocol.WorkspaceResult settle(Protocol.WorkspaceResult result, Protocol.ImportParams params) {
         List<Protocol.BuildTarget> targets = new ArrayList<>();
         for (Protocol.BuildTarget t : result.targets()) {
-            targets.add(new Protocol.BuildTarget(t.id(), t.displayName(), t.baseDirectory(), t.languageIds(),
+            targets.add(new Protocol.BuildTarget(t.id(), t.build(), t.path(), t.displayName(), t.baseDirectory(), t.languageIds(),
                     settle(t.jvmBuildTarget(), params), settle(t.runEnvironment(), params), settleSets(t.sourceSets(), params), t.tasks(),
                     t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem(), t.siblings()));
         }
         return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(),
-                result.importJvm(), targets, result.buildInputs(), result.outputRoot());
+                result.importJvm(), result.builds(), targets, result.buildInputs(), result.outputRoot());
     }
 
     /** Each set whose compile asks for a JDK the build tool did not find given one of the table, where one meets it. */
@@ -332,7 +332,7 @@ final class ImportJvms {
         }
         List<Protocol.SourceSet> settled = new ArrayList<>();
         for (Protocol.SourceSet s : sets) {
-            settled.add(s.jdk() == null || s.jdk().required() == null ? s : new Protocol.SourceSet(s.id(), s.name(), s.test(), s.sources(),
+            settled.add(s.jdk() == null || s.jdk().required() == null ? s : new Protocol.SourceSet(s.id(), s.key(), s.name(), s.test(), s.sources(),
                     s.outputs(), s.dependencyModules(), s.compiler(), settle(s.jdk(), params), s.languages(), s.generators()));
         }
         return settled;

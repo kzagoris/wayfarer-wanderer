@@ -295,7 +295,7 @@ public sealed class HelperWatchdogTests
         string option = Assert.Single(HelperFolders.JvmOptions());
         JvmToolchain none = new(null, null, null);
         JvmModule module = new("app", "app", Path.GetTempPath(), [], new JvmClasspath([], [], [Path.Combine(Path.GetTempPath(), "lib.jar")]),
-            none, none, new JvmToolchain(Path.GetTempPath(), 21, null), [], []);
+            none, none, new JvmToolchain(Path.GetTempPath(), 21, null), [], []) { Key = TestKeys.Module("app") };
         (ProcessStartInfo? start, _) = JvmPreviewers.Command(module, "previewer.jar", "app.Main", ["-Djava.awt.headless=true"]);
         Assert.Equal(option, start!.ArgumentList[0]);
         Assert.Equal("-Djava.awt.headless=true", start.ArgumentList[1]);

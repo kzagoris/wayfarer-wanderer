@@ -135,7 +135,7 @@ public sealed class RefreshProblemsTests : IDisposable
                 : new(pomPath, -1, -1);
             JvmSourceRoot[] roots = [.. sourceRoots.Select(r => new JvmSourceRoot(r, r.Contains("kotlin", StringComparison.OrdinalIgnoreCase) ? JvmSourceKind.MainKotlin : JvmSourceKind.MainJava))];
             JvmToolchain none = new(null, null, null);
-            JvmModule module = new("app", "app", workspaceRoot, roots, new JvmClasspath([], [], []), none, none, none, [], []);
+            JvmModule module = new("app", "app", workspaceRoot, roots, new JvmClasspath([], [], []), none, none, none, [], []) { Key = TestKeys.Module("app") };
             WorkspaceSnapshot snapshot = new(generation, workspaceRoot, JvmBuildSystem.Maven, pomPath, none, [module])
             {
                 BuildInputs = [input],

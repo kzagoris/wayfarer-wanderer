@@ -222,7 +222,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             throw new InvalidDataException($"IntelliJ course projects have no '{request.Task}' task.");
         }
         JvmModule module = snapshot.Module(request.Module)
-            ?? throw new InvalidDataException($"The module '{request.Module}' is not in snapshot {snapshot.Generation}.");
+            ?? throw new InvalidDataException($"The module '{request.Module}' is not in snapshot {snapshot.Generation}.{snapshot.Meant(request.Module)}");
         JvmToolchain toolchain = module.CompileToolchain;
         if (string.IsNullOrWhiteSpace(toolchain.Home) || !Directory.Exists(toolchain.Home))
         {

@@ -260,8 +260,9 @@ public sealed class JdtlsKotlinBundleTests
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, pom, none,
                 [new(".", "generated", root, [], new JvmClasspath([], [], []), none, none, none, [], [])
                 {
+                    Key = TestKeys.Module("."),
                     SourceSets = [new(".:main", "main", false, [new(Path.Combine(root, "src", "main", "java"), JvmSourceKind.MainJava)],
-                        [Path.Combine(root, "target", "classes")], [], []) { Compiler = new() { Release = 17 } }],
+                        [Path.Combine(root, "target", "classes")], [], []) { Key = TestKeys.Set(".:main"), Compiler = new() { Release = 17 } }],
                 }]);
             string[] Errors(JvmLanguageClient java) => KotlinClassBridgeTests.Errors(java, main);
             string Said(JvmLanguageClient java) => string.Join("\n", java.Diagnostics.SelectMany(file => file.Value.Select(d => $"{file.Key}: {d.Message}")));
@@ -311,7 +312,7 @@ public sealed class JdtlsKotlinBundleTests
             string newer = Path.Combine(folder, "lombok-1.18.39-4050.jar"), older = Path.Combine(folder, "lombok-1.18.9.jar");
             JvmToolchain none = new(null, null, null);
             WorkspaceSnapshot With(params string[] compile) => new(1, folder, JvmBuildSystem.Maven, "pom.xml", none,
-                [new("app", "app", folder, [], new JvmClasspath(compile, [], []), none, none, none, [], [])]);
+                [new("app", "app", folder, [], new JvmClasspath(compile, [], []), none, none, none, [], []) { Key = TestKeys.Module("app") }]);
 
             Assert.Null(JdtlsLombok.Jar(null, [newer]));
             Assert.Null(JdtlsLombok.Jar(With(binding), [newer]));

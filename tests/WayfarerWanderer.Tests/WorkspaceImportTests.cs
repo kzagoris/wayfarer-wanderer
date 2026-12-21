@@ -104,6 +104,10 @@ public sealed class WorkspaceImportTests
             Assert.Equal(["", "buildSrc", "lib", "lib/buildSrc", "logic"], snapshot.Modules.Select(module => Path.GetRelativePath(PathNames.Canonical(root), PathNames.Canonical(module.Root)).TrimStart('.').Replace('\\', '/')).Order(StringComparer.Ordinal));
             Assert.Equal(snapshot.Modules.Count, snapshot.Modules.Select(module => module.Id).Distinct(StringComparer.Ordinal).Count());
             Assert.All(snapshot.Modules, module => Assert.Null(module.Problem));
+            Assert.Equal(5, snapshot.Modules.Select(module => module.Key).Distinct().Count());
+            // Each its own build, by its folder, though logic is reached from the root and from lib.
+            Assert.All(snapshot.Modules, module => Assert.Equal((":", PathNames.Canonical(module.Root)), (module.Key.Path, module.Key.Build.Root)));
+            Assert.Equal([":", ":buildSrc", ":lib", ":lib:buildSrc", ":logic"], snapshot.Builds.Select(build => build.Path).Order(StringComparer.Ordinal));
             JvmModule source = snapshot.Module("buildSrc")!;
             Assert.Contains(source.SourceSet("main")!.CompileClasspath, entry => Path.GetFileName(entry.Path).StartsWith("gradle-api", StringComparison.Ordinal));
             foreach (string module in new[] { source.Id, "lib:buildSrc" })
@@ -188,6 +192,8 @@ public sealed class WorkspaceImportTests
             Assert.Null(snapshot.Module("after")!.Problem);
             Assert.Equal("good:main", Assert.Single(snapshot.Module("after")!.SourceSet("main")!.CompileClasspath).ModuleRef);
             Assert.Contains(snapshot.BuildInputs, input => PathNames.Same(input.Path, Path.Combine(root, "bad", "pom.xml")));
+            Assert.Equal(["after/pom.xml", "bad/pom.xml", "good/pom.xml", "pom.xml"], snapshot.Modules.Select(module => module.Key.Path).Order(StringComparer.Ordinal));
+            Assert.Equal(new JvmSourceSetKey(snapshot.Module("good")!.Key, "main"), snapshot.Module("after")!.SourceSet("main")!.CompileClasspath[0].Target);
         }
         finally
         {
@@ -341,7 +347,7 @@ public sealed class WorkspaceImportTests
 
     /// <summary>What a set uses of an included build is that build's, its root project no less than another, wherever its
     /// folder lies.</summary>
-    [Fact(Skip = "The root project of an included build in the project's folder is taken for the project's own root. See docs/todo.md, \"Gradle import: the root of a nested included build\".")]
+    [Fact]
     public async Task TheRootOfANestedIncludedBuildIsThatBuilds()
     {
         string root = Copy("gradle");
@@ -356,6 +362,21 @@ public sealed class WorkspaceImportTests
             WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
             Assert.NotNull(snapshot.Module("tools")!.SourceSet("main"));
             Assert.Equal(["tools:main"], Uses(snapshot, snapshot.Module("library")!.SourceSet("main")!.CompileClasspath));
+            JvmModuleKey library = snapshot.Module("library")!.Key, tools = snapshot.Module("tools")!.Key;
+            Assert.Equal((":library", ":"), (library.Path, tools.Path));
+            Assert.NotEqual(library.Build, tools.Build);
+
+            // Named anew as a project of the build that includes it is, and listed after another: still the one the library uses.
+            Write(root, "settings.gradle.kts", "rootProject.name = \"outer\"\nincludeBuild(\"first\")\ninclude(\"renamed\", \"library\")\nproject(\":renamed\").projectDir = file(\"own\")\nincludeBuild(\"tools\")\n");
+            Write(root, "own/build.gradle", "plugins { id 'java-library' }\n");
+            Write(root, "first/settings.gradle", "rootProject.name = 'first'\n");
+            Write(root, "tools/settings.gradle", "rootProject.name = 'renamed'\n");
+            Write(root, "library/build.gradle", "plugins { id 'java-library' }\ndependencies { implementation 'example:renamed:1' }\n");
+            WorkspaceSnapshot again = await new ProjectHostImporter().ImportAsync(root, 2, TestContext.Current.CancellationToken);
+            Assert.Equal(library, again.Module("library")!.Key);
+            Assert.Equal([new JvmModuleKey(library.Build, ":renamed"), tools], again.Modules.Where(module => module.Id == "renamed").Select(module => module.Key));
+            Assert.All(again.Module("library")!.SourceSet("main")!.CompileClasspath, entry => Assert.Equal(new(tools, "main"), entry.Target));
+            Assert.NotEmpty(again.Module("library")!.SourceSet("main")!.CompileClasspath);
         }
         finally
         {
@@ -464,6 +485,94 @@ public sealed class WorkspaceImportTests
             string generated = Path.Combine(root, "app", "target", "generated-sources", "version");
             Assert.Equal(JvmSourceKind.Generated, Assert.Single(app.SourceSet("main")!.Roots, at => PathNames.Same(at.Path, generated)).Kind);
             Assert.Equal(JvmSourceKind.MainJava, Assert.Single(app.SourceSet("main")!.Roots, at => PathNames.Same(at.Path, Path.Combine(root, "app", "src", "main", "java"))).Kind);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>Two IntelliJ modules of one name are each chosen, built and changed by where they lie. The name alone, as a
+    /// configuration saved while there was one has it, chooses neither and says which there are.</summary>
+    [Fact]
+    public async Task IntelliJModulesOfOneNameAreChosenByWhereTheyLie()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Copy("idea/multi");
+        string modules = Path.Combine(root, ".idea", "modules.xml"), text = await File.ReadAllTextAsync(modules, cancel);
+        string iml = await File.ReadAllTextAsync(Path.Combine(root, "core", "core.iml"), cancel);
+        foreach (string at in new[] { "one", "two" })
+        {
+            Write(root, $"{at}/util.iml", iml);
+            Write(root, $"{at}/src/{at}/Main.java", $"package {at};\n\npublic class Main {{ public static void main(String[] args) {{ }} }}\n");
+            text = text.Replace("</modules>", $"<module fileurl=\"file://$PROJECT_DIR$/{at}/util.iml\" filepath=\"$PROJECT_DIR$/{at}/util.iml\" /></modules>", StringComparison.Ordinal);
+        }
+        await File.WriteAllTextAsync(modules, text, cancel);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            Assert.Equal(["app", "core", "one/util.iml", "two/util.iml"], snapshot.Modules.Select(module => module.Id).Order(StringComparer.Ordinal));
+            Assert.Null(snapshot.Module("util"));
+            const string Candidates = "2 modules have that name: one/util.iml, two/util.iml.";
+            Assert.Contains(Candidates, Assert.Throws<ArgumentException>(() => JvmProjectStructure.TargetModules(snapshot, "util", allWhenNull: true)).Message, StringComparison.Ordinal);
+            JvmLaunchConfiguration saved = new() { Name = "Main", Module = "util", MainClass = "two.Main" };
+            InvalidDataException refused = await Assert.ThrowsAsync<InvalidDataException>(() => new JvmLaunch().PrepareAsync(snapshot, saved, cancellationToken: cancel));
+            Assert.Contains(Candidates, refused.Message, StringComparison.Ordinal);
+            await Assert.ThrowsAsync<InvalidDataException>(() => new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, "util", "classes", []), cancellationToken: cancel));
+
+            JvmModule two = Assert.Single(JvmProjectStructure.TargetModules(snapshot, "two/util.iml", allWhenNull: true));
+            Assert.Equal(("util", Path.Combine(two.Root, "util.iml")), (two.Name, JvmProjectStructure.ImlOf(two)));
+            Assert.True(File.Exists(JvmProjectStructure.ImlOf(two)));
+            Assert.Equal(["two.Main"], two.MainClasses.Select(main => main.ClassName));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>What a Maven module uses of the build is a module of the version it asks for, and none where two are of one
+    /// version; an execution of the compiler may be called as the module's own sets are.</summary>
+    [Fact]
+    public async Task AMavenModuleIsTheOneOfTheVersionAskedFor()
+    {
+        string root = Copy("maven");
+        foreach (string folder in Directory.GetDirectories(root).Where(folder => Path.GetFileName(folder) != ".mvn")) Directory.Delete(folder, recursive: true);
+        static string Pom(string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>" + body + "</project>";
+        static string Uses(params string[] versions) => "<dependencies>" + string.Concat(versions.Select(used => used.Split(':')).Select(used =>
+            $"<dependency><groupId>g</groupId><artifactId>{used[0]}</artifactId><version>{used[1]}</version></dependency>")) + "</dependencies>";
+        static string Execution(string name) => $"<execution><id>{name}</id><goals><goal>compile</goal></goals><configuration><compileSourceRoots>"
+            + $"<compileSourceRoot>${{project.basedir}}/{name}</compileSourceRoot></compileSourceRoots></configuration></execution>";
+        Write(root, "pom.xml", Pom("<groupId>g</groupId><artifactId>top</artifactId><version>1</version><packaging>pom</packaging><modules>"
+            + string.Concat(new[] { "good", "one", "two", "app", "older" }.Select(module => $"<module>{module}</module>")) + "</modules>"));
+        Write(root, "good/pom.xml", Pom("<groupId>g</groupId><artifactId>good</artifactId><version>1</version>"));
+        foreach (string same in new[] { "one", "two" }) Write(root, same + "/pom.xml", Pom("<groupId>g</groupId><artifactId>same</artifactId><version>1</version>"));
+        Write(root, "app/pom.xml", Pom("<groupId>g</groupId><artifactId>app</artifactId><version>1</version>" + Uses("good:1", "same:1") + "<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><executions>"
+            + Execution("main") + Execution("execution-main") + "</executions></plugin></plugins></build>"));
+        Write(root, "older/pom.xml", Pom("<groupId>g</groupId><artifactId>older</artifactId><version>1</version>" + Uses("good:0.9")));
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            JvmModule app = snapshot.Module("app")!, good = snapshot.Module("good")!, older = snapshot.Module("older")!;
+            Assert.Equal(["app:main", "app:test", "app:main", "app:execution-main"], app.SourceSets.Select(set => set.Id));
+            Assert.Equal(["main", "test", "execution:main", "execution:execution-main"], app.SourceSets.Select(set => set.Key.Name));
+            JvmSourceSet main = app.SourceSet("main")!;
+            const string Why = "2 modules of the build are g:same:1: one/pom.xml, two/pom.xml";
+            Assert.Equal([new JvmSourceSetKey(good.Key, "main")], main.CompileClasspath.Select(entry => entry.Target));
+            Assert.Equal([new JvmUnresolvedEntry("compile", "g:same:1", Why), new JvmUnresolvedEntry("runtime", "g:same:1", Why)], main.Unresolved);
+            Assert.DoesNotContain(main.CompileClasspath.Concat(main.RuntimeClasspath), entry => entry.Path.Contains(Path.Combine(root, "one"), PathNames.Comparison) || entry.Path.Contains(Path.Combine(root, "two"), PathNames.Comparison));
+            Assert.Equal([("good", good.Key, null), ("g:same:1", null, Why)], app.Siblings.Select(sibling => (sibling.Module, sibling.Target, sibling.Unresolved)));
+
+            // Another version of a module of the build is the repository's, which has none of this one.
+            Assert.Empty(older.Siblings);
+            Assert.Empty(older.SourceSet("main")!.CompileClasspath);
+            Assert.Contains("good:jar:0.9", older.Problem, StringComparison.Ordinal);
         }
         finally
         {
@@ -1030,7 +1139,7 @@ public sealed class WorkspaceImportTests
         File.WriteAllText(pom, "<project/>");
         FileInfo info = new(pom);
         HostBuildInput input = new(pom, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(), info.Length);
-        HostWorkspaceResult result = new(3, root, "maven", pom, null, [], [input, new HostBuildInput(Path.Combine(root, ".mvn", "maven.config"), 0, -1)], null);
+        HostWorkspaceResult result = new(3, root, "maven", pom, null, [new HostBuild(":", root)], [], [input, new HostBuildInput(Path.Combine(root, ".mvn", "maven.config"), 0, -1)], null);
         string cache = Path.Combine(root, ".state", WorkspaceModelCache.FileName);
         WorkspaceModelCache.Write(cache, result, new HostJvm(root, "21", 21, "test"));
         return cache;

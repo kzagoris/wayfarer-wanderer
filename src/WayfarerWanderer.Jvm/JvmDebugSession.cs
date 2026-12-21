@@ -181,7 +181,7 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
         try
         {
             JvmModule module = snapshot.Module(configuration.Module)
-                ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
+                ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.{snapshot.Meant(configuration.Module)}");
             ProcessStartInfo launch = await DirectJvmLaunchAdapter.ResolvedCommandAsync(snapshot, configuration, cancel,
                 output: line => Output?.Invoke(line.Line)).ConfigureAwait(false);
 

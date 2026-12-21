@@ -73,7 +73,7 @@ public sealed class LaunchJdkTests : IDisposable
         string java = FakeJdk("vm", "21.0.5", "Eclipse Adoptium");
         JvmToolchain toolchain = new(java, 21, null);
         JvmModule module = new("app", "app", root, [], new JvmClasspath(["app.jar"], [], ["app.jar"]), toolchain, toolchain, toolchain, ["run"],
-            [new JvmMainClass("example.App", string.Empty)]);
+            [new JvmMainClass("example.App", string.Empty)]) { Key = TestKeys.Module("app") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, ".idea", toolchain, [module]);
         ProcessStartInfo start = new DirectJvmLaunchAdapter().Command(snapshot,
             new JvmLaunchConfiguration { Name = "App", Module = "app", MainClass = "example.App", VmOptions = ["--enable-native-access=ALL-UNNAMED"], Arguments = ["x"] });
@@ -172,7 +172,7 @@ public sealed class LaunchJdkTests : IDisposable
     {
         JvmToolchain toolchain = new(null, compilesFor, null);
         return new JvmModule("app", "app", root, [], new JvmClasspath(["app.jar"], [], ["app.jar"]), toolchain, toolchain, toolchain, ["run"],
-            [new JvmMainClass("example.App", string.Empty)]);
+            [new JvmMainClass("example.App", string.Empty)]) { Key = TestKeys.Module("app") };
     }
 
     private static JvmLaunchConfiguration Configuration(string jdk) =>

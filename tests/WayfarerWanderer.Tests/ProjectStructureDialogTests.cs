@@ -12,6 +12,36 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public class ProjectStructureDialogTests
 {
+    /// <summary>A library goes to the one chosen of two modules of one name, which are offered by where they lie.</summary>
+    [AvaloniaFact]
+    public async Task ALibraryGoesToTheModuleChosenOfTwoOfOneName()
+    {
+        string root = TestFolders.Create("wayfarer-structure-names-");
+        try
+        {
+            JvmToolchain none = new(null, null, null);
+            JvmModule[] modules = [.. new[] { "one", "two" }.Select(at =>
+            {
+                string folder = Directory.CreateDirectory(Path.Combine(root, at)).FullName;
+                File.Copy(Path.Combine(WorkspaceImportTests.FixtureFolder("idea/multi"), "core", "core.iml"), Path.Combine(folder, "util.iml"));
+                return new JvmModule(at + "/util.iml", "util", folder, [], new JvmClasspath([], [], []), none, none, none, [], []) { Key = TestKeys.Module(at) };
+            })];
+            ProjectStructureDialog dialog = new(root, new WorkspaceSnapshot(1, root, JvmBuildSystem.Idea, Path.Combine(root, ".idea", "modules.xml"), none, modules));
+            dialog.Choose = (_, _, items, _) =>
+            {
+                Assert.Equal(["one/util.iml", "two/util.iml"], items);
+                return Task.FromResult<IReadOnlyList<string>?>(["two/util.iml"]);
+            };
+            await dialog.OfferToModulesAsync("tools");
+            Assert.DoesNotContain(JvmProjectStructure.OrderEntries(Path.Combine(root, "one", "util.iml")), entry => entry.Name == "tools");
+            Assert.Contains(JvmProjectStructure.OrderEntries(Path.Combine(root, "two", "util.iml")), entry => entry.Name == "tools");
+        }
+        finally
+        {
+            TestFolders.Delete(root);
+        }
+    }
+
     [AvaloniaFact]
     public async Task AnIntelliJProjectsStructureIsShownChangedAndImportedAgain()
     {

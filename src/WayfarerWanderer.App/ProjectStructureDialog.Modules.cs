@@ -650,7 +650,8 @@ public sealed partial class ProjectStructureDialog
     /// A project of one module still asks, so the person sees where the library went.</summary>
     public async Task OfferToModulesAsync(string library)
     {
-        Dictionary<string, string> modules = ModuleFiles().ToDictionary(iml => Path.GetFileNameWithoutExtension(iml), iml => iml);
+        Dictionary<string, string> modules = (snapshot?.Modules ?? []).Select(module => (module.Id, Iml: JvmProjectStructure.ImlOf(module)))
+            .Where(module => File.Exists(module.Iml)).ToDictionary(module => module.Id, module => module.Iml);
         if (modules.Count == 0)
         {
             return;

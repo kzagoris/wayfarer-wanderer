@@ -578,7 +578,7 @@ public class McpPhase5Tests
 
         JvmModule unknownJdk = new(
             "unknown", "unknown", "/tmp/proj", [], new JvmClasspath([], [], []),
-            new JvmToolchain(null, 21, null), new JvmToolchain(null, 21, null), new JvmToolchain(null, 21, null), [], []);
+            new JvmToolchain(null, 21, null), new JvmToolchain(null, 21, null), new JvmToolchain(null, 21, null), [], []) { Key = TestKeys.Module("unknown") };
         JvmModule realJdk = unknownJdk with
         {
             Id = "modern",

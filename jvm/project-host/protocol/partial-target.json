@@ -3,6 +3,8 @@
   "partial": {
     "target": {
       "id": "app",
+      "build": ":",
+      "path": ":app",
       "displayName": "app",
       "baseDirectory": "/work/layouts/app",
       "languageIds": ["java"],
@@ -11,6 +13,7 @@
       "sourceSets": [
         {
           "id": "app:main",
+          "key": "main",
           "name": "main",
           "test": false,
           "sources": [
@@ -20,13 +23,13 @@
           "outputs": ["/work/layouts/app/build/classes/java/main", "/work/layouts/app/build/resources/main"],
           "dependencyModules": {
             "compile": [
-              { "path": "/work/layouts/core/build/classes/java/main", "coordinates": null, "moduleRef": "core:main" },
-              { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null }
+              { "path": "/work/layouts/core/build/classes/java/main", "coordinates": null, "moduleRef": "core:main", "target": { "build": ":", "module": ":core", "sourceSet": "main", "unresolved": null } },
+              { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
             ],
             "runtime": [
-              { "path": "/work/layouts/app/build/classes/java/main", "coordinates": null, "moduleRef": "app:main" },
-              { "path": "/work/layouts/core/build/classes/java/main", "coordinates": null, "moduleRef": "core:main" },
-              { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null }
+              { "path": "/work/layouts/app/build/classes/java/main", "coordinates": null, "moduleRef": "app:main", "target": { "build": ":", "module": ":app", "sourceSet": "main", "unresolved": null } },
+              { "path": "/work/layouts/core/build/classes/java/main", "coordinates": null, "moduleRef": "core:main", "target": { "build": ":", "module": ":core", "sourceSet": "main", "unresolved": null } },
+              { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
             ]
           },
           "compiler": { "source": null, "target": null, "release": "17", "preview": false, "parameters": false, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/app/build/generated/sources/annotationProcessor/java/main" },

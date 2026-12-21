@@ -152,7 +152,7 @@ public sealed class JvmProfilingLaunchTests : IDisposable
             Directory.CreateDirectory(Path.Combine(folder, "src", "test", "java", "example"));
             JvmToolchain toolchain = new(null, 21, null);
             return new JvmModule(name, name, folder, [new JvmSourceRoot(Path.Combine(folder, "src", "test", "java"), JvmSourceKind.TestJava)],
-                new JvmClasspath([], [], []), toolchain, toolchain, toolchain, [], []) { Siblings = siblings };
+                new JvmClasspath([], [], []), toolchain, toolchain, toolchain, [], []) { Key = TestKeys.Module(name), Siblings = siblings };
         }
         JvmModule core = Module("core"), middle = Module("middle", new JvmSibling("core", "jar", "", "compile"));
         JvmModule app = Module("app", new JvmSibling("middle", "jar", "", "compile")), later = Module("later", new JvmSibling("app", "jar", "", "compile"));
@@ -274,7 +274,7 @@ public sealed class JvmProfilingLaunchTests : IDisposable
         File.WriteAllText(Path.Combine(root, OperatingSystem.IsWindows() ? "gradlew.bat" : "gradlew"), string.Empty);
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 26, null);
         JvmModule app = new("app", "app", Path.Combine(root, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
-            ["classes", "run", "bootRun"], [new JvmMainClass("example.App", Path.Combine(root, "app", "App.java"))]);
+            ["classes", "run", "bootRun"], [new JvmMainClass("example.App", Path.Combine(root, "app", "App.java"))]) { Key = TestKeys.Module("app") };
         return new WorkspaceSnapshot(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [app]);
     }
 

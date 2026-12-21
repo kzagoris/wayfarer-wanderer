@@ -1,17 +1,19 @@
 package wayfarer.host;
 
 import com.google.gson.JsonObject;
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +33,13 @@ import java.util.stream.Stream;
  * the reactor in this process. A workspace without a wrapper uses the configured installation, else {@code mvn} on PATH.
  */
 final class MavenEvaluator {
-    private static final Pattern MAVEN_HOME = Pattern.compile("(?m)^Maven home:\\s*(.+?)\\s*$");
+    private static final Pattern MAVEN_HOME = Pattern.compile("^Maven home:\\s*(.+?)\\s*$");
+    /**
+     * The most of a line of the wrapper's output that is kept, in characters: it is read for Maven's home and its last words, so
+     * a longer one, as a download that is told on one line, is cut and the import goes on.
+     */
+    static final int LONGEST_LINE = 16 * 1024;
+
     private final Map<String, Function<Object[], String>> models = new ConcurrentHashMap<>();
     private final Map<String, String> homes = new ConcurrentHashMap<>();
 
@@ -85,7 +93,7 @@ final class MavenEvaluator {
         List<String> inputs = new ArrayList<>(BuildInputs.jdkFiles(root));
         rest.getAsJsonArray("buildInputs").forEach(element -> inputs.add(element.getAsString()));
         return new Protocol.WorkspaceResult(params.generation(), root.toString(), "maven", rest.get("buildFile").getAsString(),
-                jvm, targets, BuildInputs.stamp(inputs), null);
+                jvm, List.of(new Protocol.Build(Protocol.ROOT_BUILD, root.toString())), targets, BuildInputs.stamp(inputs), null);
     }
 
     /** The Maven home the wrapper selects, downloading it the first time; cached while the wrapper's properties stand. */
@@ -114,27 +122,26 @@ final class MavenEvaluator {
         builder.environment().put("JAVA_HOME", jvm.home());
         // Only the distribution is wanted here; a malformed MAVEN_OPTS breaks mvnw.cmd on Windows.
         builder.environment().remove("MAVEN_OPTS");
-        StringBuilder output = new StringBuilder();
         try {
             Process process = builder.start();
-            cancellation.onCancel(process::destroyForcibly);
-            try (BufferedReader lines = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = lines.readLine()) != null) {
-                    output.append(line).append('\n');
-                    System.err.println("wayfarer maven: " + line);
-                }
+            cancellation.onCancel(() -> {
+                // The script's own Java or download too: it holds the output open, which is read to its end.
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+            });
+            Said said;
+            try (Reader output = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
+                said = Said.of(output, cancellation);
             }
             if (!process.waitFor(10, TimeUnit.MINUTES)) {
                 process.destroyForcibly();
             }
             cancellation.throwIfCancelled();
-            Matcher home = MAVEN_HOME.matcher(output);
-            if (process.exitValue() != 0 || !home.find()) {
+            if (process.exitValue() != 0 || said.home() == null) {
                 throw new Problems.Problem("The Maven wrapper in " + root + " did not start Maven (exit " + process.exitValue() + "): "
-                        + lastLines(output.toString(), 5));
+                        + String.join(" | ", said.last()));
             }
-            String found = Path.of(home.group(1)).toAbsolutePath().normalize().toString();
+            String found = Path.of(said.home()).toAbsolutePath().normalize().toString();
             homes.put(key, found);
             return found;
         } catch (IOException failure) {
@@ -142,6 +149,30 @@ final class MavenEvaluator {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new Cancellation.Cancelled();
+        }
+    }
+
+    /** What is kept of the output of {@code mvnw -v}, however much there is: the home it names and the last lines that say something. */
+    record Said(String home, List<String> last) {
+        static Said of(Reader output, Cancellation cancellation) throws IOException {
+            BoundedLines lines = new BoundedLines(output, LONGEST_LINE, cancellation::throwIfCancelled);
+            String home = null;
+            Deque<String> last = new ArrayDeque<>();
+            BoundedLines.Line line;
+            while ((line = lines.next()) != null) {
+                System.err.println("wayfarer maven: " + line.text());
+                Matcher named = home == null && !line.cut() ? MAVEN_HOME.matcher(line.text()) : null;
+                if (named != null && named.find()) {
+                    home = named.group(1);
+                }
+                if (!line.text().isBlank()) {
+                    last.add(line.text().strip());
+                    if (last.size() > 5) {
+                        last.remove();
+                    }
+                }
+            }
+            return new Said(home, List.copyOf(last));
         }
     }
 
@@ -203,11 +234,6 @@ final class MavenEvaluator {
         } catch (IOException missing) {
             return "absent";
         }
-    }
-
-    private static String lastLines(String text, int count) {
-        List<String> lines = text.strip().lines().toList();
-        return String.join(" | ", lines.subList(Math.max(0, lines.size() - count), lines.size()));
     }
 
     static boolean isWindows() {

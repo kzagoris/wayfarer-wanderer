@@ -457,9 +457,9 @@ public sealed partial class WayfarerTools
     }
 
     private static JvmModule ResolveModule(WorkspaceSnapshot snapshot, string name) =>
-        snapshot.Modules.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(m.Id, name, StringComparison.OrdinalIgnoreCase))
-        ?? throw new ArgumentException($"No module is named '{name}'; workspace lists: {string.Join(", ", snapshot.Modules.Select(m => m.Name))}");
+        snapshot.Called(name) is { Count: > 0 } called
+        ? called.Count == 1 ? called[0] : throw new ArgumentException($"Which module '{name}' is cannot be told.{snapshot.Meant(name)}")
+        : throw new ArgumentException($"No module is named '{name}'; workspace lists: {string.Join(", ", snapshot.Modules.Select(m => m.Name))}");
 
     private static ProjectBuildKind? NamedBuildKind(string task) => task.ToLowerInvariant() switch
     {

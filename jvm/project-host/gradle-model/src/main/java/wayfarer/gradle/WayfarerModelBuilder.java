@@ -72,6 +72,9 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         List<String> problems = new ArrayList<>();
         Map<String, Object> target = new LinkedHashMap<>();
         target.put("id", id(project));
+        target.put("build", buildPath(project));
+        target.put("buildRoot", project.getRootDir().getAbsolutePath());
+        target.put("path", project.getPath());
         target.put("displayName", project.getName());
         target.put("baseDirectory", project.getProjectDir().getAbsolutePath());
         boolean kotlin = project.getPluginManager().hasPlugin("org.jetbrains.kotlin.jvm");
@@ -111,6 +114,41 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
             prefix = parent.getRootProject().getName() + ":" + prefix;
         }
         return id(prefix, project.getPath());
+    }
+
+    /**
+     * The build a project is in, by its path in the tree of builds: ":" for the one imported, ":tools", ":lib:buildSrc". No two
+     * have one, as they may have a name. Where this Gradle does not tell it, its folder: then nothing of another build names it.
+     */
+    static String buildPath(Project project) {
+        // Public since Gradle 8.3; before, the build's own, which is not.
+        String path = within(call(project, "getBuildTreePath"), project.getPath());
+        Object own = path == null ? call(project.getGradle(), "getIdentityPath") : null;
+        return path != null ? path : own != null ? own.toString() : project.getRootDir().getAbsolutePath();
+    }
+
+    /** The build of a project that an artifact is of, as {@link #buildPath(Project)} has it; null where this Gradle does not tell. */
+    private static String buildPath(ProjectComponentIdentifier component) {
+        String path = within(call(component, "getBuildTreePath"), component.getProjectPath());
+        return path != null ? path : within(call(component, "getIdentityPath"), component.getProjectPath());
+    }
+
+    /** A project's path in the tree of builds without its path in its own build, which it ends with. */
+    private static String within(Object treePath, String projectPath) {
+        String path = treePath == null ? null : treePath.toString();
+        if (path == null || ":".equals(projectPath)) {
+            return path;
+        }
+        return !path.endsWith(projectPath) ? null : path.length() == projectPath.length() ? ":" : path.substring(0, path.length() - projectPath.length());
+    }
+
+    /** What a method answers that not every Gradle has; null of one that lacks it. */
+    private static Object call(Object target, String getter) {
+        try {
+            return target.getClass().getMethod(getter).invoke(target);
+        } catch (ReflectiveOperationException | RuntimeException absent) {
+            return null;
+        }
     }
 
     private static String id(String buildPrefix, String path) {
@@ -182,6 +220,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         Map<String, Object> result = new LinkedHashMap<>();
         String id = id(project) + ":" + set.getName();
         result.put("id", id);
+        result.put("key", set.getName());
         result.put("name", set.getName());
         boolean test = false;
         for (File dir : set.getOutput().getClassesDirs().getFiles()) {
@@ -548,66 +587,94 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         }
         List<Object> entries = new ArrayList<>();
         // A source set appears once, where it first comes: a project depending on itself (test fixtures) names its main again.
-        Set<String> seenRefs = new HashSet<>();
+        Set<List<String>> seenSets = new HashSet<>();
+        String build = buildPath(project);
         for (File file : ordered) {
             ResolvedArtifactResult artifact = artifacts.get(file);
             String coordinates = null;
-            String ref = null;
-            List<File> refFiles = null;
+            Used used = null;
             if (artifact != null) {
                 ComponentIdentifier component = artifact.getId().getComponentIdentifier();
                 if (component instanceof ProjectComponentIdentifier) {
-                    Object[] found = projectRef(project, (ProjectComponentIdentifier) component, artifact, file, runtime);
-                    ref = (String) found[0];
-                    @SuppressWarnings("unchecked")
-                    List<File> found1 = (List<File>) found[1];
-                    refFiles = found1;
+                    used = used(project, build, (ProjectComponentIdentifier) component, artifact, file, runtime);
                 } else if (component instanceof ModuleComponentIdentifier) {
                     coordinates = coordinates((ModuleComponentIdentifier) component, file);
                 }
             } else {
                 for (SourceSet set : project.getExtensions().getByType(SourceSetContainer.class)) {
                     if (outputs(set, true).contains(file)) {
-                        ref = id(project) + ":" + set.getName();
-                        refFiles = outputs(set, runtime);
+                        used = new Used(build, project.getPath(), set.getName(), id(project), outputs(set, runtime), null);
                         break;
                     }
                 }
             }
-            if (ref != null) {
-                if (!seenRefs.add(ref)) {
+            if (used != null) {
+                if (!seenSets.add(Arrays.asList(used.build, used.project, used.set))) {
                     continue;
                 }
-                for (File output : refFiles) {
-                    entries.add(entry(output.getPath(), null, ref));
+                for (File output : used.files) {
+                    entries.add(entry(output.getPath(), null, used.id + ":" + used.set, used.target()));
                 }
             } else {
-                entries.add(entry(file.getPath(), coordinates, null));
+                entries.add(entry(file.getPath(), coordinates, null, null));
             }
         }
         return entries;
     }
 
+    /** A source set an entry of a classpath is the outputs of: which it is, the id its module is shown by, and its files. */
+    private static final class Used {
+        final String build;
+        final String project;
+        final String set;
+        final String id;
+        final List<File> files;
+        /** Why it is not known to be that one; null where it is. */
+        final String unresolved;
+
+        Used(String build, String project, String set, String id, List<File> files, String unresolved) {
+            this.build = build;
+            this.project = project;
+            this.set = set;
+            this.id = id;
+            this.files = files;
+            this.unresolved = unresolved;
+        }
+
+        Map<String, Object> target() {
+            Map<String, Object> target = new LinkedHashMap<>();
+            target.put("build", unresolved == null ? build : null);
+            target.put("module", unresolved == null ? project : null);
+            target.put("sourceSet", unresolved == null ? set : null);
+            target.put("unresolved", unresolved);
+            return target;
+        }
+    }
+
     /** The source set another project's artifact is the outputs of, and those outputs: by the files where that project is
      * this build's, else by the artifact's capability (the default one is main, {@code name-test-fixtures} is testFixtures). */
-    private static Object[] projectRef(Project project, ProjectComponentIdentifier component, ResolvedArtifactResult artifact, File file, boolean runtime) {
-        Project other = project.findProject(component.getProjectPath());
-        boolean sameBuild = other != null && file.toPath().startsWith(other.getProjectDir().getAbsoluteFile().toPath());
-        SourceSetContainer sets = sameBuild ? other.getExtensions().findByType(SourceSetContainer.class) : null;
+    private static Used used(Project project, String build, ProjectComponentIdentifier component, ResolvedArtifactResult artifact, File file, boolean runtime) {
+        String path = component.getProjectPath();
+        String theirs = buildPath(component);
+        // Each build has its own project of a path, ":" for one.
+        Project other = build.equals(theirs) ? project.findProject(path) : null;
+        SourceSetContainer sets = other != null ? other.getExtensions().findByType(SourceSetContainer.class) : null;
         if (sets != null) {
             for (SourceSet set : sets) {
                 if (outputs(set, true).contains(file)) {
-                    return new Object[] {id(other) + ":" + set.getName(), outputs(set, runtime)};
+                    return new Used(build, path, set.getName(), id(other), outputs(set, runtime), null);
                 }
             }
         }
-        String name = setByCapability(component, artifact);
+        String capable = setByCapability(component, artifact);
+        String name = capable == null ? "main" : capable;
         SourceSet matched = sets != null ? sets.findByName(name) : null;
         if (matched != null && isPlainJar(other, matched, file)) {
-            return new Object[] {id(other) + ":" + name, outputs(matched, runtime)};
+            return new Used(build, path, name, id(other), outputs(matched, runtime), null);
         }
-        String prefix = sameBuild ? id(other) : id(buildName(component), component.getProjectPath());
-        return new Object[] {prefix + ":" + name, Collections.singletonList(file)};
+        return new Used(theirs, path, name, other != null ? id(other) : id(buildName(component), path), Collections.singletonList(file),
+                theirs == null ? "Gradle does not say which build " + component.getDisplayName() + " is in"
+                        : capable == null ? "Gradle does not say which source set of " + component.getDisplayName() + " " + file.getName() + " is made of" : null);
     }
 
     /** Whether {@code file} is the source set's plain jar (only its own classes), not a shaded or custom archive. */
@@ -633,6 +700,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         }
     }
 
+    /** Null where the capabilities the artifact has are neither the project's own nor named after one of its sets. */
     private static String setByCapability(ProjectComponentIdentifier component, ResolvedArtifactResult artifact) {
         String projectName = component.getProjectName();
         for (Capability capability : artifact.getVariant().getCapabilities()) {
@@ -649,7 +717,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
                 return camel.toString();
             }
         }
-        return "main";
+        return artifact.getVariant().getCapabilities().isEmpty() ? "main" : null;
     }
 
     /** The build an identifier names, "" for the root build (BuildIdentifier's build path since Gradle 8.2, else its name). */
@@ -681,11 +749,12 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         return base;
     }
 
-    private static Map<String, Object> entry(String path, String coordinates, String moduleRef) {
+    private static Map<String, Object> entry(String path, String coordinates, String moduleRef, Map<String, Object> target) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("path", path);
         entry.put("coordinates", coordinates);
         entry.put("moduleRef", moduleRef);
+        entry.put("target", target);
         return entry;
     }
 

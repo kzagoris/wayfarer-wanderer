@@ -64,13 +64,6 @@ Seconds until Go to Declaration answered, the server's own import / `workspace.j
 Found by the comparisons of phase 0 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md). Each has a
 skipped test that states what the build does and was seen to fail without its `Skip`.
 
-### Gradle import: the root of a nested included build
-
-A set that uses the root project of an included build in the project's own folder (`includeBuild("tools")`) is said to use
-`.:main`, the project's own root, and not `tools:main`. `WayfarerModelBuilder.projectRef` looks up the path `:` in the including
-build and takes it for the same build by folder. A subproject of an included build is right, and by the code so is a build beside
-the project. Phase 1, which carries build identity, is to settle it. `WorkspaceImportTests.TheRootOfANestedIncludedBuildIsThatBuilds`.
-
 ### Maven import: profiles turned on, and generated folders
 
 - A profile the project turns on (`mavenProfiles` in `.wayfarer/project.json`, or `-P` in `.mvn/maven.config`) is not active in

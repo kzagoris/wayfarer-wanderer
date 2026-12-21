@@ -37,7 +37,7 @@ class ReleaseJdkTest {
     void aBuildCompilingForAnOlderReleaseMovesToThatReleasesNewestJdk() {
         Protocol.JvmEnvironment toolchain = new Protocol.JvmEnvironment("/opt/toolchain-25", 25, "Eclipse Adoptium",
                 new Protocol.Requirement(null, 25, null, "gradle-toolchain"));
-        Protocol.WorkspaceResult result = result(target("app", onNewest(21), new Protocol.SourceSet("app/main", "main", false, null, null, null, null,
+        Protocol.WorkspaceResult result = result(target("app", onNewest(21), new Protocol.SourceSet("app/main", "main", "main", false, null, null, null, null,
                         onNewest(21), null, null)), target("core", onNewest(17), null), target("tooled", toolchain, null));
 
         Protocol.WorkspaceResult moved = ImportJvms.forRelease(result, params(jdk17, jdk21Older, jdk21), release -> true);
@@ -74,12 +74,12 @@ class ReleaseJdkTest {
     }
 
     private static Protocol.BuildTarget target(String id, Protocol.JvmEnvironment compile, Protocol.SourceSet set) {
-        return new Protocol.BuildTarget(id, id, "/work/" + id, List.of("java"), compile, compile, set == null ? List.of() : List.of(set),
+        return new Protocol.BuildTarget(id, ":", id + "/pom.xml", id, "/work/" + id, List.of("java"), compile, compile, set == null ? List.of() : List.of(set),
                 List.of(), List.of(), List.of(), List.of(), null, List.of());
     }
 
     private Protocol.WorkspaceResult result(Protocol.BuildTarget... targets) {
-        return new Protocol.WorkspaceResult(1, "/work", "maven", "/work/pom.xml", newest, List.of(targets), List.of(), null);
+        return new Protocol.WorkspaceResult(1, "/work", "maven", "/work/pom.xml", newest, List.of(new Protocol.Build(":", "/work")), List.of(targets), List.of(), null);
     }
 
     private Protocol.ImportParams params(Protocol.Jdk... table) {

@@ -6,9 +6,12 @@
     "buildSystem": "gradle",
     "buildFile": "/work/layouts/settings.gradle.kts",
     "importJvm": { "home": "/jdks/temurin-24", "version": "24.0.2", "feature": 24, "vendor": "Eclipse Adoptium" },
+    "builds": [{ "path": ":", "root": "/work/layouts" }, { "path": ":tools", "root": "/work/layouts/tools" }],
     "targets": [
       {
         "id": "core",
+        "build": ":",
+        "path": ":core",
         "displayName": "core",
         "baseDirectory": "/work/layouts/core",
         "languageIds": ["java"],
@@ -17,6 +20,7 @@
         "sourceSets": [
           {
             "id": "core:main",
+            "key": "main",
             "name": "main",
             "test": false,
             "sources": [
@@ -26,11 +30,11 @@
             "outputs": ["/work/layouts/core/build/classes/java/main"],
             "dependencyModules": {
               "compile": [
-                { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null }
+                { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
               ],
               "runtime": [
-                { "path": "/work/layouts/core/build/classes/java/main", "coordinates": null, "moduleRef": "core:main" },
-                { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null }
+                { "path": "/work/layouts/core/build/classes/java/main", "coordinates": null, "moduleRef": "core:main", "target": { "build": ":", "module": ":core", "sourceSet": "main", "unresolved": null } },
+                { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
               ]
             },
             "compiler": { "source": null, "target": null, "release": "17", "preview": false, "parameters": false, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/app/build/generated/sources/annotationProcessor/java/main" },
@@ -44,7 +48,7 @@
         "activeProfiles": [],
         "absentLibraries": [],
         "problem": "Could not resolve org.example:missing:1.0",
-        "siblings": [{ "module": "app", "type": "test-jar", "classifier": "tests", "scope": "test" }]
+        "siblings": [{ "module": "app", "type": "test-jar", "classifier": "tests", "scope": "test", "target": { "build": ":", "module": ":app", "sourceSet": null, "unresolved": null } }]
       }
     ],
     "buildInputs": [

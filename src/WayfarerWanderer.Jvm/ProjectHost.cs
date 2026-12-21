@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
@@ -39,6 +41,9 @@ public sealed record ProjectHostOptions
 
     /// <summary>How many pings in a row may go unanswered before the host is taken to have hung and is ended.</summary>
     public int MissedPings { get; init; } = 3;
+
+    /// <summary>The longest answer read, in characters; a longer one ends the request it is for.</summary>
+    public int LongestAnswer { get; init; } = HostProtocol.LongestAnswer;
 
     /// <summary>Environment variables given to the host beyond the app's.</summary>
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
@@ -153,11 +158,11 @@ public sealed class JvmProjectHost : IAsyncDisposable
         {
             throw new ProjectHostFailed($"The JVM project host could not start on {jvm.Home}: {error.Message}", error);
         }
-        TextReader output = ChildProcesses.Output(process);
-        string? first;
+        BoundedLineReader output = new(ChildProcesses.Output(process));
+        BoundedLine? first;
         try
         {
-            first = await output.ReadLineAsync(cancel).AsTask().WaitAsync(options.StartLimit, cancel).ConfigureAwait(false);
+            first = await output.ReadAsync(LongestFirst, cancel).AsTask().WaitAsync(options.StartLimit, cancel).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -168,7 +173,7 @@ public sealed class JvmProjectHost : IAsyncDisposable
         HostReady ready;
         try
         {
-            ready = ReadReady(first ?? throw new ProjectHostFailed($"The JVM project host ended as it started ({Exited(process)})."));
+            ready = ReadReady((first ?? throw new ProjectHostFailed($"The JVM project host ended as it started ({Exited(process)}).")).Text);
         }
         catch
         {
@@ -178,7 +183,7 @@ public sealed class JvmProjectHost : IAsyncDisposable
         }
         JvmProjectHost host = new(process, options, ready, jvm);
         _ = Task.Run(() => host.ReadAsync(output));
-        _ = Task.Run(() => host.ReadErrorsAsync(ChildProcesses.Errors(process)));
+        _ = Task.Run(() => host.ReadErrorsAsync(new BoundedLineReader(ChildProcesses.Errors(process))));
         _ = Task.Run(() => host.WatchAsync(host.watching.Token));
         host.memory = HelperWatchdog.Watch(process, "JVM project host", over =>
         {
@@ -189,18 +194,33 @@ public sealed class JvmProjectHost : IAsyncDisposable
         return host;
     }
 
-    private static HostReady ReadReady(string line)
+    /// <summary>What the host's first line says of it. The version is read before the rest, which in another may be otherwise.</summary>
+    internal static HostReady ReadReady(string line)
     {
         HostReply reply = HostReply.Read(line) ?? throw new ProjectHostFailed("The JVM project host's first line does not read.");
         if (reply.Error is { } error)
         {
             throw new ProjectHostFailed($"The JVM project host would not start: {error}.");
         }
-        HostReady ready = reply.Result?.Deserialize<HostReady>(HostProtocol.Json)
-            ?? throw new ProjectHostFailed("The JVM project host did not say which JVM it runs on.");
-        return ready.Protocol == HostProtocol.Version
-            ? ready
-            : throw new ProjectHostFailed($"The JVM project host speaks protocol {ready.Protocol}, and Wayfarer speaks {HostProtocol.Version}.");
+        if (reply.Result is not { ValueKind: JsonValueKind.Object } result || !result.TryGetProperty("protocol", out JsonElement said)
+            || said.ValueKind != JsonValueKind.Number || !said.TryGetInt32(out int protocol))
+        {
+            throw new ProjectHostFailed("The JVM project host did not say which protocol it speaks.");
+        }
+        if (protocol != HostProtocol.Version)
+        {
+            throw new ProjectHostFailed($"The JVM project host speaks protocol {protocol}, and Wayfarer speaks {HostProtocol.Version}: they are of different versions. Install Wayfarer again.");
+        }
+        try
+        {
+            return result.Deserialize<HostReady>(HostProtocol.Json) is { Java: not null } ready
+                ? ready
+                : throw new ProjectHostFailed("The JVM project host did not say which JVM it runs on.");
+        }
+        catch (JsonException unread)
+        {
+            throw new ProjectHostFailed("The JVM project host's first line does not read.", unread);
+        }
     }
 
     /// <summary>Sends a request and waits for its result, handing each partial answer to <paramref name="partial"/> on the
@@ -260,16 +280,20 @@ public sealed class JvmProjectHost : IAsyncDisposable
         }
     }
 
-    private async Task ReadAsync(TextReader output)
+    /// <summary>The longest first line, and the longest line of the host's log, in characters. A longer one of the log is cut and
+    /// what comes after it still read, or the host would wait to write it.</summary>
+    private const int LongestFirst = 64 * 1024, LongestLogged = 16 * 1024;
+
+    private async Task ReadAsync(BoundedLineReader output)
     {
         try
         {
-            while (await output.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await output.ReadAsync(options.LongestAnswer).ConfigureAwait(false) is { } line)
             {
                 Volatile.Write(ref lastHeard, Stopwatch.GetTimestamp());
-                if (HostReply.Read(line) is not { } reply)
+                if (line.Cut || HostReply.Read(line.Text) is not { } reply)
                 {
-                    ErrorLine?.Invoke(ProcessId, $"a line that does not read: {line}");
+                    Refuse(line);
                     continue;
                 }
                 if (!pending.TryGetValue(reply.Id, out Pending? waiting))
@@ -312,11 +336,31 @@ public sealed class JvmProjectHost : IAsyncDisposable
         Fail(EndedReason(), hostEnded: true);
     }
 
-    private async Task ReadErrorsAsync(TextReader errors)
+    /// <summary>A line that is no answer, or one too long to be read: the request whose id it starts with fails, as nothing else
+    /// would end it, and the host's others go on. One too long that names none ends the host: whose it was cannot be told.</summary>
+    private void Refuse(BoundedLine line)
+    {
+        string why = line.Cut ? $"an answer is longer than the {options.LongestAnswer} characters Wayfarer reads" : "an answer does not read";
+        ErrorLine?.Invoke(ProcessId, $"{why}: {TextCuts.To(line.Text, 301)}");
+        // Cut off by the host's end, which fails every request.
+        if (line.Unended) return;
+        if (HostReply.IdOf(line.Text) is not { } id)
+        {
+            if (line.Cut) End(why);
+            return;
+        }
+        if (pending.TryGetValue(id, out Pending? waiting) && waiting.Answer.TrySetException(new ProjectHostFailed($"The JVM project host was not understood: {why}.")))
+        {
+            // Of a partial answer the host still works at the rest. Not on this thread, which alone reads what the host writes.
+            _ = Task.Run(() => TrySend(new HostRequest(Interlocked.Increment(ref nextId), HostProtocol.Cancel, new HostCancelParams(id))));
+        }
+    }
+
+    private async Task ReadErrorsAsync(BoundedLineReader errors)
     {
         try
         {
-            while (await errors.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await errors.ReadAsync(LongestLogged).ConfigureAwait(false) is { Text: var line })
             {
                 if (line.Length == 0)
                 {
@@ -488,8 +532,14 @@ public sealed class JvmProjectHost : IAsyncDisposable
 
 /// <summary>One reply line: its request's id, and its partial answer, result or error, with what the error is where the host
 /// says.</summary>
-public sealed record HostReply(int Id, JsonElement? Partial, JsonElement? Result, string? Error, HostFailure? Failure = null)
+public sealed partial record HostReply(int Id, JsonElement? Partial, JsonElement? Result, string? Error, HostFailure? Failure = null)
 {
+    /// <summary>The id a reply starts with, however much of it is there; null where it starts with none.</summary>
+    internal static int? IdOf(string line) => StartingId().Match(line) is { Success: true } id ? int.Parse(id.Groups[1].Value, CultureInfo.InvariantCulture) : null;
+
+    [GeneratedRegex(@"^\s*\{\s*""id""\s*:\s*([0-9]{1,9})\s*[,}]")]
+    private static partial Regex StartingId();
+
     public static HostReply? Read(string line)
     {
         try
@@ -502,7 +552,7 @@ public sealed record HostReply(int Id, JsonElement? Partial, JsonElement? Result
             }
             JsonElement? partial = root.TryGetProperty("partial", out JsonElement p) ? p.Clone() : null;
             JsonElement? result = root.TryGetProperty("result", out JsonElement r) ? r.Clone() : null;
-            string? error = root.TryGetProperty("error", out JsonElement e) ? e.GetString() ?? "failed" : null;
+            string? error = root.TryGetProperty("error", out JsonElement e) ? e.ValueKind == JsonValueKind.String ? e.GetString() : "failed" : null;
             return partial is null && result is null && error is null ? null : new HostReply(number, partial, result, error, FailureOf(root));
         }
         catch (JsonException)
@@ -690,7 +740,7 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
             IdeaPlatform.Current.PathVariables(), [.. IdeaPlatform.Current.GlobalLibraries().Select(HostLibrary.From)]);
         JsonElement answer = await host.RequestAsync(HostProtocol.Import, parameters, partial =>
         {
-            HostImportPartial? told = partial.Deserialize<HostImportPartial>(HostProtocol.Json);
+            HostImportPartial? told = Understood(() => partial.Deserialize<HostImportPartial>(HostProtocol.Json));
             if (told?.Target is { } target)
             {
                 Progress?.Invoke(new ImportProgress(generation, Interlocked.Increment(ref evaluated), target.Id));
@@ -704,13 +754,26 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
                 Printed?.Invoke(new ImportOutput(generation, line));
             }
         }, cancellationToken).ConfigureAwait(false);
-        HostWorkspaceResult result = answer.Deserialize<HostWorkspaceResult>(HostProtocol.Json)
+        HostWorkspaceResult result = Understood(() => answer.Deserialize<HostWorkspaceResult>(HostProtocol.Json))
             ?? throw new ProjectHostFailed("The JVM project host answered the import with nothing.");
-        WorkspaceSnapshot snapshot = HostModel.ToSnapshot(result, host.Ready.Java);
+        WorkspaceSnapshot snapshot = Understood(() => HostModel.ToSnapshot(result, host.Ready.Java));
         if (CacheFile is { } file)
         {
             WorkspaceModelCache.Write(file, result, host.Ready.Java);
         }
         return snapshot;
+    }
+
+    /// <summary>An answer that is JSON and not what the protocol says is the host's fault, never the build's.</summary>
+    internal static T Understood<T>(Func<T> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException)
+        {
+            throw new ProjectHostFailed($"The JVM project host's answer does not read: {error.Message}", error);
+        }
     }
 }

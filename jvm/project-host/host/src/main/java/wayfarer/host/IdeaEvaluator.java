@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -79,12 +80,19 @@ final class IdeaEvaluator {
         }
         String kotlinVersion = kotlinVersion(root);
 
-        Map<String, Module> modules = new LinkedHashMap<>();
+        // Order entries name a module by its name alone, which two files may share: what names both names neither, and each is
+        // then chosen by where its file lies, whichever is listed first.
+        List<Module> modules = new ArrayList<>();
+        Map<String, List<Module>> named = new LinkedHashMap<>();
         for (Path iml : imls) {
             Module module = readModule(iml, root, project, params, macros);
-            modules.putIfAbsent(module.name, module);
+            modules.add(module);
+            named.computeIfAbsent(module.name, name -> new ArrayList<>()).add(module);
         }
-        for (Module module : modules.values()) {
+        for (Module module : modules) {
+            module.id = named.get(module.name).size() == 1 ? module.name : module.path.replace(":", "");
+        }
+        for (Module module : modules) {
             for (Entry entry : module.entries) {
                 if (entry.library != null) {
                     entry.coordinates = entry.library.mavenId();
@@ -99,8 +107,10 @@ final class IdeaEvaluator {
                         entry.coordinates = library.mavenId();
                         entry.jars = libraryJars(library, module, root, macros, kotlinVersion);
                     }
-                } else if (entry.moduleName != null && !modules.containsKey(entry.moduleName)) {
+                } else if (entry.moduleName != null && !named.containsKey(entry.moduleName)) {
                     module.problems.add("module " + module.name + " depends on module " + entry.moduleName + ", which the project does not list");
+                } else if (entry.moduleName != null && named.get(entry.moduleName).size() > 1) {
+                    module.problems.add("module " + module.name + " depends on module " + entry.moduleName + ", and " + several(named.get(entry.moduleName)));
                 }
             }
         }
@@ -108,20 +118,20 @@ final class IdeaEvaluator {
         List<Protocol.BuildTarget> targets = new ArrayList<>();
         String outputRoot = null;
         Protocol.Jvm importJvm = null;
-        for (Module module : modules.values()) {
+        for (Module module : modules) {
             outputRoot = outputRoot == null ? module.outputRoot : outputRoot;
             List<Protocol.DependencyModule> mainCompile = new ArrayList<>();
             List<Protocol.DependencyModule> mainRuntime = new ArrayList<>();
             List<Protocol.DependencyModule> testCompile = new ArrayList<>();
             List<Protocol.DependencyModule> testRuntime = new ArrayList<>();
-            mainRuntime.add(new Protocol.DependencyModule(module.classes, null, module.name + ":main"));
-            testCompile.add(new Protocol.DependencyModule(module.classes, null, module.name + ":main"));
-            testRuntime.add(new Protocol.DependencyModule(module.testClasses, null, module.name + ":test"));
-            testRuntime.add(new Protocol.DependencyModule(module.classes, null, module.name + ":main"));
+            mainRuntime.add(own(module, "main"));
+            testCompile.add(own(module, "main"));
+            testRuntime.add(own(module, "test"));
+            testRuntime.add(own(module, "main"));
             for (Entry entry : module.entries) {
-                List<Protocol.DependencyModule> compile = entry.moduleName != null ? compileClosure(modules, entry.moduleName, new HashSet<>())
+                List<Protocol.DependencyModule> compile = entry.moduleName != null ? compileClosure(named, entry.moduleName, new HashSet<>())
                         : jarEntries(entry);
-                List<Protocol.DependencyModule> runtime = entry.moduleName != null ? runtimeClosure(modules, entry.moduleName, new HashSet<>())
+                List<Protocol.DependencyModule> runtime = entry.moduleName != null ? runtimeClosure(named, entry.moduleName, new HashSet<>())
                         : jarEntries(entry);
                 switch (entry.scope) {
                     case "TEST" -> {
@@ -152,16 +162,16 @@ final class IdeaEvaluator {
             Map<String, List<Protocol.DependencyModule>> mainModules = new LinkedHashMap<>();
             mainModules.put("compile", mainCompile);
             mainModules.put("runtime", mainRuntime);
-            sets.add(new Protocol.SourceSet(module.name + ":main", "main", false, module.main, List.of(module.classes), mainModules, compiler, null, List.of(), List.of()));
+            sets.add(new Protocol.SourceSet(module.id + ":main", "main", "main", false, module.main, List.of(module.classes), mainModules, compiler, null, List.of(), List.of()));
             if (!module.test.isEmpty()) {
                 Map<String, List<Protocol.DependencyModule>> testModules = new LinkedHashMap<>();
                 testModules.put("compile", testCompile);
                 testModules.put("runtime", testRuntime);
-                sets.add(new Protocol.SourceSet(module.name + ":test", "test", true, module.test, List.of(module.testClasses), testModules, compiler, null, List.of(), List.of()));
+                sets.add(new Protocol.SourceSet(module.id + ":test", "test", "test", true, module.test, List.of(module.testClasses), testModules, compiler, null, List.of(), List.of()));
             }
             List<String> languages = module.kotlin ? List.of("java", "kotlin") : List.of("java");
             String problem = module.problems.isEmpty() ? null : String.join("; ", module.problems);
-            targets.add(MainScan.withDiscovered(new Protocol.BuildTarget(module.name, module.name, module.dir.toString(), languages, module.jvm, module.jvm,
+            targets.add(MainScan.withDiscovered(new Protocol.BuildTarget(module.id, Protocol.ROOT_BUILD, module.path, module.name, module.dir.toString(), languages, module.jvm, module.jvm,
                     sets, List.of("classes"), List.of(), List.of(), module.absent, problem, List.of())));
             if (importJvm == null) {
                 importJvm = new Protocol.Jvm(module.home, module.level == null ? null : String.valueOf(module.level), module.level, module.jdkName);
@@ -180,13 +190,18 @@ final class IdeaEvaluator {
             }
         }
         Path buildFile = imls.size() == 1 && listedModules(root).isEmpty() ? imls.get(0) : root.resolve(".idea").resolve("modules.xml");
-        return new Protocol.WorkspaceResult(params.generation(), root.toString(), "idea", buildFile.toString(), importJvm, targets,
+        return new Protocol.WorkspaceResult(params.generation(), root.toString(), "idea", buildFile.toString(), importJvm,
+                List.of(new Protocol.Build(Protocol.ROOT_BUILD, root.toString())), targets,
                 BuildInputs.stamp(stamped), outputRoot);
     }
 
     /** One module as its .iml says: where it lives and compiles to, its sources, JDK and order entries. */
     private static final class Module {
         String name;
+        /** What it is chosen by: its name, or its path where the name is another's too. */
+        String id;
+        /** Where its .iml lies in the project, which tells it from another of its name. */
+        String path;
         Path dir;
         String outputRoot;
         String classes;
@@ -226,6 +241,7 @@ final class IdeaEvaluator {
         }
         Module module = new Module();
         module.name = stem(iml.getFileName().toString());
+        module.path = descriptor(root, iml);
         module.dir = iml.getParent().toAbsolutePath().normalize();
         Path dir = module.dir;
         boolean inherit = !"false".equalsIgnoreCase(manager.getAttribute("inherit-compiler-output"));
@@ -428,53 +444,91 @@ final class IdeaEvaluator {
         return set;
     }
 
+    private static Protocol.DependencyModule own(Module module, String set) {
+        return new Protocol.DependencyModule(set.equals("test") ? module.testClasses : module.classes, null, module.id + ":" + set,
+                Protocol.Reference.to(module.path, set));
+    }
+
+    /** The module a name names, the first time it is met; of a name of none or several, that no file is known for it, and why. */
+    private static Module one(Map<String, List<Module>> named, String name, Set<String> seen, List<Protocol.DependencyModule> found) {
+        List<Module> modules = named.get(name);
+        if (!seen.add(name)) {
+            return null;
+        }
+        if (modules == null || modules.size() > 1) {
+            found.add(Protocol.DependencyModule.unresolved(null, modules == null ? "the project lists no module " + name : several(modules)));
+            return null;
+        }
+        return modules.get(0);
+    }
+
+    private static String several(List<Module> modules) {
+        return modules.size() + " modules of the project have the name " + modules.get(0).name + ": "
+                + String.join(", ", modules.stream().map(module -> module.path).sorted().toList());
+    }
+
+    /** A module file's path in the project, or its whole path where it is on another drive; the one path, by whatever link it is listed. */
+    private static String descriptor(Path root, Path iml) {
+        Path file = real(iml);
+        Path folder = real(root);
+        return (Objects.equals(file.getRoot(), folder.getRoot()) ? folder.relativize(file) : file).toString().replace('\\', '/');
+    }
+
+    private static Path real(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException gone) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
     private static List<Protocol.DependencyModule> jarEntries(Entry entry) {
         List<Protocol.DependencyModule> found = new ArrayList<>();
         for (int i = 0; i < entry.jars.size(); i++) {
             // The library's own jar comes first; the jars it brought with it are its dependencies, not it.
-            found.add(new Protocol.DependencyModule(entry.jars.get(i), i == 0 ? entry.coordinates : null, null));
+            found.add(new Protocol.DependencyModule(entry.jars.get(i), i == 0 ? entry.coordinates : null));
         }
         return found;
     }
 
     /** What a module gives a module that depends on it at compile time: its classes and its exported entries, theirs
      * in turn. */
-    private static List<Protocol.DependencyModule> compileClosure(Map<String, Module> modules, String name, Set<String> seen) {
+    private static List<Protocol.DependencyModule> compileClosure(Map<String, List<Module>> named, String name, Set<String> seen) {
         List<Protocol.DependencyModule> found = new ArrayList<>();
-        Module module = modules.get(name);
-        if (module == null || !seen.add(name)) {
+        Module module = one(named, name, seen, found);
+        if (module == null) {
             return found;
         }
-        found.add(new Protocol.DependencyModule(module.classes, null, name + ":main"));
+        found.add(own(module, "main"));
         for (Entry entry : module.entries) {
             if (!entry.exported || entry.scope.equals("TEST") || entry.scope.equals("RUNTIME")) {
                 continue;
             }
-            addAll(found, entry.moduleName != null ? compileClosure(modules, entry.moduleName, seen) : jarEntries(entry));
+            addAll(found, entry.moduleName != null ? compileClosure(named, entry.moduleName, seen) : jarEntries(entry));
         }
         return found;
     }
 
     /** What a module needs at run time: its classes and every compile and runtime entry, other modules' in turn. */
-    private static List<Protocol.DependencyModule> runtimeClosure(Map<String, Module> modules, String name, Set<String> seen) {
+    private static List<Protocol.DependencyModule> runtimeClosure(Map<String, List<Module>> named, String name, Set<String> seen) {
         List<Protocol.DependencyModule> found = new ArrayList<>();
-        Module module = modules.get(name);
-        if (module == null || !seen.add(name)) {
+        Module module = one(named, name, seen, found);
+        if (module == null) {
             return found;
         }
-        found.add(new Protocol.DependencyModule(module.classes, null, name + ":main"));
+        found.add(own(module, "main"));
         for (Entry entry : module.entries) {
             if (entry.scope.equals("TEST") || entry.scope.equals("PROVIDED")) {
                 continue;
             }
-            addAll(found, entry.moduleName != null ? runtimeClosure(modules, entry.moduleName, seen) : jarEntries(entry));
+            addAll(found, entry.moduleName != null ? runtimeClosure(named, entry.moduleName, seen) : jarEntries(entry));
         }
         return found;
     }
 
     private static void addAll(List<Protocol.DependencyModule> into, List<Protocol.DependencyModule> more) {
         for (Protocol.DependencyModule each : more) {
-            if (into.stream().noneMatch(known -> known.path().equals(each.path()))) {
+            if (into.stream().noneMatch(known -> each.path() == null ? known.equals(each) : each.path().equals(known.path()))) {
                 into.add(each);
             }
         }
@@ -488,6 +542,7 @@ final class IdeaEvaluator {
             return found;
         }
         Macros macros = new Macros(root, null);
+        Set<Path> known = new HashSet<>();
         NodeList listed = load(file).getElementsByTagName("module");
         for (int i = 0; i < listed.getLength(); i++) {
             Element module = (Element) listed.item(i);
@@ -496,7 +551,7 @@ final class IdeaEvaluator {
                 continue;
             }
             Path iml = Path.of(macros.expand(path, root, new ArrayList<>()));
-            if (Files.isRegularFile(iml) && !found.contains(iml)) {
+            if (Files.isRegularFile(iml) && known.add(real(iml))) {
                 found.add(iml);
             }
         }

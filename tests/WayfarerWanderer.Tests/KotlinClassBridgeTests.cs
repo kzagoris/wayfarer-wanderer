@@ -15,7 +15,7 @@ public sealed class KotlinClassBridgeTests
     private static JvmModule Module(string id, string root, params JvmSourceKind[] kinds) =>
         new(id, id, root, [.. kinds.Select(kind => new JvmSourceRoot(
             Path.Combine(root, "src", "main", kind == JvmSourceKind.MainKotlin ? "kotlin" : "java"), kind))],
-            new JvmClasspath([], [], []), NoJdk, NoJdk, NoJdk, [], []);
+            new JvmClasspath([], [], []), NoJdk, NoJdk, NoJdk, [], []) { Key = TestKeys.Module(id) };
 
     /// <summary>Gradle's Kotlin plugin names a Kotlin folder in each module it is applied to, and compiles a Kotlin file that
     /// lies among the Java ones: only modules with such a file are compiled, each by its own task.</summary>

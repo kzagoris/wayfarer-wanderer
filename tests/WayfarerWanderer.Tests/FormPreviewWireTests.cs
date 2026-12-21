@@ -82,7 +82,7 @@ public sealed class FormPreviewWireTests
             string outDir = Directory.CreateDirectory(Path.Combine(root, "out")).FullName;
 
             JvmToolchain modern = new(jdk17, 17, null);
-            JvmModule module = new("app", "app", root, [], new JvmClasspath([], [], [outDir]), modern, modern, modern, ["classes"], []);
+            JvmModule module = new("app", "app", root, [], new JvmClasspath([], [], [outDir]), modern, modern, modern, ["classes"], []) { Key = TestKeys.Module("app") };
             (ProcessStartInfo? start, string? whyNot) = FormPreviewer.Command(module, jar!);
             Assert.Null(whyNot);
             Assert.NotNull(start);

@@ -132,7 +132,14 @@ public sealed class ProjectHostTests
         Assert.Equal(24, ready.Java.Feature);
 
         HostTargetEvaluated partial = Value("partial-target.json", "partial").Deserialize<HostTargetEvaluated>(HostProtocol.Json)!;
-        JvmModule app = HostModel.ToModule(partial.Target, new JvmToolchain("/jdks/temurin-24", 24, null));
+        HostWorkspaceResult result = Value("result-import.json", "result").Deserialize<HostWorkspaceResult>(HostProtocol.Json)!;
+        WorkspaceSnapshot whole = HostModel.ToSnapshot(result with { Targets = [.. result.Targets, partial.Target] }, ready.Java);
+        JvmModule app = whole.Module("app")!;
+        Assert.Equal((":app", ":core"), (app.Key.Path, whole.Modules[0].Key.Path));
+        Assert.Equal([":", ":tools"], whole.Builds.Select(build => build.Path));
+        Assert.Equal("settings.gradle.kts", app.Key.Build.Owner.EntryFile);
+        Assert.Equal(whole.Modules[0].SourceSet("main")!.Key, app.SourceSet("main")!.CompileClasspath[0].Target);
+        Assert.Equal([app.Key], whole.Modules[0].Siblings.Select(sibling => sibling.Target));
         Assert.Equal("app", app.Id);
         Assert.Equal(22, app.CompileToolchain.LanguageVersion);
         JvmCompilerSettings compiler = app.SourceSet("main")!.Compiler!;
@@ -155,7 +162,6 @@ public sealed class ProjectHostTests
         Assert.Null(output.Step);
         Assert.Equal("app", Value("partial-target.json", "partial").Deserialize<HostImportPartial>(HostProtocol.Json)!.Target!.Id);
 
-        HostWorkspaceResult result = Value("result-import.json", "result").Deserialize<HostWorkspaceResult>(HostProtocol.Json)!;
         WorkspaceSnapshot snapshot = HostModel.ToSnapshot(result, ready.Java);
         Assert.Equal(12, snapshot.Generation);
         Assert.Equal(JvmBuildSystem.Gradle, snapshot.BuildSystem);
@@ -170,7 +176,7 @@ public sealed class ProjectHostTests
         Assert.Null(app.SourceSet("main")!.Jdk);
         Assert.Empty(app.SourceSet("main")!.Languages);
         Assert.Equal([":core:generateVersion"], Assert.Single(snapshot.Modules[0].SourceSet("main")!.Generators).Producers);
-        Assert.Equal([new JvmSibling("app", "test-jar", "tests", "test")], snapshot.Modules[0].Siblings);
+        Assert.Equal([new JvmSibling("app", "test-jar", "tests", "test") { Unresolved = "the build : has no module :app" }], snapshot.Modules[0].Siblings);
         JvmLanguageSources aspects = Assert.Single(snapshot.Modules[0].SourceSet("main")!.Languages);
         Assert.Equal(("aspectj", ":core:compileAspectj", "/work/layouts/core/src/main/java"), (aspects.Language, aspects.Task, Assert.Single(aspects.Folders)));
         Assert.Equal(new JdkRequirement(null, 22, "temurin", JdkRequirement.GradleToolchain), snapshot.Modules[0].SourceSet("main")!.Jdk!.Requirement);
@@ -185,8 +191,60 @@ public sealed class ProjectHostTests
         Assert.Contains("no JDK 21 was found", lacks.Error, StringComparison.Ordinal);
         Assert.Equal(new JdkRequirement(null, 21, "adoptium", JdkRequirement.GradleDaemon), lacks.Failure!.MissingJdk);
         Assert.Equal((null, "words"), (HostReply.Read("{\"id\":7,\"error\":\"words\",\"failure\":3}") is { } other ? (other.Failure, other.Error) : default));
+        Assert.Equal("failed", HostReply.Read("{\"id\":7,\"error\":3}")!.Error);
         Assert.Contains("needs Java 21 or later", HostReply.Read(File.ReadAllText(Example("refused.json")))!.Error, StringComparison.Ordinal);
     }
+
+    /// <summary>An answer too long to be read fails its request alone and is not held, and what the host logs is read on however long
+    /// its lines are: one left unread would stop the host.</summary>
+    [Fact]
+    public async Task AnAnswerTooLongEndsItsRequestAndTheHostGoesOn()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using JvmProjectHost host = await JvmProjectHost.StartAsync(JdkEnvironment.Current.FindTooling(), Testing with { LongestAnswer = 50_000 }, cancel);
+        System.Collections.Concurrent.ConcurrentQueue<string> logged = [];
+        void Log(int process, string line) { if (process == host.ProcessId) logged.Enqueue(line); }
+        JvmProjectHost.ErrorLine += Log;
+        try
+        {
+            Task<JsonElement> waiting = host.RequestAsync("test.wait", null, cancel: cancel);
+            foreach (object count in new object[] { new { count = 2_000_000 }, new { count = 2_000_000, partial = true } })
+            {
+                ProjectHostFailed failed = await Assert.ThrowsAsync<ProjectHostFailed>(() => host.RequestAsync("test.long", count, cancel: cancel));
+                Assert.Equal("The JVM project host was not understood: an answer is longer than the 50000 characters Wayfarer reads.", failed.Reason);
+                Assert.False(failed.HostEnded);
+                Assert.Equal(1, (await host.RequestAsync("test.partials", new { count = 1 }, cancel: cancel)).GetInt32());
+            }
+            Assert.Equal(40_000, (await host.RequestAsync("test.long", new { count = 40_000 }, cancel: cancel)).GetString()!.Length);
+            Assert.False(waiting.IsCompleted);
+            Assert.False(host.HasExited);
+            await Wait.UntilAsync(() => logged.Count(line => line.StartsWith("yyy", StringComparison.Ordinal)) == 3);
+            Assert.All(logged, line => Assert.InRange(line.Length, 0, BoundedLineReader.Head));
+        }
+        finally
+        {
+            JvmProjectHost.ErrorLine -= Log;
+        }
+    }
+
+    /// <summary>A host staged by another version is told by its first line, whatever else that says.</summary>
+    [Theory]
+    [InlineData("""{"id":0,"result":{"protocol":2,"java":{"home":"/jdk","version":"24","feature":24,"vendor":null},"pid":1}}""", "speaks protocol 2, and Wayfarer speaks 3")]
+    [InlineData("""{"id":0,"result":{"protocol":4,"runtime":"/jdk"}}""", "speaks protocol 4, and Wayfarer speaks 3")]
+    [InlineData("""{"id":0,"result":{"java":null}}""", "did not say which protocol it speaks")]
+    [InlineData("""{"id":0,"result":{"protocol":3}}""", "did not say which JVM it runs on")]
+    [InlineData("""{"id":0,"result":{"protocol":3,"java":7}}""", "first line does not read")]
+    [InlineData("""{"id":0,"result":{"proto""", "first line does not read")]
+    public void AFirstLineThatIsNotThisVersionsSaysSo(string line, string said) =>
+        Assert.Contains(said, Assert.Throws<ProjectHostFailed>(() => JvmProjectHost.ReadReady(line)).Reason, StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("""{"id":7,"result":{"targ""", 7)]
+    [InlineData("""{ "id": 12 }""", 12)]
+    [InlineData("""{"id":7""", null)]
+    [InlineData("""{"result":{"id":7}}""", null)]
+    [InlineData("Picked up JAVA_TOOL_OPTIONS", null)]
+    public void WhoseALineIsThatDoesNotReadIsKnownByItsStart(string line, int? id) => Assert.Equal(id, HostReply.IdOf(line));
 
     [Fact]
     public void RequestsAreWrittenAsTheExamplesSay()

@@ -75,7 +75,7 @@ public sealed partial class EditorWindow
             }
             else if (scoped.Count > 1)
             {
-                throw new ArgumentException($"More than one main class matches '{wanted}': {string.Join(", ", scoped.Select(s => $"{s.Module.Name}: {s.Main.ClassName}"))}");
+                throw new ArgumentException($"More than one main class matches '{wanted}': {string.Join(", ", scoped.Select(s => $"{(scoped.Exists(other => other.Module != s.Module) ? s.Module.Id : s.Module.Name)}: {s.Main.ClassName}"))}");
             }
         }
         if (matched is null)

@@ -16,14 +16,14 @@ public sealed class EffectiveContextsTests
         string At(string path) => Path.GetFullPath(Path.Combine(root, path));
         JvmSourceSet Set(string name, bool test, params JvmClasspathEntry[] uses) =>
             new($"app:{name}", name, test, [new(At($"app/src/{name}/java"), test ? JvmSourceKind.TestJava : JvmSourceKind.MainJava)], [At($"app/build/{name}")], uses, uses)
-            { Compiler = new JvmCompilerSettings { Release = 17, GeneratedSources = At($"app/build/generated/{name}"), ProcessorOptions = new Dictionary<string, string> { ["b"] = "2", ["a"] = At("a.cfg") } } };
+            { Key = TestKeys.Set($"app:{name}"), Compiler = new JvmCompilerSettings { Release = 17, GeneratedSources = At($"app/build/generated/{name}"), ProcessorOptions = new Dictionary<string, string> { ["b"] = "2", ["a"] = At("a.cfg") } } };
         JvmSourceSet[] sets =
         [
             Set("main", false, Library("first"), Library("second"), Library("first")),
             Set("test", true, new JvmClasspathEntry(At("app/build/main"), null, "app:main"), Library("junit")),
         ];
         JvmModule app = new("app", "app", At("app"), [.. sets.SelectMany(set => set.Roots)], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, ["build"], [])
-        { SourceSets = sets, Problem = $"Nothing at {At("app")}: gone" };
+        { Key = TestKeys.Module("app"), SourceSets = sets, Problem = $"Nothing at {At("app")}: gone" };
         return new WorkspaceSnapshot(generation, root, JvmBuildSystem.Gradle, At("settings.gradle"), Jdk, [app]) { BuildInputs = [new(At("settings.gradle"), stamp, stamp), new(At("gradle.properties"), 0, -1)] };
     }
 

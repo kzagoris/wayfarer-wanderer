@@ -293,7 +293,7 @@ public sealed class ProjectStructureTests : IDisposable
     }
 
     private static JvmModule Module(string root, string id = "app", JvmToolchain? toolchain = null) =>
-        new(id, id, root, [], new JvmClasspath([], [], []), toolchain ?? NoToolchain, toolchain ?? NoToolchain, toolchain ?? NoToolchain, [], []);
+        new(id, id, root, [], new JvmClasspath([], [], []), toolchain ?? NoToolchain, toolchain ?? NoToolchain, toolchain ?? NoToolchain, [], []) { Key = TestKeys.Module(id) };
 
     private static WorkspaceSnapshot Snapshot(string root, JvmBuildSystem build, params JvmModule[] modules) =>
         new(1, root, build, build == JvmBuildSystem.Idea ? Path.Combine(root, ".idea") : Path.Combine(root, build == JvmBuildSystem.Maven ? "pom.xml" : "build.gradle"), NoToolchain, modules);

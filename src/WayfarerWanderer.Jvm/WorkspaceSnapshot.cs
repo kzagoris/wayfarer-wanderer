@@ -74,11 +74,23 @@ public sealed record JvmMainClass(string ClassName, string SourcePath)
 }
 
 /// <summary>One classpath entry, in order: its file or folder, and either the library's coordinates
-/// (<c>group:artifact:version[:classifier]</c>) or the source set whose outputs it is (<see cref="JvmSourceSet.Id"/>).</summary>
-public sealed record JvmClasspathEntry(string Path, string? Coordinates, string? ModuleRef);
+/// (<c>group:artifact:version[:classifier]</c>) or the source set whose outputs it is (<see cref="JvmSourceSet.Id"/>), as it is
+/// shown: which one it is, <see cref="Target"/> says.</summary>
+public sealed record JvmClasspathEntry(string Path, string? Coordinates, string? ModuleRef)
+{
+    /// <summary>The source set of the workspace it is made of; null for a library, and where it is not known (<see cref="Unresolved"/>).</summary>
+    public JvmSourceSetKey? Target { get; init; }
+
+    /// <summary>Why it is not known which source set an entry of the workspace's own is made of; null where it is, and for a library.</summary>
+    public string? Unresolved { get; init; }
+}
+
+/// <summary>What a set is known to use in a scope (<c>compile</c> or <c>runtime</c>) and no file is known for, as two modules
+/// have the name the build says it by: its coordinates where it has any, and why.</summary>
+public sealed record JvmUnresolvedEntry(string Scope, string? Coordinates, string Why);
 
 /// <summary>A source set of a module (Gradle's <c>main</c>, <c>test</c>, a plugin's <c>testFixtures</c>; Maven's main and
-/// test), with its own roots, outputs and ordered classpaths. Ids are <c>module:set</c>.</summary>
+/// test), with its own roots, outputs and ordered classpaths. Ids are <c>module:set</c>, to show and to choose by.</summary>
 public sealed record JvmSourceSet(
     string Id,
     string Name,
@@ -88,6 +100,12 @@ public sealed record JvmSourceSet(
     IReadOnlyList<JvmClasspathEntry> CompileClasspath,
     IReadOnlyList<JvmClasspathEntry> RuntimeClasspath)
 {
+    /// <summary>Which set it is, whatever it is called.</summary>
+    public required JvmSourceSetKey Key { get; init; }
+
+    /// <summary>What its classpaths lack of what the build says it uses.</summary>
+    public IReadOnlyList<JvmUnresolvedEntry> Unresolved { get; init; } = [];
+
     /// <summary>How the build compiles the set's Java; null where it compiles none.</summary>
     public JvmCompilerSettings? Compiler { get; init; }
 
@@ -109,7 +127,14 @@ public sealed record JvmGenerator(string Path, IReadOnlyList<string> Producers);
 
 /// <summary>What a Maven module depends on of another module of its build (<see cref="JvmModule.Id"/>), by type and
 /// classifier, empty for none; its scope is Maven's, or <c>packaged</c> where a plugin takes the file itself.</summary>
-public sealed record JvmSibling(string Module, string Type, string Classifier, string Scope);
+public sealed record JvmSibling(string Module, string Type, string Classifier, string Scope)
+{
+    /// <summary>Which module it is; null where that is not known (<see cref="Unresolved"/>).</summary>
+    public JvmModuleKey? Target { get; init; }
+
+    /// <summary>Why it is not known which module it is; null where it is.</summary>
+    public string? Unresolved { get; init; }
+}
 
 /// <summary>Sources in a JVM language other than Java and Kotlin (<c>groovy</c>, <c>scala</c>, <c>aspectj</c>): the folders they
 /// are among, and the Gradle task that compiles them (<c>:core:compileAspectj</c>); null on Maven.</summary>
@@ -131,6 +156,10 @@ public sealed record JvmModule(
     IReadOnlyList<string> Tasks,
     IReadOnlyList<JvmMainClass> MainClasses)
 {
+    /// <summary>Which module it is, whatever it is called: <see cref="Id"/> is what a person, a saved configuration and the
+    /// build's command line name it by, and may be another module's too.</summary>
+    public required JvmModuleKey Key { get; init; }
+
     /// <summary>Library jars named by an IntelliJ module whose files are not on disk.</summary>
     public IReadOnlyList<string> AbsentLibraries { get; init; } = [];
 
@@ -163,6 +192,9 @@ public sealed record WorkspaceSnapshot(
     JvmToolchain ToolingToolchain,
     IReadOnlyList<JvmModule> Modules)
 {
+    /// <summary>The builds the modules are of, the one opened among them.</summary>
+    public IReadOnlyList<JvmWorkspaceBuild> Builds { get; init; } = [];
+
     /// <summary>The folder an IntelliJ project compiles into (<c>out</c>), when this snapshot is one.</summary>
     public string? OutputRoot { get; init; }
 
@@ -188,17 +220,27 @@ public sealed record WorkspaceSnapshot(
     /// half edited does not take its module's code from the editor. So are those that could not be resolved for want of one.</summary>
     public WorkspaceSnapshot KeepingWhatFailed(WorkspaceSnapshot? last)
     {
-        HashSet<string> failed = [.. Modules.Where(module => module.Failed).Select(module => module.Id)];
+        HashSet<JvmModuleKey> failed = [.. Modules.Where(module => module.Failed).Select(module => module.Key)];
         if (last is null || failed.Count == 0 || !Passenger.Core.PathNames.Same(last.Root, Root)) return this;
         bool Uses(JvmModule module) => module.SourceSets.Any(set => set.CompileClasspath.Concat(set.RuntimeClasspath)
-            .Any(entry => entry.ModuleRef is { } used && failed.Contains(used[..Math.Max(0, used.LastIndexOf(':'))])));
+            .Any(entry => entry.Target is { } used && failed.Contains(used.Module)));
+        Dictionary<JvmModuleKey, JvmModule> before = last.Modules.ToDictionary(module => module.Key);
         return this with
         {
             IsPartlyOld = true,
-            Modules = [.. Modules.Select(module => module.Problem is { } problem && last.Module(module.Id) is { SourceSets.Count: > 0 } had
+            Modules = [.. Modules.Select(module => module.Problem is { } problem && before.GetValueOrDefault(module.Key) is { SourceSets.Count: > 0 } had
                 && (module.Failed || had.Problem is null && Uses(had)) ? had with { Problem = problem } : module)],
         };
     }
+
+    /// <summary>The modules a person or a saved configuration may mean by a name: the one of that id, else every one called so.</summary>
+    public IReadOnlyList<JvmModule> Called(string name) =>
+        Modules.FirstOrDefault(module => string.Equals(module.Id, name, StringComparison.OrdinalIgnoreCase)) is { } one ? [one]
+            : [.. Modules.Where(module => string.Equals(module.Name, name, StringComparison.OrdinalIgnoreCase))];
+
+    /// <summary>What to add to the words that no module has an id: those called by it, whose ids are to choose from; empty for fewer than two.</summary>
+    public string Meant(string name) => Called(name) is { Count: > 1 } several
+        ? $" {several.Count} modules have that name: {string.Join(", ", several.Select(module => module.Id))}." : string.Empty;
 
     public JvmModule? Module(string id) =>
         Modules.FirstOrDefault(module => string.Equals(module.Id, id, StringComparison.Ordinal)) ??

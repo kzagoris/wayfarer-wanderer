@@ -3,12 +3,16 @@ package wayfarer.maven;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -171,12 +175,17 @@ public final class MavenModel implements Function<Object[], String> {
                     throw new IllegalStateException(Problems.of(failure), failure);
                 }
             }
+            // One that two modules list is read for each.
+            Set<File> read = new HashSet<>();
+            projects.removeIf(project -> !read.add(project.getFile()));
+            failed.removeIf(result -> !read.add(result.getPomFile()));
             mavenSession.setProjects(projects);
-            session.setWorkspaceReader(new Reactor(projects));
+            Reactor reactor = new Reactor(projects);
+            session.setWorkspaceReader(reactor);
 
             ProjectDependenciesResolver resolver = plexus.lookup(ProjectDependenciesResolver.class);
             RepositorySystem repositories = plexus.lookup(RepositorySystem.class);
-            Targets targets = new Targets(root.toPath(), projects, request);
+            Targets targets = new Targets(root.toPath(), projects, reactor, request);
             for (MavenProject project : projects) {
                 if (cancelled.getAsBoolean()) {
                     throw new IllegalStateException("cancelled");
@@ -229,6 +238,21 @@ public final class MavenModel implements Function<Object[], String> {
     static final class Answer {
         String buildFile;
         List<String> buildInputs;
+    }
+
+    /** Where a module's POM lies in the build, which tells it from any other. On Windows Maven has a module by its real path,
+     * whatever link the build was opened by. */
+    static String descriptor(Path root, Path pom) {
+        Path from = root;
+        if (!pom.startsWith(root)) {
+            try {
+                Path real = root.toRealPath();
+                from = pom.startsWith(real) ? real : root;
+            } catch (IOException gone) {
+                // Then from the folder as it was given.
+            }
+        }
+        return Objects.equals(from.getRoot(), pom.getRoot()) ? relative(from, pom) : pom.toString().replace(File.separatorChar, '/');
     }
 
     static String relative(Path root, Path path) {

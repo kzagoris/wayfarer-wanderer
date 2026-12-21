@@ -54,6 +54,20 @@ class ProtocolExamplesTest {
         assertEquals(expected, JsonParser.parseString(out.toString(StandardCharsets.UTF_8).strip()));
     }
 
+    /** A request too long to be read, or one that is none, is answered by the id it starts with, and the next is read. */
+    @Test
+    void aRequestThatCannotBeReadIsAnsweredAndTheNextIsToo() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String ping = "{\"id\":9,\"method\":\"ping\",\"params\":{}}";
+        new Host(new Replies(out), Methods.standard(false), 100).run(new java.io.StringReader(
+                "{\"id\":7,\"method\":\"import\",\"params\":{\"folder\":\"" + "x".repeat(50_000) + "\"}}\n{\"id\":8,\"method\n" + ping + "\n"));
+        List<JsonObject> answers = out.toString(StandardCharsets.UTF_8).lines().map(line -> JsonParser.parseString(line).getAsJsonObject()).toList();
+        assertEquals(List.of(7, 8, 9), answers.stream().map(answer -> answer.get("id").getAsInt()).toList());
+        assertEquals("the request is longer than the 100 characters the project host reads", answers.get(0).get("error").getAsString());
+        assertEquals("the request does not read", answers.get(1).get("error").getAsString());
+        assertEquals("pong", answers.get(2).get("result").getAsString());
+    }
+
     /** Elasticsearch on a machine without JDK 21: nothing of it can be read, and the window offers to download one. */
     @Test
     void anImportThatLacksGradlesJdkSaysWhichAsTheExampleSays(@TempDir Path root) throws IOException {

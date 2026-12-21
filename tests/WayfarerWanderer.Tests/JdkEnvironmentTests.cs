@@ -44,7 +44,7 @@ public sealed class JdkEnvironmentTests : IDisposable
 
         // Missing: the banner's diagnosis and the choice it offers.
         JvmToolchain missing = new(null, 25, null) { Requirement = new JdkRequirement(null, 25, null, JdkRequirement.GradleToolchain) };
-        JvmModule asks = new("api", "api", root, [], new JvmClasspath([], [], []), new JvmToolchain(home, 21, null), missing, missing, [], []);
+        JvmModule asks = new("api", "api", root, [], new JvmClasspath([], [], []), new JvmToolchain(home, 21, null), missing, missing, [], []) { Key = TestKeys.Module("api") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), new JvmToolchain(home, 21, null), [asks]);
         MissingJdk entry = Assert.Single(environment.Missing(snapshot));
         Assert.Equal("Module 'api' needs JDK 25 (any vendor). No installed JDK matches.", environment.SayMissing([entry]));
@@ -55,7 +55,7 @@ public sealed class JdkEnvironmentTests : IDisposable
     private static JvmModule Module(int compilesFor)
     {
         JvmToolchain toolchain = new(null, compilesFor, null);
-        return new JvmModule("app", "app", "/work/app", [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, [], []);
+        return new JvmModule("app", "app", "/work/app", [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, [], []) { Key = TestKeys.Module("app") };
     }
 
     private string FakeJdk(string name, string version, string vendor)

@@ -55,7 +55,7 @@ public sealed class JavaImportProblemTests
     private JvmModule Module(string name)
     {
         JvmToolchain jdk = new(null, 27, null);
-        return new(name, name, Path.Combine(root, name), [new(Path.Combine(root, name, "src"), JvmSourceKind.MainJava)], new([], [], []), jdk, jdk, jdk, [], []);
+        return new(name, name, Path.Combine(root, name), [new(Path.Combine(root, name, "src"), JvmSourceKind.MainJava)], new([], [], []), jdk, jdk, jdk, [], []) { Key = TestKeys.Module(name) };
     }
 
     private WorkspaceSnapshot Snapshot(params JvmModule[] modules) =>

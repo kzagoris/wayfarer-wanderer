@@ -170,7 +170,7 @@ public sealed class ComposePreviewScanTests
 
     private static JvmModule Module(string root, IReadOnlyList<string> runtime, IReadOnlyList<JvmSourceRoot> sources) =>
         new("app", "app", root, sources, new JvmClasspath(runtime, [], runtime), new JvmToolchain(null, null, null),
-            new JvmToolchain(null, null, null), new JvmToolchain(Path.Combine(Path.GetTempPath(), "wayfarer-compose", "jdk"), 21, "Temurin"), [], []);
+            new JvmToolchain(null, null, null), new JvmToolchain(Path.Combine(Path.GetTempPath(), "wayfarer-compose", "jdk"), 21, "Temurin"), [], []) { Key = TestKeys.Module("app") };
 
     private static int Line(string start) => Previews[..Previews.IndexOf(start, StringComparison.Ordinal)].Count(c => c == '\n') + 1;
 }

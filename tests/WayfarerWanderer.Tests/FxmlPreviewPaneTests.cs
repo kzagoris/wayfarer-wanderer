@@ -380,7 +380,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         JvmModule module = new("app", "app", root,
             [new JvmSourceRoot(Path.Combine(root, "src", "main", "resources"), JvmSourceKind.MainResources)],
             new JvmClasspath([javafx], [], [javafx]), new JvmToolchain(null, null, null), new JvmToolchain(null, null, null),
-            new JvmToolchain(jdk, 21, "Temurin"), [], []);
+            new JvmToolchain(jdk, 21, "Temurin"), [], []) { Key = TestKeys.Module("app") };
         (ProcessStartInfo? start, string? whyNot) = FxmlPreviewer.Command(module, jar);
         Assert.Null(whyNot);
         Assert.Equal(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), start!.FileName);
