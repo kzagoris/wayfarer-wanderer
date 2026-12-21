@@ -4,7 +4,7 @@
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
-**Start with A.** A and B deliver a useful single-build refactor even if Kotlin or linked builds take longer. Use the [execution guide](#execution-guide) for model selection, prompts, checks and handoff. Each numbered phase is independently testable and ends in a commit. Each row is a fresh thread.
+**Start with A.** A and B deliver a useful single-build refactor even if Kotlin or linked builds take longer. Use the [execution guide](#execution-guide) for review priorities, prompts, checks and handoff. Each numbered phase is independently testable and ends in a commit. Each row is a fresh thread.
 
 | Batch | Phases | Deliverable | Requires |
 | --- | --- | --- | --- |
@@ -176,20 +176,13 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ## Execution guide
 
-### Model selection
+### Review priorities
 
-These are recommendations from the T3 catalog checked on 2026-12-21 and the repository's [orchestration rules](../../../.claude/skills/orchestrate-plan/SKILL.md). They are not measured cost or speed rankings. Discover capabilities once per execution thread before delegating. Check provider, model and supported options. Respect explicit user choices. Report unavailable choices before changing them.
+Use one implementer and one independent reviewer per phase. Keep small mechanical edits with the phase owner. Delegate a separate task only when the time saved justifies briefing and reviewing it.
 
-| Work | Implementer | One independent reviewer |
-| --- | --- | --- |
-| A, B and phase 15. Identity, cache races, classpath semantics, Java parity and deltas | `codex` / `gpt-6.3-astra`, `reasoningEffort=high` | `claudeAgent` / `claude-opus-5-5`, `effort=high` |
-| C, D and E. Consumer semantics, JVM tooling, Kotlin parity and lifecycle | `claudeAgent` / `claude-opus-5-5`, `effort=high` | `codex` / `gpt-6.3-astra`, medium for a bounded consumer migration, high for new semantics, permissions or server lifecycle |
-| F and phase 16. Trust, mixed targets, persistence and removals | `codex` / `gpt-6.3-astra`, `reasoningEffort=high` | `claudeAgent` / `claude-opus-5-5`, `effort=high` |
-| Isolated mechanical work within an approved contract, such as fixture transcription, menu labels or report formatting | `claudeAgent` / `claude-sonnet-5-5`, `effort=medium`, or `antigravity` / `gemini-helium` | `codex` / `gpt-6.3-astra`, `reasoningEffort=medium` |
-
-Use `gpt-6.3-astra` at medium for orchestration when coordinating work and checking evidence. Use high if the orchestrator must make architectural decisions or fix a race. Budget for one implementer and one fresh reviewer per phase. Do not add a separate planning or summarization delegate. The review column covers the whole phase, including mechanical work.
-
-Keep a strong owner for each numbered phase. For a small mechanical edit, have that owner do it inside the phase. A separate delegate is worthwhile only when it saves more work than briefing and reviewing it. Never route compiler precedence, a test oracle, root authorization, lifecycle code or protocol changes to the mechanical tier. If only one strong provider is available, use a fresh independent review context with that provider when authorized.
+- **A and B** — Challenge identity collisions, out-of-order cache writes, file ownership and classpath ordering. Check Java behavior against the baseline.
+- **C through E** — Trace one setting from the build through the workspace to its consumers. Test both permitted and forbidden symbol access, including after reload.
+- **F and G** — Check trust revocation, ambiguous targets, unlinking during import and incremental updates against a clean rebuild.
 
 ### Minimize context without losing evidence
 
@@ -197,7 +190,7 @@ Keep a strong owner for each numbered phase. For a small mechanical edit, have t
 2. **One vertical change.** First make a small failing example or parity test. Change producer, mapping, consumer and contract tests together where needed. Keep unrelated cleanup separate. Share no writable checkout between simultaneous writers. Use isolated worktrees for independent sessions, fast-forward clean work back to main and remove finished worktrees.
 3. **Use tools for comparisons.** Normalize and compare fixtures mechanically. Return only counts, the first divergent context, changed order or fields and the local report path. Put long logs in ignored artifacts. Preserve reproduction commands, tool versions, failures and skipped tests. Never shorten the actual test matrix to fit a prompt.
 4. **Limit coordination.** Aim for 150–250 words of handoff, up to 300 words of implementation summary and a findings-only review. These are reporting targets. Expand for unresolved risks. Avoid repeated whole-repository surveys. Reread a changed definition when necessary.
-5. **Calibrate after A.** Record model, effort, input/output tokens when available, elapsed time, retries, blocking defects and verification time per accepted phase. Compare like work. If repeated input dominates, narrow file context. If retries dominate, improve the fixture and strengthen the first pass. If builds dominate, reuse passing results on identical inputs. Never assume a fixed token saving or lower review quality to meet a budget.
+5. **Calibrate after A.** Record input/output tokens when available, elapsed time, retries, blocking defects and verification time per accepted phase. Compare like work. If repeated input dominates, narrow file context. If retries dominate, improve the fixture and strengthen the first pass. If builds dominate, reuse passing results on identical inputs. Never assume a fixed token saving or lower review quality to meet a budget.
 
 ```sh
 plan=docs/superpowers/plans/2026-12-21-workspace-model.md
@@ -212,7 +205,7 @@ sed -n '/^## Five Wayfarer Engineering Invariants/,/^## UI, Visuals/{ /^## UI, V
 ```text
 Use orchestrate-plan on docs/superpowers/plans/2026-12-21-workspace-model.md.
 Execute batch A only, phases 0–2 sequentially. Read the contracts, A and the
-execution guide. Verify live models once and route by risk. Preserve the current
+execution guide. Use the batch review priorities. Preserve the current
 Java and Kotlin production startup behavior. One implementation and one fresh
 review per phase. Commit each phase, run fast with touched classes at intermediate
 boundaries and full once on the final combined inputs. Do not push. Record the
@@ -243,7 +236,7 @@ Use a new reviewer against the actual edited checkout after the writer stops. If
 - **No blockers** — Run the phase gate and commit.
 - **One to five localized blockers** — The integrator fixes them and reruns the affected check. Focused re-review only for changes to architecture, trust or data-loss guarantees.
 - **More than five or structural rework** — One strong fix pass using the numbered list, then a focused review of the changes. If still blocked, record the unresolved gate. Avoid repeated general reviews.
-- **Stalled or rate-limited delegate** — Call `task_cancel` on its exact task ID, confirm cancellation, inspect status, diff and untracked files, then replace or take over. Follow the orchestration skill's authorized fallback choices. Do not start a second writer while the first is running.
+- **Stalled or rate-limited delegate** — Call `task_cancel` on its exact task ID, confirm cancellation, inspect status, diff and untracked files, then replace or take over. Do not start a second writer while the first is running.
 
 ### Verification and measurement
 
