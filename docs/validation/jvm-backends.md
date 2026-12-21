@@ -345,6 +345,63 @@ Ten repositories, 2026-12-17, on Windows with JDT LS 1.64.0, after the work in
 | keycloak (Maven) | 311 / 1 | passes | 116 s | 1,539 MiB |
 | elasticsearch (Gradle) | 2,985 / 607 | passes | 201 s | 5,305 MiB |
 
+### Baseline before the shared workspace model
+
+Taken 2026-12-21 at `0577b18e`, before any production change of the
+[workspace model plan](../superpowers/plans/2026-12-21-workspace-model.md), to compare its phases with.
+
+```sh
+python3 tools/measure-workspace.py gradle --build
+python3 tools/measure-workspace.py maven --build
+python3 tools/measure-workspace.py <clones>/jadx --build
+# Then, for each of the three (<name>): the daemon's memory and the contexts, and the errors.
+python3 tools/measure-workspace.py <workspace> --import-only --out artifacts/workspace-model/imports-<name>
+python3 tools/measure-workspace.py <workspace> --build --trials 1 --out artifacts/workspace-model/errors-<name>
+```
+
+Windows 11 (26300), Intel i7-8700K (as the registry names it), 12 threads, `JAVA_HOME` and tooling Java Temurin 24.0.2, JDT LS
+1.63.0, kotlin-lsp 271.3588.0 (its `build.txt`); `run.json` beside the raw reports of the last two commands has both, with where
+they were read. Gradle fixture last changed in `58dd2a4a` (Gradle 9.7.1, Kotlin 2.4.20), Maven fixture in `106c41ba` (Maven 3.9.11,
+Kotlin 2.2.20), jadx `63356dd4` (Gradle 9.8.2, 26 modules). Three trials each, one after another with no other test or build
+running, each in a new copy with no IDE state and a Gradle daemon of its own; dependencies were downloaded before. Median
+(range).
+
+| | Gradle fixture | Maven fixture | jadx |
+| --- | --- | --- | --- |
+| Cold open: host start and import | 17.4 s (17.3–19.8) | 2.4 s (2.3–2.4) | 38.9 s (37.3–49.4) |
+| Warm open, model kept | 6 ms (5–6) | 5 ms (5–5) | 17 ms (14–18) |
+| Imports asked of the host, cold / warm | 1 / 0 | 1 / 0 | 1 / 0 |
+| Build evaluations by the import, cold / warm | 1 / 0 | not counted | 1 / 0 |
+| Java server start to first right declaration, cold | 8.3 s (7.1–9.4) | 7.3 s (6.5–9.7) | 12.2 s (11.3–12.5) |
+| The same, warm | 9.0 s (7.8–9.0) | 7.5 s (7.4–8.4) | 11.5 s (11.0–14.0) |
+| Kotlin server start to first right declaration, cold | 17.1 s (16.1–19.2) | 12.5 s (12.4–17.5) | not run |
+| The same, warm | 7.3 s (7.1–7.5) | 7.7 s (7.4–7.7) | not run |
+| Build evaluations by the Java server, cold / warm | 0 / 0 | not counted | 0 / 0 |
+| Build evaluations by the Kotlin server, cold / warm | 1 / 0 | not counted | not run |
+| Peak memory: project host | 253 MiB (250–259) | 197 MiB (196–197) | 252 MiB (249–259) |
+| Gradle's daemon, right after the import | 637 MiB (631–701) | none | 729 MiB (720–734) |
+| Java server, cold | 842 MiB (812–867) | 815 MiB (810–917) | 1,179 MiB (1,176–1,201) |
+| Kotlin server, cold | 892 MiB (885–911) | 724 MiB (664–742) | not run |
+| Java server's errors: by itself / with the other languages' classes / after a build | 1 / 0 / 0 | 8 / 0 / 0 | 64 / 0 / 0 |
+
+The first three commands gave the times, the calls and evaluations and the servers' and host's memory. The daemon's memory is of the
+`imports` runs (three trials), the errors of the `errors` runs: one trial, each count once the server was done. Both came after
+the script had been changed in what it copies, checks and counts, not in what it times; no number is of two runs. The errors by
+itself are Java that uses Kotlin, before `LanguageClassBridge` has the build compile it.
+
+The effective contexts (`EffectiveContexts` in the tests: each set's roots, outputs, ordered classpaths, compiler settings, JDKs, and
+the Java server's projects made of them) were the same in each trial of the `imports` runs, cold and warm, jadx's 7,551 lines
+too. They are in `artifacts/workspace-model/imports-<name>`, so a later phase can be compared with `diff`.
+
+Evaluations are counted by a line the measured copy's settings script writes, so one that Gradle's configuration cache spared
+would not count. **Not measured:** evaluations on Maven, which runs nothing on reading a POM and whose servers read it in their
+own process; the memory of a server's child processes; the daemon's memory while a server or a build uses it; and
+guava, dubbo and spring-boot, left to the phases that need them. The Kotlin server keeps its index in the user's own
+`JetBrains/IntelliJServer` folder by the project's path, which is new in each trial, so its cold start is cold there too.
+
+`WorkspaceImportTests`, `CompilerSettingsTests` and `LanguageServerModelTests` hold what each set sees and does not. Where the
+import differs from the build is in [to do](../todo.md#import-where-the-model-differs-from-the-build-2026-12-21), each with a skipped test.
+
 ## Classes of other languages for Java
 
 JDT LS compiles Java alone. `LanguageClassBridge` has the project's wrapper compile the main

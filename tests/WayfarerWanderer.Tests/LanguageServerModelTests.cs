@@ -83,6 +83,94 @@ public sealed class LanguageServerModelTests
         }
     }
 
+    /// <summary>In each scope of an imported build the Java server resolves what the build gives the set and has an error for
+    /// what it does not, on the line that asks for it; and a source the build writes is there once it is written.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install the language servers to compare their model with the snapshot.")]
+    public async Task TheJavaServerResolvesWhatEachScopeHasAndNoMore()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = WorkspaceImportTests.Copy("gradle");
+        WorkspaceImportTests.WriteScopedGradle(root);
+        const string Tests = "org.apache.commons.text.WordUtils", Private = "org.apache.commons.lang3.StringUtils", Integration = "org.junit.Assert",
+            Newer = "java.util.SequencedCollection<String>";
+        string Write(string set, string name, params string[] types)
+        {
+            string file = Path.Combine(root, "library", "src", set, "java", "example", name + ".java");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, $"package example;\n\npublic class {name} {{\n{string.Concat(types.Select((type, at) => $"    {type} f{at};\n"))}}}\n");
+            return file;
+        }
+        // The first field is on line 4.
+        string main = Write("main", "MainUses", "tools.Tool", "Greeting", "Version", Tests, Private, Integration, Newer, "TestUses");
+        Write("test", "TestUses", "tools.Tool", "MainUses", "Version", Tests, Private, Newer, Integration, "IntegrationUses");
+        Write("integration", "IntegrationUses", "tools.Tool", "MainUses", Integration, Newer, Tests, Private, "TestUses");
+        string[] forbidden = ["IntegrationUses:10", "IntegrationUses:8", "IntegrationUses:9", "MainUses:10", "MainUses:11", "MainUses:7", "MainUses:8", "MainUses:9", "TestUses:10", "TestUses:11"];
+        WorkspaceTrust.Trust(root);
+        JvmLanguageClient? java = null;
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            await java.WaitUntilReadyAsync(cancel);
+            Assert.True(java.BundleProblem is null, java.BundleProblem);
+            await ErrsAsync(java, [.. forbidden, "MainUses:6", "TestUses:6"]);
+            Assert.EndsWith("Tool.java", Assert.Single(await java.DefinitionLocationsAsync(main, 3, 10, cancel)).LocalPath, StringComparison.Ordinal);
+
+            ProcessResult written = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, "library", "writeVersion", []), cancellationToken: cancel);
+            Assert.True(written.ExitCode == 0, string.Join("\n", written.Output.Select(line => line.Line)));
+            await java.TakeGeneratedSourcesAsync(cancel);
+            await ErrsAsync(java, forbidden);
+        }
+        finally
+        {
+            if (java is not null) await java.DisposeAsync();
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+        }
+    }
+
+    /// <summary>Waits for the Java server's errors to be on exactly these lines, each <c>File:line</c>.</summary>
+    private static Task ErrsAsync(JvmLanguageClient java, string[] expected)
+    {
+        IEnumerable<JvmDiagnostic> Errors() => java.Diagnostics.SelectMany(file => file.Value).Where(problem => problem.Severity == JvmDiagnosticSeverity.Error);
+        string[] sorted = [.. expected.Order(StringComparer.Ordinal)];
+        return Wait.UntilAsync(() => Errors().Select(problem => $"{Path.GetFileNameWithoutExtension(problem.Path)}:{problem.StartLine + 1}").Distinct().Order(StringComparer.Ordinal).SequenceEqual(sorted),
+            "the errors to be at " + string.Join(", ", sorted),
+            () => string.Join("\n", Errors().Select(problem => $"{Path.GetFileName(problem.Path)}:{problem.StartLine + 1}: {problem.Message}").Order(StringComparer.Ordinal)), TimeSpan.FromMinutes(2));
+    }
+
+    /// <summary>Of a library for tests alone the Kotlin server completes in the tests, and not in the main code beside them.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install the language servers to compare their model with the snapshot.")]
+    public async Task TheKotlinServerKeepsATestLibraryToTheTests()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = WorkspaceImportTests.Copy("gradle");
+        WorkspaceImportTests.WriteScopedGradle(root);
+        string main = Path.Combine(root, "app", "src", "main", "kotlin", "example", "Main.kt"), test = Path.Combine(root, "app", "src", "test", "kotlin", "example", "Probe.kt");
+        await File.AppendAllTextAsync(main, Environment.NewLine + ProbeLine + Environment.NewLine, cancel);
+        Directory.CreateDirectory(Path.GetDirectoryName(test)!);
+        await File.WriteAllTextAsync(test, "package example.probe\n\n" + ProbeLine + "\n", cancel);
+        WorkspaceTrust.Trust(root);
+        JvmLanguageClient? kotlin = null;
+        try
+        {
+            kotlin = await JvmLanguageClient.StartAsync(root, "kotlin", cancel);
+            foreach (string file in new[] { main, test })
+                await kotlin.NotifyAsync("textDocument/didOpen", new { textDocument = new { uri = new Uri(file).AbsoluteUri, languageId = "kotlin", version = 1, text = await File.ReadAllTextAsync(file, cancel) } }, cancel);
+            // Once the tests resolve it the import is done, and its absence from the main code is no server still at work.
+            await KotlinResolvesAsync(kotlin, test, expected: true, cancel);
+            await KotlinResolvesAsync(kotlin, main, expected: false, cancel);
+        }
+        finally
+        {
+            if (kotlin is not null) await kotlin.DisposeAsync();
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+        }
+    }
+
     private static string Id(WorkspaceSnapshot snapshot, string name) => snapshot.Modules.Single(module => module.Name == name).Id;
 
     private static string AddDependency(string fixture, string text) => fixture == "maven"

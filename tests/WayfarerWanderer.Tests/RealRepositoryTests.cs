@@ -112,7 +112,7 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
     /// 15 seconds together. "Ready" comes before its build and the diagnostics of it. One still at work after 40 minutes
     /// is left to it: its counts are then a moment's, to be compared with another's of the same time. Returns the most memory it
     /// held, and whether it was done.</summary>
-    private static async Task<(long Peak, bool Settled)> SettledAsync(JvmLanguageClient java, CancellationToken cancel)
+    internal static async Task<(long Peak, bool Settled)> SettledAsync(JvmLanguageClient java, CancellationToken cancel)
     {
         long heard = Stopwatch.GetTimestamp();
         void Heard(string path, int? version, IReadOnlyList<JvmDiagnostic> problems) => Volatile.Write(ref heard, Stopwatch.GetTimestamp());

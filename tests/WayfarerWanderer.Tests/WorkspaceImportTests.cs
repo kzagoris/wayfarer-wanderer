@@ -272,6 +272,259 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>What each set of a Gradle build sees, and what it does not: a test set of the build's own, a library for tests
+    /// alone, an included build and its private library, Java beside Kotlin, and a release older than the JDK. A second
+    /// import, a build that writes sources and a sibling that breaks leave each as it was.</summary>
+    [Fact]
+    public async Task EachGradleSetHasItsOwnContextWhateverIsBuiltOrBroken()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Copy("gradle");
+        WriteScopedGradle(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            Assert.All(snapshot.Modules, module => Assert.Null(module.Problem));
+            JvmModule library = snapshot.Module("library")!, app = snapshot.Module("app")!;
+            Assert.Equal([("integration", true), ("main", false), ("test", true)], library.SourceSets.Select(set => (set.Name, set.IsTest)));
+            // In the order print-classpaths.gradle has of Gradle itself. An included build is compiled with by its classes and run by its jar.
+            const string Kit = "tools:kit:main at tools/kit/build/libs/kit-1.jar";
+            Assert.Equal(["tools:kit:main"], Uses(snapshot, library.SourceSet("main")!.CompileClasspath));
+            Assert.Equal(["library:main", Kit, "org.apache.commons:commons-lang3:3.17.0"], Uses(snapshot, library.SourceSet("main")!.RuntimeClasspath));
+            Assert.Equal(["library:main", "tools:kit:main", "org.apache.commons:commons-text:1.12.0", "org.apache.commons:commons-lang3:3.14.0"], Uses(snapshot, library.SourceSet("test")!.CompileClasspath));
+            Assert.Equal(["tools:kit:main", "junit:junit:4.13.2", "org.hamcrest:hamcrest-core:1.3", "library:main"], Uses(snapshot, library.SourceSet("integration")!.CompileClasspath));
+            Assert.Equal(["library:integration", Kit, "junit:junit:4.13.2", "org.apache.commons:commons-lang3:3.17.0", "org.hamcrest:hamcrest-core:1.3", "library:main"], Uses(snapshot, library.SourceSet("integration")!.RuntimeClasspath));
+
+            // Compiled for 17 by the JDK the build asks for, which is newer.
+            Assert.Equal(17, library.SourceSet("main")!.Compiler!.Release);
+            Assert.Null(library.SourceSet("test")!.Compiler!.Release);
+            Assert.Equal(JdkEnvironment.Current.FindTooling().Feature, JdkRelease.FeatureAt(library.CompileToolchain.Home!));
+
+            Assert.Equal([JvmSourceKind.MainJava, JvmSourceKind.MainKotlin, JvmSourceKind.MainResources], app.SourceSet("main")!.Roots.Select(at => at.Kind));
+            const string Stdlib = "org.jetbrains.kotlin:kotlin-stdlib:2.4.20", Annotations = "org.jetbrains:annotations:13.0";
+            Assert.Equal([Stdlib, "library:main", Annotations], Uses(snapshot, app.SourceSet("main")!.CompileClasspath));
+            Assert.Equal(["app:main", Stdlib, "library:main", Annotations, Kit, "org.apache.commons:commons-lang3:3.17.0"], Uses(snapshot, app.SourceSet("main")!.RuntimeClasspath));
+
+            // The folder a task writes to is the build's from the start, and the Java server's once it is there.
+            string generated = Path.Combine(root, "library", "build", "generated", "sources", "version", "java");
+            Assert.Contains(library.SourceSet("main")!.Roots, at => at.Kind == JvmSourceKind.Generated && PathNames.Same(at.Path, generated));
+            Assert.Equal([":library:writeVersion"], Assert.Single(library.SourceSet("main")!.Generators).Producers);
+            IReadOnlyList<string> contexts = EffectiveContexts.Of(snapshot);
+            JdtProject Java() => JdtWorkspaceModels.Projects(snapshot).Single(project => project.Set == "library:main");
+            Assert.DoesNotContain(Java().Roots, at => PathNames.Same(at.Path, generated));
+            IReadOnlyList<string> Said(WorkspaceSnapshot of, bool written) => EffectiveContexts.Of(root, [.. JdtWorkspaceModels.Projects(of)
+                .Select(project => written ? project : project with { Roots = [.. project.Roots.Where(at => !PathNames.Same(at.Path, generated))] })]);
+            IReadOnlyList<string> projects = Said(snapshot, written: true);
+            ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, "library", "classes", []), cancellationToken: cancel);
+            Assert.True(built.ExitCode == 0, string.Join("\n", built.Output.Select(line => line.Line)));
+            Assert.True(Assert.Single(Java().Roots, at => PathNames.Same(at.Path, generated)).Generated);
+            WorkspaceSnapshot again = await new ProjectHostImporter().ImportAsync(root, 2, cancel);
+            EffectiveContexts.Same(contexts, EffectiveContexts.Of(again));
+            // The Java server's projects gain that folder and nothing else, and are the same of either import.
+            EffectiveContexts.Same(projects, Said(snapshot, written: false));
+            EffectiveContexts.Same(Said(snapshot, written: true), Said(again, written: true));
+
+            await File.WriteAllTextAsync(Path.Combine(root, "spare", "build.gradle"), "throw new GradleException('the spare one is broken')\n", cancel);
+            WorkspaceSnapshot broken = await new ProjectHostImporter().ImportAsync(root, 3, cancel);
+            Assert.Contains("the spare one is broken", broken.Module("spare")!.Problem, StringComparison.Ordinal);
+            Assert.Empty(broken.Module("spare")!.SourceSets);
+            EffectiveContexts.Same(Without(again, "spare"), Without(broken, "spare"));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>What a set uses of an included build is that build's, its root project no less than another, wherever its
+    /// folder lies.</summary>
+    [Fact(Skip = "The root project of an included build in the project's folder is taken for the project's own root. See docs/todo.md, \"Gradle import: the root of a nested included build\".")]
+    public async Task TheRootOfANestedIncludedBuildIsThatBuilds()
+    {
+        string root = Copy("gradle");
+        foreach (string module in new[] { "app", "service" }) Directory.Delete(Path.Combine(root, module), recursive: true);
+        Write(root, "settings.gradle.kts", "rootProject.name = \"outer\"\ninclude(\"library\")\nincludeBuild(\"tools\")\n");
+        Write(root, "library/build.gradle", "plugins { id 'java-library' }\ndependencies { implementation 'example:tools:1' }\n");
+        Write(root, "tools/settings.gradle", "rootProject.name = 'tools'\n");
+        Write(root, "tools/build.gradle", "plugins { id 'java-library' }\ngroup = 'example'\nversion = '1'\n");
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            Assert.NotNull(snapshot.Module("tools")!.SourceSet("main"));
+            Assert.Equal(["tools:main"], Uses(snapshot, snapshot.Module("library")!.SourceSet("main")!.CompileClasspath));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>The same of a Maven build, and of a profile: its library goes as it is turned off and no other with it.</summary>
+    [Fact]
+    public async Task EachMavenSetHasItsOwnContextWhateverIsBuiltTurnedOffOrBroken()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Copy("maven");
+        WriteScopedMaven(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            Assert.All(snapshot.Modules, module => Assert.Null(module.Problem));
+            JvmModule library = snapshot.Module("library")!, app = snapshot.Module("app")!;
+            Assert.Equal([JvmSourceKind.MainJava, JvmSourceKind.MainKotlin, JvmSourceKind.MainResources], library.SourceSet("main")!.Roots.Select(at => at.Kind));
+            Assert.Equal(["inject"], app.ActiveProfiles);
+            Assert.Empty(library.ActiveProfiles);
+            string[] kotlin = ["org.jetbrains.kotlin:kotlin-stdlib:2.2.20", "org.jetbrains:annotations:13.0"], junit = ["junit:junit:4.13.2", "org.hamcrest:hamcrest-core:1.3"];
+            Assert.Equal(kotlin, Uses(snapshot, library.SourceSet("main")!.CompileClasspath));
+            Assert.Equal(["library:main", .. kotlin, "org.apache.commons:commons-exec:1.3", "javax.inject:javax.inject:1"], Uses(snapshot, app.SourceSet("main")!.CompileClasspath));
+            Assert.Equal(["app:main", "library:main", .. kotlin, "org.apache.commons:commons-lang3:3.17.0", "javax.inject:javax.inject:1"], Uses(snapshot, app.SourceSet("main")!.RuntimeClasspath));
+            Assert.Equal(["app:main", "library:main", .. kotlin, "org.apache.commons:commons-exec:1.3", "org.apache.commons:commons-lang3:3.17.0", .. junit, "javax.inject:javax.inject:1"], Uses(snapshot, app.SourceSet("test")!.CompileClasspath));
+            Assert.Equal(17, app.SourceSet("main")!.Compiler!.Release);
+            Assert.True(JdkRelease.FeatureAt(app.CompileToolchain.Home!) > 17, "the JDK that compiles it is newer than its release");
+
+            // Off, it takes its library with it, and nothing else.
+            ProjectJdk.WriteMavenProfiles(root, ["-inject"]);
+            WorkspaceSnapshot off = await new ProjectHostImporter().ImportAsync(root, 2, cancel);
+            JvmModule without = off.Module("app")!;
+            Assert.Empty(without.ActiveProfiles);
+            foreach (string set in new[] { "main", "test" })
+                Assert.Equal(Uses(snapshot, app.SourceSet(set)!.RuntimeClasspath).Where(use => use != "javax.inject:javax.inject:1"), Uses(off, without.SourceSet(set)!.RuntimeClasspath));
+            ProjectJdk.WriteMavenProfiles(root, []);
+
+            string generated = Path.Combine(root, "app", "target", "generated-sources", "version");
+            JdtProject Java() => JdtWorkspaceModels.Projects(snapshot).Single(project => project.Set == "app:main");
+            Assert.DoesNotContain(Java().Roots, at => PathNames.Same(at.Path, generated));
+            ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, "app", "classes", []), cancellationToken: cancel);
+            Assert.True(built.ExitCode == 0, string.Join("\n", built.Output.Select(line => line.Line)));
+            Assert.Single(Java().Roots, at => PathNames.Same(at.Path, generated));
+            // The import takes in the folders it finds in generated-sources, here the one Maven's compiler makes in each module
+            // it compiles, whether or not a processor writes to it; a build changes nothing else of it.
+            WorkspaceSnapshot again = await new ProjectHostImporter().ImportAsync(root, 3, cancel);
+            string[] folders = ["library/target/generated-sources/annotations", "app/target/generated-sources/annotations"];
+            Assert.Empty(Generated(snapshot));
+            Assert.Equal([("library:main", folders[0]), ("app:main", folders[1])], Generated(again));
+            EffectiveContexts.Same(EffectiveContexts.Of(snapshot), EffectiveContexts.Of(WithoutRoots(again, folders)));
+            EffectiveContexts.Same(EffectiveContexts.Of(root, JdtWorkspaceModels.Projects(snapshot)), EffectiveContexts.Of(root, JdtWorkspaceModels.Projects(again)));
+
+            await File.WriteAllTextAsync(Path.Combine(root, "spare", "pom.xml"), ScopedPom("spare", "<dependencies><dependency><groupId>x</groupId><artifactId>none</artifactId></dependency></dependencies>"), cancel);
+            WorkspaceSnapshot broken = await new ProjectHostImporter().ImportAsync(root, 4, cancel);
+            Assert.Contains("x:none:jar is missing", broken.Module("spare")!.Problem, StringComparison.Ordinal);
+            Assert.Empty(broken.Module("spare")!.SourceSets);
+            EffectiveContexts.Same(Without(again, "spare"), Without(broken, "spare"));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>A profile the project turns on (<c>.wayfarer/project.json</c>, Maven's <c>-P</c>) brings its library to the import
+    /// as it does to a build.</summary>
+    [Fact(Skip = "The import never turns on a profile chosen for the project. See docs/todo.md, \"Maven import: profiles turned on, and generated folders\".")]
+    public async Task AMavenProfileTurnedOnIsActiveInTheImport()
+    {
+        string root = Copy("maven");
+        WriteScopedMaven(root);
+        ProjectJdk.WriteMavenProfiles(root, ["spelled"]);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            JvmModule app = snapshot.Module("app")!;
+            Assert.Contains("spelled", app.ActiveProfiles);
+            Assert.Contains("org.apache.commons:commons-text:1.12.0", Uses(snapshot, app.SourceSet("main")!.CompileClasspath));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>A source folder a plugin adds below <c>target</c> is generated, as one in Gradle's build folder is.</summary>
+    [Fact(Skip = "The import has such a folder as the project's own sources. See docs/todo.md, \"Maven import: profiles turned on, and generated folders\".")]
+    public async Task ASourceFolderMavenAddsInItsBuildFolderIsGenerated()
+    {
+        string root = Copy("maven");
+        WriteScopedMaven(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            JvmModule app = (await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken)).Module("app")!;
+            string generated = Path.Combine(root, "app", "target", "generated-sources", "version");
+            Assert.Equal(JvmSourceKind.Generated, Assert.Single(app.SourceSet("main")!.Roots, at => PathNames.Same(at.Path, generated)).Kind);
+            Assert.Equal(JvmSourceKind.MainJava, Assert.Single(app.SourceSet("main")!.Roots, at => PathNames.Same(at.Path, Path.Combine(root, "app", "src", "main", "java"))).Kind);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    [Fact]
+    public async Task AnIntelliJLibraryIsWhereItsScopePutsIt()
+    {
+        string root = Copy("idea/multi");
+        await WriteScopedIdeaAsync(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            JvmModule app = snapshot.Module("app")!;
+            Assert.Null(app.Problem);
+            Assert.Equal(["core:main", "lib/all.jar", "lib/provided.jar"], Uses(snapshot, app.SourceSet("main")!.CompileClasspath));
+            Assert.Equal(["app:main", "core:main", "lib/all.jar", "lib/runtime.jar"], Uses(snapshot, app.SourceSet("main")!.RuntimeClasspath));
+            Assert.Equal(["app:main", "core:main", "lib/all.jar", "lib/test.jar", "lib/provided.jar"], Uses(snapshot, app.SourceSet("test")!.CompileClasspath));
+            Assert.Equal(["app:test", "app:main", "core:main", "lib/all.jar", "lib/test.jar", "lib/runtime.jar", "lib/provided.jar"], Uses(snapshot, app.SourceSet("test")!.RuntimeClasspath));
+            // The language level is what javac compiles for, whatever JDK the project names.
+            Assert.Equal(17, app.SourceSet("main")!.Compiler!.Release);
+            EffectiveContexts.Same(EffectiveContexts.Of(snapshot), EffectiveContexts.Of(await new ProjectHostImporter().ImportAsync(root, 2, TestContext.Current.CancellationToken)));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>IntelliJ compiles and runs a module's tests with the test classes of the modules it depends on, and its main
+    /// code with none of them.</summary>
+    [Fact(Skip = "The import leaves out the test classes of the modules a module depends on. See docs/todo.md, \"IntelliJ projects: tests that use another module's tests\".")]
+    public async Task AnIntelliJModulesTestsSeeTheTestsOfTheModulesItUses()
+    {
+        string root = Copy("idea/multi");
+        await WriteScopedIdeaAsync(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            JvmModule app = snapshot.Module("app")!;
+            Assert.DoesNotContain(app.SourceSet("main")!.CompileClasspath, entry => entry.ModuleRef == "core:test");
+            Assert.DoesNotContain(app.SourceSet("main")!.RuntimeClasspath, entry => entry.ModuleRef == "core:test");
+            Assert.Contains("core:test", Uses(snapshot, app.SourceSet("test")!.CompileClasspath));
+            Assert.Contains("core:test", Uses(snapshot, app.SourceSet("test")!.RuntimeClasspath));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
     [Fact]
     public async Task AMissingWrapperNamesWhatToDo()
     {
@@ -852,6 +1105,171 @@ public sealed class WorkspaceImportTests
             File.Copy(file, target);
         }
         return destination;
+    }
+
+    /// <summary>A classpath in words, in its order and with what is there twice: a library by its coordinates, or by its path in the
+    /// project where it has none. The folders another set compiles into, one after the other, are that set by its id; anything
+    /// else said to be a set's is told with its path.</summary>
+    private static List<string> Uses(WorkspaceSnapshot snapshot, IReadOnlyList<JvmClasspathEntry> entries)
+    {
+        List<string> uses = [];
+        string? open = null;
+        HashSet<string> folders = new(PathNames.Comparer);
+        foreach (JvmClasspathEntry entry in entries)
+        {
+            string path = Path.GetRelativePath(snapshot.Root, entry.Path).Replace('\\', '/');
+            JvmSourceSet? set = snapshot.Modules.SelectMany(module => module.SourceSets).FirstOrDefault(set => set.Id == entry.ModuleRef);
+            if (set is null || !set.Outputs.Any(output => PathNames.Same(output, entry.Path)))
+            {
+                uses.Add(entry.ModuleRef is { } named ? $"{named} at {path}" : entry.Coordinates ?? path);
+                open = null;
+                continue;
+            }
+            if (open != set.Id || !folders.Add(entry.Path))
+            {
+                uses.Add(set.Id);
+                (open, folders) = (set.Id, new(PathNames.Comparer) { entry.Path });
+            }
+        }
+        return uses;
+    }
+
+    /// <summary>The contexts of every module but one, whose files the evaluation read are its own too.</summary>
+    private static IReadOnlyList<string> Without(WorkspaceSnapshot snapshot, string module) => EffectiveContexts.Of(snapshot with
+    {
+        Modules = [.. snapshot.Modules.Where(other => other.Id != module)],
+        BuildInputs = [.. snapshot.BuildInputs.Where(input => !PathNames.Within(input.Path, snapshot.Module(module)!.Root))],
+    });
+
+    /// <summary>The folders said to be generated, each with the set that has it, by their paths in the project.</summary>
+    private static IEnumerable<(string Set, string Folder)> Generated(WorkspaceSnapshot snapshot) => snapshot.Modules.SelectMany(module => module.SourceSets)
+        .SelectMany(set => set.Roots.Where(at => at.Kind == JvmSourceKind.Generated).Select(at => (set.Id, Path.GetRelativePath(snapshot.Root, at.Path).Replace('\\', '/'))));
+
+    /// <summary>The model without these generated folders, and with any other.</summary>
+    private static WorkspaceSnapshot WithoutRoots(WorkspaceSnapshot snapshot, string[] folders)
+    {
+        JvmSourceRoot[] Others(IReadOnlyList<JvmSourceRoot> roots) => [.. roots.Where(at => at.Kind != JvmSourceKind.Generated
+            || !folders.Contains(Path.GetRelativePath(snapshot.Root, at.Path).Replace('\\', '/'), StringComparer.Ordinal))];
+        return snapshot with { Modules = [.. snapshot.Modules.Select(module => module with
+        {
+            SourceRoots = Others(module.SourceRoots), SourceSets = [.. module.SourceSets.Select(set => set with { Roots = Others(set.Roots) })],
+        })] };
+    }
+
+    private static void Write(string root, string path, string text)
+    {
+        string full = Path.Combine(root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+    }
+
+    /// <summary>Makes a copy of the <c>gradle</c> fixture a build whose sets each see something the others do not. <c>library</c>
+    /// has a test set of its own, a library for its tests alone, a source its build writes, and a release older than its JDK;
+    /// it uses <c>kit</c> of the included build <c>tools</c>. <c>app</c> has Kotlin and Java, <c>spare</c> is there to be broken.</summary>
+    internal static void WriteScopedGradle(string root)
+    {
+        Directory.Delete(Path.Combine(root, "service"), recursive: true);
+        const string Repositories = "dependencyResolutionManagement { repositories { mavenCentral() } }\n";
+        Write(root, "settings.gradle.kts", "pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }\n" + Repositories
+            + "rootProject.name = \"scopes\"\ninclude(\"library\", \"app\", \"spare\")\nincludeBuild(\"tools\")\n");
+        Write(root, "tools/settings.gradle", Repositories + "rootProject.name = 'tools'\ninclude 'kit'\n");
+        Write(root, "tools/kit/build.gradle", "plugins { id 'java-library' }\ngroup = 'example'\nversion = '1'\n"
+            + "tasks.named('compileJava') { options.release = 17 }\ndependencies { implementation 'org.apache.commons:commons-lang3:3.17.0' }\n");
+        Write(root, "tools/kit/src/main/java/tools/Tool.java", "package tools;\n\npublic class Tool { }\n");
+        Write(root, "spare/build.gradle", "plugins { id 'java' }\n");
+        Write(root, "library/build.gradle", $$"""
+            plugins { id 'java-library' }
+            java { toolchain { languageVersion = JavaLanguageVersion.of({{JdkEnvironment.Current.FindTooling().Feature}}) } }
+            tasks.named('compileJava') { options.release = 17 }
+            def written = layout.buildDirectory.dir('generated/sources/version/java')
+            def writeVersion = tasks.register('writeVersion') {
+                outputs.dir(written)
+                doLast {
+                    def file = written.get().file('example/Version.java').asFile
+                    file.parentFile.mkdirs()
+                    file.text = 'package example;\n\npublic final class Version { }\n'
+                }
+            }
+            sourceSets {
+                main.java.srcDir(writeVersion)
+                integration {
+                    compileClasspath += main.output
+                    runtimeClasspath += main.output
+                }
+            }
+            configurations { integrationImplementation.extendsFrom implementation }
+            tasks.register('integration', Test) {
+                testClassesDirs = sourceSets.integration.output.classesDirs
+                classpath = sourceSets.integration.runtimeClasspath
+            }
+            dependencies {
+                implementation 'example:kit:1'
+                testImplementation 'org.apache.commons:commons-text:1.12.0'
+                integrationImplementation 'junit:junit:4.13.2'
+            }
+            """);
+        Write(root, "app/build.gradle.kts", """
+            plugins {
+                application
+                kotlin("jvm") version "2.4.20"
+            }
+            dependencies {
+                implementation(project(":library"))
+                testImplementation("org.apache.commons:commons-text:1.12.0")
+            }
+            application { mainClass.set("example.MainKt") }
+            """);
+        Write(root, "app/src/main/java/example/Beside.java", "package example;\n\npublic class Beside { }\n");
+    }
+
+    private static string ScopedPom(string name, string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"
+        + "<parent><groupId>example</groupId><artifactId>mixed-fixture</artifactId><version>1</version></parent><artifactId>" + name + "</artifactId>" + body + "</project>";
+
+    /// <summary>Makes a copy of the <c>maven</c> fixture a build whose <c>app</c> has a library in each scope, one more in each of
+    /// the profiles <c>inject</c>, which is on, and <c>spelled</c>, which is off, and a source its build writes; <c>spare</c> is there to be broken.</summary>
+    private static void WriteScopedMaven(string root)
+    {
+        Directory.Delete(Path.Combine(root, "service"), recursive: true);
+        string parent = Path.Combine(root, "pom.xml");
+        File.WriteAllText(parent, File.ReadAllText(parent).Replace("<module>service</module>", "<module>spare</module>", StringComparison.Ordinal));
+        static string Library(string group, string name, string version, string scope) =>
+            $"<dependency><groupId>{group}</groupId><artifactId>{name}</artifactId><version>{version}</version><scope>{scope}</scope></dependency>";
+        static string Plugin(string group, string name, string version, string goal, string configuration) =>
+            $"<plugin><groupId>{group}</groupId><artifactId>{name}</artifactId><version>{version}</version><executions><execution><id>{goal}</id><phase>generate-sources</phase>"
+            + $"<goals><goal>{goal}</goal></goals><configuration>{configuration}</configuration></execution></executions></plugin>";
+        const string Written = "${project.build.directory}/generated-sources/version";
+        Write(root, "app/pom.xml", ScopedPom("app", "<dependencies>" + Library("example", "library", "1", "compile")
+            + Library("org.apache.commons", "commons-exec", "1.3", "provided") + Library("org.apache.commons", "commons-lang3", "3.17.0", "runtime")
+            + Library("junit", "junit", "4.13.2", "test") + "</dependencies><build><plugins>"
+            + Plugin("org.apache.maven.plugins", "maven-antrun-plugin", "3.1.0", "run",
+                $"<target><mkdir dir=\"{Written}/example\"/><echo file=\"{Written}/example/Version.java\">package example; public final class Version {{ }}</echo></target>")
+            + Plugin("org.codehaus.mojo", "build-helper-maven-plugin", "3.6.1", "add-source", $"<sources><source>{Written}</source></sources>")
+            + "</plugins></build><profiles><profile><id>inject</id><activation><property><name>!plain</name></property></activation><dependencies>"
+            + Library("javax.inject", "javax.inject", "1", "compile") + "</dependencies></profile><profile><id>spelled</id><dependencies>"
+            + Library("org.apache.commons", "commons-text", "1.12.0", "compile") + "</dependencies></profile></profiles>"));
+        Write(root, "spare/pom.xml", ScopedPom("spare", ""));
+    }
+
+    /// <summary>Gives <c>app</c> of the <c>idea/multi</c> fixture a library in each of IntelliJ's scopes, and both modules
+    /// tests.</summary>
+    private static async Task WriteScopedIdeaAsync(string root)
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        const string LastEntry = "<orderEntry type=\"module\" module-name=\"core\" />", Sources = "isTestSource=\"false\" />";
+        string[] scopes = ["all", "test", "runtime", "provided"];
+        Directory.CreateDirectory(Path.Combine(root, "lib"));
+        foreach (string scope in scopes) File.Copy(Path.Combine(FixtureFolder("idea/library"), "lib", "demo.jar"), Path.Combine(root, "lib", scope + ".jar"));
+        foreach (string module in new[] { "app", "core" })
+        {
+            string iml = Path.Combine(root, module, module + ".iml");
+            string text = await File.ReadAllTextAsync(iml, cancel);
+            text = text.Replace(Sources, Sources + "<sourceFolder url=\"file://$MODULE_DIR$/tests\" isTestSource=\"true\" />", StringComparison.Ordinal);
+            text = text.Replace(LastEntry, LastEntry + string.Concat(scopes.Select(scope => $"<orderEntry type=\"module-library\"{(scope == "all" ? "" : $" scope=\"{scope.ToUpperInvariant()}\"")}>"
+                + $"<library><CLASSES><root url=\"jar://$MODULE_DIR$/../lib/{scope}.jar!/\" /></CLASSES></library></orderEntry>")), StringComparison.Ordinal);
+            await File.WriteAllTextAsync(iml, text, cancel);
+        }
+        Write(root, "core/tests/example/core/CoreFixture.java", "package example.core;\n\npublic class CoreFixture { }\n");
+        Write(root, "app/tests/example/app/MainTest.java", "package example.app;\n\nclass MainTest {\n    Object used = new example.core.CoreFixture();\n}\n");
     }
 
     /// <summary>Puts a marker write at the top of each wrapper script, catching any start outside ChildProcesses.</summary>

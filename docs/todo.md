@@ -59,6 +59,38 @@ Seconds until Go to Declaration answered, the server's own import / `workspace.j
   before the switch: with no fallback they would lose the Kotlin support they have from the server's import.
 - **Check:** the server's exported `workspace.json` against Wayfarer's for the same project, then errors and navigation in both.
 
+## Import: where the model differs from the build (2026-12-21)
+
+Found by the comparisons of phase 0 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md). Each has a
+skipped test that states what the build does and was seen to fail without its `Skip`.
+
+### Gradle import: the root of a nested included build
+
+A set that uses the root project of an included build in the project's own folder (`includeBuild("tools")`) is said to use
+`.:main`, the project's own root, and not `tools:main`. `WayfarerModelBuilder.projectRef` looks up the path `:` in the including
+build and takes it for the same build by folder. A subproject of an included build is right, and by the code so is a build beside
+the project. Phase 1, which carries build identity, is to settle it. `WorkspaceImportTests.TheRootOfANestedIncludedBuildIsThatBuilds`.
+
+### Maven import: profiles turned on, and generated folders
+
+- A profile the project turns on (`mavenProfiles` in `.wayfarer/project.json`, or `-P` in `.mvn/maven.config`) is not active in
+  the import, though it is in Build, Test and Run. Of a small project with the reproducer's profile, Maven 3.9.11's
+  `dependency:tree -Pspelled` lists the library the import lacks.
+  Turning one off works. The cause: `MavenModel` sets the active profiles before `populateFromSettings`, which sets those of
+  settings.xml over them. `WorkspaceImportTests.AMavenProfileTurnedOnIsActiveInTheImport`.
+- A folder that build-helper's `add-source` adds below `target` is the project's own source (`MainJava`), where Gradle's import
+  calls one in its build folder generated. `WorkspaceImportTests.ASourceFolderMavenAddsInItsBuildFolderIsGenerated`.
+
+### IntelliJ projects: tests that use another module's tests
+
+IntelliJ gives a module's tests the test classes of the modules it depends on; the import gives them the main classes alone. Taken
+from how IntelliJ works, not run against it here. `WorkspaceImportTests.AnIntelliJModulesTestsSeeTheTestsOfTheModulesItUses`.
+
+### Imports with a broken module: the project's lists
+
+`WorkspaceSnapshot.KeepingWhatFailed` puts back a broken module as the last import had it, but `Tasks` and `MainClasses` of the
+snapshot are worked out once, before, and leave its own out. `EffectiveContextsTests.AModuleKeptFromTheLastImportIsInTheProjectsLists`.
+
 ## Kotlin server: its index cache grows (2026-12-17)
 
 kotlin-lsp keeps its indexes in `~/.cache/JetBrains/IntelliJServer/workspaces` whatever `--system-path` says: 22 GB for 67 folders
