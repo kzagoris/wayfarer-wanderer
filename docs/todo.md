@@ -84,6 +84,14 @@ from how IntelliJ works, not run against it here. `WorkspaceImportTests.AnIntell
 `WorkspaceSnapshot.KeepingWhatFailed` puts back a broken module as the last import had it, but `Tasks` and `MainClasses` of the
 snapshot are worked out once, before, and leave its own out. `EffectiveContextsTests.AModuleKeptFromTheLastImportIsInTheProjectsLists`.
 
+## Profiling tests of a Maven project on Windows (2026-12-21)
+
+A profiled test run of a Maven project does not start on Windows, nor did it at `0577b18e`. The JVM options go to Surefire on
+`mvnw.cmd`'s command line (`-Dmaven.surefire.debug=…`), and cmd takes the `%p` that names the log by the process's id, with all up to
+the next option's colon, for a variable of its own; Surefire then says `unbalanced quotes`. Options in a file of the launch's own, named
+to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no quoting on any of the ways there. Until then
+`JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays` skips its Maven case on Windows.
+
 ## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
 
 `python3 tools/build-jvm-host.py --test` fails on Windows at `:compose-previewer:compileTestJava`, and so it did at `0577b18e`. The tests

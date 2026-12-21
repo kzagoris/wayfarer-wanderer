@@ -33,8 +33,9 @@ public static class JvmProfilingPresets
 /// kinds.</summary>
 internal static class JfrOptions
 {
-    /// <summary>A path as a value in <c>-XX:StartFlightRecording</c>, which a comma would end.</summary>
-    public static string StartupValue(string path) => Value(path, ',');
+    /// <summary>A path as a value in <c>-XX:StartFlightRecording</c>, which a comma would end. On Windows a build tool's Java starts
+    /// the program with the option in double quotes for its spaces, and does not escape those it holds: the first would end it.</summary>
+    public static string StartupValue(string path) => Value(path, ',', preferred: OperatingSystem.IsWindows() ? '\'' : '"');
 
     /// <summary>A path as a value in a jcmd command, which a space would end. jcmd runs each line it is given as a command of
     /// its own, in quotes or not.</summary>
@@ -43,7 +44,7 @@ internal static class JfrOptions
     /// <summary>A path as an argument of a jcmd command that takes it without a name, where an equals sign would end one.</summary>
     public static string CommandArgument(string path) => Value(path, '=', "The Java runtime");
 
-    private static string Value(string path, char delimiter, string who = "Flight Recorder")
+    private static string Value(string path, char delimiter, string who = "Flight Recorder", char preferred = '"')
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.Any(char.IsControl))
@@ -56,7 +57,8 @@ internal static class JfrOptions
         {
             return path;
         }
-        char quote = !path.Contains('"') ? '"' : !path.Contains('\'') ? '\''
+        char other = preferred == '"' ? '\'' : '"';
+        char quote = !path.Contains(preferred) ? preferred : !path.Contains(other) ? other
             : throw new ProfilerFailure($"{who} cannot use a path that holds both kinds of quotes: {path}");
         // A quote after a backslash does not end the value.
         return path[^1] != '\\' ? $"{quote}{path}{quote}"
@@ -135,8 +137,11 @@ public sealed class JvmPidHandoff
     }
 
     /// <summary>The JVM options. Flight Recorder's notices as it starts are kept out of the output too, which a test's JVM
-    /// uses to talk to the build tool; its errors still show.</summary>
-    public IReadOnlyList<string> JvmArguments => [JvmProfilingRecording.Quiet, $"-Xlog:jfr*=error:file=\"{Path.Combine(folder, Prefix + "%p")}\""];
+    /// uses to talk to the build tool; its errors still show. A colon ends the file's name but in quotes, which a build tool's Java
+    /// does not escape on Windows (<see cref="JfrOptions.StartupValue"/>); there only a drive has one, and the JVM knows a drive.</summary>
+    public IReadOnlyList<string> JvmArguments => [JvmProfilingRecording.Quiet, "-Xlog:jfr*=error:file=" + (OperatingSystem.IsWindows() ? Log : $"\"{Log}\"")];
+
+    private string Log => Path.Combine(folder, Prefix + "%p");
 
     /// <summary>The program's process id once its JVM has started; null where <paramref name="ended"/> came first.</summary>
     /// <exception cref="ProfilerFailure">More than one JVM was started with the recording's options.</exception>

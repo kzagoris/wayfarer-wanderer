@@ -367,7 +367,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
     private void Says(int pid)
     {
         string file = handoff.JvmArguments[1];
-        File.WriteAllText(file[(file.IndexOf('"') + 1)..file.LastIndexOf('"')].Replace("%p", pid.ToString(), StringComparison.Ordinal), "");
+        File.WriteAllText(file[(file.IndexOf("file=", StringComparison.Ordinal) + "file=".Length)..].Trim('"').Replace("%p", pid.ToString(), StringComparison.Ordinal), "");
     }
 
     private string Manifest() => File.ReadAllText(Path.Combine(Path.GetDirectoryName(recording.Path)!, Snapshots.ManifestName));

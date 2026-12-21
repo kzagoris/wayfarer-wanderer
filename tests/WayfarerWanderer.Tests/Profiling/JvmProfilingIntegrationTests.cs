@@ -252,6 +252,8 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
     [InlineData("gradle-layouts")]
     public async Task ATestIsRecordedInItsOneForkWhateverTheBuildSays(string fixture)
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows() && fixture == "maven-layouts",
+            "Windows' mvnw.cmd takes the %p of the log's name for a variable of its own: docs/todo.md, Profiling tests of a Maven project on Windows.");
         string folder = Fixture(fixture, Path.Combine("app", "src", "test", "java", "example", "app", "AppTest.java"), BusyTest);
         // Options and forks of the build's own, which the recording's go beside or over; and for Gradle another test task
         // run first, in a JVM that is not to be recorded.

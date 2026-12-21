@@ -35,7 +35,7 @@ public sealed class JvmProfilingLaunchTests : IDisposable
         JvmProfilingLaunch.WithRecording(java, recording, "-javaagent:inspector.jar=x");
         Assert.Equal([recording.JvmArgument, "-Xlog:jfr*=error", "-javaagent:inspector.jar=x", "-Xmx1g", "-cp", "x", "example.App"], java.ArgumentList);
         // The folder's space and comma would each end the path unquoted.
-        Assert.StartsWith($"-XX:StartFlightRecording=name={recording.Name},filename=\"{recording.Path}\",settings=", recording.JvmArgument, StringComparison.Ordinal);
+        Assert.StartsWith($"-XX:StartFlightRecording=name={recording.Name},filename={JfrOptions.StartupValue(recording.Path)},settings=", recording.JvmArgument, StringComparison.Ordinal);
         Assert.EndsWith(",dumponexit=true", recording.JvmArgument, StringComparison.Ordinal);
         Assert.Contains("wayfarer-high-detail.jfc", recording.JvmArgument, StringComparison.Ordinal);
         Assert.Matches("^wayfarer-[0-9a-f]{12}$", recording.Name);
@@ -80,7 +80,7 @@ public sealed class JvmProfilingLaunchTests : IDisposable
         JvmProfilingRecording recording = JvmProfilingRecording.New(State, "App", JvmProfilingPreset.Default);
         JvmPidHandoff handoff = JvmPidHandoff.New(recording);
         string file = handoff.JvmArguments[1];
-        string path = file[(file.IndexOf('"') + 1)..file.LastIndexOf('"')];
+        string path = file[(file.IndexOf("file=", StringComparison.Ordinal) + "file=".Length)..].Trim('"');
         TaskCompletionSource ended = new();
         Task<int?> waiting = handoff.WaitAsync(ended.Task, Cancel);
         await File.WriteAllTextAsync(path.Replace("%p", "4321", StringComparison.Ordinal), "", Cancel);
@@ -97,7 +97,7 @@ public sealed class JvmProfilingLaunchTests : IDisposable
     {
         JvmPidHandoff handoff = JvmPidHandoff.New(JvmProfilingRecording.New(State, "App", JvmProfilingPreset.Default));
         string file = handoff.JvmArguments[1];
-        string folder = Path.GetDirectoryName(file[(file.IndexOf('"') + 1)..file.LastIndexOf('"')])!;
+        string folder = Path.GetDirectoryName(file[(file.IndexOf("file=", StringComparison.Ordinal) + "file=".Length)..].Trim('"'))!;
         if (!OperatingSystem.IsWindows())
         {
             const UnixFileMode own = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -125,12 +125,14 @@ public sealed class JvmProfilingLaunchTests : IDisposable
     [Fact]
     public void AStartupOptionAndAJcmdCommandEachQuoteWhatWouldEndAValue()
     {
-        foreach (Func<string, string> value in new Func<string, string>[] { JfrOptions.StartupValue, JfrOptions.CommandValue })
+        // Of the two kinds, the one a build tool's Java can hand on: on Windows it puts an option with a space in double quotes itself.
+        char startup = OperatingSystem.IsWindows() ? '\'' : '"';
+        foreach ((Func<string, string> value, char quote) in new (Func<string, string>, char)[] { (JfrOptions.StartupValue, startup), (JfrOptions.CommandValue, '"') })
         {
             Assert.Equal("/plain/a.jfr", value("/plain/a.jfr"));
             Assert.Equal(@"C:\Users\me\a.jfr", value(@"C:\Users\me\a.jfr"));
-            Assert.Equal("\"C:\\My Files\\a.jfr\"", value(@"C:\My Files\a.jfr"));
-            Assert.Equal("\"/a b/c,d.jfr\"", value("/a b/c,d.jfr"));
+            Assert.Equal($"{quote}C:\\My Files\\a.jfr{quote}", value(@"C:\My Files\a.jfr"));
+            Assert.Equal($"{quote}/a b/c,d.jfr{quote}", value("/a b/c,d.jfr"));
             Assert.Equal("\"/it's/a.jfr\"", value("/it's/a.jfr"));
             Assert.Equal("'/a\"b/a.jfr'", value("/a\"b/a.jfr"));
             Assert.Throws<ProfilerFailure>(() => value("/a\"b'c/a.jfr"));

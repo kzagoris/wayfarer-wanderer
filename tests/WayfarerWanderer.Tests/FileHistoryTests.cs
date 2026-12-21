@@ -465,7 +465,7 @@ public sealed class FileHistoryTests : IDisposable
             JsonElement renamed = McpWindowTests.Json(file)[0];
             Assert.Equal(["hash", "subject", "author", "date", "refs", "changes", "more"], renamed.EnumerateObject().Select(p => p.Name));
             Assert.Equal(["path", "kind", "from", "files", "staged"], renamed.GetProperty("changes")[0].EnumerateObject().Select(p => p.Name));
-            Assert.Equal(($"{Folder}/{Two}", "renamed", $"{Folder}/{One}"), (renamed.GetProperty("changes")[0].GetProperty("path").GetString(),
+            Assert.Equal((Path.Combine(Folder, Two), "renamed", Path.Combine(Folder, One)), (renamed.GetProperty("changes")[0].GetProperty("path").GetString(),
                 renamed.GetProperty("changes")[0].GetProperty("kind").GetString(), renamed.GetProperty("changes")[0].GetProperty("from").GetString()));
             // The editor's line 2 is the first commit's "class One {", reached across both renames.
             CallToolResult first = await McpWindowTests.CallAsync(agent, McpTools.VcsLog, new() { ["path"] = relative, ["startLine"] = 2, ["endLine"] = 2 });
