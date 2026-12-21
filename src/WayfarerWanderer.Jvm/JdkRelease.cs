@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace WayfarerWanderer.Jvm;
@@ -36,7 +37,10 @@ public static partial class JdkRelease
         string? vendor;
         try
         {
-            string release = File.ReadAllText(Path.Combine(full, "release"));
+            if (ReadRelease(Path.Combine(full, "release")) is not { } release)
+            {
+                return null;
+            }
             version = ReleaseValue(release, "JAVA_VERSION");
             vendor = ReleaseValue(release, "IMPLEMENTOR");
         }
@@ -45,6 +49,20 @@ public static partial class JdkRelease
             return null;
         }
         return version is null ? null : new ToolingJvm(full, Feature(version), version, vendor);
+    }
+
+    /// <summary>The longest <c>release</c> file read: a JDK's is a few lines, and the folder it is in may be a project's to name.</summary>
+    internal const int LongestRelease = 64 * 1024;
+
+    private static string? ReadRelease(string path)
+    {
+        using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (file.Length > LongestRelease)
+        {
+            return null;
+        }
+        byte[] read = new byte[(int)file.Length];
+        return Encoding.UTF8.GetString(read, 0, file.ReadAtLeast(read, read.Length, throwOnEndOfStream: false)).TrimStart('\uFEFF');
     }
 
     /// <summary>The feature release a version names: 8 for <c>1.8.0_402</c>, 22 for <c>22.0.1</c>.</summary>

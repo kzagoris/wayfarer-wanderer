@@ -32,11 +32,13 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
     {
         public int Calls { get; private set; }
 
-        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
             Calls++;
-            return importer.ImportAsync(workspaceRoot, generation, cancellationToken);
+            return importer.EvaluateAsync(workspaceRoot, generation, cancellationToken);
         }
+
+        public string SettingsOf(string workspaceRoot, JvmBuildSystem system) => importer.SettingsOf(workspaceRoot, system);
     }
 
     /// <summary>Opens a workspace never seen and then one kept, as a window does: the import, then each language's server until it
@@ -63,7 +65,7 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
         {
             foreach (string opening in new[] { "cold", "warm" })
             {
-                Counted importer = new(new ProjectHostImporter { CacheFile = Path.Combine(trial.State, WorkspaceModelCache.FileName) });
+                Counted importer = new(new ProjectHostImporter());
                 using WorkspaceImportSession session = new(importer, Path.Combine(trial.State, WorkspaceModelCache.FileName));
                 int before = Evaluations(trial), processes = started.Count;
                 Stopwatch clock = Stopwatch.StartNew();

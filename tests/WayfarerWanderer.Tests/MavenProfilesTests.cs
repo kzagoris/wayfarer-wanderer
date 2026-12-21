@@ -57,6 +57,28 @@ public sealed class MavenProfilesTests : IDisposable
         Assert.DoesNotContain("mavenProfiles", File.ReadAllText(ProjectJdk.FileOf(root)), StringComparison.Ordinal);
     }
 
+    /// <summary>A model kept from before a profile, a JDK or a path variable was chosen is of another project, as far as it goes; what
+    /// was chosen is not to be read off what is kept.</summary>
+    [Fact]
+    public void WhatIsChosenForAProjectTellsItsImportsApart()
+    {
+        ProjectHostImporter importer = new();
+        string Maven() => importer.SettingsOf(root, JvmBuildSystem.Maven);
+        string none = Maven();
+        Assert.Equal(none, Maven());
+        MavenProfiles.Choose(root, new("testsuite", false, null), true);
+        string on = Maven();
+        ProjectJdk.WriteMavenProfiles(root, ["-testsuite"]);
+        string off = Maven();
+        ProjectJdk.WriteMavenProfiles(root, []);
+        Assert.Equal(none, Maven());
+        ProjectJdk.Write(root, new JdkRequirement(null, 21, null));
+        string jdk = Maven();
+        string tool = new ProjectHostImporter { BuildTool = "/opt/maven" }.SettingsOf(root, JvmBuildSystem.Maven);
+        Assert.Equal(5, new[] { none, on, off, jdk, tool }.Distinct().Count());
+        Assert.All([none, on, off, jdk, tool], said => Assert.Matches("^[0-9A-F]{64}$", said));
+    }
+
     [Fact]
     public void AFileInNoSourceFolderIsNotTheBuilds()
     {

@@ -201,9 +201,25 @@ public sealed record WorkspaceSnapshot(
     /// <summary>The files the evaluation read: a change to one means the snapshot may no longer stand.</summary>
     public IReadOnlyList<JvmBuildInput> BuildInputs { get; init; } = [];
 
-    public IReadOnlyList<JvmMainClass> MainClasses { get; } = [.. Modules.SelectMany(module => module.MainClasses)];
+    /// <summary>The modules. A copy with others has their main classes and tasks.</summary>
+    public IReadOnlyList<JvmModule> Modules
+    {
+        get;
+        init
+        {
+            field = value;
+            MainClasses = MainClassesOf(value);
+            Tasks = TasksOf(value);
+        }
+    } = Modules;
 
-    public IReadOnlyList<string> Tasks { get; } = [.. Modules.SelectMany(module => module.Tasks).Distinct(StringComparer.Ordinal)];
+    public IReadOnlyList<JvmMainClass> MainClasses { get; private init; } = MainClassesOf(Modules);
+
+    public IReadOnlyList<string> Tasks { get; private init; } = TasksOf(Modules);
+
+    private static IReadOnlyList<JvmMainClass> MainClassesOf(IReadOnlyList<JvmModule> modules) => [.. modules.SelectMany(module => module.MainClasses)];
+
+    private static IReadOnlyList<string> TasksOf(IReadOnlyList<JvmModule> modules) => [.. modules.SelectMany(module => module.Tasks).Distinct(StringComparer.Ordinal)];
 
     /// <summary>Whether the build has a file: it is in a source folder of one of its sets. One below a module that failed is
     /// not said to be outside.</summary>
@@ -216,21 +232,48 @@ public sealed record WorkspaceSnapshot(
     /// what edits files all over the project waits, as it does for a stale model.</summary>
     public bool IsPartlyOld { get; init; }
 
+    /// <summary>The modules that are an earlier import's, each with the problem that kept this one's from being had.</summary>
+    public IReadOnlySet<JvmModuleKey> Retained { get; init; } = System.Collections.Frozen.FrozenSet<JvmModuleKey>.Empty;
+
     /// <summary>This model with the modules that failed as <paramref name="last"/> had them, their problem said: a build file
-    /// half edited does not take its module's code from the editor. So are those that could not be resolved for want of one.</summary>
+    /// half edited does not take its module's code from the editor. So are those that could not be resolved for want of one, and
+    /// those below a Maven POM that does not read, which may be what lists them, unless their own file is gone. One missing
+    /// otherwise was taken out of the build. However often it fails, what is kept is of the last import that had it.</summary>
     public WorkspaceSnapshot KeepingWhatFailed(WorkspaceSnapshot? last)
     {
         HashSet<JvmModuleKey> failed = [.. Modules.Where(module => module.Failed).Select(module => module.Key)];
         if (last is null || failed.Count == 0 || !Passenger.Core.PathNames.Same(last.Root, Root)) return this;
+        Dictionary<JvmModuleKey, JvmModule> before = last.Modules.ToDictionary(module => module.Key);
+        HashSet<JvmModuleKey> retained = [];
+        // Gradle's settings and IntelliJ's modules.xml list every module; a Maven POM that has no sources of its own lists some.
+        List<JvmModule> unlisted = [];
+        if (BuildSystem == JvmBuildSystem.Maven)
+        {
+            JvmModule[] lists = [.. Modules.Where(module => module.Failed && before.GetValueOrDefault(module.Key) is { SourceSets.Count: 0 })];
+            HashSet<JvmModuleKey> now = [.. Modules.Select(module => module.Key)];
+            foreach (JvmModule had in last.Modules.Where(module => !now.Contains(module.Key)))
+            {
+                if (lists.Where(list => list.Key.Build == had.Key.Build && Passenger.Core.PathNames.IsUnder(had.Root, list.Root)).MaxBy(list => list.Root.Length) is { } above
+                    && File.Exists(Path.Combine(had.Key.Build.Root, had.Key.Path)))
+                {
+                    unlisted.Add(had with { Problem = above.Problem });
+                    failed.Add(had.Key);
+                    retained.Add(had.Key);
+                }
+            }
+        }
         bool Uses(JvmModule module) => module.SourceSets.Any(set => set.CompileClasspath.Concat(set.RuntimeClasspath)
             .Any(entry => entry.Target is { } used && failed.Contains(used.Module)));
-        Dictionary<JvmModuleKey, JvmModule> before = last.Modules.ToDictionary(module => module.Key);
-        return this with
+        List<JvmModule> modules = [];
+        foreach (JvmModule module in Modules)
         {
-            IsPartlyOld = true,
-            Modules = [.. Modules.Select(module => module.Problem is { } problem && before.GetValueOrDefault(module.Key) is { SourceSets.Count: > 0 } had
-                && (module.Failed || had.Problem is null && Uses(had)) ? had with { Problem = problem } : module)],
-        };
+            // One that was kept before has a problem and is good all the same.
+            JvmModule? kept = module.Problem is { } problem && before.GetValueOrDefault(module.Key) is { SourceSets.Count: > 0 } had
+                && (module.Failed || (had.Problem is null || last.Retained.Contains(had.Key)) && Uses(had)) ? had with { Problem = problem } : null;
+            if (kept is not null) retained.Add(module.Key);
+            modules.Add(kept ?? module);
+        }
+        return this with { IsPartlyOld = true, Modules = [.. modules, .. unlisted], Retained = retained };
     }
 
     /// <summary>The modules a person or a saved configuration may mean by a name: the one of that id, else every one called so.</summary>

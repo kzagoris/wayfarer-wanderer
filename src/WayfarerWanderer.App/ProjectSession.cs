@@ -14,6 +14,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
     private CancellationTokenSource? operation;
     private Task? disposal;
     private readonly WorkspaceImportSession importer;
+
+    /// <summary>For tests, which hold its writes.</summary>
+    internal WorkspaceImportSession Imports => importer;
+
     private readonly JvmBuild build;
     private readonly JvmLaunch launch = new();
     private readonly LaunchConfigurationStore launches;
@@ -30,7 +34,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     }
 
     internal ProjectSession(string root, Func<BuildToolWindow> buildWindow, Func<TestToolWindow> testWindow, Func<DebugToolWindow> debugWindow,
-        Func<RunToolWindow>? runWindow = null, IWorkspaceImporter? evaluates = null, JvmBuild? builds = null)
+        Func<RunToolWindow>? runWindow = null, IWorkspaceImporter? evaluates = null, JvmBuild? builds = null, string? cache = null)
     {
         build = builds ?? new JvmBuild();
         Root = Path.GetFullPath(root);
@@ -40,9 +44,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
         this.debugWindow = debugWindow;
         launches = new LaunchConfigurationStore(Path.Combine(Root, ".wayfarer", "launches"));
         // The last good model is kept in the IDE's state for this folder, never in the repository.
-        string? cacheFile = EditorApplication.State is { } state
+        string? cacheFile = cache ?? (EditorApplication.State is { } state
             ? Path.Combine(ProjectState.FolderOf(state.Root, Root), WorkspaceModelCache.FileName)
-            : null;
+            : null);
         GradleRuns = new GradleRunConfigurations(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"));
         RecentCommands = new RecentCommands(cacheFile is null
@@ -51,7 +55,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "git-kept.json"), () => new GitKept());
         CommitMessages = new CommitMessages(GitKept);
         importer = new WorkspaceImportSession(evaluates, cacheFile);
-        importer.InputsChanged += () => IdeErrors.Observe(ReimportAsync());
+        // Off the thread it is told on: the session tells nothing else meanwhile, and closing it waits.
+        importer.InputsChanged += () => IdeErrors.Observe(Task.Run(ReimportAsync));
         // Every import leaves a line in the log as it starts and as it ends, whatever ended it, and the window hears both.
         importer.Started += generation =>
         {
@@ -82,8 +87,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>Whether an import of the folder is running now.</summary>
     public bool IsImporting => importer.IsImporting;
 
-    /// <summary>Raised on the UI thread when an import the window did not ask for (a build file changed) ends with a
-    /// model, current or kept stale.</summary>
+    /// <summary>Raised on the UI thread, once, when an import the window did not ask for (a build file changed) gave the session
+    /// the model it has. One that failed leaves the model as it was, now stale, and <see cref="ImportEnded"/> says why.</summary>
     public event Action? SnapshotChanged;
 
     /// <summary>A build ran to its end, passed (true) or failed: not one cancelled. On the UI thread.</summary>
@@ -107,23 +112,23 @@ public sealed partial class ProjectSession : IAsyncDisposable
         return await importer.OpenAsync(Root, combined.Token);
     }
 
-    private async Task ReimportAsync()
+    /// <summary>Imports again unasked and tells the window of the model that comes of it, if it is still the session's by then. Of an
+    /// import that gives none <see cref="ImportEnded"/> tells: a newer one, asked for since, has its own model told of.</summary>
+    internal async Task ReimportAsync()
     {
+        WorkspaceSnapshot snapshot;
         try
         {
-            await ImportAsync();
+            snapshot = await ImportAsync();
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (Exception ended) when (ended is OperationCanceledException || ended is ObjectDisposedException && lifetime.IsCancellationRequested)
         {
             return;
         }
-        finally
+        OnUi(() =>
         {
-            if (!lifetime.IsCancellationRequested)
-            {
-                OnUi(() => SnapshotChanged?.Invoke());
-            }
-        }
+            if (!lifetime.IsCancellationRequested && IsTrusted && ReferenceEquals(snapshot, Snapshot)) SnapshotChanged?.Invoke();
+        });
     }
 
     /// <summary>The model a build, test or run uses: once any import of this folder has ended, so the two never run side
@@ -514,7 +519,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     }
 
     /// <summary>Why an import ended as its window let its folder go.</summary>
-    public const string FolderClosed = "the folder was closed";
+    public const string FolderClosed = WorkspaceImportSession.Closed;
 
     public async Task CancelAsync() => await CancelAsync("Stop was pressed");
 
@@ -591,6 +596,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         RetryHeapDumpCleanup();
         // The window lets its folder go: a project host that serves no other window's folder ends with it.
         importer.Dispose();
+        // A model being written is not put in the cache's place any more: its file is let go of and taken away.
+        await importer.WhenWrittenAsync();
         await ProjectHosts.ReleaseAsync(Root);
         lifetime.Dispose();
     }

@@ -125,7 +125,7 @@ public sealed class RefreshProblemsTests : IDisposable
     {
         public int ImportCalls { get; private set; }
 
-        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken = default)
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ImportCalls++;
@@ -140,7 +140,7 @@ public sealed class RefreshProblemsTests : IDisposable
             {
                 BuildInputs = [input],
             };
-            return Task.FromResult(snapshot);
+            return Task.FromResult(new WorkspaceCandidate(snapshot));
         }
     }
 

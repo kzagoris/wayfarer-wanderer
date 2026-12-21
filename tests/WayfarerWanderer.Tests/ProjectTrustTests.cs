@@ -5,6 +5,7 @@ using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.State;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
 
@@ -244,6 +245,142 @@ public sealed class ProjectTrustTests
             WorkspaceTrust.TakeBack(project);
             TestFolders.Delete(parent);
         }
+    }
+
+    /// <summary>An import whose folder loses its trust, or is closed, gives the window neither a model nor word of one.</summary>
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnImportThatOutlivesItsTrustOrItsFolderChangesNothing(bool closed)
+    {
+        string root = TestFolders.Create("wayfarer-outlived-");
+        WorkspaceTrust.Trust(root);
+        LateImporter importer = new();
+        BuildToolWindow build = new();
+        TestToolWindow tests = new();
+        DebugToolWindow debug = new();
+        ProjectSession session = new(root, () => build, () => tests, () => debug, null, importer);
+        List<string> told = [];
+        session.ImportStarted += _ => told.Add("started");
+        session.ImportEnded += ending => told.Add($"{ending.Outcome}: {ending.Reason}");
+        session.SnapshotChanged += () => told.Add("changed");
+        try
+        {
+            Task<WorkspaceSnapshot> import = session.ImportAsync(TestContext.Current.CancellationToken);
+            if (closed) await session.DisposeAsync();
+            else WorkspaceTrust.TakeBack(root);
+            importer.Answer.SetResult(new(new(1, root, JvmBuildSystem.Maven, "pom.xml", new JvmToolchain(null, null, null), [])));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => import);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(session.Snapshot);
+            Assert.False(session.IsImporting);
+            Assert.Equal(["started", closed ? "Cancelled: the folder was closed" : "Cancelled: trust in the folder was taken back"], told);
+        }
+        finally
+        {
+            await session.DisposeAsync();
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>The window hears of a model read again when it is the session's, once: not of an import that gave way, was stopped or
+    /// failed, nor again as an older model is done being written. How each ended it hears all the same.</summary>
+    [AvaloniaFact]
+    public async Task OnlyAModelThatIsTheSessionsIsAChange()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer-changes-"), state = TestFolders.Create("wayfarer-changes-state-");
+        WorkspaceTrust.Trust(root);
+        EachImporter importer = new();
+        BuildToolWindow build = new();
+        TestToolWindow tests = new();
+        DebugToolWindow debug = new();
+        ProjectSession session = new(root, () => build, () => tests, () => debug, null, importer, null, Path.Combine(state, WorkspaceModelCache.FileName));
+        List<long> changes = [];
+        List<string> ended = [];
+        session.SnapshotChanged += () => changes.Add(session.Snapshot!.Generation);
+        session.ImportEnded += ending => ended.Add($"{ending.Generation} {ending.Outcome}");
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously), writing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.Imports.Replacing = snapshot =>
+        {
+            if (snapshot.Generation != 3) return;
+            writing.TrySetResult();
+            release.Task.Wait(cancel);
+        };
+        void Answer(int generation)
+        {
+            HostWorkspaceResult result = new(generation, root, "maven", Path.Combine(root, "pom.xml"), null, [new(":", root)], [], [], null);
+            importer.Asked[generation - 1].SetResult(new(HostModel.ToSnapshot(result, new(root, null, null, null)), Payload(result)));
+        }
+        async Task SettledAsync(Task reimport)
+        {
+            await Task.WhenAny(reimport);
+            Dispatcher.UIThread.RunJobs();
+        }
+        try
+        {
+            // The first gives way to the second.
+            Task first = session.ReimportAsync(), second = session.ReimportAsync();
+            Answer(1);
+            await SettledAsync(first);
+            Assert.Empty(changes);
+            Answer(2);
+            await SettledAsync(second);
+            Assert.Equal([2L], changes);
+
+            // The third's write ends after the fourth is the model.
+            Task third = session.ReimportAsync();
+            Answer(3);
+            await writing.Task.WaitAsync(cancel);
+            Task fourth = session.ReimportAsync();
+            Answer(4);
+            await SettledAsync(fourth);
+            Assert.Equal([2L, 4L], changes);
+            release.SetResult();
+            await SettledAsync(third);
+            Assert.Equal([2L, 4L], changes);
+
+            Task stopped = session.ReimportAsync();
+            await session.CancelAsync();
+            Answer(5);
+            await SettledAsync(stopped);
+            Task failed = session.ReimportAsync();
+            importer.Asked[5].SetException(new ProjectHostFailed("broken on purpose"));
+            await SettledAsync(failed);
+            Assert.IsType<ProjectHostFailed>(failed.Exception?.InnerException);
+            Assert.True(session.IsStale);
+            Assert.Equal([2L, 4L], changes);
+            Assert.Equal(["1 Superseded", "2 Succeeded", "3 Succeeded", "4 Succeeded", "5 Cancelled", "6 Failed"], ended.Order());
+        }
+        finally
+        {
+            release.TrySetResult();
+            await session.DisposeAsync();
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+            TestFolders.Delete(state);
+        }
+
+        static WorkspaceModelPayload Payload(HostWorkspaceResult result) => new(result, new(result.Root, null, null, null), string.Empty, []);
+    }
+
+    private sealed class EachImporter : IWorkspaceImporter
+    {
+        public List<TaskCompletionSource<WorkspaceCandidate>> Asked { get; } = [];
+
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        {
+            Asked.Add(new(TaskCreationOptions.RunContinuationsAsynchronously));
+            return Asked[^1].Task;
+        }
+    }
+
+    private sealed class LateImporter : IWorkspaceImporter
+    {
+        public TaskCompletionSource<WorkspaceCandidate> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) => Answer.Task;
     }
 
     [AvaloniaFact]

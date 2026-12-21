@@ -121,7 +121,7 @@ public sealed class EffectiveContextsTests
     }
 
     /// <summary>A module whose build file is half edited is as the last import had it, and so is what is listed of all modules.</summary>
-    [Fact(Skip = "The tasks and main classes of all modules leave out a module kept from the last import. See docs/todo.md, \"Imports with a broken module: the project's lists\".")]
+    [Fact]
     public void AModuleKeptFromTheLastImportIsInTheProjectsLists()
     {
         WorkspaceSnapshot last = Model(Path.GetFullPath("one"));

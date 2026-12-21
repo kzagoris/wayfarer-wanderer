@@ -196,7 +196,7 @@ public sealed class WorkspaceKeysTests
         try
         {
             string cache = Path.Combine(root, ".state", WorkspaceModelCache.FileName);
-            WorkspaceModelCache.Write(cache, Answer(Module("app", ":", ":app")) with { Root = root, BuildFile = Path.Combine(root, "settings.gradle"), Builds = [new(":", root)] }, Java);
+            WorkspaceModelCache.Write(cache, new(Answer(Module("app", ":", ":app")) with { Root = root, BuildFile = Path.Combine(root, "settings.gradle"), Builds = [new(":", root)] }, Java, string.Empty, []));
             Assert.Equal(":app", Assert.Single(WorkspaceModelCache.Read(cache, root)!.Snapshot.Modules).Key.Path);
             string kept = File.ReadAllText(cache);
             foreach (Action<JsonNode> change in new Action<JsonNode>[]

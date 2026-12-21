@@ -270,7 +270,7 @@ public sealed class ProjectHostTests
         {
             HostWorkspaceResult result = Value("result-import.json", "result").Deserialize<HostWorkspaceResult>(HostProtocol.Json)! with { Root = root };
             string cache = Path.Combine(root, ".state", WorkspaceModelCache.FileName);
-            WorkspaceModelCache.Write(cache, result, new HostJvm(root, "21", 21, null));
+            WorkspaceModelCache.Write(cache, new(result, new HostJvm(root, "21", 21, null), string.Empty, []));
 
             JvmModule module = Assert.Single(WorkspaceModelCache.Read(cache, root)!.Snapshot.Modules);
             Assert.True(module.RuntimeToolchain.Missing);

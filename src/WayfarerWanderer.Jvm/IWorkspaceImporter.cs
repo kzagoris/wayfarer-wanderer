@@ -1,10 +1,27 @@
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>Imports a workspace's model for one generation. <see cref="WorkspaceImportSession"/> calls it, and handles
-/// generations, cancelling a superseded import, stale replies and keeping the last good snapshot.</summary>
+/// <summary>Evaluates a workspace for one generation. What it answers is a candidate and changes nothing: whether it becomes the
+/// workspace's model, is watched and is kept is <see cref="WorkspaceImportSession"/>'s to say.</summary>
 public interface IWorkspaceImporter
 {
-    Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken);
+    Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken);
+
+    /// <summary>What an evaluation of the folder now would go by beside its files (the JDKs chosen, profiles, settings), as a
+    /// digest: a model kept from one that went by another no longer stands. Asked on each open, so nothing is searched for.
+    /// Empty for an importer that goes by files alone.</summary>
+    string SettingsOf(string workspaceRoot, JvmBuildSystem system) => string.Empty;
+}
+
+/// <summary>What an evaluation found, and what to keep of it for a warm reopen; null where it is not to be kept.</summary>
+public sealed record WorkspaceCandidate(WorkspaceSnapshot Snapshot, WorkspaceModelPayload? Payload = null);
+
+/// <summary>A model as the project host answered it, the JVM the host ran on, the digest of what the evaluation went by
+/// (<see cref="IWorkspaceImporter.SettingsOf"/>) and the JDKs it had, by home and version: a null version is one that could
+/// not be told, which no later look can find the same.</summary>
+public sealed record WorkspaceModelPayload(HostWorkspaceResult Result, HostJvm ToolingJvm, string Settings, IReadOnlyList<HostJvm> Jdks)
+{
+    /// <summary>The places in the answer of the modules that are an earlier one's (<see cref="WorkspaceSnapshot.Retained"/>).</summary>
+    public IReadOnlyList<int> Retained { get; init; } = [];
 }
 
 /// <summary>An importer that tells what an import is doing while it runs, so a slow one is never silent. Raised on

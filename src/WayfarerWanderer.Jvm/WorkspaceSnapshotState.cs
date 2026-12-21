@@ -87,30 +87,70 @@ public sealed class WorkspaceSnapshotState
     }
 }
 
+/// <summary>
+/// The one place that says what becomes of an evaluation of a workspace. Evaluations may run side by side, and end in any order;
+/// each is a candidate until <see cref="gate"/> is held, where the newest one asked for, not cancelled, of a folder still
+/// open and trusted becomes the model, with its watcher in the last one's place. Only then is it told of and written for the next
+/// open. What takes time (evaluating, making a watcher, writing the model beside the cache) is done before the gate is taken, and
+/// nothing is raised while it is held. Events are raised one at a time, under a lock of their own (<see cref="telling"/>): an
+/// import's end follows its beginning for whoever hears both, and a close is not done while something is still being said.
+/// </summary>
 public sealed class WorkspaceImportSession : IDisposable
 {
+    /// <summary>Why an import ended as its folder was let go.</summary>
+    public const string Closed = "the folder was closed";
+
     private readonly IWorkspaceImporter importer;
     private readonly string? cacheFile;
     private readonly TimeSpan? debounce;
     private readonly object gate = new();
+    /// <summary>Held as an event is raised, and never waited for with <see cref="gate"/> held. A handler may call the session.</summary>
+    private readonly Lock telling = new();
+    private string? root;
+    /// <summary>Goes up as the folder is closed, another is opened or its trust is taken back: what was begun before is of a
+    /// session that is no more, trusted again or not.</summary>
+    private int epoch;
+    /// <summary>The generation of the last import begun: an open keeps its place while it is what it was.</summary>
+    private long begun;
+    /// <summary>The import whose answer is wanted, and every one whose end is not told yet, those that gave way to it among them.</summary>
     private Run? current;
+    private readonly List<Run> running = [];
     private BuildInputWatcher? watcher;
     private bool disposed;
+    /// <summary>How many models were accepted: only the last one is put in the cache, whatever order their writes end in.</summary>
+    private long accepted;
+    /// <summary>What is kept of the model that is the workspace's, for the modules the next one may have to keep of it: the cache's
+    /// file may not have been written, or be gone. It shares its text with the model, and costs what its lists take.</summary>
+    private WorkspaceModelPayload? held;
+    private Task writes = Task.CompletedTask;
 
     /// <param name="importer">What evaluates the workspace; the JVM project host when null.</param>
-    /// <param name="cacheFile">Where the last good model is kept for a warm reopen (<see cref="WorkspaceModelCache"/>);
-    /// null keeps none. The default importer writes it after each good import.</param>
+    /// <param name="cacheFile">Where the last accepted model is kept for a warm reopen (<see cref="WorkspaceModelCache"/>);
+    /// null keeps none.</param>
     /// <param name="debounce">How long the build inputs must be quiet before <see cref="InputsChanged"/>.</param>
     public WorkspaceImportSession(IWorkspaceImporter? importer = null, string? cacheFile = null, TimeSpan? debounce = null)
     {
-        this.importer = importer ?? new ProjectHostImporter { CacheFile = cacheFile };
+        this.importer = importer ?? new ProjectHostImporter();
         this.cacheFile = cacheFile;
         this.debounce = debounce;
         if (this.importer is IImportReporter reporter)
         {
-            reporter.Stepped += step => Stepped?.Invoke(step);
-            reporter.Printed += line => Printed?.Invoke(line);
+            reporter.Stepped += step =>
+            {
+                lock (telling)
+                {
+                    if (IsRunning(step.Generation)) Stepped?.Invoke(step);
+                }
+            };
+            reporter.Printed += line =>
+            {
+                lock (telling)
+                {
+                    if (IsRunning(line.Generation)) Printed?.Invoke(line);
+                }
+            };
         }
+        WorkspaceTrust.Changed += OnTrustChanged;
     }
 
     /// <summary>An import began, with its generation; raised on the thread that asked for it.</summary>
@@ -122,7 +162,8 @@ public sealed class WorkspaceImportSession : IDisposable
     /// <summary>A line an import's build tool printed, raised on the importer's thread.</summary>
     public event Action<ImportOutput>? Printed;
 
-    /// <summary>An import ended: raised exactly once for each <see cref="Started"/>, whatever ended it.</summary>
+    /// <summary>An import ended: raised exactly once for each <see cref="Started"/>, whatever ended it. Those still running as the
+    /// session is disposed end there, and nothing is raised after.</summary>
     public event Action<ImportEnding>? Ended;
 
     public WorkspaceSnapshotState State { get; } = new();
@@ -131,144 +172,171 @@ public sealed class WorkspaceImportSession : IDisposable
     /// stand, and whoever owns the session reimports.</summary>
     public event Action? InputsChanged;
 
+    /// <summary>Told of a model written and about to be put in the cache's place, and of each watcher made; for tests.</summary>
+    internal Action<WorkspaceSnapshot>? Replacing { get; set; }
+
+    internal Action<BuildInputWatcher>? Watching { get; set; }
+
+    internal long LastBegun => Interlocked.Read(ref begun);
+
     /// <summary>
-    /// Opens a trusted workspace: the model kept from the last run, when every file its evaluation read is unchanged, is
+    /// Opens a trusted workspace: the model kept from the last run, when an evaluation now would find the same, is
     /// current and no import runs; a kept model that no longer stands is shown stale while an import runs; with none
-    /// kept, it imports. Nothing is read before trust: an untrusted folder throws as an import would.
+    /// kept, it imports. Nothing is read before trust: an untrusted folder throws as an import would. Null, and nothing done,
+    /// where an import or another folder was asked for since, or this one was closed or is no longer trusted.
     /// </summary>
     public async Task<WorkspaceSnapshot?> OpenAsync(string workspaceRoot, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         WorkspaceTrust.Check(workspaceRoot);
-        if (cacheFile is not null && WorkspaceModelCache.Read(cacheFile, workspaceRoot) is { } kept && State.Restore(kept.Snapshot, kept.Current))
-        {
-            Watch(kept.Snapshot);
-            if (kept.Current)
-            {
-                return kept.Snapshot;
-            }
-        }
-        return await RefreshAsync(workspaceRoot, cancellationToken).ConfigureAwait(false);
-    }
-
-    private void Watch(WorkspaceSnapshot snapshot)
-    {
-        if (!Directory.Exists(snapshot.Root))
-        {
-            return;
-        }
-        BuildInputWatcher next = new(snapshot, debounce);
-        next.Changed += () => InputsChanged?.Invoke();
-        BuildInputWatcher? previous;
+        Place place;
         lock (gate)
         {
-            if (disposed)
-            {
-                next.Dispose();
-                return;
-            }
-            previous = watcher;
-            watcher = next;
+            place = new(Enter(workspaceRoot, cancellationToken), begun);
         }
-        previous?.Dispose();
-    }
-
-    public void Dispose()
-    {
-        BuildInputWatcher? last;
-        lock (gate)
+        if (cacheFile is not null && File.Exists(cacheFile))
         {
-            disposed = true;
-            last = watcher;
-            watcher = null;
+            // Where IntelliJ's settings are, and the JDKs looked for where the model lacks one, are the shell's to say.
+            await ShellReady.Landed.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (Holds(place) && WorkspaceModelCache.Read(cacheFile, workspaceRoot, system => importer.SettingsOf(workspaceRoot, system)) is { } read)
+            {
+                BuildInputWatcher? made = Watch(read.Snapshot);
+                bool restored;
+                lock (gate)
+                {
+                    restored = Holds(place) && !cancellationToken.IsCancellationRequested && WorkspaceTrust.Trusts(workspaceRoot) && State.Restore(read.Snapshot, read.Current);
+                    if (restored)
+                    {
+                        held = read.Payload;
+                        (watcher, made) = (made, watcher);
+                    }
+                }
+                made?.Dispose();
+                if (restored && read.Current)
+                {
+                    return read.Snapshot;
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
         }
-        last?.Dispose();
+        return await RefreshAsync(workspaceRoot, place, cancellationToken).ConfigureAwait(false);
     }
-
-    private Task running = Task.CompletedTask;
 
     /// <summary>Whether an import is running now.</summary>
-    public bool IsImporting => !Volatile.Read(ref running).IsCompleted;
+    public bool IsImporting => Volatile.Read(ref current) is not null;
 
     /// <summary>Done once no import runs: what Build, Test and Run wait for, so a build of the same folder never runs
     /// beside the import's (which would make Gradle start a second daemon). A failed import counts as done.</summary>
     public async Task WhenIdleAsync(CancellationToken cancellationToken = default)
     {
-        while (Volatile.Read(ref running) is { IsCompleted: false } current)
+        while (Volatile.Read(ref current) is { } run)
         {
-            await Task.WhenAny(current).WaitAsync(cancellationToken).ConfigureAwait(false);
+            await run.Done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
-    public Task<WorkspaceSnapshot?> RefreshAsync(
-        string workspaceRoot,
-        CancellationToken cancellationToken = default)
+    /// <summary>Done once no model is being written: the cache's folder is then held by nothing of this session's.</summary>
+    public Task WhenWrittenAsync()
     {
-        Task<WorkspaceSnapshot?> import = RefreshCoreAsync(workspaceRoot, cancellationToken);
-        Volatile.Write(ref running, import);
-        return import;
+        lock (gate)
+        {
+            return writes;
+        }
     }
 
-    private async Task<WorkspaceSnapshot?> RefreshCoreAsync(
-        string workspaceRoot,
-        CancellationToken cancellationToken)
+    /// <summary>Imports the workspace, in place of an import of it that runs. Answers once the model is accepted and written for the
+    /// next open; null where a newer import took its place, it was stopped, or its folder closed or no longer trusted.</summary>
+    public Task<WorkspaceSnapshot?> RefreshAsync(string workspaceRoot, CancellationToken cancellationToken = default) => RefreshAsync(workspaceRoot, null, cancellationToken);
+
+    /// <param name="workspaceRoot">The folder.</param>
+    /// <param name="place">Where an open asks for the import, the place it must still have.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    private async Task<WorkspaceSnapshot?> RefreshAsync(string workspaceRoot, Place? place, CancellationToken cancellationToken)
     {
-        long generation = State.BeginImport();
-        Run run = new(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
+        Run run;
         Run? previous;
         lock (gate)
         {
-            previous = current;
-            current = run;
-        }
-        if (previous is not null)
-        {
-            // A newer import takes its place: no reason, so it ends as superseded.
-            await previous.Cancellation.CancelAsync().ConfigureAwait(false);
-        }
-        System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-        Started?.Invoke(generation);
-        void End(ImportOutcome outcome, string? reason = null, Exception? failure = null) =>
-            Ended?.Invoke(new ImportEnding(workspaceRoot, generation, outcome, clock.Elapsed, reason, failure));
-        try
-        {
-            WorkspaceSnapshot snapshot = (await importer.ImportAsync(workspaceRoot, generation, run.Cancellation.Token).ConfigureAwait(false)).KeepingWhatFailed(State.Current);
-            if (!State.Accept(snapshot))
+            if (place is { } asked && !Holds(asked))
             {
-                End(ImportOutcome.Superseded);
                 return null;
             }
-            Watch(snapshot);
-            End(ImportOutcome.Succeeded);
+            int entered = Enter(workspaceRoot, cancellationToken);
+            previous = current;
+            begun = State.BeginImport();
+            run = new(workspaceRoot, begun, entered, CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
+            running.Add(run);
+            Volatile.Write(ref current, run);
+        }
+        // The new model's until it is accepted, and from then on the last one's.
+        BuildInputWatcher? unused = null;
+        try
+        {
+            lock (telling)
+            {
+                // One that another took the place of before a word was out is not told of at all: the last begun is the last told.
+                if (ReferenceEquals(Volatile.Read(ref current), run) && run.Begins())
+                {
+                    Started?.Invoke(run.Generation);
+                }
+            }
+            if (previous is not null)
+            {
+                // A newer import takes its place: no reason, so it ends as superseded.
+                await previous.StopAsync().ConfigureAwait(false);
+            }
+            WorkspaceCandidate candidate = await importer.EvaluateAsync(workspaceRoot, run.Generation, run.Cancellation.Token).ConfigureAwait(false);
+            // No other import can be accepted between this and the gate and leave this one's place.
+            WorkspaceSnapshot snapshot = candidate.Snapshot.KeepingWhatFailed(State.Current);
+            WorkspaceModelPayload? payload = candidate.Payload is { } answered ? WorkspaceModelCache.Retaining(answered, snapshot, held) : null;
+            unused = Watch(snapshot);
+            Task write = Task.CompletedTask;
+            lock (gate)
+            {
+                if (!Holds(run))
+                {
+                    throw new OperationCanceledException(run.Cancellation.Token);
+                }
+                WorkspaceTrust.Check(workspaceRoot);
+                if (!State.Accept(snapshot))
+                {
+                    throw new InvalidOperationException($"The importer answered for generation {snapshot.Generation} when asked for {run.Generation}.");
+                }
+                run.IsAccepted = true;
+                accepted++;
+                held = payload;
+                (watcher, unused) = (unused, watcher);
+                if (cacheFile is not null && payload is not null)
+                {
+                    write = Write(cacheFile, payload, snapshot);
+                }
+            }
+            End(run, ImportOutcome.Succeeded);
+            await write.ConfigureAwait(false);
             return snapshot;
         }
-        catch (OperationCanceledException) when (run.Cancellation.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !Holds(run))
         {
-            End(run.Reason is null ? ImportOutcome.Superseded : ImportOutcome.Cancelled, run.Reason);
+            End(run, run.Reason is null ? ImportOutcome.Superseded : ImportOutcome.Cancelled, run.Reason);
             return null;
         }
         catch (Exception failure)
         {
-            State.Reject(generation);
+            State.Reject(run.Generation);
             if (failure is OperationCanceledException)
             {
-                End(ImportOutcome.Cancelled, run.Reason ?? "cancelled");
+                End(run, ImportOutcome.Cancelled, run.Reason ?? "cancelled");
             }
             else
             {
-                End(ImportOutcome.Failed, failure is ProjectHostFailed failed ? failed.Reason : failure.Message, failure);
+                End(run, ImportOutcome.Failed, Secrets.WithoutUsers(failure.Message), failure);
             }
             throw;
         }
         finally
         {
-            lock (gate)
-            {
-                if (ReferenceEquals(current, run))
-                {
-                    current = null;
-                }
-            }
+            unused?.Dispose();
             run.Cancellation.Dispose();
         }
     }
@@ -288,9 +356,236 @@ public sealed class WorkspaceImportSession : IDisposable
         }
         if (cancelling is not null)
         {
+            await cancelling.StopAsync().ConfigureAwait(false);
+        }
+    }
+
+    public void Dispose()
+    {
+        Run[] ending;
+        Run? wanted;
+        BuildInputWatcher? last;
+        lock (gate)
+        {
+            if (disposed)
+            {
+                return;
+            }
+            disposed = true;
+            epoch++;
+            ending = [.. running];
+            wanted = current;
+            held = null;
+            (last, watcher) = (watcher, null);
+        }
+        WorkspaceTrust.Changed -= OnTrustChanged;
+        last?.Dispose();
+        foreach (Run run in ending)
+        {
+            if (run.IsAccepted) End(run, ImportOutcome.Succeeded);
+            else if (run != wanted && run.Reason is null) End(run, ImportOutcome.Superseded);
+            else End(run, ImportOutcome.Cancelled, run.Reason ?? Closed);
+            _ = run.StopAsync();
+        }
+        lock (telling)
+        {
+            // What was being said as the session closed is out, and nothing is said of it from here on.
+        }
+    }
+
+    /// <summary>A folder whose trust was taken back is watched no more, and what is being evaluated of it is not taken, whether or
+    /// not it is trusted again by then.</summary>
+    private void OnTrustChanged(object? sender, EventArgs e)
+    {
+        if (Volatile.Read(ref root) is not { } open || WorkspaceTrust.Trusts(open))
+        {
+            return;
+        }
+        Run? stopping;
+        BuildInputWatcher? last;
+        lock (gate)
+        {
+            if (disposed || root != open)
+            {
+                return;
+            }
+            epoch++;
+            stopping = current;
+            if (stopping is not null)
+            {
+                stopping.Reason ??= "trust in the folder was taken back";
+            }
+            (last, watcher) = (watcher, null);
+        }
+        last?.Dispose();
+        _ = stopping?.StopAsync();
+    }
+
+    /// <summary>The epoch of work on a folder begun now: a new one where another folder was open, which is watched no more.</summary>
+    private int Enter(string workspaceRoot, CancellationToken cancellationToken = default)
+    {
+        string entered = Path.GetFullPath(workspaceRoot);
+        BuildInputWatcher? last = null;
+        int now;
+        lock (gate)
+        {
+            if (disposed)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new ObjectDisposedException(nameof(WorkspaceImportSession));
+            }
+            if (root is not null && !PathNames.Same(root, entered))
+            {
+                epoch++;
+                (last, watcher) = (watcher, null);
+            }
+            root = entered;
+            now = epoch;
+        }
+        last?.Dispose();
+        return now;
+    }
+
+    /// <summary>Whether nothing was asked for since an open was, and its folder is still open and trusted.</summary>
+    private bool Holds(Place place)
+    {
+        lock (gate)
+        {
+            return !disposed && place.Epoch == epoch && place.Begun == begun;
+        }
+    }
+
+    /// <summary>Whether an import is still the one whose answer is wanted.</summary>
+    private bool Holds(Run run)
+    {
+        lock (gate)
+        {
+            return !disposed && ReferenceEquals(current, run) && run.Epoch == epoch && run.Reason is null && !run.Cancellation.IsCancellationRequested;
+        }
+    }
+
+    private bool IsRunning(long generation) => Volatile.Read(ref current) is { } run && run.Generation == generation;
+
+    private void End(Run run, ImportOutcome outcome, string? reason = null, Exception? failure = null)
+    {
+        lock (gate)
+        {
+            // The first to say how it ended has it: a close in the middle of this tells the same.
+            run.Ending ??= new ImportEnding(run.Root, run.Generation, outcome, run.Clock.Elapsed, reason, failure);
+            if (ReferenceEquals(current, run))
+            {
+                Volatile.Write(ref current, null);
+            }
+        }
+        run.Done.TrySetResult();
+        lock (telling)
+        {
+            if (run.Ends())
+            {
+                Ended?.Invoke(run.Ending);
+            }
+        }
+        lock (gate)
+        {
+            running.Remove(run);
+        }
+    }
+
+    /// <summary>A watcher of a model's build inputs, heard only once it is the session's; null where they cannot be watched, which
+    /// takes nothing from the model.</summary>
+    private BuildInputWatcher? Watch(WorkspaceSnapshot snapshot)
+    {
+        if (!Directory.Exists(snapshot.Root))
+        {
+            return null;
+        }
+        BuildInputWatcher made;
+        try
+        {
+            made = new(snapshot, debounce);
+        }
+        catch (Exception unwatched) when (unwatched is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+        made.Changed += () =>
+        {
+            lock (telling)
+            {
+                if (ReferenceEquals(Volatile.Read(ref watcher), made))
+                {
+                    InputsChanged?.Invoke();
+                }
+            }
+        };
+        Watching?.Invoke(made);
+        return made;
+    }
+
+    /// <summary>Begins writing the model just accepted, with the gate held. It is put in the cache's place only while it is the last
+    /// one accepted, whether or not a later one could be written, and the session goes on. Never fails (<see cref="WorkspaceModelCache.Write"/>).</summary>
+    private Task Write(string file, WorkspaceModelPayload payload, WorkspaceSnapshot snapshot)
+    {
+        long revision = accepted;
+        int opened = epoch;
+        Task write = Task.Run(() => WorkspaceModelCache.Write(file, payload, replace =>
+        {
+            Replacing?.Invoke(snapshot);
+            lock (gate)
+            {
+                if (!disposed && epoch == opened && revision == accepted && WorkspaceTrust.Trusts(snapshot.Root))
+                {
+                    replace();
+                }
+            }
+        }));
+        writes = Task.WhenAll(writes, write);
+        return write;
+    }
+
+    /// <summary>What an open has from when it was asked for, and loses to whatever is asked for after.</summary>
+    private readonly record struct Place(int Epoch, long Begun);
+
+    /// <summary>One import under way: what cancels it, and why it was cancelled (null for a newer import taking its place).</summary>
+    private sealed class Run(string root, long generation, int epoch, CancellationTokenSource cancellation)
+    {
+        private const int Begun = 1, Over = 2;
+        private int stage;
+        private string? reason;
+
+        public string Root { get; } = root;
+
+        public long Generation { get; } = generation;
+
+        public int Epoch { get; } = epoch;
+
+        public CancellationTokenSource Cancellation { get; } = cancellation;
+
+        public System.Diagnostics.Stopwatch Clock { get; } = System.Diagnostics.Stopwatch.StartNew();
+
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsAccepted { get; set; }
+
+        public ImportEnding? Ending { get; set; }
+
+        public string? Reason
+        {
+            get => Volatile.Read(ref reason);
+            set => Volatile.Write(ref reason, value);
+        }
+
+        /// <summary>Whether its beginning is to be told: not when it was ended first.</summary>
+        public bool Begins() => Interlocked.CompareExchange(ref stage, Begun, 0) == 0;
+
+        /// <summary>Whether its end is to be told: once, of one whose beginning was.</summary>
+        public bool Ends() => Interlocked.Exchange(ref stage, Over) == Begun;
+
+        public async Task StopAsync()
+        {
             try
             {
-                await cancelling.Cancellation.CancelAsync().ConfigureAwait(false);
+                await Cancellation.CancelAsync().ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {
@@ -298,19 +593,4 @@ public sealed class WorkspaceImportSession : IDisposable
             }
         }
     }
-
-    /// <summary>One import under way: what cancels it, and why it was cancelled (null for a newer import taking its place).</summary>
-    private sealed class Run(CancellationTokenSource cancellation)
-    {
-        public CancellationTokenSource Cancellation { get; } = cancellation;
-
-        private string? reason;
-
-        public string? Reason
-        {
-            get => Volatile.Read(ref reason);
-            set => Volatile.Write(ref reason, value);
-        }
-    }
 }
-

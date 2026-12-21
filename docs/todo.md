@@ -74,15 +74,13 @@ skipped test that states what the build does and was seen to fail without its `S
 - A folder that build-helper's `add-source` adds below `target` is the project's own source (`MainJava`), where Gradle's import
   calls one in its build folder generated. `WorkspaceImportTests.ASourceFolderMavenAddsInItsBuildFolderIsGenerated`.
 
+- While an aggregator's POM cannot be read, the modules it listed are kept from the last import only where they lie below its folder.
+  Those it lists beside it (`../core`) leave the model until the POM is repaired, as the model does not say which POM lists a module.
+
 ### IntelliJ projects: tests that use another module's tests
 
 IntelliJ gives a module's tests the test classes of the modules it depends on; the import gives them the main classes alone. Taken
 from how IntelliJ works, not run against it here. `WorkspaceImportTests.AnIntelliJModulesTestsSeeTheTestsOfTheModulesItUses`.
-
-### Imports with a broken module: the project's lists
-
-`WorkspaceSnapshot.KeepingWhatFailed` puts back a broken module as the last import had it, but `Tasks` and `MainClasses` of the
-snapshot are worked out once, before, and leave its own out. `EffectiveContextsTests.AModuleKeptFromTheLastImportIsInTheProjectsLists`.
 
 ## Profiling tests of a Maven project on Windows (2026-12-21)
 

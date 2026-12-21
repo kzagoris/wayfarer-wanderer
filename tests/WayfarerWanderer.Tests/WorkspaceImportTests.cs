@@ -695,7 +695,10 @@ public sealed class WorkspaceImportTests
         WorkspaceTrust.Trust(root);
         try
         {
-            WorkspaceImportSession session = new(new ProjectHostImporter());
+            string cache = Path.Combine(root, ".state", WorkspaceModelCache.FileName);
+            ProjectHostImporter importer = new();
+            CachedWorkspaceModel Kept() => WorkspaceModelCache.Read(cache, root, system => importer.SettingsOf(root, system))!;
+            using WorkspaceImportSession session = new(importer, cache);
             WorkspaceSnapshot good = (await session.RefreshAsync(root, TestContext.Current.CancellationToken))!;
             // One module's file half edited: the module stays as it was, and its problem is said.
             string core = Path.Combine(root, "core", "pom.xml");
@@ -708,6 +711,11 @@ public sealed class WorkspaceImportTests
                 Assert.Equal(module.SourceSets.Select(set => set.Id), partly.Module(module.Id)!.SourceSets.Select(set => set.Id));
                 Assert.Equal(module.SourceSets.SelectMany(set => set.CompileClasspath), partly.Module(module.Id)!.SourceSets.SelectMany(set => set.CompileClasspath));
             }
+            // Kept as it was accepted, and not taken for a model that stands though no file has changed since.
+            EffectiveContexts.Same(EffectiveContexts.Of(partly), EffectiveContexts.Of(Kept().Snapshot));
+            Assert.Equal(partly.Retained, Kept().Snapshot.Retained);
+            Assert.All(partly.BuildInputs, input => Assert.True(WorkspaceModelCache.Stands(input)));
+            Assert.False(Kept().Current);
             await File.WriteAllTextAsync(core, coreText, TestContext.Current.CancellationToken);
             good = (await session.RefreshAsync(root, TestContext.Current.CancellationToken))!;
             Assert.All(good.Modules, module => Assert.Null(module.Problem));
@@ -723,6 +731,16 @@ public sealed class WorkspaceImportTests
             WorkspaceSnapshot repaired = (await session.RefreshAsync(root, TestContext.Current.CancellationToken))!;
             Assert.Same(repaired, session.State.Current);
             Assert.False(session.State.IsStale);
+
+            // It stands for as long as what was chosen for it does.
+            EffectiveContexts.Same(EffectiveContexts.Of(repaired), EffectiveContexts.Of(Kept().Snapshot));
+            Assert.True(Kept().Current);
+            ProjectJdk.WriteMavenProfiles(root, ["another"]);
+            Assert.False(Kept().Current);
+            ProjectJdk.WriteMavenProfiles(root, []);
+            Assert.True(Kept().Current);
+            ProjectJdk.Write(root, new JdkRequirement(null, 21, null));
+            Assert.False(Kept().Current);
         }
         finally
         {
@@ -891,6 +909,7 @@ public sealed class WorkspaceImportTests
     [Fact]
     public async Task EveryImportIsToldOnceAsItStartsAndOnceAsItEndsWhateverEndedIt()
     {
+        using TrustedFolder folder = new();
         ControlledImporter importer = new();
         WorkspaceImportSession session = new(importer);
         List<long> started = [];
@@ -899,9 +918,9 @@ public sealed class WorkspaceImportTests
         session.Ended += ended.Add;
 
         // Superseded by a newer import, then that one succeeds.
-        Task<WorkspaceSnapshot?> first = session.RefreshAsync("root", TestContext.Current.CancellationToken);
+        Task<WorkspaceSnapshot?> first = session.RefreshAsync(folder.Root, TestContext.Current.CancellationToken);
         await importer.FirstStarted.Task;
-        Assert.NotNull(await session.RefreshAsync("root", TestContext.Current.CancellationToken));
+        Assert.NotNull(await session.RefreshAsync(folder.Root, TestContext.Current.CancellationToken));
         Assert.Null(await first);
         Assert.Equal([1L, 2L], started);
         Assert.Equal([(1L, ImportOutcome.Superseded), (2L, ImportOutcome.Succeeded)], ended.Select(e => (e.Generation, e.Outcome)).Order());
@@ -943,13 +962,14 @@ public sealed class WorkspaceImportTests
     [Fact]
     public async Task AReportingImportersStepsAndLinesReachTheSession()
     {
+        using TrustedFolder folder = new();
         ReportingImporter importer = new();
         WorkspaceImportSession session = new(importer);
         List<ImportStep> steps = [];
         List<ImportOutput> lines = [];
         session.Stepped += steps.Add;
         session.Printed += lines.Add;
-        await session.RefreshAsync("root", TestContext.Current.CancellationToken);
+        await session.RefreshAsync(folder.Root, TestContext.Current.CancellationToken);
         Assert.Equal("Downloading gradle-9.7.1-bin.zip from services.gradle.org: 80 / 144 MB", Assert.Single(steps).Shown);
         Assert.Equal("> Task :build-logic:compileKotlin", Assert.Single(lines).Line);
     }
@@ -1061,6 +1081,127 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>An open that waits for the shell's environment has its place from when it was asked for: a folder opened since is
+    /// not taken for the older one.</summary>
+    [Fact]
+    public async Task AnOpenThatWaitsForTheShellGivesWayToTheFolderOpenedSince()
+    {
+        using TrustedFolder first = new(), second = new();
+        GatedImporter importer = new();
+        using WorkspaceImportSession session = new(importer, KeepModel(first.Root));
+        TaskCompletionSource landed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task before = ShellReady.Landed;
+        ShellReady.Landed = landed.Task;
+        try
+        {
+            Task<WorkspaceSnapshot?> opening = session.OpenAsync(first.Root, TestContext.Current.CancellationToken);
+            Task<WorkspaceSnapshot?> switched = session.RefreshAsync(second.Root, TestContext.Current.CancellationToken);
+            landed.SetResult();
+            await Task.WhenAny(opening, importer.Again.Task).WaitAsync(TestContext.Current.CancellationToken);
+            importer.Release.TrySetResult();
+            Assert.Null(await opening);
+            Assert.Equal(second.Root, (await switched)?.Root);
+            Assert.Same(await switched, session.State.Current);
+        }
+        finally
+        {
+            landed.TrySetResult();
+            ShellReady.Landed = before;
+        }
+    }
+
+    /// <summary>A model evaluated on another JAVA_HOME no longer stands. Nothing else the environment says is kept, as a digest or otherwise.</summary>
+    [Fact]
+    public void OfTheEnvironmentOnlyJavaHomeIsInWhatAModelWentBy()
+    {
+        using TrustedFolder folder = new();
+        string? before = Environment.GetEnvironmentVariable("JAVA_HOME"), options = Environment.GetEnvironmentVariable("MAVEN_OPTS");
+        string Said() => string.Join(' ', Enum.GetValues<JvmBuildSystem>().Select(system => new ProjectHostImporter().SettingsOf(folder.Root, system)));
+        try
+        {
+            string said = Said();
+            Environment.SetEnvironmentVariable("MAVEN_OPTS", "-Dapi.key=known");
+            Assert.Equal(said, Said());
+            Environment.SetEnvironmentVariable("JAVA_HOME", folder.Root);
+            Assert.NotEqual(said, Said());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MAVEN_OPTS", options);
+            Environment.SetEnvironmentVariable("JAVA_HOME", before);
+        }
+    }
+
+    /// <summary>A model has the JDKs found for it: it stands while they are as they were when it was asked for, the host's among them,
+    /// and none it lacked has come. One whose version cannot be told is not known to be the same.</summary>
+    [Fact]
+    public void AKeptModelStandsWithTheJdksItWasGiven()
+    {
+        string root = TestFolders.Create("wayfarer-jdks-"), jdk = Path.Combine(root, "jdks", "one"), tool = Path.Combine(root, "jdks", "tool");
+        static void Install(string at, string version, string more = "")
+        {
+            Directory.CreateDirectory(Path.Combine(at, "bin"));
+            File.WriteAllText(Path.Combine(at, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), "");
+            File.WriteAllText(Path.Combine(at, "release"), $"JAVA_VERSION=\"{version}\"\nIMPLEMENTOR=\"Test\"\n{more}");
+        }
+        WorkspaceTrust.Trust(root);
+        JdkEnvironment before = JdkEnvironment.Current;
+        JdkEnvironment.Current = new(new JdkRegistry(null, () => [jdk], root), new ProjectJdkChoices(null));
+        try
+        {
+            string cache = KeepModel(root);
+            void Keep(HostJvmEnvironment compiles, params HostJdk[] given)
+            {
+                FileInfo pom = new(Path.Combine(root, "pom.xml"));
+                HostWorkspaceResult result = new(1, root, "maven", pom.FullName, null, [new HostBuild(":", root)],
+                    [new HostBuildTarget("app", ":", "pom.xml", "app", root, null, compiles, null, [], null, null, null, null, null)],
+                    [new(pom.FullName, new DateTimeOffset(pom.LastWriteTimeUtc).ToUnixTimeMilliseconds(), pom.Length)], null);
+                HostJvm java = new(tool, "24", 24, null);
+                WorkspaceModelCache.Write(cache, new(result, java, string.Empty, WorkspaceModelCache.JdksOf(result, java, given)));
+            }
+            bool Current() => WorkspaceModelCache.Read(cache, root)!.Current;
+
+            Install(tool, "24.0.2");
+            Install(jdk, "23.0.1");
+            Keep(new(jdk, 23, "Test"));
+            Assert.True(Current());
+            Install(jdk, "23.0.2");
+            Assert.False(Current());
+            Install(jdk, "23.0.1");
+            Assert.True(Current());
+            Install(tool, "24.0.3");
+            Assert.False(Current());
+            Install(tool, "24.0.2");
+            Directory.Delete(jdk, recursive: true);
+            Assert.False(Current());
+            // None was there to tell the version of.
+            Keep(new(jdk, 23, "Test"));
+            Assert.False(Current());
+
+            // One put in another's place while the build was evaluated.
+            Install(jdk, "23.0.2");
+            Keep(new(jdk, 23, "Test"), new HostJdk("one", jdk, "23.0.1", 23, "Test"));
+            Assert.False(Current());
+            // One whose release file is no JDK's.
+            Install(jdk, "23.0.2", new string(' ', JdkRelease.LongestRelease));
+            Assert.Null(JdkRelease.At(jdk));
+            Directory.Delete(jdk, recursive: true);
+
+            Keep(new(null, null, null, new(null, 23, null, "gradle")));
+            Assert.True(Current());
+            Install(jdk, "22");
+            Assert.True(Current());
+            Install(jdk, "23.0.1");
+            Assert.False(Current());
+        }
+        finally
+        {
+            JdkEnvironment.Current = before;
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
     [Fact]
     public async Task AChangedBuildInputAsksForAReimportOnceAfterTheDebounce()
     {
@@ -1141,8 +1282,22 @@ public sealed class WorkspaceImportTests
         HostBuildInput input = new(pom, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(), info.Length);
         HostWorkspaceResult result = new(3, root, "maven", pom, null, [new HostBuild(":", root)], [], [input, new HostBuildInput(Path.Combine(root, ".mvn", "maven.config"), 0, -1)], null);
         string cache = Path.Combine(root, ".state", WorkspaceModelCache.FileName);
-        WorkspaceModelCache.Write(cache, result, new HostJvm(root, "21", 21, "test"));
+        WorkspaceModelCache.Write(cache, new(result, new HostJvm(root, "21", 21, "test"), string.Empty, []));
         return cache;
+    }
+
+    /// <summary>An empty folder trusted for a test: nothing evaluated of one that is not becomes its model.</summary>
+    private sealed class TrustedFolder : IDisposable
+    {
+        public TrustedFolder() => WorkspaceTrust.Trust(Root);
+
+        public string Root { get; } = TestFolders.Create("wayfarer-trusted-");
+
+        public void Dispose()
+        {
+            WorkspaceTrust.TakeBack(Root);
+            TestFolders.Delete(Root);
+        }
     }
 
     private sealed class CountingImporter : IWorkspaceImporter
@@ -1151,10 +1306,10 @@ public sealed class WorkspaceImportTests
 
         public int Calls => Volatile.Read(ref calls);
 
-        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(Snapshot(workspaceRoot) with { Generation = generation });
+            return Task.FromResult(new WorkspaceCandidate(Snapshot(workspaceRoot) with { Generation = generation }));
         }
     }
 
@@ -1162,13 +1317,16 @@ public sealed class WorkspaceImportTests
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>Asked a second time.</summary>
+        public TaskCompletionSource Again { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        public async Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
-            Started.TrySetResult();
+            if (!Started.TrySetResult()) Again.TrySetResult();
             await Release.Task.WaitAsync(cancellationToken);
-            return Snapshot(workspaceRoot) with { Generation = generation };
+            return new(Snapshot(workspaceRoot) with { Generation = generation });
         }
     }
 
@@ -1398,8 +1556,8 @@ public sealed class WorkspaceImportTests
 
     private sealed class FailingImporter : IWorkspaceImporter
     {
-        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) =>
-            Task.FromException<WorkspaceSnapshot>(new ProjectHostFailed($"Gradle could not evaluate {workspaceRoot}: broken on purpose"));
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) =>
+            Task.FromException<WorkspaceCandidate>(new ProjectHostFailed($"Gradle could not evaluate {workspaceRoot}: broken on purpose"));
     }
 
     private sealed class ReportingImporter : IWorkspaceImporter, IImportReporter
@@ -1408,11 +1566,11 @@ public sealed class WorkspaceImportTests
 
         public event Action<ImportOutput>? Printed;
 
-        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
             Stepped?.Invoke(new ImportStep(generation, "Downloading gradle-9.7.1-bin.zip from services.gradle.org", 80L * 1024 * 1024, 144L * 1024 * 1024));
             Printed?.Invoke(new ImportOutput(generation, "> Task :build-logic:compileKotlin"));
-            return Task.FromResult(Snapshot(workspaceRoot) with { Generation = generation });
+            return Task.FromResult(new WorkspaceCandidate(Snapshot(workspaceRoot) with { Generation = generation }));
         }
     }
 
@@ -1422,14 +1580,14 @@ public sealed class WorkspaceImportTests
 
         public TaskCompletionSource FirstStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        public async Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
             if (Interlocked.Increment(ref calls) == 1)
             {
                 FirstStarted.TrySetResult();
                 await Wait.ForAsync(Timeout.InfiniteTimeSpan, "an import that goes on until it is cancelled", cancellationToken);
             }
-            return Snapshot(workspaceRoot) with { Generation = generation };
+            return new(Snapshot(workspaceRoot) with { Generation = generation });
         }
     }
 }

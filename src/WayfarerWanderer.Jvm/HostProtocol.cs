@@ -311,7 +311,7 @@ public static class HostModel
         {
             Key = key,
             SourceSets = sets,
-            Problem = target.Problem,
+            Problem = target.Problem is { } problem ? Secrets.WithoutUsers(problem) : null,
             ActiveProfiles = target.ActiveProfiles ?? [],
             AbsentLibraries = target.AbsentLibraries ?? [],
             Siblings = [.. (target.Siblings ?? []).Select(sibling => Sibling(sibling, known))],

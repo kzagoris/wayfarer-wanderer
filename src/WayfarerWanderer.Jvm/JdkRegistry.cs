@@ -142,6 +142,17 @@ public sealed class JdkRegistry
     public Jdk? Named(string name) =>
         All().FirstOrDefault(jdk => string.Equals(jdk.Name, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The names given to JDKs and the homes they name, in the table's order, with IntelliJ's where asked for: what
+    /// <see cref="All"/> goes by beside what it finds on disk, which is not looked at.</summary>
+    public IReadOnlyList<(string Name, string Home)> NamedHomes(bool intelliJ)
+    {
+        lock (gate)
+        {
+            Refresh();
+            return [.. kept.Select(jdk => (jdk.Name, jdk.Home)), .. intelliJ ? IntelliJTable(intelliJConfig ?? JdkScanner.IntelliJConfig()) : []];
+        }
+    }
+
     /// <summary>Keeps the JDK at <paramref name="home"/> under <paramref name="name"/> (one suggested from its vendor and
     /// version when null) and saves the table. A home already kept is returned as it is.</summary>
     /// <exception cref="ArgumentException">The folder holds no JDK, or the name is taken by another JDK.</exception>

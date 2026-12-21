@@ -31,9 +31,18 @@ public sealed class BuildInputWatcher : IDisposable
         {
             watched.TryAdd(Path.GetFullPath(Path.Combine(snapshot.Root, name)), null);
         }
-        foreach (IGrouping<string, string> folder in watched.Keys.GroupBy(path => Path.GetDirectoryName(path)!, PathNames.Comparer))
+        try
         {
-            Watch(folder.Key);
+            foreach (IGrouping<string, string> folder in watched.Keys.GroupBy(path => Path.GetDirectoryName(path)!, PathNames.Comparer))
+            {
+                Watch(folder.Key);
+            }
+        }
+        catch
+        {
+            // One folder that cannot be watched leaves none watched by a watcher nobody has.
+            Dispose();
+            throw;
         }
     }
 
@@ -41,6 +50,17 @@ public sealed class BuildInputWatcher : IDisposable
     public event Action? Changed;
 
     public IReadOnlyCollection<string> Files => watched.Keys;
+
+    internal bool IsDisposed
+    {
+        get
+        {
+            lock (gate)
+            {
+                return disposed;
+            }
+        }
+    }
 
     /// <summary>Whether any file <paramref name="snapshot"/>'s build evaluation read has changed on disk since, or a root
     /// build file that was absent has appeared.</summary>

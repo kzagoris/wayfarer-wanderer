@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,9 +11,10 @@ namespace WayfarerWanderer.Jvm;
 
 /// <summary>The JVM project host could not answer: it would not start (no host staged, no JVM new enough), it ended or
 /// stopped answering while a request waited, or the request failed in it. The one failure a caller catches.</summary>
-public sealed class ProjectHostFailed(string reason, Exception? inner = null, bool hostEnded = false, JdkRequirement? missingJdk = null) : Exception(reason, inner)
+public sealed class ProjectHostFailed(string reason, Exception? inner = null, bool hostEnded = false, JdkRequirement? missingJdk = null) : Exception(Secrets.WithoutUsers(reason), inner)
 {
-    public string Reason { get; } = reason;
+    /// <summary>What a person is told and the log keeps, so an address a build tool quotes has no user in it (<see cref="Secrets"/>).</summary>
+    public string Reason => Message;
 
     /// <summary>The host's process ended under the request (it crashed, was killed, or stopped answering): a host
     /// started anew may answer it.</summary>
@@ -722,18 +724,42 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
     /// <summary>A line the build tool printed, raised on the host's reader thread.</summary>
     public event Action<ImportOutput>? Printed;
 
-    /// <summary>Where each good model is kept for a warm reopen (<see cref="WorkspaceModelCache"/>); null keeps none.</summary>
-    public string? CacheFile { get; init; }
-
     /// <summary>A Gradle or Maven installation to use where a workspace has no wrapper; null for none.</summary>
     public string? BuildTool { get; init; }
 
-    public async Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+    /// <summary>The model alone of an evaluation, for a caller with no session of its own.</summary>
+    public async Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) =>
+        (await EvaluateAsync(workspaceRoot, generation, cancellationToken).ConfigureAwait(false)).Snapshot;
+
+    /// <summary>What a person or the project chose of what a request says, not what is found by it: looking for the machine's
+    /// JDKs takes longer than reading the kept model, which has the JDKs found for it (<see cref="WorkspaceModelCache"/>). Path
+    /// variables, global libraries and the names IntelliJ has for JDKs are only an IntelliJ project's. Of the
+    /// environment it has <c>JAVA_HOME</c> alone, a folder that builds without a JDK of their own run on, and nothing that may be a secret.</summary>
+    public string SettingsOf(string workspaceRoot, JvmBuildSystem system)
+    {
+        string root = Path.GetFullPath(workspaceRoot);
+        JdkEnvironment jdks = JdkEnvironment.Current;
+        bool idea = system == JvmBuildSystem.Idea;
+        IEnumerable<string?> said =
+        [
+            BuildTool, jdks.ToolingName, jdks.Choices.Chosen(root), jdks.ProjectRequirement(root)?.ToString(), Environment.GetEnvironmentVariable("JAVA_HOME"),
+            "profiles", .. jdks.MavenProfiles(root),
+            "jdks", .. jdks.Registry.NamedHomes(idea).SelectMany(jdk => new[] { jdk.Name, jdk.Home }),
+            .. idea ? IdeaPlatform.Current.PathVariables().SelectMany(variable => new[] { variable.Key, variable.Value }) : [],
+            .. idea ? IdeaPlatform.Current.GlobalLibraries().SelectMany(library => new[] { "library", library.Name, library.MavenId, library.Transitive?.ToString() }.Concat(library.Classes)) : [],
+        ];
+        // A digest, as it is kept beside the model and none of it is to be read there.
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', said))));
+    }
+
+    public async Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         string root = Path.GetFullPath(workspaceRoot);
         JvmProjectHost host = await ProjectHosts.ForAsync(root, cancellationToken).ConfigureAwait(false);
         int evaluated = 0;
+        // Before the request is made: a choice changed between the two makes the kept model one to evaluate again, never one that stands.
+        string settings = SettingsOf(root, JvmBuildSystem.Gradle), ideaSettings = SettingsOf(root, JvmBuildSystem.Idea);
         JdkEnvironment jdks = JdkEnvironment.Current;
         HostImportParams parameters = new(root, generation, jdks.ResolveProject(root)?.Home, HostRequirement.From(jdks.ProjectRequirement(root)), jdks.MavenProfiles(root), BuildTool,
             [.. jdks.All().Select(jdk => new HostJdk(jdk.Name, jdk.Home, jdk.Version, jdk.Feature, jdk.Vendor))],
@@ -757,11 +783,8 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
         HostWorkspaceResult result = Understood(() => answer.Deserialize<HostWorkspaceResult>(HostProtocol.Json))
             ?? throw new ProjectHostFailed("The JVM project host answered the import with nothing.");
         WorkspaceSnapshot snapshot = Understood(() => HostModel.ToSnapshot(result, host.Ready.Java));
-        if (CacheFile is { } file)
-        {
-            WorkspaceModelCache.Write(file, result, host.Ready.Java);
-        }
-        return snapshot;
+        return new(snapshot, new(result, host.Ready.Java, snapshot.BuildSystem == JvmBuildSystem.Idea ? ideaSettings : settings,
+            WorkspaceModelCache.JdksOf(result, host.Ready.Java, parameters.Jdks)));
     }
 
     /// <summary>An answer that is JSON and not what the protocol says is the host's fault, never the build's.</summary>

@@ -3,69 +3,107 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>A workspace model read back from the cache, and whether every file its evaluation read still stands.</summary>
-public sealed record CachedWorkspaceModel(WorkspaceSnapshot Snapshot, bool Current);
+/// <summary>A workspace model read back from the cache, whether an evaluation now would find the same, and what was kept.</summary>
+public sealed record CachedWorkspaceModel(WorkspaceSnapshot Snapshot, bool Current, WorkspaceModelPayload Payload);
 
 /// <summary>
-/// The last good model of a workspace, kept in the IDE's state (never in the repository) for a warm reopen: the host's
-/// own result with the stamps of the files its evaluation read. Read back after trust only. When every stamp still
-/// matches, the model is current and no import need run; otherwise it is shown stale while a new import runs. A file
-/// written by another version of the cache, or one that does not read, is no cache at all.
+/// The last accepted model of a workspace, kept in the IDE's state (never in the repository) for a warm reopen: the host's
+/// own result with the stamps of the files its evaluation read. Read back after trust only. It is current, and no import
+/// need run, when it is whole and everything it was evaluated by is as it was: every file by its stamp, what was chosen for it
+/// (<see cref="IWorkspaceImporter.SettingsOf"/>) and the JDKs it had, by home and version; otherwise it is shown stale while a new import runs.
+/// A file written by another version of the cache, for another folder, longer than any model or that does not read is no cache at all.
 /// </summary>
 public static class WorkspaceModelCache
 {
-    public const int Version = 8;
+    public const int Version = 9;
 
     public const string FileName = "workspace-model.json";
 
-    public static void Write(string file, HostWorkspaceResult result, HostJvm toolingJvm)
+    /// <summary>The longest file read or written, in bytes: twice the largest model known (<see cref="HostProtocol.LongestAnswer"/>).</summary>
+    public const long Longest = HostProtocol.LongestAnswer;
+
+    /// <summary>What a file being written is called after a name of its own, so that this cache's are told from others beside it.</summary>
+    private const string Temporary = ".workspace-model.tmp";
+
+    /// <summary>After how long a temporary file is one whose writer died. A write takes seconds, whichever process does it, so one
+    /// written to within a day may be another process's still and is left.</summary>
+    private static readonly TimeSpan Abandoned = TimeSpan.FromDays(1);
+
+    /// <summary>Keeps a model whole or not at all. One that cannot be kept only makes the next open colder, so nothing is thrown.</summary>
+    /// <param name="file">The cache's file.</param>
+    /// <param name="payload">What is to be kept.</param>
+    /// <param name="replacing">Given what puts the written file in the cache's place, runs it or does not; it is run when null.</param>
+    public static void Write(string file, WorkspaceModelPayload payload, Action<Action>? replacing = null)
     {
-        ArgumentNullException.ThrowIfNull(result);
-        ArgumentNullException.ThrowIfNull(toolingJvm);
+        ArgumentNullException.ThrowIfNull(payload);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            string temporary = file + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new Kept(Version, result, toolingJvm), HostProtocol.Json));
-            File.Move(temporary, file, overwrite: true);
+            string folder = Path.GetDirectoryName(Path.GetFullPath(file))!;
+            Directory.CreateDirectory(folder);
+            RemoveAbandoned(folder);
+            (HostWorkspaceResult result, bool withheld) = WithoutSecrets(payload.Result);
+            Kept kept = new(Version, payload.Settings, !withheld && payload.Retained.Count == 0 && result.Targets.All(target => target.Problem is null),
+                payload.Jdks, payload.Retained, result, payload.ToolingJvm);
+            // Not AtomicFile.Write, which writes into a file that has another name too, without asking whether it may.
+            string temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + Temporary);
+            try
+            {
+                using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(stream, kept, HostProtocol.Json);
+                    if (stream.Position > Longest)
+                    {
+                        return;
+                    }
+                    stream.Flush(flushToDisk: true);
+                }
+                (replacing ?? (put => put()))(() => AtomicFile.Move(temporary, file));
+            }
+            finally
+            {
+                // Still there where it was not put in place.
+                File.Delete(temporary);
+            }
         }
-        catch (Exception unwritable) when (unwritable is IOException or UnauthorizedAccessException)
+        catch (Exception)
         {
-            // A cache that cannot be written only makes the next open colder.
+            // Whatever it is, the model it is of is the workspace's all the same.
         }
     }
 
     /// <summary>The cached model of <paramref name="root"/>, or null where none is kept, the folder is not trusted, or
-    /// the cache is for another folder or version.</summary>
-    public static CachedWorkspaceModel? Read(string file, string root)
+    /// what is kept is not a model of it.</summary>
+    /// <param name="file">The cache's file.</param>
+    /// <param name="root">The folder opened.</param>
+    /// <param name="settings">What an evaluation by a build system would go by now; as an importer that goes by files alone when null.</param>
+    /// <param name="longest">The longest file read.</param>
+    public static CachedWorkspaceModel? Read(string file, string root, Func<JvmBuildSystem, string>? settings = null, long longest = Longest)
     {
-        if (!WorkspaceTrust.Trusts(root) || !File.Exists(file))
+        if (!WorkspaceTrust.Trusts(root) || Load(file, root, longest) is not { } kept)
         {
             return null;
         }
-        Kept? kept;
         try
         {
-            kept = JsonSerializer.Deserialize<Kept>(File.ReadAllText(file), HostProtocol.Json);
+            WorkspaceModelPayload payload = new(kept.Result!, kept.ToolingJvm!, kept.Settings ?? string.Empty, kept.Jdks!) { Retained = kept.Retained ?? [] };
+            WorkspaceSnapshot snapshot = HostModel.ToSnapshot(payload.Result, payload.ToolingJvm);
+            if (payload.Retained.Count > 0)
+            {
+                snapshot = snapshot with { Retained = payload.Retained.Select(at => snapshot.Modules[at].Key).ToHashSet(), IsPartlyOld = true };
+            }
+            if (!HasPaths(snapshot))
+            {
+                return null;
+            }
+            bool stand = snapshot.BuildInputs.Count > 0 && snapshot.BuildInputs.All(Stands);
+            return new CachedWorkspaceModel(snapshot, stand && kept.Whole && payload.Settings == (settings?.Invoke(snapshot.BuildSystem) ?? string.Empty)
+                && payload.Jdks.All(jdk => jdk.Version is { } version && JdkRelease.At(jdk.Home)?.Version == version) && !IsJdkFound(snapshot), payload);
         }
-        catch (Exception unreadable) when (unreadable is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception)
         {
+            // JSON of the right shape with something missing inside: written wrong or changed since, and no model either way.
             return null;
         }
-        if (kept is not { Version: Version, Result: { } result, ToolingJvm: { } jvm } || !PathNames.Same(Path.GetFullPath(result.Root), Path.GetFullPath(root)))
-        {
-            return null;
-        }
-        WorkspaceSnapshot snapshot;
-        try
-        {
-            snapshot = HostModel.ToSnapshot(result, jvm);
-        }
-        catch (InvalidDataException)
-        {
-            return null;
-        }
-        return new CachedWorkspaceModel(snapshot, snapshot.BuildInputs.Count > 0 && snapshot.BuildInputs.All(Stands));
     }
 
     /// <summary>Whether a file read by the evaluation is as it was: the same last write and length, or still absent.</summary>
@@ -81,5 +119,150 @@ public static class WorkspaceModelCache
                new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds() == input.Modified;
     }
 
-    private sealed record Kept(int Version, HostWorkspaceResult? Result, HostJvm? ToolingJvm);
+    private static Kept? Load(string file, string root, long longest)
+    {
+        try
+        {
+            if (!File.Exists(file))
+            {
+                return null;
+            }
+            using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return stream.Length <= longest && JsonSerializer.Deserialize<Kept>(stream, HostProtocol.Json) is { Version: Version, Jdks: not null, Result: { } result, ToolingJvm: not null } kept
+                && PathNames.Same(Path.GetFullPath(result.Root), Path.GetFullPath(root)) ? kept : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether a JDK the model lacked is on this machine now. The machine's JDKs are looked for only where it lacks one.</summary>
+    private static bool IsJdkFound(WorkspaceSnapshot snapshot) =>
+        snapshot.Modules.Any(module => module.CompileToolchain.Missing || module.RuntimeToolchain.Missing || module.SourceSets.Any(set => set.Jdk is { Missing: true }))
+        && JdkEnvironment.Current is var jdks && jdks.Missing(snapshot) is var missing && jdks.All() is var all
+        && missing.Any(jdk => JdkResolution.Choose(jdk.Requirement, all) is not null);
+
+    /// <summary>The JDKs an answer has, the one it was imported with and the host's, with the versions they had when it was asked for:
+    /// those of the JDKs it was given to choose from (<paramref name="given"/>), and of any other as it is now.</summary>
+    internal static IReadOnlyList<HostJvm> JdksOf(HostWorkspaceResult result, HostJvm toolingJvm, IReadOnlyList<HostJdk> given) =>
+        [.. result.Targets.SelectMany(target => (target.SourceSets ?? []).Select(set => set.Jdk).Append(target.JvmBuildTarget).Append(target.RunEnvironment))
+            .Select(jdk => jdk?.JavaHome).Append(result.ImportJvm?.Home).Append(toolingJvm.Home).OfType<string>().Distinct(PathNames.Comparer)
+            .Select(home => new HostJvm(home, given.FirstOrDefault(jdk => PathNames.Same(jdk.Home, home))?.Version ?? JdkRelease.At(home)?.Version, null, null))];
+
+    /// <summary>What is kept of a model some of whose modules are the one's before (<paramref name="last"/>): those as it has them,
+    /// each with its problem now.</summary>
+    public static WorkspaceModelPayload Retaining(WorkspaceModelPayload payload, WorkspaceSnapshot accepted, WorkspaceModelPayload? last)
+    {
+        if (last is null || accepted.Retained.Count == 0)
+        {
+            return payload;
+        }
+        // A module says which build another is of by the build's path, so one whose path is another build's now would be taken for it.
+        Dictionary<string, string> builds = payload.Result.Builds.DistinctBy(build => build.Path).ToDictionary(build => build.Path, build => build.Root);
+        if (last.Result.Builds.Any(build => builds.TryGetValue(build.Path, out string? root) && !PathNames.Same(root, build.Root)))
+        {
+            return payload;
+        }
+        Dictionary<JvmModuleKey, HostBuildTarget> had = HostModel.ToSnapshot(last.Result, last.ToolingJvm).Modules.Select(module => module.Key).Zip(last.Result.Targets).ToDictionary();
+        List<HostBuildTarget> targets = [];
+        List<int> retained = [];
+        // The modules of a model are its answer's in order, and those no longer listed follow them.
+        for (int at = 0; at < accepted.Modules.Count; at++)
+        {
+            JvmModule module = accepted.Modules[at];
+            if (accepted.Retained.Contains(module.Key) && had.GetValueOrDefault(module.Key) is { } kept && builds.ContainsKey(kept.Build))
+            {
+                retained.Add(targets.Count);
+                targets.Add(kept with { Problem = module.Problem });
+            }
+            else if (at < payload.Result.Targets.Count)
+            {
+                targets.Add(payload.Result.Targets[at]);
+            }
+        }
+        return payload with { Result = payload.Result with { Targets = targets }, Retained = retained };
+    }
+
+    /// <summary>An answer without the secrets it may have (<see cref="Secrets"/>), and whether a compiler's argument went: a model that
+    /// lacks one is not whole.</summary>
+    private static (HostWorkspaceResult Result, bool Withheld) WithoutSecrets(HostWorkspaceResult result)
+    {
+        bool withheld = false;
+        HostSourceSet Set(HostSourceSet set)
+        {
+            if (set.Compiler is not { Arguments: { } arguments } compiler || Secrets.Without(arguments) is var left && left.Count == arguments.Count) return set;
+            withheld = true;
+            return set with { Compiler = compiler with { Arguments = left } };
+        }
+        IReadOnlyList<HostBuildTarget> targets = [.. result.Targets.Select(target => target with
+        {
+            SourceSets = target.SourceSets is { } sets ? [.. sets.Select(Set)] : null,
+            Problem = target.Problem is { } problem ? Secrets.WithoutUsers(problem) : null,
+        })];
+        return (result with { Targets = targets }, withheld);
+    }
+
+    /// <summary>Whether every path of a model parses that is read as one later, by whoever asks whose a file is or compiles by it.
+    /// Written out in loops: it is in the way of each open, and the first run of queries as many takes as long as reading the file.</summary>
+    private static bool HasPaths(WorkspaceSnapshot snapshot)
+    {
+        if (!IsPath(snapshot.BuildFile) || snapshot.OutputRoot is { } output && !IsPath(output)) return false;
+        foreach (JvmBuildInput input in snapshot.BuildInputs)
+            if (!IsPath(input.Path)) return false;
+        foreach (JvmModule module in snapshot.Modules)
+        {
+            if (!IsPath(module.Root)) return false;
+            foreach (JvmSourceSet set in module.SourceSets)
+            {
+                foreach (JvmSourceRoot root in set.Roots)
+                    if (!IsPath(root.Path)) return false;
+                foreach (JvmClasspathEntry entry in set.CompileClasspath)
+                    if (!IsPath(entry.Path)) return false;
+                foreach (JvmClasspathEntry entry in set.RuntimeClasspath)
+                    if (!IsPath(entry.Path)) return false;
+                foreach (JvmLanguageSources language in set.Languages)
+                    if (!ArePaths(language.Folders)) return false;
+                if (!ArePaths(set.Outputs)) return false;
+                if (set.Compiler is { } compiler && (compiler.GeneratedSources is { } generated && !IsPath(generated) || compiler.SourceOutput is { } written && !IsPath(written)
+                    || !ArePaths(compiler.ProcessorPath) || !ArePaths(compiler.ModulePath))) return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool ArePaths(IReadOnlyList<string>? paths)
+    {
+        foreach (string path in paths ?? [])
+            if (!IsPath(path)) return false;
+        return true;
+    }
+
+    /// <summary>Whether a path parses, which is all that is asked: it need not be there.</summary>
+    private static bool IsPath(string? path) => !string.IsNullOrEmpty(path) && !path.Contains('\0') && path.Length < short.MaxValue;
+
+    private static void RemoveAbandoned(string folder)
+    {
+        // The second is what the versions before this wrote to.
+        foreach (string pattern in new[] { "*" + Temporary, FileName + ".tmp" })
+        {
+            // A link is nothing a write makes.
+            foreach (FileInfo left in new DirectoryInfo(folder).EnumerateFiles(pattern).Where(left => !left.Attributes.HasFlag(FileAttributes.ReparsePoint)
+                && left.LinkTarget is null && DateTime.UtcNow - left.LastWriteTimeUtc > Abandoned))
+            {
+                try
+                {
+                    left.Delete();
+                }
+                catch (Exception held) when (held is IOException or UnauthorizedAccessException)
+                {
+                    // For the next write to take away.
+                }
+            }
+        }
+    }
+
+    /// <summary>The file: what the evaluation went by, whether the model is all there (no module with a problem, nothing withheld),
+    /// the JDKs it had, which modules are an earlier model's, and the answer.</summary>
+    private sealed record Kept(int Version, string? Settings, bool Whole, IReadOnlyList<HostJvm>? Jdks, IReadOnlyList<int>? Retained, HostWorkspaceResult? Result, HostJvm? ToolingJvm);
 }

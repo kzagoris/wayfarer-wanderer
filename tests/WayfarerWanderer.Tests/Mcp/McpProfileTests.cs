@@ -1301,12 +1301,12 @@ public sealed class McpProfileTests
 
     private sealed class SingleAppImporter : IWorkspaceImporter
     {
-        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
             JvmToolchain toolchain = new(null, 21, null);
             JvmModule app = new("app", "app", Path.Combine(workspaceRoot, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
                 [], [new JvmMainClass("example.App", "")]) { Key = TestKeys.Module("app") };
-            return Task.FromResult(new WorkspaceSnapshot(generation, workspaceRoot, JvmBuildSystem.Maven, "pom.xml", toolchain, [app]));
+            return Task.FromResult(new WorkspaceCandidate(new(generation, workspaceRoot, JvmBuildSystem.Maven, "pom.xml", toolchain, [app])));
         }
     }
 
