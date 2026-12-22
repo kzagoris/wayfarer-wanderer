@@ -3,8 +3,10 @@ package wayfarer.host;
 import com.google.gson.JsonElement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -19,7 +21,7 @@ import java.util.Set;
  * {@code path} there are its own alone, and are what a {@link Reference} names.
  */
 public final class Protocol {
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     public static final String IMPORT = "import";
     public static final String CANCEL = "cancel";
@@ -73,11 +75,18 @@ public final class Protocol {
      * table holds, by name: the host chooses among these and never searches the disk for JDKs itself.
      * {@code pathVariables} are the IntelliJ path variables ({@code $NAME$} in project files) and {@code globalLibraries}
      * the IDE's application-level libraries, Wayfarer's own first and then IntelliJ's, which IntelliJ projects refer to.
+     * {@code androidVariant} is the variant of its Android modules the workspace asks for; null for the one chosen by a rule. With
+     * {@code androidVariantProblem} what it asks for is no variant's name, for that reason, and none is chosen in its place.
      */
     public record ImportParams(String folder, long generation, String jdk, Requirement jdkRequired, List<String> mavenProfiles, String buildTool, List<Jdk> jdks,
-            Map<String, String> pathVariables, List<Library> globalLibraries) {
+            Map<String, String> pathVariables, List<Library> globalLibraries, String androidVariant, String androidVariantProblem) {
         public ImportParams(String folder, long generation, String jdk, Requirement jdkRequired, List<String> mavenProfiles, String buildTool, List<Jdk> jdks) {
             this(folder, generation, jdk, jdkRequired, mavenProfiles, buildTool, jdks, null, null);
+        }
+
+        public ImportParams(String folder, long generation, String jdk, Requirement jdkRequired, List<String> mavenProfiles, String buildTool, List<Jdk> jdks,
+                Map<String, String> pathVariables, List<Library> globalLibraries) {
+            this(folder, generation, jdk, jdkRequired, mavenProfiles, buildTool, jdks, pathVariables, globalLibraries, null, null);
         }
     }
 
@@ -122,9 +131,20 @@ public final class Protocol {
     /**
      * A module of the workspace, or one of its source sets, that another uses: its {@link Build#path}, its
      * {@link BuildTarget#path} there and the {@link SourceSet#key} (null for the module). Where the importer cannot say
-     * which it is, {@code unresolved} says why.
+     * which it is, {@code unresolved} says why. {@code compilation} is the one of the module's {@link Platforms} that made what is
+     * used, where the build chose one of several (a target's, a variant's), and {@code compilationUnknown} why it is not known which; both null for any other.
      */
-    public record Reference(String build, String module, String sourceSet, String unresolved) {
+    public record Reference(String build, String module, String sourceSet, String unresolved, CompilationName compilation, String compilationUnknown) {
+        public Reference {
+            if (compilation != null && compilationUnknown != null) {
+                throw new IllegalArgumentException("what is used says which compilation made it, and why that is not known");
+            }
+        }
+
+        public Reference(String build, String module, String sourceSet, String unresolved) {
+            this(build, module, sourceSet, unresolved, null, null);
+        }
+
         public static Reference to(String module, String sourceSet) {
             return new Reference(ROOT_BUILD, module, sourceSet, null);
         }
@@ -134,10 +154,14 @@ public final class Protocol {
         }
     }
 
+    /** Which of a module's compilations one is: its {@link Compilation#name}, target and variant. */
+    public record CompilationName(String name, String target, String variant) {
+    }
+
     /** The {@link Build#path} of the build that was opened. */
     public static final String ROOT_BUILD = ":";
 
-    /** The answer to an import: the whole model of one generation. */
+    /** The answer to an import: the whole model of one generation, {@code androidVariant} the one that was asked for. */
     public record WorkspaceResult(
             long generation,
             String root,
@@ -147,17 +171,27 @@ public final class Protocol {
             List<Build> builds,
             List<BuildTarget> targets,
             List<BuildInput> buildInputs,
-            String outputRoot) {
+            String outputRoot,
+            String androidVariant) {
+        public WorkspaceResult(long generation, String root, String buildSystem, String buildFile, Jvm importJvm, List<Build> builds, List<BuildTarget> targets,
+                List<BuildInput> buildInputs, String outputRoot) {
+            this(generation, root, buildSystem, buildFile, importJvm, builds, targets, buildInputs, outputRoot, null);
+        }
     }
 
-    /** A file the evaluation read, stamped as it was read: last write in milliseconds since the epoch, and length (-1 absent). */
-    public record BuildInput(String path, long modified, long length) {
+    /** A file the evaluation read, stamped as it was read: last write in milliseconds since the epoch, and length (-1 absent). {@code platforms} is of one that only {@link Platforms} are read by. */
+    public record BuildInput(String path, long modified, long length, boolean platforms) {
+        public BuildInput(String path, long modified, long length) {
+            this(path, modified, length, false);
+        }
+
     }
 
     /**
      * One module, {@code path} in the {@code build} of that {@link Build#path}: Gradle's path of the project there (":kit"), or
      * where its descriptor lies in the build ("core/pom.xml", "core/core.iml"). {@code jvmBuildTarget} is the JDK it compiles with and {@code runEnvironment} the JDK it runs on;
-     * {@code problem} says why part of it could not be evaluated while the rest stands.
+     * {@code problem} says why part of it could not be evaluated while the rest stands. {@code platforms} is what a multiplatform
+     * module or an Android one has beside that, null for any other: nothing but the Kotlin server's projection reads it.
      */
     public record BuildTarget(
             String id,
@@ -175,18 +209,33 @@ public final class Protocol {
             List<String> absentLibraries,
             String problem,
             List<Sibling> siblings,
-            List<Compilation> compilations) {
+            List<Compilation> compilations,
+            Platforms platforms) {
+        public BuildTarget(String id, String build, String path, String displayName, String baseDirectory, List<String> languageIds, JvmEnvironment jvmBuildTarget,
+                JvmEnvironment runEnvironment, List<SourceSet> sourceSets, List<String> tasks, List<MainClass> mainClasses, List<String> activeProfiles,
+                List<String> absentLibraries, String problem, List<Sibling> siblings, List<Compilation> compilations) {
+            this(id, build, path, displayName, baseDirectory, languageIds, jvmBuildTarget, runEnvironment, sourceSets, tasks, mainClasses, activeProfiles,
+                    absentLibraries, problem, siblings, compilations, null);
+        }
+
         /** This one with what an evaluator or a later step makes anew of it; the rest is as it was. */
         BuildTarget with(JvmEnvironment compile, JvmEnvironment run, List<SourceSet> sets, List<MainClass> mains, List<Compilation> compiled) {
             return new BuildTarget(id, build, path, displayName, baseDirectory, languageIds, compile, run, sets, tasks, mains, activeProfiles, absentLibraries,
-                    problem, siblings, compiled);
+                    problem, siblings, compiled, platforms);
+        }
+
+        BuildTarget with(Platforms other) {
+            return new BuildTarget(id, build, path, displayName, baseDirectory, languageIds, jvmBuildTarget, runEnvironment, sourceSets, tasks, mainClasses,
+                    activeProfiles, absentLibraries, problem, siblings, compilations, other);
         }
     }
 
     /**
      * One run of a compiler that the build has. {@code name} is the build tool's own of what runs it, which no other of the module
      * has: Gradle's task ("compileJava"), Maven's goal and execution ("compile@java9") or IntelliJ's "main" and "test"; where only
-     * the set is known, its language and that set's ("kotlin:main"). {@code language} is java or kotlin and {@code target} jvm.
+     * the set is known, its language and that set's ("kotlin:main"). {@code language} is java or kotlin. {@code target} is jvm, and
+     * of one in {@link Platforms} the {@link Target#name} it is for; {@code variant} is the Android variant it is of, null for none.
+     * The three together are which one it is.
      *
      * <p>{@code sourceSets} are the {@link SourceSet#key}s whose sources it takes, and {@code unplaced} says what of them is in no
      * set and why. {@code selector} runs it alone on the build tool's command line, null where nothing is known to.
@@ -199,6 +248,7 @@ public final class Protocol {
             String name,
             String language,
             String target,
+            String variant,
             boolean test,
             List<String> sourceSets,
             String unplaced,
@@ -209,6 +259,11 @@ public final class Protocol {
             String unknown,
             JvmEnvironment jdk,
             boolean observed) {
+        public Compilation(String name, String language, String target, boolean test, List<String> sourceSets, String unplaced, String selector, List<String> outputs,
+                Compiler compiler, KotlinCompiler kotlin, String unknown, JvmEnvironment jdk, boolean observed) {
+            this(name, language, target, null, test, sourceSets, unplaced, selector, outputs, compiler, kotlin, unknown, jdk, observed);
+        }
+
         /** Whoever makes one, or reads it of a build tool's answer, it holds nothing of Kotlin's over the limits, nor what says two things. */
         public Compilation {
             if (kotlin != null) {
@@ -222,12 +277,12 @@ public final class Protocol {
         }
 
         Compilation with(JvmEnvironment other) {
-            return new Compilation(name, language, target, test, sourceSets, unplaced, selector, outputs, compiler, kotlin, unknown, other, observed);
+            return new Compilation(name, language, target, variant, test, sourceSets, unplaced, selector, outputs, compiler, kotlin, unknown, other, observed);
         }
 
         /** This one with no selector, as another would have the same. */
         Compilation withoutSelector() {
-            return new Compilation(name, language, target, test, sourceSets, unplaced, null, outputs, compiler, kotlin, unknown, jdk, observed);
+            return new Compilation(name, language, target, variant, test, sourceSets, unplaced, null, outputs, compiler, kotlin, unknown, jdk, observed);
         }
     }
 
@@ -257,7 +312,8 @@ public final class Protocol {
      * {@code key} tells the set from the module's others, which its {@code name} may not: "main", or "execution:main" for what a
      * Maven execution of that name compiles. {@code compile} is the {@link Compilation#name} of the compilation that makes its
      * Java's classes: how, and on which JDK, is said there alone. A set that has none says in {@code compiler} and {@code jdk}
-     * how it would be compiled, for the editor to read it by; null for nothing said.
+     * how it would be compiled, for the editor to read it by; null for nothing said. {@code kotlin} is what a set of
+     * {@link Platforms} has beside; null for any other.
      */
     public record SourceSet(
             String id,
@@ -271,9 +327,168 @@ public final class Protocol {
             JvmEnvironment jdk,
             List<LanguageSources> languages,
             List<Generator> generators,
-            String compile) {
+            String compile,
+            KotlinSet kotlin) {
+        public SourceSet(String id, String key, String name, boolean test, List<SourceItem> sources, List<String> outputs, Map<String, List<DependencyModule>> dependencyModules,
+                Compiler compiler, JvmEnvironment jdk, List<LanguageSources> languages, List<Generator> generators, String compile) {
+            this(id, key, name, test, sources, outputs, dependencyModules, compiler, jdk, languages, generators, compile, null);
+        }
+
         SourceSet with(JvmEnvironment other) {
-            return new SourceSet(id, key, name, test, sources, outputs, dependencyModules, compiler, other, languages, generators, compile);
+            return new SourceSet(id, key, name, test, sources, outputs, dependencyModules, compiler, other, languages, generators, compile, kotlin);
+        }
+    }
+
+    /**
+     * What a multiplatform module, or an Android one, is compiled for: its {@code targets}, its Kotlin source sets (each with a
+     * {@link KotlinSet}) and the compilations of those. Apart from the module's own sets and compilations, which are Java's view of it
+     * and may have a set of the same key. A set is for each target one of whose compilations has it: there is no other word for it. Of an
+     * Android module the sets and compilations are those of its selected variant alone. Only what a set is compiled with is in its
+     * {@code dependencyModules}, under {@code compile}: the import does not ask what it runs with.
+     */
+    public record Platforms(List<Target> targets, List<SourceSet> sourceSets, List<Compilation> compilations, Android android, List<String> problems) {
+        /** The same as the app asks of what it is given ({@code HostModel}): {@code malformed-platforms.json} has what both refuse. */
+        public Platforms {
+            Set<String> names = new LinkedHashSet<>();
+            Map<String, SourceSet> sets = new LinkedHashMap<>();
+            Map<CompilationName, Compilation> known = new LinkedHashMap<>();
+            require(targets != null && sourceSets != null && compilations != null && problems != null, "its platforms lack a list of what they have");
+            require(problems.stream().noneMatch(problem -> problem == null || problem.isBlank()), "a problem of its platforms says nothing");
+            require(android == null || android.selected() != null || sourceSets.isEmpty() && compilations.isEmpty(), "an Android module has source sets of a variant, and none selected");
+            for (Target target : targets) {
+                require(target != null && target.name() != null && !target.name().isBlank() && names.add(target.name()), "a target has no name, or that of another");
+                require(target.platform() != null && Target.PLATFORMS.contains(target.platform()), "a target is for a platform that is none");
+                require(target.wasm() == null || target.platform().equals("wasm") && Set.of("js", "wasi").contains(target.wasm()), "a target is for a Wasm that is none");
+            }
+            for (SourceSet set : sourceSets) {
+                require(set != null && set.key() != null && sets.putIfAbsent(set.key(), set) == null, "a source set of its platforms has no key, or that of another");
+                require(set.kotlin() != null && set.compile() == null && set.compiler() == null, "a source set of its platforms lacks what Kotlin has of it, or has what Java does");
+            }
+            for (Compilation one : compilations) {
+                require(one != null && one.name() != null && !one.name().isBlank(), "a compilation of its platforms has no name");
+                require(one.target() != null && names.contains(one.target()), "a compilation of its platforms is for a target that is not there");
+                require(Objects.equals(one.variant(), android == null ? null : android.selected()), "a compilation of its platforms is of a variant that is not selected");
+                require(known.putIfAbsent(new CompilationName(one.name(), one.target(), one.variant()), one) == null, "a compilation of its platforms is there twice");
+                require("java".equals(one.language()) || "kotlin".equals(one.language()), "a compilation of its platforms is of an unknown language");
+                require(one.sourceSets() != null && new LinkedHashSet<>(one.sourceSets()).size() == one.sourceSets().size()
+                        && one.sourceSets().stream().allMatch(sets::containsKey), "a compilation of its platforms is of a source set that is not there, or of one twice");
+                require(!one.sourceSets().isEmpty() || one.unplaced() != null && !one.unplaced().isBlank(), "a compilation of its platforms is of no source set, and does not say why");
+                require(one.language().equals("kotlin") ? one.compiler() == null : one.kotlin() == null, "a compilation of its platforms has another language's options");
+                require(one.compiler() != null || one.kotlin() != null || one.unknown() != null && !one.unknown().isBlank(),
+                        "a compilation of its platforms has no options, and does not say why");
+            }
+            for (SourceSet set : sourceSets) {
+                KotlinSet kotlin = set.kotlin();
+                if (kotlin.dependsOn() != null) {
+                    for (String refined : kotlin.dependsOn()) {
+                        require(refined != null && sets.containsKey(refined) && !refined.equals(set.key()), "a source set of its platforms refines one that is not there, or itself");
+                    }
+                }
+            }
+            for (SourceSet set : sourceSets) {
+                for (CompilationName owner : set.kotlin().owners()) {
+                    Compilation own = owner == null ? null : known.get(owner);
+                    require(own != null && own.language().equals("kotlin") && own.sourceSets().contains(set.key()),
+                            "a source set of its platforms is the own one of what does not compile it");
+                }
+            }
+        }
+
+        Platforms with(List<Compilation> compiled) {
+            return new Platforms(targets, sourceSets, compiled, android, problems);
+        }
+    }
+
+    private static void require(boolean holds, String wrong) {
+        if (!holds) {
+            throw new IllegalArgumentException(wrong);
+        }
+    }
+
+    /** Whether each of some reasons is of something that may have one, and that is not there. */
+    private static void reasons(Map<String, String> unread, Map<String, Object> of) {
+        if (unread == null) {
+            return;
+        }
+        unread.forEach((name, why) -> require(of.containsKey(name) && of.get(name) == null && why != null && !why.isBlank(),
+                "something is not known that there is not, or that is there, or for no reason"));
+    }
+
+    private static Map<String, Object> named(Object... namesAndValues) {
+        Map<String, Object> named = new LinkedHashMap<>();
+        for (int at = 0; at < namesAndValues.length; at += 2) {
+            named.put((String) namesAndValues[at], namesAndValues[at + 1]);
+        }
+        return named;
+    }
+
+    /**
+     * What a module's Kotlin is compiled for, by the build's own name of it ("jvm", "desktop", "wasmJs"; "android" where an
+     * Android module's has none). {@code platform} is jvm, androidJvm, js, wasm or native, and {@code wasm} which of Wasm's (js or wasi).
+     * The metadata of what targets share is no target.
+     */
+    public record Target(String name, String platform, String wasm) {
+        static final Set<String> PLATFORMS = Set.of("jvm", "androidJvm", "js", "wasm", "native");
+    }
+
+    /**
+     * What Kotlin has of a source set of {@link Platforms}. {@code dependsOn} are the keys of the sets it refines, those alone that it names
+     * itself. {@code friends} are the sets whose internal declarations it sees, and {@code uses} the sets of other modules it is compiled
+     * with by their sources, each with why where it is not known. {@code owners} are the compilations whose own set it is: with one it is read by that
+     * one's settings, and with none or several {@code settings} says how it is read, and {@code unknown} what of that could not be, and why. {@code made} are the
+     * files among its libraries that a task writes and may not have yet (Android's R.jar), each with that task. {@code unread} says of
+     * dependsOn, friends, uses and made, each null then, and of the set's sources, outputs and generators, why the build could not say it.
+     */
+    public record KotlinSet(List<String> dependsOn, List<Reference> friends, List<Reference> uses, List<CompilationName> owners, KotlinCompiler settings, String unknown,
+            List<Generator> made, Map<String, String> unread) {
+        public KotlinSet {
+            Map<String, Object> own = named("dependsOn", dependsOn, "friends", friends, "uses", uses, "made", made);
+            for (Map.Entry<String, Object> one : own.entrySet()) {
+                require(one.getValue() != null || unread != null && unread.containsKey(one.getKey()), "a source set of its platforms lacks something, and does not say why");
+            }
+            own.putAll(named("sources", null, "outputs", null, "generators", null));
+            reasons(unread, own);
+            require(owners != null && owners.stream().distinct().count() == owners.size(), "a source set of its platforms does not say whose own it is, or says one twice");
+            require(settings != null || owners.size() == 1 || unknown != null && !unknown.isBlank(), "a source set of its platforms does not say how it is read, nor why not");
+            for (List<Reference> used : List.of(friends == null ? List.<Reference>of() : friends, uses == null ? List.<Reference>of() : uses)) {
+                require(used.stream().allMatch(one -> one != null && (one.unresolved() == null ? one.build() != null && one.module() != null : !one.unresolved().isBlank())),
+                        "a source set of its platforms uses something, and does not say what, nor why that is not known");
+            }
+            if (settings != null) {
+                List<String> over = new ArrayList<>();
+                settings = settings.bounded(over);
+                if (!over.isEmpty()) {
+                    unknown = (unknown == null ? "" : unknown + "; ") + String.join("; ", over);
+                }
+                settings.check("a source set", unknown);
+            }
+        }
+    }
+
+    /**
+     * An Android module's variants. {@code selected} is the one whose sets are read, and {@code selectedBy} by what: declared (it was
+     * asked for), effective (the build resolved it for a module that uses this one) or inferred (the rule of the Kotlin
+     * server: the shortest name, of those one with "debug" in it, of those the first). With none, {@code unselected} says why.
+     * {@code asked} is who asked for what is declared, or for what is none: request (the workspace), or what the Kotlin server goes by, the
+     * gradleProperty, the systemProperty or the environment. {@code absent} is whether none is selected for no variant having the name that is asked for, all
+     * of them being read: not where that is no name, nor where a variant may not be known. {@code bootClasspath} is the platform's own classes, null where {@code unknown} says why they
+     * are not known, and {@code sdk} the folder of the SDK, null where there is none known. {@code unread} says of pluginVersion and sdk why the build could not say it.
+     */
+    public record Android(String pluginVersion, List<String> variants, String selected, String selectedBy, String asked, String unselected, boolean absent, String sdk,
+            List<String> bootClasspath, String unknown, Map<String, String> unread) {
+        static final Set<String> ASKING = Set.of("request", "gradleProperty", "systemProperty", "environment");
+
+        public Android {
+            require(variants != null && !variants.contains(null) && variants.stream().distinct().count() == variants.size(), "an Android module does not say which variants it has");
+            require(selected == null ? selectedBy == null && unselected != null && !unselected.isBlank()
+                    : unselected == null && variants.contains(selected) && selectedBy != null && Set.of("declared", "effective", "inferred").contains(selectedBy),
+                    "an Android module does not say which variant is selected and by what, or why none is");
+            require(asked == null || ASKING.contains(asked), "an Android module's variant is asked for by what is unknown");
+            require(selected == null || (asked != null) == selectedBy.equals("declared"), "an Android module's variant is declared by nobody, or asked for and not declared");
+            require(!absent || selected == null && asked != null, "an Android module has no variant of a name that nobody asks for, or one is selected");
+            require(bootClasspath == null ? unknown != null && !unknown.isBlank() : !bootClasspath.isEmpty() && !bootClasspath.contains(null) && unknown == null,
+                    "an Android module says of its boot classpath neither what it is nor why it is not known, or both");
+            reasons(unread, named("pluginVersion", pluginVersion, "sdk", sdk));
         }
     }
 

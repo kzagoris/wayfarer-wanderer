@@ -12,7 +12,7 @@ namespace WayfarerWanderer.Jvm;
 /// </summary>
 public static class HostProtocol
 {
-    public const int Version = 5;
+    public const int Version = 6;
 
     /// <summary>The longest answer the host writes and the app reads, in characters (Protocol.LONGEST_ANSWER, the same number, of
     /// bytes). An import's is by far the longest: 62 million for Elasticsearch's 543 modules, 47 for Spring Boot's 467 and 0.7 for
@@ -44,7 +44,9 @@ public sealed record HostJdk(string Name, string Home, string? Version, int? Fea
 /// <summary>An import: <see cref="Jdk"/> is the home the workspace's JDK resolved to on this machine, if any, and
 /// <see cref="JdkRequired"/> what the workspace asks for (<see cref="ProjectJdk.Requirement"/>), met or not.
 /// <see cref="PathVariables"/> and <see cref="GlobalLibraries"/> are the IntelliJ platform settings an IntelliJ project
-/// refers to (<see cref="IdeaPlatform"/>).</summary>
+/// refers to (<see cref="IdeaPlatform"/>). <see cref="AndroidVariant"/> is the variant of its Android modules the workspace asks for,
+/// null for none in particular, and <see cref="AndroidVariantProblem"/> why what it asks for is not one (<see cref="ProjectJdk.AndroidVariant"/>):
+/// an Android module then has none selected, for that reason.</summary>
 public sealed record HostImportParams(
     string Folder,
     long Generation,
@@ -54,7 +56,9 @@ public sealed record HostImportParams(
     string? BuildTool,
     IReadOnlyList<HostJdk> Jdks,
     IReadOnlyDictionary<string, string>? PathVariables = null,
-    IReadOnlyList<HostLibrary>? GlobalLibraries = null);
+    IReadOnlyList<HostLibrary>? GlobalLibraries = null,
+    string? AndroidVariant = null,
+    string? AndroidVariantProblem = null);
 
 /// <summary>A library as IntelliJ keeps one (<see cref="IdeaLibrary"/>), on the wire.</summary>
 public sealed record HostLibrary(string Name, IReadOnlyList<string> Classes, string? MavenId, bool? Transitive)
@@ -81,16 +85,54 @@ public sealed record HostWorkspaceResult(
     IReadOnlyList<HostBuild> Builds,
     IReadOnlyList<HostBuildTarget> Targets,
     IReadOnlyList<HostBuildInput>? BuildInputs,
-    string? OutputRoot);
+    string? OutputRoot,
+    string? AndroidVariant = null);
 
 /// <summary>A build of the workspace: what the build tool tells it by (<c>:</c>, <c>:tools</c>), and its folder.</summary>
 public sealed record HostBuild(string Path, string Root);
 
 /// <summary>A module that another uses, or one of its source sets: its build and its path there, or why the importer cannot say
-/// which it is.</summary>
-public sealed record HostReference(string? Build, string? Module, string? SourceSet, string? Unresolved);
+/// which it is. <see cref="Compilation"/> is the one of the module's <see cref="HostPlatforms"/> that made what is used, or
+/// <see cref="CompilationUnknown"/> why that is not known; both null for any other.</summary>
+public sealed record HostReference(string? Build, string? Module, string? SourceSet, string? Unresolved, HostCompilationName? Compilation = null, string? CompilationUnknown = null);
 
-public sealed record HostBuildInput(string Path, long Modified, long Length);
+/// <summary>Which of a module's compilations one is (<see cref="JvmCompilationKey"/>).</summary>
+public sealed record HostCompilationName(string Name, string Target, string? Variant = null);
+
+/// <summary>What a multiplatform or an Android module is compiled for (<see cref="JvmPlatforms"/>).</summary>
+public sealed record HostPlatforms(IReadOnlyList<HostTarget> Targets, IReadOnlyList<HostSourceSet> SourceSets, IReadOnlyList<HostCompilation> Compilations, HostAndroid? Android,
+    IReadOnlyList<string> Problems);
+
+/// <summary>A target (<see cref="JvmKotlinTarget"/>).</summary>
+public sealed record HostTarget(string Name, string Platform, string? Wasm = null);
+
+/// <summary>What Kotlin has of a source set (<see cref="JvmKotlinSet"/>); <see cref="DependsOn"/> are keys of the same module's.</summary>
+public sealed record HostKotlinSet(
+    IReadOnlyList<string>? DependsOn,
+    IReadOnlyList<HostReference>? Friends,
+    IReadOnlyList<HostReference>? Uses,
+    IReadOnlyList<HostCompilationName> Owners,
+    HostKotlinCompiler? Settings = null,
+    string? Unknown = null,
+    IReadOnlyList<HostGenerator>? Made = null,
+    IReadOnlyDictionary<string, string>? Unread = null);
+
+/// <summary>An Android module's variants and SDK (<see cref="JvmAndroid"/>).</summary>
+public sealed record HostAndroid(
+    string? PluginVersion,
+    IReadOnlyList<string> Variants,
+    string? Selected,
+    string? SelectedBy,
+    string? Asked,
+    string? Unselected,
+    bool Absent,
+    string? Sdk,
+    IReadOnlyList<string>? BootClasspath,
+    string? Unknown,
+    IReadOnlyDictionary<string, string>? Unread = null);
+
+/// <summary>A file an evaluation read, as it was; <see cref="Platforms"/> is of one that only <see cref="HostPlatforms"/> are read by.</summary>
+public sealed record HostBuildInput(string Path, long Modified, long Length, bool Platforms = false);
 
 /// <summary>A module: <see cref="Path"/> in the build of the path <see cref="Build"/> is which it is, and
 /// <see cref="Id"/> and <see cref="DisplayName"/> are what it is called.</summary>
@@ -110,7 +152,8 @@ public sealed record HostBuildTarget(
     IReadOnlyList<string>? AbsentLibraries,
     string? Problem,
     IReadOnlyList<HostSibling>? Siblings = null,
-    IReadOnlyList<HostCompilation>? Compilations = null);
+    IReadOnlyList<HostCompilation>? Compilations = null,
+    HostPlatforms? Platforms = null);
 
 /// <summary>A JDK a module compiles or runs with; <see cref="Required"/> is what it asks for, and a null
 /// <see cref="JavaHome"/> with one means no JDK in the table meets it.</summary>
@@ -149,7 +192,8 @@ public sealed record HostSourceSet(
     HostJvmEnvironment? Jdk = null,
     IReadOnlyList<HostLanguageSources>? Languages = null,
     IReadOnlyList<HostGenerator>? Generators = null,
-    string? Compile = null);
+    string? Compile = null,
+    HostKotlinSet? Kotlin = null);
 
 /// <summary>A run of a compiler, by the build tool's own name of it, over the source sets of those keys
 /// (<see cref="JvmCompilation"/>).</summary>
@@ -166,7 +210,8 @@ public sealed record HostCompilation(
     HostKotlinCompiler? Kotlin = null,
     string? Unknown = null,
     HostJvmEnvironment? Jdk = null,
-    bool Observed = false);
+    bool Observed = false,
+    string? Variant = null);
 
 /// <summary>A folder of sources the build writes, there yet or not, and the Gradle tasks or Maven goals that write them.</summary>
 public sealed record HostGenerator(string Path, IReadOnlyList<string> Producers);
@@ -298,7 +343,10 @@ public static class HostModel
     /// one's. An answer that lacks what tells one from another, or gives two modules one identity, is no model
     /// (<see cref="InvalidDataException"/>). What a set uses and the model has not is kept with why it is not known
     /// (<see cref="JvmClasspathEntry.Unresolved"/>): the build may have it all the same, and the rest stands.</summary>
-    public static WorkspaceSnapshot ToSnapshot(HostWorkspaceResult result, HostJvm toolingJvm)
+    public static WorkspaceSnapshot ToSnapshot(HostWorkspaceResult result, HostJvm toolingJvm) => Converted(result, toolingJvm, CancellationToken.None);
+
+    /// <summary><see cref="ToSnapshot"/>, stopped between two modules where the import is.</summary>
+    internal static WorkspaceSnapshot Converted(HostWorkspaceResult result, HostJvm toolingJvm, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(toolingJvm);
@@ -317,18 +365,24 @@ public static class HostModel
             buildSystem,
             result.BuildFile,
             new JvmToolchain(toolingJvm.Home, toolingJvm.Feature, toolingJvm.Vendor),
-            [.. result.Targets.Select(target => ToModule(target, import, known))])
+            [.. result.Targets.Select(target =>
+            {
+                cancel.ThrowIfCancellationRequested();
+                return ToModule(target, import, known);
+            })])
         {
             Builds = known.Builds,
             OutputRoot = result.OutputRoot,
-            BuildInputs = [.. (result.BuildInputs ?? []).Select(input => new JvmBuildInput(input.Path, input.Modified, input.Length))],
+            AndroidVariant = result.AndroidVariant,
+            BuildInputs = [.. (result.BuildInputs ?? []).Select(input => new JvmBuildInput(input.Path, input.Modified, input.Length) { IsPlatforms = input.Platforms })],
         };
     }
 
     /// <summary>What each module of an answer is, and what a reference to one names.</summary>
     private sealed class Identities
     {
-        private sealed record Known(JvmModuleKey Key, HostBuildTarget Target, Dictionary<string, JvmSourceSetKey> Sets, Dictionary<string, JvmCompilationKey> Compilations);
+        private sealed record Known(JvmModuleKey Key, HostBuildTarget Target, Dictionary<string, JvmSourceSetKey> Sets, Dictionary<string, JvmCompilationKey> Compilations,
+            Dictionary<string, JvmSourceSetKey> PlatformSets, HashSet<JvmCompilationKey> PlatformCompilations);
 
         private readonly Dictionary<string, JvmBuildKey> builds = new(StringComparer.Ordinal);
         private readonly Dictionary<JvmModuleKey, Known> modules = [];
@@ -354,7 +408,9 @@ public static class HostModel
                 foreach (HostSourceSet set in target.SourceSets ?? [])
                     if (!sets.TryAdd(Said(set?.Key, $"the key of a source set of module {id}"), new(key, set!.Key)))
                         throw new InvalidDataException($"module {id} has two source sets {set.Key}");
-                if (!modules.TryAdd(key, new(key, target, sets, Compilations(target, key, sets))))
+                Dictionary<string, JvmSourceSetKey> platformSets = new(StringComparer.Ordinal);
+                HashSet<JvmCompilationKey> platformCompilations = target.Platforms is { } platforms ? Platforms(platforms, id, key, platformSets) : [];
+                if (!modules.TryAdd(key, new(key, target, sets, Compilations(target, key, sets), platformSets, platformCompilations)))
                     throw new InvalidDataException($"modules {modules[key].Target.Id} and {id} are both {target.Path} of the build {target.Build}");
             }
             Builds = [.. builds.Select(build => new JvmWorkspaceBuild(build.Value, build.Key))];
@@ -374,29 +430,15 @@ public static class HostModel
                 if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException($"a compilation of module {target.Id} has a blank name");
                 if (!known.TryAdd(name, new(module, name))) throw new InvalidDataException($"module {target.Id} has two compilations {name}");
                 named[name] = one!;
-                if (Said(one!.Language, $"the language of compilation {name} of module {target.Id}") is not ("java" or "kotlin"))
-                    throw new InvalidDataException($"compilation {name} of module {target.Id} is of an unknown language {one.Language}");
-                if (Said(one.Target, $"the target of compilation {name} of module {target.Id}") != "jvm")
+                if (Said(one!.Target, $"the target of compilation {name} of module {target.Id}") != "jvm")
                     throw new InvalidDataException($"compilation {name} of module {target.Id} is for an unknown target {one.Target}");
-                HashSet<string> members = new(StringComparer.Ordinal);
-                foreach (string set in Said(one.SourceSets, $"the source sets of compilation {name} of module {target.Id}"))
-                {
-                    if (!sets.ContainsKey(Said(set, $"the key of a source set of compilation {name}")))
-                        throw new InvalidDataException($"compilation {name} is of the source set {set}, which module {target.Id} does not have");
-                    if (!members.Add(set)) throw new InvalidDataException($"compilation {name} of module {target.Id} names the source set {set} twice");
-                }
-                if (members.Count == 0 && string.IsNullOrWhiteSpace(one.Unplaced))
-                    throw new InvalidDataException($"compilation {name} of module {target.Id} is of no source set, and does not say why");
-                if (one.Language == "kotlin" ? one.Compiler is not null : one.Kotlin is not null)
-                    throw new InvalidDataException($"compilation {name} of module {target.Id} compiles {one.Language}, and has the options of {(one.Language == "kotlin" ? "Java" : "Kotlin")}");
-                if (one.Compiler is null && one.Kotlin is null && string.IsNullOrWhiteSpace(one.Unknown))
-                    throw new InvalidDataException($"compilation {name} of module {target.Id} has no options, and does not say why");
-                Arguments(one.Compiler, $"compilation {name} of module {target.Id}");
-                if (one.Kotlin is { } kotlin) Kotlin(kotlin, one.Unknown, $"compilation {name} of module {target.Id}");
+                if (one.Variant is not null) throw new InvalidDataException($"compilation {name} of module {target.Id} is of the variant {one.Variant}, which only an Android module's is");
+                Compilation(one, name, target.Id, sets);
             }
             foreach (HostSourceSet set in target.SourceSets ?? [])
             {
                 Arguments(set.Compiler, $"the source set {set.Key} of module {target.Id}");
+                if (set.Kotlin is not null) throw new InvalidDataException($"the source set {set.Key} of module {target.Id} is Java's, and has what only a platform's has");
                 if (set.Compile is not { } own) continue;
                 if (!named.TryGetValue(own, out HostCompilation? compile) || !compile.SourceSets.Contains(set.Key))
                     throw new InvalidDataException($"module {target.Id} has no compilation {own} of the source set {set.Key}");
@@ -405,6 +447,101 @@ public static class HostModel
             }
             return known;
         }
+
+        /// <summary>What is asked of a compilation wherever it is: a language Wayfarer knows, sets that are there, each once, or none
+        /// with the reason, and options that say one thing or why there are none.</summary>
+        private static void Compilation(HostCompilation one, string name, string id, Dictionary<string, JvmSourceSetKey> sets)
+        {
+            if (Said(one.Language, $"the language of compilation {name} of module {id}") is not ("java" or "kotlin"))
+                throw new InvalidDataException($"compilation {name} of module {id} is of an unknown language {one.Language}");
+            HashSet<string> members = new(StringComparer.Ordinal);
+            foreach (string set in Said(one.SourceSets, $"the source sets of compilation {name} of module {id}"))
+            {
+                if (!sets.ContainsKey(Said(set, $"the key of a source set of compilation {name}")))
+                    throw new InvalidDataException($"compilation {name} is of the source set {set}, which module {id} does not have");
+                if (!members.Add(set)) throw new InvalidDataException($"compilation {name} of module {id} names the source set {set} twice");
+            }
+            if (members.Count == 0 && string.IsNullOrWhiteSpace(one.Unplaced))
+                throw new InvalidDataException($"compilation {name} of module {id} is of no source set, and does not say why");
+            if (one.Language == "kotlin" ? one.Compiler is not null : one.Kotlin is not null)
+                throw new InvalidDataException($"compilation {name} of module {id} compiles {one.Language}, and has the options of {(one.Language == "kotlin" ? "Java" : "Kotlin")}");
+            if (one.Compiler is null && one.Kotlin is null && string.IsNullOrWhiteSpace(one.Unknown))
+                throw new InvalidDataException($"compilation {name} of module {id} has no options, and does not say why");
+            Arguments(one.Compiler, $"compilation {name} of module {id}");
+            if (one.Kotlin is { } kotlin) Kotlin(kotlin, one.Unknown, $"compilation {name} of module {id}");
+        }
+
+        /// <summary>What a module's platforms are: targets of names of their own, sets and compilations of those alone, and an Android
+        /// module's of the one variant it says is selected. The same as the host asks of its own (<c>Protocol.Platforms</c>).</summary>
+        private static HashSet<JvmCompilationKey> Platforms(HostPlatforms platforms, string id, JvmModuleKey module, Dictionary<string, JvmSourceSetKey> sets)
+        {
+            void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool holds, string what)
+            {
+                if (!holds) throw new InvalidDataException($"module {id} {what}");
+            }
+            void Reasons(IReadOnlyDictionary<string, string>? unread, string of, params (string Name, object? Value)[] may)
+            {
+                foreach ((string name, string why) in unread ?? System.Collections.Frozen.FrozenDictionary<string, string>.Empty)
+                    Require(may.Any(one => one.Name == name && one.Value is null) && !string.IsNullOrWhiteSpace(why), $"does not know something of {of} that is not there to know, or that it has, or for no reason");
+            }
+            HashSet<string> targets = new(StringComparer.Ordinal);
+            Require(Said(platforms.Problems, $"the problems of the platforms of module {id}").All(problem => !string.IsNullOrWhiteSpace(problem)), "has a problem of its platforms that says nothing");
+            foreach (HostTarget target in Said(platforms.Targets, $"the targets of module {id}"))
+            {
+                Require(!string.IsNullOrWhiteSpace(target?.Name) && targets.Add(target.Name), "has a target with no name, or that of another");
+                Require(target.Platform is "jvm" or "androidJvm" or "js" or "wasm" or "native", $"has the target {target.Name} for an unknown platform {target.Platform}");
+                Require(target.Wasm is null || target is { Platform: "wasm", Wasm: "js" or "wasi" }, $"has the target {target.Name} for an unknown Wasm {target.Wasm}");
+            }
+            if (platforms.Android is { } android)
+            {
+                IReadOnlyList<string> variants = Said(android.Variants, $"the variants of module {id}");
+                Require(variants.All(name => name is not null) && variants.Distinct(StringComparer.Ordinal).Count() == variants.Count, "has a variant with no name, or that of another");
+                Require(android.Selected is null ? android.SelectedBy is null && !string.IsNullOrWhiteSpace(android.Unselected)
+                    : android.Unselected is null && variants.Contains(android.Selected) && android.SelectedBy is ("declared" or "effective" or "inferred"),
+                    "does not say which of its variants is selected and by what, or why none is");
+                Require(android.Asked is null or "request" or "gradleProperty" or "systemProperty" or "environment", $"has a variant that is asked for by an unknown {android.Asked}");
+                Require(android.Selected is null || (android.Asked is not null) == (android.SelectedBy == "declared"), "has a variant that is declared by nobody, or asked for and not declared");
+                Require(!android.Absent || android.Selected is null && android.Asked is not null, "has no variant of a name that nobody asks for, or one is selected");
+                Require(android.BootClasspath is null ? !string.IsNullOrWhiteSpace(android.Unknown) : android.BootClasspath.Count > 0 && android.BootClasspath.All(path => path is not null) && android.Unknown is null,
+                    "says of its boot classpath neither what it is nor why it is not known, or both");
+                Require(android.Selected is not null || platforms.SourceSets is { Count: 0 } && platforms.Compilations is { Count: 0 }, "has source sets of a variant, and none selected");
+                Reasons(android.Unread, "Android's", ("pluginVersion", android.PluginVersion), ("sdk", android.Sdk));
+            }
+            foreach (HostSourceSet set in Said(platforms.SourceSets, $"the platforms' source sets of module {id}"))
+                Require(sets.TryAdd(Said(set?.Key, $"the key of a platform's source set of module {id}"), new(module, set!.Key)), $"has two source sets {set.Key} of its platforms");
+            Dictionary<JvmCompilationKey, HostCompilation> known = [];
+            foreach (HostCompilation one in Said(platforms.Compilations, $"the platforms' compilations of module {id}"))
+            {
+                Require(!string.IsNullOrWhiteSpace(one?.Name), "has a compilation of its platforms with no name");
+                Require(targets.Contains(Said(one.Target, $"the target of compilation {one.Name} of module {id}")), $"has the compilation {one.Name} for the target {one.Target}, which it has not");
+                Require(one.Variant == platforms.Android?.Selected, $"has the compilation {one.Name} of the variant {one.Variant ?? "none"}, which is not the selected one");
+                Require(known.TryAdd(Key(module, new(one.Name, one.Target, one.Variant)), one), $"has two compilations {one.Name} for {one.Target}");
+                Compilation(one, one.Name, id, sets);
+            }
+            foreach (HostSourceSet set in platforms.SourceSets)
+            {
+                string of = $"the source set {set.Key} of its platforms";
+                HostKotlinSet kotlin = Said(set.Kotlin, $"what Kotlin has of the source set {set.Key} of the platforms of module {id}");
+                Require(set.Compile is null && set.Compiler is null, $"has of {of} what only Java's has");
+                foreach (string refined in kotlin.DependsOn ?? [])
+                    Require(refined is not null && refined != set.Key && sets.ContainsKey(refined), $"has {of} refine {refined}, which is not there or itself");
+                foreach ((string name, object? value) in new (string, object?)[] { ("dependsOn", kotlin.DependsOn), ("friends", kotlin.Friends), ("uses", kotlin.Uses), ("made", kotlin.Made) })
+                    Require(value is not null || kotlin.Unread?.ContainsKey(name) == true, $"lacks the {name} of {of}, and does not say why");
+                Reasons(kotlin.Unread, of, ("dependsOn", kotlin.DependsOn), ("friends", kotlin.Friends), ("uses", kotlin.Uses), ("made", kotlin.Made), ("sources", null), ("outputs", null), ("generators", null));
+                IReadOnlyList<HostCompilationName> owners = Said(kotlin.Owners, $"whose own the source set {set.Key} of the platforms of module {id} is");
+                Require(owners.Distinct().Count() == owners.Count, $"has {of} be the own one of a compilation twice");
+                foreach (HostCompilationName own in owners)
+                    Require(own is not null && known.TryGetValue(Key(module, own), out HostCompilation? compile) && compile.Language == "kotlin" && compile.SourceSets.Contains(set.Key),
+                        $"has {of} be the own one of {own?.Name}, which does not compile it");
+                Require(kotlin.Settings is not null || owners.Count == 1 || !string.IsNullOrWhiteSpace(kotlin.Unknown), $"does not say how {of} is read, nor why not");
+                foreach (HostReference used in (kotlin.Friends ?? []).Concat(kotlin.Uses ?? []))
+                    Require(used is not null && (used.Unresolved is null ? used is { Build: not null, Module: not null } : used.Unresolved.Trim().Length > 0), $"has {of} use what it does not say, nor why that is not known");
+                if (kotlin.Settings is { } settings) Kotlin(settings, kotlin.Unknown, $"{of} of module {id}");
+            }
+            return [.. known.Keys];
+        }
+
+        private static JvmCompilationKey Key(JvmModuleKey module, HostCompilationName name) => new(module, name.Name, name.Target, name.Variant);
 
         private static void Arguments(HostCompiler? compiler, string of)
         {
@@ -454,19 +591,27 @@ public static class HostModel
         /// <summary>The sets whose classes a friend is: the one the build names, else those that a compile writes classes of there, and never
         /// by where the folder is nor by what else is written there, as resources are. Where more than one module writes there it is none
         /// known. A path from a folder is from the workspace's, where the build tool that has the compiler read it runs.</summary>
-        public IReadOnlyList<JvmSourceSetKey> SetsOf(HostKotlinFriend friend)
+        public IReadOnlyList<JvmSourceSetKey> SetsOf(HostKotlinFriend friend) =>
+            SetsOf(friend, ref writers, known => known.Target.Compilations ?? [], known => known.Sets, isPlatforms: false);
+
+        /// <summary><see cref="SetsOf(HostKotlinFriend)"/> of a compilation of a module's platforms, whose friends are such ones too.</summary>
+        public IReadOnlyList<JvmSourceSetKey> PlatformSetsOf(HostKotlinFriend friend) =>
+            SetsOf(friend, ref platformWriters, known => known.Target.Platforms?.Compilations ?? [], known => known.PlatformSets, isPlatforms: true);
+
+        private IReadOnlyList<JvmSourceSetKey> SetsOf(HostKotlinFriend friend, ref Dictionary<string, List<JvmSourceSetKey>>? writers,
+            Func<Known, IReadOnlyList<HostCompilation>> compilations, Func<Known, Dictionary<string, JvmSourceSetKey>> setsOf, bool isPlatforms)
         {
-            if (friend.Target is { } target) return Set(target).Target is { } named ? [named] : [];
+            if (friend.Target is { } target) return (isPlatforms ? PlatformSet(target) : Set(target)).Target is { } named ? [named] : [];
             if (writers is null)
             {
                 writers = new(PathNames.Comparer);
                 foreach (Known known in modules.Values)
-                    foreach (HostCompilation one in known.Target.Compilations ?? [])
+                    foreach (HostCompilation one in compilations(known))
                         foreach (string output in one.Outputs ?? [])
                         {
                             if (Whole(output) is not { } whole) continue;
                             if (!writers.TryGetValue(whole, out List<JvmSourceSetKey>? sets)) writers[whole] = sets = [];
-                            sets.AddRange(one.SourceSets.Select(set => known.Sets[set]).Where(set => !sets.Contains(set)));
+                            sets.AddRange(one.SourceSets.Select(set => setsOf(known)[set]).Where(set => !sets.Contains(set)));
                         }
             }
             return Whole(friend.Path) is { } path && writers.GetValueOrDefault(path) is { } found && found.All(set => set.Module == found[0].Module) ? found : [];
@@ -474,7 +619,23 @@ public static class HostModel
             string? Whole(string path) => path.Length == 0 || path.Contains('\0') ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, root));
         }
 
-        private Dictionary<string, List<JvmSourceSetKey>>? writers;
+        private Dictionary<string, List<JvmSourceSetKey>>? writers, platformWriters;
+
+        /// <summary>The compilation of a module's platforms that made what is used; null for none, and for one the answer has not.</summary>
+        public JvmCompilationKey? MadeBy(HostReference? reference) => reference is { Build: { } build, Module: { } path, Compilation: { } name }
+            && builds.TryGetValue(build, out JvmBuildKey? key) && modules.TryGetValue(new(key, path), out Known? known) && Key(known.Key, name) is var made
+            && known.PlatformCompilations.Contains(made) ? made : null;
+
+        /// <summary>The set that one of a module's platforms uses: another's of its platforms, else one of Java's. Of an Android module
+        /// read in another variant than the one that is used it says so, and never gives the one that was read.</summary>
+        public (JvmSourceSetKey? Target, string? Unresolved) PlatformSet(HostReference? reference)
+        {
+            (Known? known, string? why) = Find(reference);
+            if (known is null) return (null, why);
+            if (reference!.SourceSet is { } name && known.PlatformSets.TryGetValue(name, out JvmSourceSetKey? set)) return (set, null);
+            return known.Target.Platforms?.Android is { } android && reference.Compilation?.Variant is { } variant
+                ? (null, $"it is the variant {variant} of module {known.Target.Id}, of which {(android.Selected is { } read ? $"{read} is read" : "none is read")}") : Set(reference);
+        }
 
         public (JvmModuleKey Key, Dictionary<string, JvmSourceSetKey> Sets, Dictionary<string, JvmCompilationKey> Compilations) Of(HostBuildTarget target)
         {
@@ -535,14 +696,57 @@ public static class HostModel
             ActiveProfiles = target.ActiveProfiles ?? [],
             AbsentLibraries = target.AbsentLibraries ?? [],
             Siblings = [.. (target.Siblings ?? []).Select(sibling => Sibling(sibling, known))],
+            Platforms = target.Platforms is { } platforms ? ToPlatforms(platforms, key, known) : null,
         };
     }
 
-    private static JvmCompilation ToCompilation(HostCompilation one, JvmCompilationKey key, Dictionary<string, JvmSourceSetKey> sets, Identities known)
+    private static JvmPlatforms ToPlatforms(HostPlatforms platforms, JvmModuleKey module, Identities known)
+    {
+        Dictionary<string, JvmSourceSetKey> sets = platforms.SourceSets.ToDictionary(set => set.Key, set => new JvmSourceSetKey(module, set.Key), StringComparer.Ordinal);
+        static string? Words(string? said) => said is null ? null : Secrets.Redacted(said);
+        static IReadOnlyDictionary<string, string> Reasons(IReadOnlyDictionary<string, string>? unread) => (unread ?? System.Collections.Frozen.FrozenDictionary<string, string>.Empty).ToDictionary(one => one.Key, one => Secrets.Redacted(one.Value));
+        JvmUsedSet Used(HostReference reference)
+        {
+            (JvmSourceSetKey? target, string? unresolved) = known.PlatformSet(reference);
+            return new(target, Words(unresolved));
+        }
+        JvmKotlinSet Kotlin(HostKotlinSet said)
+        {
+            string? unread = null;
+            JvmKotlinSettings? settings = said.Settings is { } shared ? JvmKotlinSettings.From(shared, module.Build.Owner.System, known.PlatformSetsOf, out unread) : null;
+            return new()
+            {
+                DependsOn = [.. (said.DependsOn ?? []).Select(name => sets[name])],
+                Friends = [.. (said.Friends ?? []).Select(Used)],
+                Unread = Reasons(said.Unread),
+                Uses = [.. (said.Uses ?? []).Select(Used)],
+                Owners = [.. said.Owners.Select(own => new JvmCompilationKey(module, own.Name, own.Target, own.Variant))],
+                Settings = settings,
+                Unknown = Words(said.Unknown is null ? unread : unread is null ? said.Unknown : $"{said.Unknown}; {unread}"),
+                Made = [.. (said.Made ?? []).Select(made => new JvmGenerator(Path.GetFullPath(made.Path), made.Producers))],
+            };
+        }
+        return new(
+            [.. platforms.Targets.Select(target => new JvmKotlinTarget(target.Name, target.Platform, target.Wasm))],
+            [.. platforms.SourceSets.Select(set => ToSourceSet(set, sets[set.Key], null, known, isPlatforms: true) with { Kotlin = Kotlin(set.Kotlin!) })],
+            [.. platforms.Compilations.Select(one => ToCompilation(one, new(module, one.Name, one.Target, one.Variant), sets, known, isPlatforms: true))])
+        {
+            Problems = [.. platforms.Problems.Select(Secrets.Redacted)],
+            Android = platforms.Android is { } android ? new(android.Variants)
+            {
+                Asked = android.Asked, IsAbsent = android.Absent, Unread = Reasons(android.Unread), PluginVersion = android.PluginVersion, Selected = android.Selected, Unselected = Words(android.Unselected), Sdk = android.Sdk, BootClasspath = android.BootClasspath,
+                Unknown = Words(android.Unknown),
+                SelectedBy = android.SelectedBy switch { "declared" => JvmOptionOrigin.Declared, "effective" => JvmOptionOrigin.Effective, "inferred" => JvmOptionOrigin.Inferred, _ => null },
+            } : null,
+        };
+    }
+
+    private static JvmCompilation ToCompilation(HostCompilation one, JvmCompilationKey key, Dictionary<string, JvmSourceSetKey> sets, Identities known, bool isPlatforms = false)
     {
         string? unread = null;
-        JvmKotlinSettings? kotlin = one.Kotlin is { } said ? JvmKotlinSettings.From(said, key.Module.Build.Owner.System, known.SetsOf, out unread) : null;
+        JvmKotlinSettings? kotlin = one.Kotlin is { } said ? JvmKotlinSettings.From(said, key.Module.Build.Owner.System, isPlatforms ? known.PlatformSetsOf : known.SetsOf, out unread) : null;
         string? unknown = one.Unknown is null ? unread : unread is null ? one.Unknown : $"{one.Unknown}; {unread}";
+        string? Words(string? why) => why is null ? null : isPlatforms ? Secrets.Redacted(why) : Secrets.WithoutUsers(why);
         return new(key, one.Language, one.Target, one.Test, [.. one.SourceSets.Select(set => sets[set])])
         {
             Selector = one.Selector,
@@ -550,8 +754,8 @@ public static class HostModel
             Options = one.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
             Kotlin = kotlin,
             Jdk = one.Jdk is { } jdk ? Toolchain(jdk) : null,
-            Unknown = unknown is null ? null : Secrets.WithoutUsers(unknown),
-            Unplaced = one.Unplaced is { } unplaced ? Secrets.WithoutUsers(unplaced) : null,
+            Unknown = Words(unknown),
+            Unplaced = Words(one.Unplaced),
             Observed = one.Observed,
         };
     }
@@ -562,7 +766,7 @@ public static class HostModel
         return new(sibling.Module, sibling.Type, sibling.Classifier, sibling.Scope) { Target = target, Unresolved = unresolved };
     }
 
-    private static JvmSourceSet ToSourceSet(HostSourceSet set, JvmSourceSetKey key, JvmCompilationKey? compile, Identities known)
+    private static JvmSourceSet ToSourceSet(HostSourceSet set, JvmSourceSetKey key, JvmCompilationKey? compile, Identities known, bool isPlatforms = false)
     {
         bool test = set.Test;
         IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>> modules =
@@ -573,8 +777,8 @@ public static class HostModel
             test,
             [.. (set.Sources ?? []).Select(source => new JvmSourceRoot(source.Uri, Kind(source, test)))],
             set.Outputs ?? [],
-            Entries(modules, "compile", known),
-            Entries(modules, "runtime", known))
+            Entries(modules, "compile", known, isPlatforms),
+            Entries(modules, "runtime", known, isPlatforms))
         {
             Key = key,
             Compile = compile,
@@ -586,19 +790,20 @@ public static class HostModel
         };
     }
 
-    private static IReadOnlyList<JvmClasspathEntry> Entries(IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>> modules, string scope, Identities known) =>
-        modules.TryGetValue(scope, out IReadOnlyList<HostDependencyModule>? entries) ? [.. entries.Where(entry => entry.Path is not null).Select(entry => Entry(entry, known))] : [];
+    private static IReadOnlyList<JvmClasspathEntry> Entries(IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>> modules, string scope, Identities known, bool isPlatforms) =>
+        modules.TryGetValue(scope, out IReadOnlyList<HostDependencyModule>? entries) ? [.. entries.Where(entry => entry.Path is not null).Select(entry => Entry(entry, known, isPlatforms))] : [];
 
     /// <summary>What a scope lacks: on no classpath, as a file that stood in for it would be taken for it.</summary>
     private static IEnumerable<JvmUnresolvedEntry> Unresolved(IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>> modules, string scope) =>
         (modules.GetValueOrDefault(scope) ?? []).Where(entry => entry.Path is null).Select(entry => new JvmUnresolvedEntry(scope, entry.Coordinates,
-            entry.Target?.Unresolved ?? throw new InvalidDataException("the answer lacks the path of a classpath entry, and why")));
+            entry.Target?.Unresolved is { } why ? Secrets.Redacted(why) : throw new InvalidDataException("the answer lacks the path of a classpath entry, and why")));
 
-    private static JvmClasspathEntry Entry(HostDependencyModule entry, Identities known)
+    private static JvmClasspathEntry Entry(HostDependencyModule entry, Identities known, bool isPlatforms)
     {
         // A library names no module, by an id or otherwise.
-        (JvmSourceSetKey? target, string? unresolved) = entry.ModuleRef is null && entry.Target is null ? default : known.Set(entry.Target);
-        return new(entry.Path!, entry.Coordinates, entry.ModuleRef) { Target = target, Unresolved = unresolved };
+        (JvmSourceSetKey? target, string? unresolved) = entry.ModuleRef is null && entry.Target is null ? default : isPlatforms ? known.PlatformSet(entry.Target) : known.Set(entry.Target);
+        JvmModuleKey? module = isPlatforms && target is null && entry.Target is not null ? known.Module(entry.Target).Target : null;
+        return new(entry.Path!, entry.Coordinates, entry.ModuleRef) { Target = target, Module = module, Unresolved = unresolved, MadeBy = known.MadeBy(entry.Target), MadeByUnknown = entry.Target?.CompilationUnknown is { } why ? Secrets.Redacted(why) : null };
     }
 
     private static JvmSourceKind Kind(HostSourceItem source, bool test) =>

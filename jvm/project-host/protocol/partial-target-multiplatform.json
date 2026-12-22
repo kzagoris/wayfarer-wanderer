@@ -1,0 +1,462 @@
+{
+  "id": 7,
+  "partial": {
+    "target": {
+      "id": "shared",
+      "build": ":",
+      "path": ":shared",
+      "displayName": "shared",
+      "baseDirectory": "/work/multiplatform/shared",
+      "languageIds": ["java"],
+      "jvmBuildTarget": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Adoptium", "required": null },
+      "runEnvironment": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Adoptium", "required": null },
+      "sourceSets": [
+        {
+          "id": "shared:jvmMain",
+          "key": "jvmMain",
+          "name": "jvmMain",
+          "test": false,
+          "sources": [
+            { "uri": "/work/multiplatform/shared/src/jvmMain/java", "kind": "java", "generated": false },
+            { "uri": "/work/multiplatform/shared/src/jvmMain/resources", "kind": "resources", "generated": false }
+          ],
+          "outputs": ["/work/multiplatform/shared/build/classes/java/jvmMain", "/work/multiplatform/shared/build/classes/kotlin/jvm/main"],
+          "dependencyModules": {
+            "compile": [
+              {
+                "path": "/caches/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
+                "coordinates": "org.jetbrains.kotlin:kotlin-stdlib:2.4.20",
+                "moduleRef": null,
+                "target": null
+              }
+            ],
+            "runtime": [
+              {
+                "path": "/work/multiplatform/shared/build/classes/java/jvmMain",
+                "coordinates": null,
+                "moduleRef": "shared:jvmMain",
+                "target": { "build": ":", "module": ":shared", "sourceSet": "jvmMain", "unresolved": null, "compilation": null, "compilationUnknown": null }
+              },
+              {
+                "path": "/work/multiplatform/shared/build/classes/kotlin/jvm/main",
+                "coordinates": null,
+                "moduleRef": "shared:jvmMain",
+                "target": { "build": ":", "module": ":shared", "sourceSet": "jvmMain", "unresolved": null, "compilation": null, "compilationUnknown": null }
+              },
+              {
+                "path": "/caches/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/atomicfu-jvm-0.28.0.jar",
+                "coordinates": "org.jetbrains.kotlinx:atomicfu-jvm:0.28.0",
+                "moduleRef": null,
+                "target": null
+              }
+            ]
+          },
+          "compiler": null,
+          "jdk": null,
+          "languages": [],
+          "generators": [],
+          "compile": "compileJvmMainJava",
+          "kotlin": null
+        }
+      ],
+      "tasks": ["allMetadataJar", "allTests"],
+      "mainClasses": [],
+      "activeProfiles": [],
+      "absentLibraries": [],
+      "problem": null,
+      "siblings": null,
+      "compilations": [
+        {
+          "name": "compileJvmMainJava",
+          "language": "java",
+          "target": "jvm",
+          "variant": null,
+          "test": false,
+          "sourceSets": ["jvmMain"],
+          "unplaced": null,
+          "selector": ":shared:compileJvmMainJava",
+          "outputs": ["/work/multiplatform/shared/build/classes/java/jvmMain"],
+          "compiler": {
+            "source": null,
+            "target": null,
+            "release": "17",
+            "preview": null,
+            "parameters": null,
+            "encoding": null,
+            "includes": [],
+            "excludes": [],
+            "arguments": [],
+            "proc": null,
+            "processorPath": [],
+            "processors": [],
+            "generated": "/work/multiplatform/shared/build/generated/sources/annotationProcessor/java/jvmMain",
+            "origin": "effective",
+            "origins": null
+          },
+          "kotlin": null,
+          "unknown": null,
+          "jdk": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Temurin", "required": null },
+          "observed": false
+        }
+      ],
+      "platforms": {
+        "targets": [
+          { "name": "js", "platform": "js", "wasm": null },
+          { "name": "jvm", "platform": "jvm", "wasm": null },
+          { "name": "wasmJs", "platform": "wasm", "wasm": "js" }
+        ],
+        "sourceSets": [
+          {
+            "id": "shared:commonMain",
+            "key": "commonMain",
+            "name": "commonMain",
+            "test": false,
+            "sources": [
+              { "uri": "/work/multiplatform/shared/src/commonMain/kotlin", "kind": "kotlin", "generated": false },
+              { "uri": "/work/multiplatform/shared/src/commonMain/resources", "kind": "resources", "generated": false }
+            ],
+            "outputs": [],
+            "dependencyModules": {
+              "compile": [
+                {
+                  "path": "/work/multiplatform/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlin-kotlin-stdlib-2.4.20-commonMain-MgaIfA.klib",
+                  "coordinates": "org.jetbrains.kotlin:kotlin-stdlib:2.4.20:commonMain",
+                  "moduleRef": null,
+                  "target": null
+                }
+              ]
+            },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": [],
+              "friends": [],
+              "uses": [],
+              "owners": [],
+              "settings": {
+                "pluginVersion": "2.4.20",
+                "languageVersion": null,
+                "apiVersion": null,
+                "jvmTarget": null,
+                "moduleName": null,
+                "jdkHome": null,
+                "jdkRelease": null,
+                "noJdk": null,
+                "noStdlib": null,
+                "noReflect": null,
+                "javaParameters": null,
+                "progressive": false,
+                "jvmDefault": null,
+                "allWarningsAsErrors": null,
+                "optIn": [],
+                "arguments": ["-Xexpect-actual-classes"],
+                "pluginClasspath": ["/caches/org.jetbrains.kotlin/kotlin-scripting-compiler-embeddable/2.4.20/kotlin-scripting-compiler-embeddable-2.4.20.jar"],
+                "pluginOptions": [],
+                "friends": null,
+                "generated": null,
+                "javaOutputs": null,
+                "origin": "effective",
+                "origins": null
+              },
+              "unknown": null,
+              "made": [],
+              "unread": null
+            }
+          },
+          {
+            "id": "shared:commonTest",
+            "key": "commonTest",
+            "name": "commonTest",
+            "test": true,
+            "sources": [
+              { "uri": "/work/multiplatform/shared/src/commonTest/kotlin", "kind": "kotlin", "generated": false },
+              { "uri": "/work/multiplatform/shared/src/commonTest/resources", "kind": "resources", "generated": false }
+            ],
+            "outputs": [],
+            "dependencyModules": {
+              "compile": [
+                {
+                  "path": "/work/multiplatform/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlin-kotlin-stdlib-2.4.20-commonMain-MgaIfA.klib",
+                  "coordinates": "org.jetbrains.kotlin:kotlin-stdlib:2.4.20:commonMain",
+                  "moduleRef": null,
+                  "target": null
+                }
+              ]
+            },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": [],
+              "friends": [{"build": ":", "module": ":shared", "sourceSet": "commonMain", "unresolved": null, "compilation": null, "compilationUnknown": null}],
+              "uses": [],
+              "owners": [],
+              "settings": {
+                "pluginVersion": "2.4.20",
+                "languageVersion": null,
+                "apiVersion": null,
+                "jvmTarget": null,
+                "moduleName": null,
+                "jdkHome": null,
+                "jdkRelease": null,
+                "noJdk": null,
+                "noStdlib": null,
+                "noReflect": null,
+                "javaParameters": null,
+                "progressive": false,
+                "jvmDefault": null,
+                "allWarningsAsErrors": null,
+                "optIn": [],
+                "arguments": ["-Xexpect-actual-classes"],
+                "pluginClasspath": ["/caches/org.jetbrains.kotlin/kotlin-scripting-compiler-embeddable/2.4.20/kotlin-scripting-compiler-embeddable-2.4.20.jar"],
+                "pluginOptions": [],
+                "friends": null,
+                "generated": null,
+                "javaOutputs": null,
+                "origin": "effective",
+                "origins": null
+              },
+              "unknown": null,
+              "made": [],
+              "unread": null
+            }
+          },
+          {
+            "id": "shared:jvmMain",
+            "key": "jvmMain",
+            "name": "jvmMain",
+            "test": false,
+            "sources": [
+              { "uri": "/work/multiplatform/shared/src/jvmMain/kotlin", "kind": "kotlin", "generated": false },
+              { "uri": "/work/multiplatform/shared/src/jvmMain/java", "kind": "java", "generated": false },
+              { "uri": "/work/multiplatform/shared/src/jvmMain/resources", "kind": "resources", "generated": false }
+            ],
+            "outputs": ["/work/multiplatform/shared/build/classes/kotlin/jvm/main"],
+            "dependencyModules": {
+              "compile": [
+                {
+                  "path": "/caches/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20.jar",
+                  "coordinates": "org.jetbrains.kotlin:kotlin-stdlib:2.4.20",
+                  "moduleRef": null,
+                  "target": null
+                }
+              ]
+            },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": ["commonMain"],
+              "friends": [],
+              "uses": [],
+              "owners": [{"name": "compileKotlinJvm", "target": "jvm", "variant": null}],
+              "settings": null,
+              "unknown": null,
+              "made": [],
+              "unread": null
+            }
+          },
+          {
+            "id": "shared:jvmTest",
+            "key": "jvmTest",
+            "name": "jvmTest",
+            "test": true,
+            "sources": [
+              { "uri": "/work/multiplatform/shared/src/jvmTest/kotlin", "kind": "kotlin", "generated": false },
+              { "uri": "/work/multiplatform/shared/src/jvmTest/java", "kind": "java", "generated": false },
+              { "uri": "/work/multiplatform/shared/src/jvmTest/resources", "kind": "resources", "generated": false }
+            ],
+            "outputs": ["/work/multiplatform/shared/build/classes/kotlin/jvm/test"],
+            "dependencyModules": {
+              "compile": [
+                {
+                  "path": "/caches/org.jetbrains.kotlin/kotlin-test-junit/2.4.20/kotlin-test-junit-2.4.20.jar",
+                  "coordinates": "org.jetbrains.kotlin:kotlin-test-junit:2.4.20",
+                  "moduleRef": null,
+                  "target": null
+                }
+              ]
+            },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": ["commonTest"],
+              "friends": [
+                { "build": ":", "module": ":shared", "sourceSet": "jvmMain", "unresolved": null, "compilation": null, "compilationUnknown": null },
+                { "build": ":", "module": ":shared", "sourceSet": "commonMain", "unresolved": null, "compilation": null, "compilationUnknown": null }
+              ],
+              "uses": [],
+              "owners": [{"name": "compileTestKotlinJvm", "target": "jvm", "variant": null}],
+              "settings": null,
+              "unknown": null,
+              "made": [],
+              "unread": null
+            }
+          }
+        ],
+        "compilations": [
+          {
+            "name": "compileKotlinJvm",
+            "language": "kotlin",
+            "target": "jvm",
+            "variant": null,
+            "test": false,
+            "sourceSets": ["jvmMain", "commonMain"],
+            "unplaced": null,
+            "selector": ":shared:compileKotlinJvm",
+            "outputs": ["/work/multiplatform/shared/build/classes/kotlin/jvm/main"],
+            "compiler": null,
+            "kotlin": {
+              "pluginVersion": "2.4.20",
+              "languageVersion": null,
+              "apiVersion": null,
+              "jvmTarget": "17",
+              "moduleName": "multiplatform-fixture:shared",
+              "jdkHome": null,
+              "jdkRelease": null,
+              "noJdk": false,
+              "noStdlib": true,
+              "noReflect": true,
+              "javaParameters": false,
+              "progressive": false,
+              "jvmDefault": null,
+              "allWarningsAsErrors": false,
+              "optIn": [],
+              "arguments": ["-Xexpect-actual-classes"],
+              "pluginClasspath": ["/caches/org.jetbrains.kotlin/kotlin-scripting-compiler-embeddable/2.4.20/kotlin-scripting-compiler-embeddable-2.4.20.jar"],
+              "pluginOptions": [],
+              "friends": [],
+              "generated": [],
+              "javaOutputs": ["/work/multiplatform/shared/build/classes/java/jvmMain"],
+              "origin": "effective",
+              "origins": { "jdkHome": "unsupported", "jdkRelease": "unsupported", "noStdlib": "inferred", "noReflect": "inferred" }
+            },
+            "unknown": null,
+            "jdk": null,
+            "observed": false
+          },
+          {
+            "name": "compileJvmMainJava",
+            "language": "java",
+            "target": "jvm",
+            "variant": null,
+            "test": false,
+            "sourceSets": ["jvmMain"],
+            "unplaced": null,
+            "selector": ":shared:compileJvmMainJava",
+            "outputs": ["/work/multiplatform/shared/build/classes/java/jvmMain"],
+            "compiler": {
+              "source": null,
+              "target": null,
+              "release": "17",
+              "preview": null,
+              "parameters": null,
+              "encoding": null,
+              "includes": [],
+              "excludes": [],
+              "arguments": [],
+              "proc": null,
+              "processorPath": [],
+              "processors": [],
+              "generated": "/work/multiplatform/shared/build/generated/sources/annotationProcessor/java/jvmMain",
+              "origin": "effective",
+              "origins": null
+            },
+            "kotlin": null,
+            "unknown": null,
+            "jdk": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Temurin", "required": null },
+            "observed": false
+          },
+          {
+            "name": "compileTestKotlinJvm",
+            "language": "kotlin",
+            "target": "jvm",
+            "variant": null,
+            "test": true,
+            "sourceSets": ["jvmTest", "commonTest"],
+            "unplaced": null,
+            "selector": ":shared:compileTestKotlinJvm",
+            "outputs": ["/work/multiplatform/shared/build/classes/kotlin/jvm/test"],
+            "compiler": null,
+            "kotlin": {
+              "pluginVersion": "2.4.20",
+              "languageVersion": null,
+              "apiVersion": null,
+              "jvmTarget": "17",
+              "moduleName": "multiplatform-fixture:shared_test",
+              "jdkHome": null,
+              "jdkRelease": null,
+              "noJdk": false,
+              "noStdlib": true,
+              "noReflect": true,
+              "javaParameters": false,
+              "progressive": false,
+              "jvmDefault": null,
+              "allWarningsAsErrors": false,
+              "optIn": [],
+              "arguments": ["-Xexpect-actual-classes"],
+              "pluginClasspath": ["/caches/org.jetbrains.kotlin/kotlin-scripting-compiler-embeddable/2.4.20/kotlin-scripting-compiler-embeddable-2.4.20.jar"],
+              "pluginOptions": [],
+              "friends": [
+                { "path": "/work/multiplatform/shared/build/classes/kotlin/jvm/main", "target": null },
+                { "path": "/work/multiplatform/shared/build/classes/java/jvmMain", "target": null },
+                { "path": "/work/multiplatform/shared/build/libs/shared-jvm.jar", "target": null }
+              ],
+              "generated": [],
+              "javaOutputs": ["/work/multiplatform/shared/build/classes/java/jvmTest"],
+              "origin": "effective",
+              "origins": { "jdkHome": "unsupported", "jdkRelease": "unsupported", "noStdlib": "inferred", "noReflect": "inferred" }
+            },
+            "unknown": null,
+            "jdk": null,
+            "observed": false
+          },
+          {
+            "name": "compileJvmTestJava",
+            "language": "java",
+            "target": "jvm",
+            "variant": null,
+            "test": true,
+            "sourceSets": ["jvmTest"],
+            "unplaced": null,
+            "selector": ":shared:compileJvmTestJava",
+            "outputs": ["/work/multiplatform/shared/build/classes/java/jvmTest"],
+            "compiler": {
+              "source": null,
+              "target": null,
+              "release": "17",
+              "preview": null,
+              "parameters": null,
+              "encoding": null,
+              "includes": [],
+              "excludes": [],
+              "arguments": [],
+              "proc": null,
+              "processorPath": [],
+              "processors": [],
+              "generated": "/work/multiplatform/shared/build/generated/sources/annotationProcessor/java/jvmTest",
+              "origin": "effective",
+              "origins": null
+            },
+            "kotlin": null,
+            "unknown": null,
+            "jdk": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Temurin", "required": null },
+            "observed": false
+          }
+        ],
+        "android": null,
+        "problems": []
+      }
+    }
+  }
+}

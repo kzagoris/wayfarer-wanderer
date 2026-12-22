@@ -170,25 +170,21 @@ internal static class KotlinExportProjects
         File.WriteAllText(full, text);
     }
 
-    /// <summary>What the server wrote of a project, with nothing of this machine in it: jars by their names, those of sources and documentation, which it may
-    /// lack, left out, and no JDK's name or folder.</summary>
-    public static JsonNode Sanitized(string exported)
+    /// <summary>What the server wrote of a project, with nothing of this machine in it: jars and klibs by what they are (<see cref="Artifact"/>), those of sources and documentation,
+    /// which it may lack, left out, and no JDK's name or folder. What is in the project, and in an Android SDK, is where it is there.</summary>
+    /// <param name="root">The project's folder, for where the server has not put its own word for it.</param>
+    public static JsonNode Sanitized(string exported, string? root = null)
     {
+        Regex? own = root is null ? null : new(Regex.Escape(PathNames.Slashed(root)).Replace("/", @"[/\\]", StringComparison.Ordinal) + @"[/\\]?", RegexOptions.IgnoreCase);
         JsonNode whole = JsonNode.Parse(exported)!;
         Clean(whole);
         foreach (JsonNode? sdk in whole["sdks"]!.AsArray()) (sdk!["name"], sdk["homePath"], sdk["version"]) = ("<JDK>", "<JDK>", "<version>");
         foreach (JsonNode? on in whole["modules"]!.AsArray().SelectMany(module => module!["dependencies"]!.AsArray()))
             if (on!["type"]!.GetValue<string>() == "sdk") on["name"] = "<JDK>";
         foreach (JsonNode? library in whole["libraries"]!.AsArray()) library!["roots"]!.AsArray().RemoveAll(at => at!["type"] is not null);
-        foreach (JsonNode? settings in whole["kotlinSettings"]!.AsArray())
-        {
-            JsonNode compiler = JsonNode.Parse(settings!["compilerArguments"]!.GetValue<string>()[1..])!;
-            Clean(compiler);
-            settings["compilerArguments"] = "J" + compiler.ToJsonString();
-        }
         return whole;
 
-        static void Clean(JsonNode? node)
+        void Clean(JsonNode? node)
         {
             if (node is JsonObject named) foreach (string key in named.Select(pair => pair.Key).ToArray())
             {
@@ -201,8 +197,34 @@ internal static class KotlinExportProjects
                 else Clean(list[at]);
             }
         }
-        static string? Named(JsonNode? value) => value is JsonValue text && text.TryGetValue(out string? path) && !path.StartsWith("J{", StringComparison.Ordinal) && path.EndsWith(".jar", StringComparison.Ordinal)
-            ? "<JAR>/" + Regex.Split(path, @"[/\\]")[^1] : null;
+        string? Named(JsonNode? value)
+        {
+            if (value is not JsonValue text || !text.TryGetValue(out string? path)) return null;
+            // A compiler's settings: JSON in a string, after the letter of whose they are.
+            if (path is ['J' or 'M' or 'S' or 'W', '{', ..])
+            {
+                JsonNode compiler = JsonNode.Parse(path[1..])!;
+                Clean(compiler);
+                return path[0] + compiler.ToJsonString();
+            }
+            if (own is not null) path = own.Replace(path, "<WORKSPACE>/");
+            if (path.Contains("<WORKSPACE>", StringComparison.Ordinal)) return PathNames.Slashed(path);
+            path = path.Replace('\\', '/');
+            if (Regex.Match(path, "/(?:Android/)?Sdk/((?:platforms|build-tools)/.*)$", RegexOptions.IgnoreCase) is { Success: true } sdk) return "<SDK>/" + sdk.Groups[1].Value;
+            if (Regex.IsMatch(path, "/transforms/[0-9a-f]{32}/") && path.EndsWith("jdkImage", StringComparison.Ordinal)) return "<JDK-IMAGE>";
+            return Regex.IsMatch(path, @"^([A-Za-z]:|<[A-Z_]+>|/).*\.(jar|klib)$") ? Artifact(path) : null;
+        }
+    }
+
+    /// <summary>Which jar or klib one outside the project is, whatever machine it is on: by the coordinates that Gradle's cache or Maven's repository has it under, or by the
+    /// folder that Gradle unpacked an archive to. One by its name alone may be any: every Android library's is <c>classes.jar</c>. As it is where it was told so already.</summary>
+    private static string Artifact(string path)
+    {
+        path = PathNames.Slashed(path);
+        if (path.StartsWith("<JAR>/", StringComparison.Ordinal)) return path;
+        if (Regex.Match(path, "/files-[0-9.]+/([^/]+)/([^/]+)/([^/]+)/[0-9a-f]+/([^/]+)$") is { Success: true } gradle) return $"<JAR>/{gradle.Groups[1]}:{gradle.Groups[2]}:{gradle.Groups[3]}/{gradle.Groups[4]}";
+        if (Regex.Match(path, "(?:/[.]m2/repository|^<MAVEN_REPO(?:SITORY)?>)/(.+)/([^/]+)/([^/]+)/([^/]+)$") is { Success: true } maven) return $"<JAR>/{maven.Groups[1].Value.Replace('/', '.')}:{maven.Groups[2]}:{maven.Groups[3]}/{maven.Groups[4]}";
+        return "<JAR>/" + (Regex.Match(path, "/transforms/[0-9a-f]{32}/(?:transformed/)?(.+)$") is { Success: true } made ? made.Groups[1].Value : path.Split('/')[^1]);
     }
 
     /// <summary>What a workspace in the server's format says, in words that are the same whoever wrote it and in its own order: of each module its fields by
@@ -212,10 +234,15 @@ internal static class KotlinExportProjects
     {
         SortedDictionary<(string, string), string> told = [];
         Dictionary<string, string> jars = Of(whole, "libraries").ToDictionary(library => Text(library["name"]),
-            library => Path.GetFileName(Text(Of(library, "roots").First(at => at["type"] is null)["path"])));
+            library => string.Join('+', Of(library, "roots").Where(at => at["type"] is null).Select(at => Placed(Text(at["path"])))));
         string At(string path) => PathNames.Slashed(path).Replace("<WORKSPACE>/", "", StringComparison.Ordinal).Replace(PathNames.Slashed(root) + "/", "", StringComparison.Ordinal);
+        // A library's file is where it is in the project or the SDK, and of any other what it is: a name that follows of its coordinates is not said again.
+        string Placed(string path) => At(path) is var at && at != PathNames.Slashed(path) || at.StartsWith("<SDK>/", StringComparison.Ordinal) ? at
+            : Regex.Match(at, "/Sdk/((?:platforms|build-tools)/.*)$", RegexOptions.IgnoreCase) is { Success: true } sdk ? "<SDK>/" + sdk.Groups[1].Value
+            : Artifact(at)["<JAR>/".Length..] is var jar && Regex.Match(jar, "^([^:/]+):([^:/]+):([^:/]+)/(.+)[.](?:jar|klib)$") is { Success: true } known && known.Groups[4].Value == $"{known.Groups[2]}-{known.Groups[3]}" ? jar[..jar.IndexOf('/', StringComparison.Ordinal)] : jar;
         // The name of Gradle's root project is not in Wayfarer's ids of its modules.
-        string Named(string module) => isFolded ? module + ".main" : module.StartsWith("kt.", StringComparison.Ordinal) ? module[3..] : module;
+        string Named(string module) => isFolded ? module + ".main" : Builds.FirstOrDefault(build => module.StartsWith(build + ".", StringComparison.Ordinal)) is { } build ? module[(build.Length + 1)..] : module;
+        string Inside(JsonNode? value) => Builds.Aggregate(value?.ToJsonString(Plain) ?? "null", (text, build) => text.Replace($"\"{build}.", "\"", StringComparison.Ordinal)).Replace("<WORKSPACE>/", "", StringComparison.Ordinal);
         string Keys(IEnumerable<JsonNode> nodes) => string.Join(' ', nodes.SelectMany(node => node.AsObject().Where(pair => pair.Value is not null).Select(pair => pair.Key)).Distinct().Order(StringComparer.Ordinal));
         void Add(string module, string field, IEnumerable<string> values) => told.Add((module, field), string.Join(" | ", values));
 
@@ -224,7 +251,7 @@ internal static class KotlinExportProjects
         Add(Whole, "keys of a module", [Keys(modules)]);
         Add(Whole, "keys of a library", [Keys(Of(whole, "libraries"))]);
         Add(Whole, "keys of Java's settings", [Keys(javas)]);
-        Add(Whole, "types of libraries", Of(whole, "libraries").Select(library => Text(library["type"])).Distinct().Order(StringComparer.Ordinal));
+        Add(Whole, "types of libraries", Of(whole, "libraries").Select(library => library["type"]?.GetValue<string>() ?? "none").Distinct().Order(StringComparer.Ordinal));
         Add(Whole, "libraries", jars.Values.Order(StringComparer.Ordinal));
         Add(Whole, "JDKs", Of(whole, "sdks").Select(sdk => $"{sdk["type"]} for {modules.Count(module => Of(module, "dependencies").Any(on => Text(on["type"]) == "sdk" && Text(on["name"]) == Text(sdk["name"])))} modules"));
         foreach (JsonNode module in modules)
@@ -247,10 +274,14 @@ internal static class KotlinExportProjects
                 if (java is not null)
                 {
                     Add(of, "Java", [Text(java["languageLevelId"]), $"inherited output {java["inheritedCompilerOutput"]}", $"excluded output {java["excludeOutput"]}", $"manifest {java["manifestAttributes"]!.AsObject().Count}"]);
+                    if (java["compilerArguments"] is not null) Add(of, "Java's arguments", Of(java, "compilerArguments").Select(Text));
                     Add(of, "outputs", Of(java, isTest == true ? "compilerOutputsForTests" : "compilerOutputs").Select(output => At(Text(output))));
                 }
                 if (kotlin is null) continue;
                 JsonNode compiler = JsonNode.Parse(Text(kotlin["compilerArguments"])[1..])!;
+                // Of a plain module the letter is J, and there is nothing beside what follows.
+                string[] beside = [.. compiler.AsObject().Where(pair => !Compiled.Contains(pair.Key)).OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {Inside(pair.Value)}")];
+                if (Text(kotlin["compilerArguments"])[0] is var letter && (letter != 'J' || beside.Length > 0)) Add(of, "compiler", beside.Prepend(letter.ToString()));
                 foreach (string setting in new[] { "languageVersion", "apiVersion", "jvmTarget" }) Add(of, setting, [compiler[setting]?.GetValue<string>() ?? "-"]);
                 foreach (string setting in new[] { "pluginOptions", "optIn" }) Add(of, setting, Of(compiler, setting).Select(Text));
                 Add(of, "pluginClasspaths", Of(compiler, "pluginClasspaths").Select(jar => PathNames.Slashed(Text(jar)).Split('/')[^1]));
@@ -260,7 +291,7 @@ internal static class KotlinExportProjects
                 Add(of, "arguments", [kotlin["additionalArguments"]?.GetValue<string>() ?? "-"]);
                 Add(of, "is of tests", [kotlin["isTestModule"]!.ToJsonString()]);
                 Add(of, "sees the internals of", Of(kotlin, "additionalVisibleModuleNames").Select(friend => Named(Text(friend))));
-                Add(of, "Kotlin", kotlin.AsObject().Where(pair => !Told.Contains(pair.Key)).OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {pair.Value?.ToJsonString() ?? "null"}"));
+                Add(of, "Kotlin", kotlin.AsObject().Where(pair => !Told.Contains(pair.Key)).OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {Inside(pair.Value)}"));
             }
         }
         return told;
@@ -271,6 +302,54 @@ internal static class KotlinExportProjects
     }
 
     public const string Whole = "(the workspace)";
+
+    /// <summary>What the root projects of the builds that were exported are called.</summary>
+    private static readonly string[] Builds = ["kt", "multiplatform-fixture", "android-fixture"];
+
+    private static readonly JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>What of the compiler's settings is described by itself.</summary>
+    private static readonly HashSet<string> Compiled = ["languageVersion", "apiVersion", "jvmTarget", "pluginOptions", "pluginClasspaths", "optIn"];
+
+    /// <summary>Compares every field of every module, in its order, with an export of the server's own that is kept: each difference there is is one that is
+    /// expected, with what either has, so that one more, one fewer or another order fails.</summary>
+    /// <param name="kept">Its name among the kept.</param>
+    public static void HasOnly((string Module, string Field, string? Theirs, string? Ours, string Why)[] named, string kept, KotlinProjection made, string root, bool isFolded = false)
+    {
+        JsonNode theirs = JsonNode.Parse(File.ReadAllText(Kept(kept)))!, ours = JsonSerializer.SerializeToNode(made.Workspace, KotlinWorkspace.Json)!;
+        var (their, our) = (Described(theirs, root, isFolded), Described(ours, root, isFolded: false));
+        // What is not there is no source folder of the one's, and awaited by the other.
+        string[] awaited = [.. made.Awaited.Select(one => PathNames.Slashed(Path.GetRelativePath(root, one.Path)))];
+        const string Absent = "folders that are not there";
+        their.Add((Whole, Absent), string.Join(" | ", theirs["modules"]!.AsArray().SelectMany(module => module!["contentRoots"]!.AsArray()).SelectMany(content => content!["sourceRoots"]?.AsArray() ?? [])
+            .Select(at => at!["path"]!.GetValue<string>().Replace("<WORKSPACE>/", "", StringComparison.Ordinal)).Where(path => !Directory.Exists(Path.Combine(root, path))).Order(StringComparer.Ordinal)));
+        our.Add((Whole, Absent), string.Join(" | ", awaited.Order(StringComparer.Ordinal)));
+        Assert.All(awaited, folder => Assert.False(Path.Exists(Path.Combine(root, folder))));
+        Difference[] differences = [.. their.Keys.Union(our.Keys).Order().Select(key => new Difference(key.Module, key.Field, their.GetValueOrDefault(key), our.GetValueOrDefault(key))).Where(one => one.Theirs != one.Ours)];
+        Difference[] expected = [.. named.Select(one => new Difference(one.Module, one.Field, one.Theirs, one.Ours)).OrderBy(one => (one.Module, one.Field))];
+        static string Shown(string? of) => of is null ? "null" : $"\"{of.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
+        void Tell(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+        foreach (Difference one in differences.Except(expected)) Tell($"        (\"{one.Module}\", \"{one.Field}\", {Shown(one.Theirs)}, {Shown(one.Ours)}, \"\"),");
+        foreach (Difference one in expected.Except(differences)) Tell($"no longer: {one.Module} {one.Field}");
+        foreach (KotlinGap gap in made.Gaps) Tell($"gap {gap}");
+        Assert.Equal(expected, differences);
+    }
+
+    /// <summary>One field of one module that the server's own export has otherwise than Wayfarer's; null for one that has no such module.</summary>
+    private sealed record Difference(string Module, string Field, string? Theirs, string? Ours);
+
+    public static string Kept(string export) => Path.Combine(Repo.Root, "tests", "fixtures", "jvm", "kotlin-export", export + ".json");
+
+    /// <summary>What a server writes of a project now that it has imported it by itself, as the kept are: left in the tests' results too.</summary>
+    public static async Task<(string Raw, string Text)> ExportedAsync(KotlinModelServer server, string root, string name, CancellationToken cancel)
+    {
+        // It writes into the folder it is given, which is a disposable copy.
+        await server.Client.RequestAsync("workspace/executeCommand", new { command = "exportWorkspace", arguments = new[] { root } }, cancel);
+        string raw = await File.ReadAllTextAsync(Path.Combine(root, KotlinWorkspaceExport.FileName), cancel);
+        string text = Sanitized(raw, root).ToJsonString(new JsonSerializerOptions(Plain) { WriteIndented = true }).ReplaceLineEndings("\n") + "\n";
+        await File.WriteAllTextAsync(Path.Combine(Repo.Root, "artifacts", "test-results", $"kotlin-export-{name}.json"), text, cancel);
+        return (raw, text);
+    }
 
     /// <summary>What of the Kotlin settings is described by itself, and the two that are names of the module.</summary>
     private static readonly HashSet<string> Told = ["compilerArguments", "sourceRoots", "targetPlatform", "additionalArguments", "isTestModule", "additionalVisibleModuleNames", "module", "externalProjectId"];

@@ -87,14 +87,16 @@ final class ImportJvms {
             targets.add(onJdks(t, jdk -> moved(jdk, old, to), jdk -> moved(jdk, old, to)));
         }
         return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(), best, result.builds(), targets,
-                result.buildInputs(), result.outputRoot());
+                result.buildInputs(), result.outputRoot(), result.androidVariant());
     }
 
     /** A module with each JDK it names given by {@code module}, and each that a set's or a compilation's own compile runs on by {@code own}. */
     private static Protocol.BuildTarget onJdks(Protocol.BuildTarget t, UnaryOperator<Protocol.JvmEnvironment> module, UnaryOperator<Protocol.JvmEnvironment> own) {
-        return t.with(module.apply(t.jvmBuildTarget()), module.apply(t.runEnvironment()),
+        Protocol.Platforms platforms = t.platforms();
+        Protocol.BuildTarget moved = t.with(module.apply(t.jvmBuildTarget()), module.apply(t.runEnvironment()),
                 t.sourceSets() == null ? null : t.sourceSets().stream().map(set -> set.with(own.apply(set.jdk()))).toList(), t.mainClasses(),
                 t.compilations() == null ? null : t.compilations().stream().map(one -> one.with(own.apply(one.jdk()))).toList());
+        return platforms == null ? moved : moved.with(platforms.with(platforms.compilations().stream().map(one -> one.with(own.apply(one.jdk()))).toList()));
     }
 
     /** An environment on {@code from}'s home put on {@code to}'s; any other as it is. */
@@ -320,7 +322,7 @@ final class ImportJvms {
             targets.add(onJdks(t, jdk -> settle(jdk, params), jdk -> jdk == null || jdk.required() == null ? jdk : settle(jdk, params)));
         }
         return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(),
-                result.importJvm(), result.builds(), targets, result.buildInputs(), result.outputRoot());
+                result.importJvm(), result.builds(), targets, result.buildInputs(), result.outputRoot(), result.androidVariant());
     }
 
     /** The table's JDKs whose homes still hold a JDK. */

@@ -1,0 +1,243 @@
+workspace: Gradle build <root>/settings.gradle.kts output - partly old False
+workspace build[0]: : is <root> of Gradle <root> settings.gradle.kts
+.: module android-fixture in <root>
+. key: : in <root>
+app: module app in <root>/app
+app key: :app in <root>
+app compilation compileFreeDebugAndroidTestJavaWithJavac: java for jvm test False by :app:compileFreeDebugAndroidTestJavaWithJavac
+app compilation compileFreeDebugAndroidTestJavaWithJavac key: compileFreeDebugAndroidTestJavaWithJavac of :app in <root>
+app compilation compileFreeDebugAndroidTestJavaWithJavac unplaced: none of its sources is there
+app compilation compileFreeDebugAndroidTestJavaWithJavac output[0]: <root>/app/build/intermediates/javac/freeDebugAndroidTest/compileFreeDebugAndroidTestJavaWithJavac/classes
+app compilation compileFreeDebugAndroidTestJavaWithJavac unknown: nothing
+app compilation compileFreeDebugAndroidTestJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/freeDebugAndroidTest/out source output -
+app compilation compileFreeDebugAndroidTestJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compileFreeDebugAndroidTestJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compileFreeDebugAndroidTestJavaWithJavac origin: Level Effective over nothing
+app compilation compileFreeDebugAndroidTestJavaWithJavac origin: Source Effective over nothing
+app compilation compileFreeDebugAndroidTestJavaWithJavac origin: Target Effective over nothing
+app compilation compileFreeDebugAndroidTestJavaWithJavac origin: Encoding Effective over nothing
+app compilation compileFreeDebugAndroidTestJavaWithJavac origin: Processing Effective over nothing
+app compilation compileFreeDebugAndroidTestJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compileFreeDebugAndroidTestJavaWithJavac origin: GeneratedSources Effective over nothing
+app compilation compileFreeDebugJavaWithJavac: java for jvm test False by :app:compileFreeDebugJavaWithJavac
+app compilation compileFreeDebugJavaWithJavac key: compileFreeDebugJavaWithJavac of :app in <root>
+app compilation compileFreeDebugJavaWithJavac unplaced: none of its sources is there
+app compilation compileFreeDebugJavaWithJavac output[0]: <root>/app/build/intermediates/javac/freeDebug/compileFreeDebugJavaWithJavac/classes
+app compilation compileFreeDebugJavaWithJavac unknown: nothing
+app compilation compileFreeDebugJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/freeDebug/out source output -
+app compilation compileFreeDebugJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compileFreeDebugJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compileFreeDebugJavaWithJavac origin: Level Effective over nothing
+app compilation compileFreeDebugJavaWithJavac origin: Source Effective over nothing
+app compilation compileFreeDebugJavaWithJavac origin: Target Effective over nothing
+app compilation compileFreeDebugJavaWithJavac origin: Encoding Effective over nothing
+app compilation compileFreeDebugJavaWithJavac origin: Processing Effective over nothing
+app compilation compileFreeDebugJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compileFreeDebugJavaWithJavac origin: GeneratedSources Effective over nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac: java for jvm test False by :app:compileFreeDebugUnitTestJavaWithJavac
+app compilation compileFreeDebugUnitTestJavaWithJavac key: compileFreeDebugUnitTestJavaWithJavac of :app in <root>
+app compilation compileFreeDebugUnitTestJavaWithJavac unplaced: none of its sources is there
+app compilation compileFreeDebugUnitTestJavaWithJavac output[0]: <root>/app/build/intermediates/javac/freeDebugUnitTest/compileFreeDebugUnitTestJavaWithJavac/classes
+app compilation compileFreeDebugUnitTestJavaWithJavac unknown: nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/freeDebugUnitTest/out source output -
+app compilation compileFreeDebugUnitTestJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compileFreeDebugUnitTestJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compileFreeDebugUnitTestJavaWithJavac origin: Level Effective over nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac origin: Source Effective over nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac origin: Target Effective over nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac origin: Encoding Effective over nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac origin: Processing Effective over nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compileFreeDebugUnitTestJavaWithJavac origin: GeneratedSources Effective over nothing
+app compilation compileFreeReleaseJavaWithJavac: java for jvm test False by :app:compileFreeReleaseJavaWithJavac
+app compilation compileFreeReleaseJavaWithJavac key: compileFreeReleaseJavaWithJavac of :app in <root>
+app compilation compileFreeReleaseJavaWithJavac unplaced: none of its sources is there
+app compilation compileFreeReleaseJavaWithJavac output[0]: <root>/app/build/intermediates/javac/freeRelease/compileFreeReleaseJavaWithJavac/classes
+app compilation compileFreeReleaseJavaWithJavac unknown: nothing
+app compilation compileFreeReleaseJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/freeRelease/out source output -
+app compilation compileFreeReleaseJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compileFreeReleaseJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compileFreeReleaseJavaWithJavac origin: Level Effective over nothing
+app compilation compileFreeReleaseJavaWithJavac origin: Source Effective over nothing
+app compilation compileFreeReleaseJavaWithJavac origin: Target Effective over nothing
+app compilation compileFreeReleaseJavaWithJavac origin: Encoding Effective over nothing
+app compilation compileFreeReleaseJavaWithJavac origin: Processing Effective over nothing
+app compilation compileFreeReleaseJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compileFreeReleaseJavaWithJavac origin: GeneratedSources Effective over nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac: java for jvm test False by :app:compilePaidDebugAndroidTestJavaWithJavac
+app compilation compilePaidDebugAndroidTestJavaWithJavac key: compilePaidDebugAndroidTestJavaWithJavac of :app in <root>
+app compilation compilePaidDebugAndroidTestJavaWithJavac unplaced: none of its sources is there
+app compilation compilePaidDebugAndroidTestJavaWithJavac output[0]: <root>/app/build/intermediates/javac/paidDebugAndroidTest/compilePaidDebugAndroidTestJavaWithJavac/classes
+app compilation compilePaidDebugAndroidTestJavaWithJavac unknown: nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/paidDebugAndroidTest/out source output -
+app compilation compilePaidDebugAndroidTestJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compilePaidDebugAndroidTestJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compilePaidDebugAndroidTestJavaWithJavac origin: Level Effective over nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac origin: Source Effective over nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac origin: Target Effective over nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac origin: Encoding Effective over nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac origin: Processing Effective over nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compilePaidDebugAndroidTestJavaWithJavac origin: GeneratedSources Effective over nothing
+app compilation compilePaidDebugJavaWithJavac: java for jvm test False by :app:compilePaidDebugJavaWithJavac
+app compilation compilePaidDebugJavaWithJavac key: compilePaidDebugJavaWithJavac of :app in <root>
+app compilation compilePaidDebugJavaWithJavac unplaced: none of its sources is there
+app compilation compilePaidDebugJavaWithJavac output[0]: <root>/app/build/intermediates/javac/paidDebug/compilePaidDebugJavaWithJavac/classes
+app compilation compilePaidDebugJavaWithJavac unknown: nothing
+app compilation compilePaidDebugJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/paidDebug/out source output -
+app compilation compilePaidDebugJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compilePaidDebugJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compilePaidDebugJavaWithJavac origin: Level Effective over nothing
+app compilation compilePaidDebugJavaWithJavac origin: Source Effective over nothing
+app compilation compilePaidDebugJavaWithJavac origin: Target Effective over nothing
+app compilation compilePaidDebugJavaWithJavac origin: Encoding Effective over nothing
+app compilation compilePaidDebugJavaWithJavac origin: Processing Effective over nothing
+app compilation compilePaidDebugJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compilePaidDebugJavaWithJavac origin: GeneratedSources Effective over nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac: java for jvm test False by :app:compilePaidDebugUnitTestJavaWithJavac
+app compilation compilePaidDebugUnitTestJavaWithJavac key: compilePaidDebugUnitTestJavaWithJavac of :app in <root>
+app compilation compilePaidDebugUnitTestJavaWithJavac unplaced: none of its sources is there
+app compilation compilePaidDebugUnitTestJavaWithJavac output[0]: <root>/app/build/intermediates/javac/paidDebugUnitTest/compilePaidDebugUnitTestJavaWithJavac/classes
+app compilation compilePaidDebugUnitTestJavaWithJavac unknown: nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/paidDebugUnitTest/out source output -
+app compilation compilePaidDebugUnitTestJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compilePaidDebugUnitTestJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compilePaidDebugUnitTestJavaWithJavac origin: Level Effective over nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac origin: Source Effective over nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac origin: Target Effective over nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac origin: Encoding Effective over nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac origin: Processing Effective over nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compilePaidDebugUnitTestJavaWithJavac origin: GeneratedSources Effective over nothing
+app compilation compilePaidReleaseJavaWithJavac: java for jvm test False by :app:compilePaidReleaseJavaWithJavac
+app compilation compilePaidReleaseJavaWithJavac key: compilePaidReleaseJavaWithJavac of :app in <root>
+app compilation compilePaidReleaseJavaWithJavac unplaced: none of its sources is there
+app compilation compilePaidReleaseJavaWithJavac output[0]: <root>/app/build/intermediates/javac/paidRelease/compilePaidReleaseJavaWithJavac/classes
+app compilation compilePaidReleaseJavaWithJavac unknown: nothing
+app compilation compilePaidReleaseJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/app/build/generated/ap_generated_sources/paidRelease/out source output -
+app compilation compilePaidReleaseJavaWithJavac argument[0]: sha256 8df408bba67a
+app compilation compilePaidReleaseJavaWithJavac other argument[0]: sha256 8df408bba67a
+app compilation compilePaidReleaseJavaWithJavac origin: Level Effective over nothing
+app compilation compilePaidReleaseJavaWithJavac origin: Source Effective over nothing
+app compilation compilePaidReleaseJavaWithJavac origin: Target Effective over nothing
+app compilation compilePaidReleaseJavaWithJavac origin: Encoding Effective over nothing
+app compilation compilePaidReleaseJavaWithJavac origin: Processing Effective over nothing
+app compilation compilePaidReleaseJavaWithJavac origin: ProcessorPath Effective over nothing
+app compilation compilePaidReleaseJavaWithJavac origin: GeneratedSources Effective over nothing
+library: module library in <root>/library
+library key: :library in <root>
+library compilation compileDebugAndroidTestJavaWithJavac: java for jvm test False by :library:compileDebugAndroidTestJavaWithJavac
+library compilation compileDebugAndroidTestJavaWithJavac key: compileDebugAndroidTestJavaWithJavac of :library in <root>
+library compilation compileDebugAndroidTestJavaWithJavac unplaced: none of its sources is there
+library compilation compileDebugAndroidTestJavaWithJavac output[0]: <root>/library/build/intermediates/javac/debugAndroidTest/compileDebugAndroidTestJavaWithJavac/classes
+library compilation compileDebugAndroidTestJavaWithJavac unknown: nothing
+library compilation compileDebugAndroidTestJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/library/build/generated/ap_generated_sources/debugAndroidTest/out source output -
+library compilation compileDebugAndroidTestJavaWithJavac argument[0]: sha256 8df408bba67a
+library compilation compileDebugAndroidTestJavaWithJavac other argument[0]: sha256 8df408bba67a
+library compilation compileDebugAndroidTestJavaWithJavac origin: Level Effective over nothing
+library compilation compileDebugAndroidTestJavaWithJavac origin: Source Effective over nothing
+library compilation compileDebugAndroidTestJavaWithJavac origin: Target Effective over nothing
+library compilation compileDebugAndroidTestJavaWithJavac origin: Encoding Effective over nothing
+library compilation compileDebugAndroidTestJavaWithJavac origin: Processing Effective over nothing
+library compilation compileDebugAndroidTestJavaWithJavac origin: ProcessorPath Effective over nothing
+library compilation compileDebugAndroidTestJavaWithJavac origin: GeneratedSources Effective over nothing
+library compilation compileDebugJavaWithJavac: java for jvm test False by :library:compileDebugJavaWithJavac
+library compilation compileDebugJavaWithJavac key: compileDebugJavaWithJavac of :library in <root>
+library compilation compileDebugJavaWithJavac unplaced: none of its sources is there
+library compilation compileDebugJavaWithJavac output[0]: <root>/library/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes
+library compilation compileDebugJavaWithJavac unknown: nothing
+library compilation compileDebugJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/library/build/generated/ap_generated_sources/debug/out source output -
+library compilation compileDebugJavaWithJavac argument[0]: sha256 8df408bba67a
+library compilation compileDebugJavaWithJavac other argument[0]: sha256 8df408bba67a
+library compilation compileDebugJavaWithJavac origin: Level Effective over nothing
+library compilation compileDebugJavaWithJavac origin: Source Effective over nothing
+library compilation compileDebugJavaWithJavac origin: Target Effective over nothing
+library compilation compileDebugJavaWithJavac origin: Encoding Effective over nothing
+library compilation compileDebugJavaWithJavac origin: Processing Effective over nothing
+library compilation compileDebugJavaWithJavac origin: ProcessorPath Effective over nothing
+library compilation compileDebugJavaWithJavac origin: GeneratedSources Effective over nothing
+library compilation compileDebugUnitTestJavaWithJavac: java for jvm test False by :library:compileDebugUnitTestJavaWithJavac
+library compilation compileDebugUnitTestJavaWithJavac key: compileDebugUnitTestJavaWithJavac of :library in <root>
+library compilation compileDebugUnitTestJavaWithJavac unplaced: none of its sources is there
+library compilation compileDebugUnitTestJavaWithJavac output[0]: <root>/library/build/intermediates/javac/debugUnitTest/compileDebugUnitTestJavaWithJavac/classes
+library compilation compileDebugUnitTestJavaWithJavac unknown: nothing
+library compilation compileDebugUnitTestJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/library/build/generated/ap_generated_sources/debugUnitTest/out source output -
+library compilation compileDebugUnitTestJavaWithJavac argument[0]: sha256 8df408bba67a
+library compilation compileDebugUnitTestJavaWithJavac other argument[0]: sha256 8df408bba67a
+library compilation compileDebugUnitTestJavaWithJavac origin: Level Effective over nothing
+library compilation compileDebugUnitTestJavaWithJavac origin: Source Effective over nothing
+library compilation compileDebugUnitTestJavaWithJavac origin: Target Effective over nothing
+library compilation compileDebugUnitTestJavaWithJavac origin: Encoding Effective over nothing
+library compilation compileDebugUnitTestJavaWithJavac origin: Processing Effective over nothing
+library compilation compileDebugUnitTestJavaWithJavac origin: ProcessorPath Effective over nothing
+library compilation compileDebugUnitTestJavaWithJavac origin: GeneratedSources Effective over nothing
+library compilation compileReleaseJavaWithJavac: java for jvm test False by :library:compileReleaseJavaWithJavac
+library compilation compileReleaseJavaWithJavac key: compileReleaseJavaWithJavac of :library in <root>
+library compilation compileReleaseJavaWithJavac unplaced: none of its sources is there
+library compilation compileReleaseJavaWithJavac output[0]: <root>/library/build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
+library compilation compileReleaseJavaWithJavac unknown: nothing
+library compilation compileReleaseJavaWithJavac compiler: source 11 target 11 release - preview False parameters False encoding UTF-8 processing Off generated <root>/library/build/generated/ap_generated_sources/release/out source output -
+library compilation compileReleaseJavaWithJavac argument[0]: sha256 8df408bba67a
+library compilation compileReleaseJavaWithJavac other argument[0]: sha256 8df408bba67a
+library compilation compileReleaseJavaWithJavac origin: Level Effective over nothing
+library compilation compileReleaseJavaWithJavac origin: Source Effective over nothing
+library compilation compileReleaseJavaWithJavac origin: Target Effective over nothing
+library compilation compileReleaseJavaWithJavac origin: Encoding Effective over nothing
+library compilation compileReleaseJavaWithJavac origin: Processing Effective over nothing
+library compilation compileReleaseJavaWithJavac origin: ProcessorPath Effective over nothing
+library compilation compileReleaseJavaWithJavac origin: GeneratedSources Effective over nothing
+input <root>/settings.gradle.kts
+input <root>/settings.gradle
+input <root>/gradle.properties
+input <root>/gradle/libs.versions.toml
+input <root>/gradle/wrapper/gradle-wrapper.properties
+input <root>/gradle/gradle-daemon-jvm.properties
+input <root>/.sdkmanrc
+input <root>/.tool-versions
+input <root>/.java-version
+input <root>/build.gradle.kts
+input <root>/app/build.gradle.kts
+input <root>/library/build.gradle.kts
+file <root>/app/build.gradle.kts: False False False [] []
+file <root>/app/build.gradle.kts target: none build.gradle.kts is in no source folder of module 'app', so the build compiles it nowhere.
+file <root>/app/src/debug/kotlin/example/Kind.kt: False False False [] []
+file <root>/app/src/debug/kotlin/example/Kind.kt target: none Kind.kt is in no source folder of module 'app', so the build compiles it nowhere.
+file <root>/app/src/free/kotlin/example/Price.kt: False False False [] []
+file <root>/app/src/free/kotlin/example/Price.kt target: none Price.kt is in no source folder of module 'app', so the build compiles it nowhere.
+file <root>/app/src/main/kotlin/example/Main.kt: False False False [] []
+file <root>/app/src/main/kotlin/example/Main.kt target: none Main.kt is in no source folder of module 'app', so the build compiles it nowhere.
+file <root>/app/src/paid/kotlin/example/Price.kt: False False False [] []
+file <root>/app/src/paid/kotlin/example/Price.kt target: none Price.kt is in no source folder of module 'app', so the build compiles it nowhere.
+file <root>/app/src/release/kotlin/example/Kind.kt: False False False [] []
+file <root>/app/src/release/kotlin/example/Kind.kt target: none Kind.kt is in no source folder of module 'app', so the build compiles it nowhere.
+file <root>/app/src/test/kotlin/example/PriceTest.kt: False False False [] []
+file <root>/app/src/test/kotlin/example/PriceTest.kt target: none PriceTest.kt is in no source folder of module 'app', so the build compiles it nowhere.
+file <root>/build.gradle.kts: False False False [] []
+file <root>/build.gradle.kts target: none build.gradle.kts is in no source folder of module 'android-fixture', so the build compiles it nowhere.
+file <root>/library/build.gradle.kts: False False False [] []
+file <root>/library/build.gradle.kts target: none build.gradle.kts is in no source folder of module 'library', so the build compiles it nowhere.
+file <root>/library/src/debug/kotlin/example/library/LibraryBuild.kt: False False False [] []
+file <root>/library/src/debug/kotlin/example/library/LibraryBuild.kt target: none LibraryBuild.kt is in no source folder of module 'library', so the build compiles it nowhere.
+file <root>/library/src/main/kotlin/example/library/Library.kt: False False False [] []
+file <root>/library/src/main/kotlin/example/library/Library.kt target: none Library.kt is in no source folder of module 'library', so the build compiles it nowhere.
+file <root>/library/src/release/kotlin/example/library/LibraryBuild.kt: False False False [] []
+file <root>/library/src/release/kotlin/example/library/LibraryBuild.kt target: none LibraryBuild.kt is in no source folder of module 'library', so the build compiles it nowhere.
+file <root>/settings.gradle.kts: False False False [] []
+file <root>/settings.gradle.kts target: none settings.gradle.kts is in no source folder of module 'android-fixture', so the build compiles it nowhere.
+test .: : main test in <root> outputs [] classpath [] runtime [] 
+launch . example.Main: : main classes in <root> outputs [] classpath [] runtime [] 
+test app: app main test in <root>/app outputs [] classpath [] runtime [] 
+launch app example.Main: app main classes in <root>/app outputs [] classpath [] runtime [] 
+test library: library main test in <root>/library outputs [] classpath [] runtime [] 
+launch library example.Main: library main classes in <root>/library outputs [] classpath [] runtime [] 
+tree <root>: ExplorerMark { Kind = Module, Detail = android-fixture, Module = JvmModuleKey { Build = JvmBuildKey { Owner = JvmOwnerKey { System = Gradle, Root = <root>, EntryFile = settings.gradle.kts }, Root = <root> }, Path = : } }
+tree <root>/app: ExplorerMark { Kind = Module, Detail = module, Module = JvmModuleKey { Build = JvmBuildKey { Owner = JvmOwnerKey { System = Gradle, Root = <root>, EntryFile = settings.gradle.kts }, Root = <root> }, Path = :app } }
+tree <root>/library: ExplorerMark { Kind = Module, Detail = module, Module = JvmModuleKey { Build = JvmBuildKey { Owner = JvmOwnerKey { System = Gradle, Root = <root>, EntryFile = settings.gradle.kts }, Root = <root> }, Path = :library } }
+server kotlin start: {"processId":0,"rootUri":"<root>","rootPath":"<root>","workspaceFolders":[{"uri":"<root>","name":"project"}],"initializationOptions":{"bundles":["bundle"]},"capabilities":{"workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":["create","rename","delete"]},"inlayHint":{"refreshSupport":true}},"textDocument":{"completion":{"completionItem":{"snippetSupport":true}},"publishDiagnostics":{"relatedInformation":true,"versionSupport":true},"hover":{"dynamicRegistration":false,"contentFormat":["markdown","plaintext"]},"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"references":{"dynamicRegistration":false},"documentHighlight":{"dynamicRegistration":false},"selectionRange":{"dynamicRegistration":false},"implementation":{"dynamicRegistration":false,"linkSupport":true},"typeDefinition":{"dynamicRegistration":false,"linkSupport":true},"foldingRange":{"dynamicRegistration":false},"typeHierarchy":{"dynamicRegistration":false},"callHierarchy":{"dynamicRegistration":false},"formatting":{"dynamicRegistration":false},"rangeFormatting":{"dynamicRegistration":false},"codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","refactor","refactor.extract","refactor.extract.function","refactor.extract.variable","refactor.extract.constant","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}},"inlayHint":{"dynamicRegistration":false,"resolveSupport":{"properties":["tooltip","label.tooltip","label.location"]}}}}}
+server kotlin reload: {"jsonrpc":"2.0","id":1,"method":"intellij/reloadWorkspace","params":{"initializationOptions":{"bundles":[]}}}
+server kotlin reload: {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+server kotlin reload: {"jsonrpc":"2.0","method":"exit","params":{}}
+server java start: {"processId":0,"rootUri":"<root>","rootPath":"<root>","workspaceFolders":[{"uri":"<root>","name":"project"}],"initializationOptions":{"bundles":["bundle"],"settings":{"java":{"import":{"gradle":{"enabled":false},"maven":{"enabled":false}},"inlayHints":{"parameterNames":{"enabled":"literals"},"variableTypes":{"enabled":true},"parameterTypes":{"enabled":true}},"signatureHelp":{"enabled":true},"references":{"includeDecompiledSources":false},"format":{"enabled":true,"settings":{"url":"formatter","profile":"Wayfarer IntelliJ IDEA"}}}},"extendedClientCapabilities":{"skipProjectConfiguration":true,"classFileContentsSupport":true}},"capabilities":{"workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":["create","rename","delete"]},"inlayHint":{"refreshSupport":true}},"textDocument":{"completion":{"completionItem":{"snippetSupport":true}},"publishDiagnostics":{"relatedInformation":true,"versionSupport":true},"hover":{"dynamicRegistration":false,"contentFormat":["markdown","plaintext"]},"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"references":{"dynamicRegistration":false},"documentHighlight":{"dynamicRegistration":false},"selectionRange":{"dynamicRegistration":false},"implementation":{"dynamicRegistration":false,"linkSupport":true},"typeDefinition":{"dynamicRegistration":false,"linkSupport":true},"foldingRange":{"dynamicRegistration":false},"typeHierarchy":{"dynamicRegistration":false},"callHierarchy":{"dynamicRegistration":false},"formatting":{"dynamicRegistration":false},"rangeFormatting":{"dynamicRegistration":false},"codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","refactor","refactor.extract","refactor.extract.function","refactor.extract.variable","refactor.extract.constant","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}},"inlayHint":{"dynamicRegistration":false,"resolveSupport":{"properties":["tooltip","label.tooltip","label.location"]}}}}}
+server java reload: {"jsonrpc":"2.0","id":1,"method":"workspace/executeCommand","params":{"command":"wayfarer.applyWorkspaceModel","arguments":["<state>/wayfarer-model.json"]}}
+server java reload: {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+server java reload: {"jsonrpc":"2.0","method":"exit","params":{}}

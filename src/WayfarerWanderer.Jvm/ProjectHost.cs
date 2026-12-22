@@ -734,7 +734,8 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
     /// <summary>What a person or the project chose of what a request says, not what is found by it: looking for the machine's
     /// JDKs takes longer than reading the kept model, which has the JDKs found for it (<see cref="WorkspaceModelCache"/>). Path
     /// variables, global libraries and the names IntelliJ has for JDKs are only an IntelliJ project's. Of the
-    /// environment it has <c>JAVA_HOME</c> alone, a folder that builds without a JDK of their own run on, and nothing that may be a secret.</summary>
+    /// environment it has <c>JAVA_HOME</c> alone, a folder that builds without a JDK of their own run on, and nothing that may be a secret. What
+    /// an Android module is imported by beside is <see cref="ProjectJdk.AndroidSettings"/>, which the model of no other build depends on.</summary>
     public string SettingsOf(string workspaceRoot, JvmBuildSystem system)
     {
         string root = Path.GetFullPath(workspaceRoot);
@@ -759,11 +760,13 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
         JvmProjectHost host = await ProjectHosts.ForAsync(root, cancellationToken).ConfigureAwait(false);
         int evaluated = 0;
         // Before the request is made: a choice changed between the two makes the kept model one to evaluate again, never one that stands.
-        string settings = SettingsOf(root, JvmBuildSystem.Gradle), ideaSettings = SettingsOf(root, JvmBuildSystem.Idea);
+        Dictionary<JvmBuildSystem, string> settings = Enum.GetValues<JvmBuildSystem>().ToDictionary(system => system, system => SettingsOf(root, system));
         JdkEnvironment jdks = JdkEnvironment.Current;
+        (string? Name, string? Problem) variant = jdks.AndroidVariant(root);
+        string android = jdks.AndroidSettings(variant);
         HostImportParams parameters = new(root, generation, jdks.ResolveProject(root)?.Home, HostRequirement.From(jdks.ProjectRequirement(root)), jdks.MavenProfiles(root), BuildTool,
             [.. jdks.All().Select(jdk => new HostJdk(jdk.Name, jdk.Home, jdk.Version, jdk.Feature, jdk.Vendor))],
-            IdeaPlatform.Current.PathVariables(), [.. IdeaPlatform.Current.GlobalLibraries().Select(HostLibrary.From)]);
+            IdeaPlatform.Current.PathVariables(), [.. IdeaPlatform.Current.GlobalLibraries().Select(HostLibrary.From)], variant.Name, variant.Problem);
         JsonElement answer = await host.RequestAsync(HostProtocol.Import, parameters, partial =>
         {
             HostImportPartial? told = Understood(() => partial.Deserialize<HostImportPartial>(HostProtocol.Json));
@@ -782,9 +785,9 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
         }, cancellationToken).ConfigureAwait(false);
         HostWorkspaceResult result = Understood(() => answer.Deserialize<HostWorkspaceResult>(HostProtocol.Json))
             ?? throw new ProjectHostFailed("The JVM project host answered the import with nothing.");
-        WorkspaceSnapshot snapshot = Understood(() => HostModel.ToSnapshot(result, host.Ready.Java));
-        return new(snapshot, new(result, host.Ready.Java, snapshot.BuildSystem == JvmBuildSystem.Idea ? ideaSettings : settings,
-            WorkspaceModelCache.JdksOf(result, host.Ready.Java, parameters.Jdks)));
+        WorkspaceSnapshot snapshot = Understood(() => HostModel.Converted(result, host.Ready.Java, cancellationToken)) with { AndroidSettings = android };
+        return new(snapshot, new(result, host.Ready.Java, settings[snapshot.BuildSystem],
+            WorkspaceModelCache.JdksOf(result, host.Ready.Java, parameters.Jdks)) { AndroidSettings = android });
     }
 
     /// <summary>An answer that is JSON and not what the protocol says is the host's fault, never the build's.</summary>

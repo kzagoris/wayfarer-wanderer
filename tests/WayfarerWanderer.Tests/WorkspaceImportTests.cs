@@ -1110,7 +1110,8 @@ public sealed class WorkspaceImportTests
         }
     }
 
-    /// <summary>A model evaluated on another JAVA_HOME no longer stands. Nothing else the environment says is kept, as a digest or otherwise.</summary>
+    /// <summary>A model evaluated on another JAVA_HOME no longer stands. Nothing else the environment says is kept, as a digest or otherwise,
+    /// but where the Android SDK is (<see cref="ProjectJdkTests"/>).</summary>
     [Fact]
     public void OfTheEnvironmentOnlyJavaHomeIsInWhatAModelWentBy()
     {

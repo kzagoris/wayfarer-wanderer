@@ -6,7 +6,7 @@
     "buildSystem": "gradle",
     "buildFile": "/work/layouts/settings.gradle.kts",
     "importJvm": { "home": "/jdks/temurin-24", "version": "24.0.2", "feature": 24, "vendor": "Eclipse Adoptium" },
-    "builds": [{ "path": ":", "root": "/work/layouts" }, { "path": ":tools", "root": "/work/layouts/tools" }],
+    "builds": [{"path": ":", "root": "/work/layouts"}, {"path": ":tools", "root": "/work/layouts/tools"}],
     "targets": [
       {
         "id": "core",
@@ -15,8 +15,18 @@
         "displayName": "core",
         "baseDirectory": "/work/layouts/core",
         "languageIds": ["java"],
-        "jvmBuildTarget": { "javaHome": "/jdks/corretto-8", "javaVersion": 8, "vendor": "Amazon.com Inc.", "required": { "name": null, "feature": 8, "vendor": null, "source": "gradle-toolchain" } },
-        "runEnvironment": { "javaHome": null, "javaVersion": 11, "vendor": null, "required": { "name": null, "feature": 11, "vendor": "temurin", "source": "gradle-toolchain" } },
+        "jvmBuildTarget": {
+          "javaHome": "/jdks/corretto-8",
+          "javaVersion": 8,
+          "vendor": "Amazon.com Inc.",
+          "required": { "name": null, "feature": 8, "vendor": null, "source": "gradle-toolchain" }
+        },
+        "runEnvironment": {
+          "javaHome": null,
+          "javaVersion": 11,
+          "vendor": null,
+          "required": { "name": null, "feature": 11, "vendor": "temurin", "source": "gradle-toolchain" }
+        },
         "sourceSets": [
           {
             "id": "core:main",
@@ -30,18 +40,34 @@
             "outputs": ["/work/layouts/core/build/classes/java/main"],
             "dependencyModules": {
               "compile": [
-                { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
+                {
+                  "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar",
+                  "coordinates": "org.apache.commons:commons-lang3:3.17.0",
+                  "moduleRef": null,
+                  "target": null
+                }
               ],
               "runtime": [
-                { "path": "/work/layouts/core/build/classes/java/main", "coordinates": null, "moduleRef": "core:main", "target": { "build": ":", "module": ":core", "sourceSet": "main", "unresolved": null } },
-                { "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar", "coordinates": "org.apache.commons:commons-lang3:3.17.0", "moduleRef": null, "target": null }
+                {
+                  "path": "/work/layouts/core/build/classes/java/main",
+                  "coordinates": null,
+                  "moduleRef": "core:main",
+                  "target": { "build": ":", "module": ":core", "sourceSet": "main", "unresolved": null, "compilation": null, "compilationUnknown": null }
+                },
+                {
+                  "path": "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar",
+                  "coordinates": "org.apache.commons:commons-lang3:3.17.0",
+                  "moduleRef": null,
+                  "target": null
+                }
               ]
             },
             "compiler": null,
             "jdk": null,
-            "languages": [{ "language": "aspectj", "folders": ["/work/layouts/core/src/main/java"], "task": ":core:compileAspectj" }],
-            "generators": [{ "path": "/work/layouts/core/build/generated/sources/version/java", "producers": [":core:generateVersion"] }],
-            "compile": "compileJava"
+            "languages": [{"language": "aspectj", "folders": ["/work/layouts/core/src/main/java"], "task": ":core:compileAspectj"}],
+            "generators": [{"path": "/work/layouts/core/build/generated/sources/version/java", "producers": [":core:generateVersion"]}],
+            "compile": "compileJava",
+            "kotlin": null
           }
         ],
         "tasks": ["build", "classes", "test"],
@@ -49,34 +75,81 @@
         "activeProfiles": [],
         "absentLibraries": [],
         "problem": "Could not resolve org.example:missing:1.0",
-        "siblings": [{ "module": "app", "type": "test-jar", "classifier": "tests", "scope": "test", "target": { "build": ":", "module": ":app", "sourceSet": null, "unresolved": null } }],
+        "siblings": [
+          {
+            "module": "app",
+            "type": "test-jar",
+            "classifier": "tests",
+            "scope": "test",
+            "target": { "build": ":", "module": ":app", "sourceSet": null, "unresolved": null, "compilation": null, "compilationUnknown": null }
+          }
+        ],
         "compilations": [
           {
             "name": "compileJava",
             "language": "java",
             "target": "jvm",
+            "variant": null,
             "test": false,
             "sourceSets": ["main"],
             "unplaced": null,
             "selector": ":core:compileJava",
             "outputs": ["/work/layouts/core/build/classes/java/main"],
             "kotlin": null,
-            "compiler": { "source": null, "target": null, "release": "17", "preview": null, "parameters": null, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/core/build/generated/sources/annotationProcessor/java/main", "origin": "effective", "origins": null },
+            "compiler": {
+              "source": null,
+              "target": null,
+              "release": "17",
+              "preview": null,
+              "parameters": null,
+              "encoding": "UTF-8",
+              "includes": [],
+              "excludes": ["module-info.java"],
+              "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"],
+              "proc": null,
+              "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"],
+              "processors": [],
+              "generated": "/work/layouts/core/build/generated/sources/annotationProcessor/java/main",
+              "origin": "effective",
+              "origins": null
+            },
             "unknown": null,
-            "jdk": { "javaHome": null, "javaVersion": 22, "vendor": null, "required": { "name": null, "feature": 22, "vendor": "temurin", "source": "gradle-toolchain" } },
+            "jdk": {
+              "javaHome": null,
+              "javaVersion": 22,
+              "vendor": null,
+              "required": { "name": null, "feature": 22, "vendor": "temurin", "source": "gradle-toolchain" }
+            },
             "observed": false
           },
           {
             "name": "compileJava21Java",
             "language": "java",
             "target": "jvm",
+            "variant": null,
             "test": false,
             "sourceSets": ["main"],
             "unplaced": null,
             "selector": ":core:compileJava21Java",
             "outputs": ["/work/layouts/core/build/classes/java/main/META-INF/versions/21"],
             "kotlin": null,
-            "compiler": { "source": null, "target": null, "release": "21", "preview": null, "parameters": null, "encoding": null, "includes": [], "excludes": [], "arguments": ["-Xplugin:Gen", "-proc:none"], "proc": null, "processorPath": null, "processors": [], "generated": null, "origin": "effective", "origins": { "arguments": "unknown" } },
+            "compiler": {
+              "source": null,
+              "target": null,
+              "release": "21",
+              "preview": null,
+              "parameters": null,
+              "encoding": null,
+              "includes": [],
+              "excludes": [],
+              "arguments": ["-Xplugin:Gen", "-proc:none"],
+              "proc": null,
+              "processorPath": null,
+              "processors": [],
+              "generated": null,
+              "origin": "effective",
+              "origins": { "arguments": "unknown" }
+            },
             "unknown": null,
             "jdk": { "javaHome": null, "javaVersion": null, "vendor": null, "required": null },
             "observed": true
@@ -85,13 +158,47 @@
             "name": "compileKotlin",
             "language": "kotlin",
             "target": "jvm",
+            "variant": null,
             "test": false,
             "sourceSets": ["main"],
             "unplaced": null,
             "selector": ":core:compileKotlin",
             "outputs": ["/work/layouts/core/build/classes/kotlin/main"],
             "compiler": null,
-            "kotlin": { "pluginVersion": "2.4.21", "languageVersion": "2.3", "apiVersion": "2.2", "jvmTarget": "1.8", "moduleName": "core", "jdkHome": "/jdks/corretto-8", "jdkRelease": "8", "noJdk": false, "noStdlib": true, "noReflect": true, "javaParameters": true, "progressive": false, "jvmDefault": "no-compatibility", "allWarningsAsErrors": true, "optIn": ["example.Risky", "example.Risky"], "arguments": ["-Xcontext-parameters", "-jvm-target", "17"], "pluginClasspath": ["/m2/org/jetbrains/kotlin/kotlin-allopen-compiler-plugin-embeddable/2.4.21/kotlin-allopen-compiler-plugin-embeddable-2.4.21.jar"], "pluginOptions": [{ "plugin": "org.jetbrains.kotlin.allopen", "key": "annotation", "value": "example.Open" }, { "plugin": "org.jetbrains.kotlin.allopen", "key": "annotation", "value": "example.Free" }], "friends": [{ "path": "/work/layouts/core/build/classes/java/main", "target": { "build": ":", "module": ":core", "sourceSet": "main", "unresolved": null } }, { "path": "/work/layouts/core/build/libs/core.jar", "target": null }], "generated": ["/work/layouts/core/build/generated/ksp/main/kotlin"], "javaOutputs": ["/work/layouts/core/build/classes/java/main"], "origin": "effective", "origins": { "noStdlib": "inferred", "noReflect": "inferred" } },
+            "kotlin": {
+              "pluginVersion": "2.4.21",
+              "languageVersion": "2.3",
+              "apiVersion": "2.2",
+              "jvmTarget": "1.8",
+              "moduleName": "core",
+              "jdkHome": "/jdks/corretto-8",
+              "jdkRelease": "8",
+              "noJdk": false,
+              "noStdlib": true,
+              "noReflect": true,
+              "javaParameters": true,
+              "progressive": false,
+              "jvmDefault": "no-compatibility",
+              "allWarningsAsErrors": true,
+              "optIn": ["example.Risky", "example.Risky"],
+              "arguments": ["-Xcontext-parameters", "-jvm-target", "17"],
+              "pluginClasspath": ["/m2/org/jetbrains/kotlin/kotlin-allopen-compiler-plugin-embeddable/2.4.21/kotlin-allopen-compiler-plugin-embeddable-2.4.21.jar"],
+              "pluginOptions": [
+                { "plugin": "org.jetbrains.kotlin.allopen", "key": "annotation", "value": "example.Open" },
+                { "plugin": "org.jetbrains.kotlin.allopen", "key": "annotation", "value": "example.Free" }
+              ],
+              "friends": [
+                {
+                  "path": "/work/layouts/core/build/classes/java/main",
+                  "target": { "build": ":", "module": ":core", "sourceSet": "main", "unresolved": null, "compilation": null, "compilationUnknown": null }
+                },
+                { "path": "/work/layouts/core/build/libs/core.jar", "target": null }
+              ],
+              "generated": ["/work/layouts/core/build/generated/ksp/main/kotlin"],
+              "javaOutputs": ["/work/layouts/core/build/classes/java/main"],
+              "origin": "effective",
+              "origins": { "noStdlib": "inferred", "noReflect": "inferred" }
+            },
             "unknown": null,
             "jdk": null,
             "observed": false
@@ -100,13 +207,38 @@
             "name": "compileProbeKotlin",
             "language": "kotlin",
             "target": "jvm",
+            "variant": null,
             "test": true,
             "sourceSets": ["main"],
             "unplaced": null,
             "selector": ":core:compileProbeKotlin",
             "outputs": [],
             "compiler": null,
-            "kotlin": { "pluginVersion": "2.2.20", "languageVersion": null, "apiVersion": "", "jvmTarget": null, "moduleName": null, "jdkHome": null, "jdkRelease": null, "noJdk": null, "noStdlib": null, "noReflect": null, "javaParameters": null, "progressive": null, "jvmDefault": null, "allWarningsAsErrors": null, "optIn": [], "arguments": [], "pluginClasspath": null, "pluginOptions": [], "friends": null, "generated": null, "javaOutputs": null, "origin": "declared", "origins": { "jdkRelease": "unsupported", "pluginClasspath": "unknown" } },
+            "kotlin": {
+              "pluginVersion": "2.2.20",
+              "languageVersion": null,
+              "apiVersion": "",
+              "jvmTarget": null,
+              "moduleName": null,
+              "jdkHome": null,
+              "jdkRelease": null,
+              "noJdk": null,
+              "noStdlib": null,
+              "noReflect": null,
+              "javaParameters": null,
+              "progressive": null,
+              "jvmDefault": null,
+              "allWarningsAsErrors": null,
+              "optIn": [],
+              "arguments": [],
+              "pluginClasspath": null,
+              "pluginOptions": [],
+              "friends": null,
+              "generated": null,
+              "javaOutputs": null,
+              "origin": "declared",
+              "origins": { "jdkRelease": "unsupported", "pluginClasspath": "unknown" }
+            },
             "unknown": "its pluginClasspath could not be resolved",
             "jdk": null,
             "observed": false
@@ -115,6 +247,7 @@
             "name": "kotlin:shared",
             "language": "kotlin",
             "target": "jvm",
+            "variant": null,
             "test": false,
             "sourceSets": [],
             "unplaced": "/work/layouts/core/src/shared/kotlin/Shared.kt is in no source set",
@@ -126,14 +259,16 @@
             "jdk": null,
             "observed": false
           }
-        ]
+        ],
+        "platforms": null
       }
     ],
     "buildInputs": [
-      { "path": "/work/layouts/settings.gradle.kts", "modified": 1763600000000, "length": 120 },
-      { "path": "/work/layouts/core/build.gradle", "modified": 1763600000000, "length": 640 },
-      { "path": "/work/layouts/gradle/libs.versions.toml", "modified": 0, "length": -1 }
+      { "path": "/work/layouts/settings.gradle.kts", "modified": 1763600000000, "length": 120, "platforms": false },
+      { "path": "/work/layouts/core/build.gradle", "modified": 1763600000000, "length": 640, "platforms": false },
+      { "path": "/work/layouts/gradle/libs.versions.toml", "modified": 0, "length": -1, "platforms": false }
     ],
-    "outputRoot": null
+    "outputRoot": null,
+    "androidVariant": null
   }
 }

@@ -555,8 +555,11 @@ public sealed class WorkspaceImportSession : IDisposable
             }
         }
 
+        /// <summary>Whether the model may be older than its build files: an import of them failed, or one is under way.</summary>
+        public bool IsStale => session.State.IsStale;
+
         /// <summary>Does <paramref name="put"/> with the session held as it is, where the model still stands; else says why not. It is to
-        /// be short, and to ask nothing of the session.</summary>
+        /// be short, and to ask nothing of the session but <see cref="IsStale"/>, which stays as it is meanwhile.</summary>
         public HoldEnd Put(Action put)
         {
             lock (session.gate)

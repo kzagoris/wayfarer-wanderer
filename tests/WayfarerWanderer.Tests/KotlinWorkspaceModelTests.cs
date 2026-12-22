@@ -18,8 +18,6 @@ public sealed class KotlinWorkspaceModelTests
 
     private static void Tell(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
-    private static string Kept(string system) => Path.Combine(Repo.Root, "tests", "fixtures", "jvm", "kotlin-export", system + ".json");
-
     /// <summary>A project for one test, the session that imports it, and how often its build was evaluated since it was made, by whomever.</summary>
     private sealed record Opened(string System, string Root, string State, WorkspaceImportSession Session, KotlinCountedRepository Repository)
     {
@@ -60,9 +58,6 @@ public sealed class KotlinWorkspaceModelTests
         }
     }
 
-    /// <summary>One field of one module that the server's own export has otherwise than Wayfarer's; null for one that has no such module.</summary>
-    private sealed record Difference(string Module, string Field, string? Theirs, string? Ours);
-
     /// <summary>Every field of every module, in its order, against the server's own export: each difference there is is named here with what either has, so that
     /// one more, one fewer or another order fails.</summary>
     [Theory]
@@ -72,22 +67,7 @@ public sealed class KotlinWorkspaceModelTests
     {
         WorkspaceSnapshot snapshot = (await project.ImportAsync()).Snapshot;
         KotlinProjection made = KotlinWorkspaceModels.Of(snapshot.Queries.Observing(JvmObserved.Read(snapshot)));
-        JsonNode theirs = JsonNode.Parse(File.ReadAllText(Kept(system)))!, ours = JsonSerializer.SerializeToNode(made.Workspace, KotlinWorkspace.Json)!;
-        var (their, our) = (KotlinExportProjects.Described(theirs, project.Root, system == "maven"), KotlinExportProjects.Described(ours, project.Root, isFolded: false));
-        // What is not there is no source folder of the one's, and awaited by the other.
-        string[] awaited = [.. made.Awaited.Select(folder => PathNames.Slashed(Path.GetRelativePath(project.Root, folder)))];
-        const string Absent = "folders that are not there";
-        their.Add((KotlinExportProjects.Whole, Absent), string.Join(" | ", theirs["modules"]!.AsArray().SelectMany(module => module!["contentRoots"]!.AsArray()).SelectMany(content => content!["sourceRoots"]?.AsArray() ?? [])
-            .Select(at => at!["path"]!.GetValue<string>().Replace("<WORKSPACE>/", "", StringComparison.Ordinal)).Where(path => !Directory.Exists(project.At(path))).Order(StringComparer.Ordinal)));
-        our.Add((KotlinExportProjects.Whole, Absent), string.Join(" | ", awaited.Order(StringComparer.Ordinal)));
-        Assert.All(awaited, folder => Assert.False(Directory.Exists(project.At(folder))));
-        Difference[] differences = [.. their.Keys.Union(our.Keys).Order().Select(key => new Difference(key.Module, key.Field, their.GetValueOrDefault(key), our.GetValueOrDefault(key))).Where(one => one.Theirs != one.Ours)];
-        Difference[] expected = [.. (system == "gradle" ? KotlinExportDifferences.Gradle : KotlinExportDifferences.Maven).Select(one => new Difference(one.Module, one.Field, one.Theirs, one.Ours)).OrderBy(one => (one.Module, one.Field))];
-        static string Shown(string? of) => of is null ? "null" : $"\"{of.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
-        foreach (Difference one in differences.Except(expected)) Tell($"        (\"{one.Module}\", \"{one.Field}\", {Shown(one.Theirs)}, {Shown(one.Ours)}, \"\"),");
-        foreach (Difference one in expected.Except(differences)) Tell($"no longer: {one.Module} {one.Field}");
-        foreach (KotlinGap gap in made.Gaps) Tell($"gap {gap}");
-        Assert.Equal(expected, differences);
+        KotlinExportProjects.HasOnly(system == "gradle" ? KotlinExportDifferences.Gradle : KotlinExportDifferences.Maven, system, made, project.Root, isFolded: system == "maven");
         Assert.Empty(made.Gaps);
         // The one JDK, by its folder and its version: the server's own is compared with it where the server runs.
         KotlinSdk jdk = Assert.Single(made.Workspace!.Sdks);
@@ -105,12 +85,7 @@ public sealed class KotlinWorkspaceModelTests
         await using KotlinModelServer server = await KotlinModelServer.StartAsync(project.Root, null, project.State, 0, Cancel);
         await Wait.UntilAsync(() => server.HasImported, "the server's own import", () => server.Said, TimeSpan.FromMinutes(2));
         project.Counts(1, "the server's own import");
-        // It writes into the folder it is given, which is this disposable copy.
-        await server.Client.RequestAsync("workspace/executeCommand", new { command = "exportWorkspace", arguments = new[] { project.Root } }, Cancel);
-        string raw = await File.ReadAllTextAsync(project.At(KotlinWorkspaceExport.FileName), Cancel);
-        string text = KotlinExportProjects.Sanitized(raw).ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).ReplaceLineEndings("\n") + "\n";
-        string seen = Path.Combine(Repo.Root, "artifacts", "test-results", $"kotlin-export-{system}.json");
-        await File.WriteAllTextAsync(seen, text, Cancel);
+        (string raw, string text) = await KotlinExportProjects.ExportedAsync(server, project.Root, system, Cancel);
         Tell($"kotlin-lsp {Path.GetFileName(JvmLanguageServers.KotlinHome())}; started: {server.Started}");
         JsonNode theirs = Assert.Single(JsonNode.Parse(raw)!["sdks"]!.AsArray())!;
         string home = theirs["homePath"]!.GetValue<string>().Replace("<HOME>", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), StringComparison.Ordinal), version = theirs["version"]!.GetValue<string>();
@@ -118,7 +93,7 @@ public sealed class KotlinWorkspaceModelTests
         Assert.Equal(PathNames.Canonical(ours.HomePath), PathNames.Canonical(home), PathNames.Comparer);
         // Gradle's in the same words; Maven's says the vendor and the whole version.
         Assert.True(system == "gradle" ? version == ours.Version : version.EndsWith(' ' + JdkRelease.At(home)!.Version, StringComparison.Ordinal), version);
-        Assert.Equal(await File.ReadAllTextAsync(Kept(system), Cancel), text);
+        Assert.Equal(await File.ReadAllTextAsync(KotlinExportProjects.Kept(system), Cancel), text);
         // Its own Maven import ends in an error where the folder's name has a letter beyond ASCII.
     }, "wayfarer kotlin export ");
 
@@ -218,10 +193,10 @@ public sealed class KotlinWorkspaceModelTests
             await File.WriteAllTextAsync(made, "package app\n\nclass Made\n", Cancel);
         }
         KotlinWritten before = await export.WriteAsync(project.Session.Hold()!, cancel: Cancel);
-        Assert.Contains(generated, before.Projection!.Awaited, PathNames.Comparer);
+        Assert.Contains(generated, before.Projection!.Awaited.Select(one => one.Path), PathNames.Comparer);
         await GenerateAsync();
         KotlinWritten there = await export.WriteAsync(project.Session.Hold()!, cancel: Cancel);
-        Assert.DoesNotContain(generated, there.Projection!.Awaited, PathNames.Comparer);
+        Assert.DoesNotContain(generated, there.Projection!.Awaited.Select(one => one.Path), PathNames.Comparer);
         await AppliedAsync(there, "a generated folder");
         await SeenAsync(generatedToo);
         // Written again otherwise, it is seen with no new model.

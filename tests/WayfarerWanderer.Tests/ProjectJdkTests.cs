@@ -185,6 +185,81 @@ public sealed class ProjectJdkTests : IDisposable
         Assert.NotEqual(Path.GetFullPath(chosen), ProjectJdk.Resolve(root, registry, choices)?.Home);
     }
 
+    /// <summary>The variant is the project's content: what is no name is a problem, said without its value, and nothing else is read in its place.</summary>
+    [Theory]
+    [InlineData("""{ "androidVariant": "paidRelease" }""", "paidRelease", null)]
+    [InlineData("""{ "androidVariant": " paidRelease " }""", "paidRelease", null)]
+    [InlineData("""{ "mavenProfiles": ["x"] }""", null, null)]
+    [InlineData("""{ "androidVariant": null }""", null, null)]
+    [InlineData("""{ "androidVariant": "  " }""", null, "androidVariant in .wayfarer/project.json is empty")]
+    [InlineData("""{ "androidVariant": 7 }""", null, "androidVariant in .wayfarer/project.json is not the name of a variant, but a number")]
+    [InlineData("""{ "androidVariant": true }""", null, "androidVariant in .wayfarer/project.json is not the name of a variant, but true or false")]
+    [InlineData("""{ "androidVariant": ["secret"] }""", null, "androidVariant in .wayfarer/project.json is not the name of a variant, but a list")]
+    [InlineData("""{ "androidVariant": { "name": "secret" } }""", null, "androidVariant in .wayfarer/project.json is not the name of a variant, but an object")]
+    [InlineData("""{ "androidVariant": "paid\nRelease" }""", null, "androidVariant in .wayfarer/project.json has a character that no variant's name has")]
+    [InlineData("""{ "androidVariant": "https://me:hunter2@host/x" }""", null, "androidVariant in .wayfarer/project.json has a character that no variant's name has")]
+    [InlineData("""{ "androidVariant": "_paid" }""", null, "androidVariant in .wayfarer/project.json has a character that no variant's name has")]
+    [InlineData("""{ "androidVariant": "a", "androidVariant": "b" }""", null, ".wayfarer/project.json does not read, so the Android variant it asks for is not known")]
+    [InlineData("{ not json", null, ".wayfarer/project.json does not read, so the Android variant it asks for is not known")]
+    [InlineData("[]", null, ".wayfarer/project.json does not read, so the Android variant it asks for is not known")]
+    public void TheAndroidVariantIsANameOrAProblem(string text, string? name, string? problem)
+    {
+        Assert.Equal((null, null), ProjectJdk.AndroidVariant(root));
+        Write(text);
+        Assert.Equal((name, problem), ProjectJdk.AndroidVariant(root));
+    }
+
+    [Fact]
+    public void AnAndroidVariantIsBoundedKeptAndPartOfWhatAnImportWentBy()
+    {
+        void Ask(string value) => Write($$"""{ "schema": 2, "androidVariant": {{value}}, "mavenProfiles": ["x"] }""");
+        Ask($"\"{new string('a', 200)}\"");
+        Assert.Equal((new string('a', 200), null), ProjectJdk.AndroidVariant(root));
+        Ask($"\"{new string('a', 201)}\"");
+        Assert.Equal((null, "androidVariant in .wayfarer/project.json is longer than the 200 characters a name may have"), ProjectJdk.AndroidVariant(root));
+
+        // Neither what else is written there takes it out.
+        Ask("\"paidRelease\"");
+        ProjectJdk.WriteMavenProfiles(root, []);
+        ProjectJdk.Write(root, new JdkRequirement(null, 21, null));
+        Assert.Equal(("paidRelease", null), ProjectJdk.AndroidVariant(root));
+        Assert.DoesNotContain("mavenProfiles", File.ReadAllText(ProjectJdk.FileOf(root)), StringComparison.Ordinal);
+
+        File.WriteAllText(ProjectJdk.FileOf(root), new string(' ', ProjectJdk.LongestSettings) + "{}");
+        Assert.Equal((null, ".wayfarer/project.json does not read, so the Android variant it asks for is not known"), ProjectJdk.AndroidVariant(root));
+
+        // It is what an Android module is imported by, and no other: the settings that every Gradle build's kept model stands by have nothing of it.
+        ProjectHostImporter importer = new();
+        string[] names = ["ANDROID_HOME", "ANDROID_SDK_ROOT", "LSP_ANDROID_VARIANT"];
+        string?[] before = [.. names.Select(Environment.GetEnvironmentVariable)];
+        try
+        {
+            List<string> android = [], gradle = [];
+            void Say()
+            {
+                android.Add(ProjectJdk.AndroidSettings(root));
+                gradle.Add(importer.SettingsOf(root, JvmBuildSystem.Gradle));
+            }
+            foreach (string value in new[] { "null", "\"freeDebug\"", "\"paidRelease\"", "\"\"", "[]" })
+            {
+                Ask(value);
+                Say();
+            }
+            foreach (string name in names)
+            {
+                Environment.SetEnvironmentVariable(name, root);
+                Say();
+            }
+            Assert.Equal(8, android.Distinct().Count());
+            Assert.Single(gradle.Distinct());
+            Assert.All(android, said => Assert.DoesNotContain("paid", said, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            for (int at = 0; at < names.Length; at++) Environment.SetEnvironmentVariable(names[at], before[at]);
+        }
+    }
+
     internal static JsonObject Golden() =>
         JsonNode.Parse(File.ReadAllText(ProjectHostTests.Example("jdk-resolution.json")))!.AsObject();
 

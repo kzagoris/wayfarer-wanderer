@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A to D (phases 0–9) implemented on 2026-12-21 and 22. Batch E, phase 10, is next: see the [handoff](#handoff-from-batch-d-to-batch-e).
+**Status:** Batches A to D (phases 0–9) and phase 10 of batch E implemented on 2026-12-21 to 23. Phase 11 is next: see the [handoff](#handoff-from-phase-10-to-phase-11).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -132,9 +132,9 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ### Phase 10 — Cover multiplatform and Android variants
 
-- [ ] Add small Gradle fixtures for common and JVM sources, shared dependencies, expect/actual navigation, a second target and Android debug/release plus a flavor with different generated sources. Use the supported plugin and SDK matrix recorded in the test report. Probe the reference server first.
-- [ ] Capture actual target/compilation membership, refinement edges, platform libraries, selected variant, generated directories and boot classpath. Preserve mutually exclusive variants. Reuse the build's selected/default variant when known. Report unresolved selections. Avoid evaluating all combinations eagerly.
-- [ ] Compare the server export and observable behavior for each case. Test changing the active variant removes the previous classpath. Exercise a missing SDK, offline dependencies and unknown plugin version with useful diagnostics.
+- [x] Add small Gradle fixtures for common and JVM sources, shared dependencies, expect/actual navigation, a second target and Android debug/release plus a flavor with different generated sources. Use the supported plugin and SDK matrix recorded in the test report. Probe the reference server first.
+- [x] Capture actual target/compilation membership, refinement edges, platform libraries, selected variant, generated directories and boot classpath. Preserve mutually exclusive variants. Reuse the build's selected/default variant when known. Report unresolved selections. Avoid evaluating all combinations eagerly.
+- [x] Compare the server export and observable behavior for each case. Test changing the active variant removes the previous classpath. Exercise a missing SDK, offline dependencies and unknown plugin version with useful diagnostics.
 - **Exit** — New `KotlinVariantTests` and the phase 9 harness show no lost supported contexts. If the format, tooling or SDK cannot establish parity, keep phase 11 blocked and record exact missing evidence. This phase covers editor import, excluding Android packaging and device tooling.
 
 ### Phase 11 — Give Kotlin the accepted model
@@ -281,7 +281,7 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | B | Done | Phases 3–5, reviewed once each. Full suite passes. See the handoff below. |
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
 | D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
-| E | Next | Unblocked for Gradle and Maven: the server answers by Wayfarer's model. IntelliJ's own projects block the cutover (phase 11). Start at phase 10. |
+| E | Phase 10 done | Multiplatform and Android are imported and projected, equal to the server's own export but for named differences; nothing in production uses it. Full suite passes but for two tests that pass alone. Phase 11 is unblocked for Gradle and Maven; projects IntelliJ builds itself still are not. See the handoff below. |
 | F | Pending | See mixed Kotlin release condition above. |
 | G | Pending | Requires completed consumer and link migrations. |
 
@@ -518,3 +518,33 @@ ends of the wire. Probe the server's own export of a multiplatform and an Androi
 - `RealRepositoryTests` needs dubbo alone: beside jadx it passed the ten minutes without a finished test after which the runner ends a run.
 - Each review found what the brief had not listed. In phase 8: a failed read shown as a default, provenance against its value, secrets in messages, identity by a shared output path. In phase 9: assertions that an empty answer passes, a session let go of and taken again, timings of unequal starts.
   For phase 10 list for each target and variant what a wrong or missing selection must look like, and a positive control beside every "does not see".
+
+### Handoff from phase 10 to phase 11
+
+**Base / commit** — `504afb7e` / "Import multiplatform and Android variants for the Kotlin server". Host protocol 6, cache 12: older caches are evaluated again.
+
+**Works** — `JvmModule.Platforms` has targets, Kotlin source sets with their edges and libraries, and of Android every variant's name with the selected one's contents. It is apart from what production reads, which `ProductionView` pins from the base's own code. The variant asked for is `androidVariant` in `.wayfarer/project.json`, then `lsp.android.variant` or `LSP_ANDROID_VARIANT`, then the server's rule. A library has the variant its users resolved, or none with a reason. `KotlinWorkspaceModel` projects it; every row of `KotlinVariantTests` passes on the real server (271.3588.0; Kotlin 2.4.20, Android plugin 9.5.3, platform 36). **Only tests use it.**
+
+**Phase 11 is unblocked** for Gradle and Maven. Projects IntelliJ builds itself still are not.
+
+**Watch in phase 11**
+- Once, after a faulted reload, a published diagnostic was not the new model's. Cause unknown, no test covers it: `KotlinServerModel.Shows` may let a late one through.
+- Problems of platforms do not make a cached model stale: read `Platforms.Problems` and `IsRetained`.
+- Unread variants beside other Kotlin replace the file without that module, with a gap.
+- Generated folders and `R.jar` are `Awaited` with their tasks.
+
+**Not verified** — Kotlin/Native, `wasmWasi`, multiplatform with an Android target, older Android plugins, isolated projects; several owners of a set and ambiguous artifacts by hand-made models only; the cost to plain JVM builds, read from the code.
+
+**Tests** — Full: 2,926 passed, 122 skipped, two failed under load, each passing alone three times ([to do](../../todo.md)). Acceptance: 352 passed, two skipped. jadx: 0 errors before and after its build. Host: 75 passed.
+
+**Calibration, phase 10** — From start to the end of the gate 4 h 50 min: probe 37, import 18 + 30, projection 40, review 6 (server tests beside it, 18), fixing 26 + 41 + 36, gate 41 minutes. The review found 16 blocking, 16 fixed, some proven in part as above.
+
+| Agent | Calls | Context, average / peak | Cache reads |
+| --- | --- | --- | --- |
+| Probe | 55 | 194k / 277k | 10.4M |
+| Import, continued | 30, 42 | 255k / 401k, 251k / 326k | 7.3M, 10.2M |
+| Projection | 43 | 285k / 379k | 11.9M |
+| Fixing import, continued | 33, 54 | 263k / 365k, 226k / 306k | 8.3M, 12.0M |
+| Fixing projection | 43 | 290k / 372k | 12.1M |
+
+Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seven. No agent ended below the 250k aimed at, so give each less. The full run took 18.7 minutes with its build, acceptance 20, jadx 2.4.

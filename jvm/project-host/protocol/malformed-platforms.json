@@ -1,0 +1,441 @@
+{
+  "bases": {
+    "multiplatform": {
+      "id": "m",
+      "build": ":",
+      "path": ":m",
+      "displayName": "m",
+      "baseDirectory": "/work/m",
+      "languageIds": ["java"],
+      "jvmBuildTarget": null,
+      "runEnvironment": null,
+      "sourceSets": [],
+      "tasks": [],
+      "mainClasses": [],
+      "activeProfiles": [],
+      "absentLibraries": [],
+      "problem": null,
+      "siblings": [],
+      "compilations": [],
+      "platforms": {
+        "targets": [{"name": "jvm", "platform": "jvm", "wasm": null}, {"name": "web", "platform": "wasm", "wasm": "js"}],
+        "sourceSets": [
+          {
+            "id": "m:commonMain",
+            "key": "commonMain",
+            "name": "commonMain",
+            "test": false,
+            "sources": [],
+            "outputs": [],
+            "dependencyModules": { "compile": [] },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": { "dependsOn": [], "friends": [], "uses": [], "owners": [], "settings": null, "unknown": "it was not read", "made": [], "unread": null }
+          },
+          {
+            "id": "m:jvmMain",
+            "key": "jvmMain",
+            "name": "jvmMain",
+            "test": false,
+            "sources": [],
+            "outputs": [],
+            "dependencyModules": { "compile": [] },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": ["commonMain"],
+              "friends": [],
+              "uses": [],
+              "owners": [{"name": "compileKotlinJvm", "target": "jvm", "variant": null}],
+              "settings": null,
+              "unknown": null,
+              "made": [],
+              "unread": null
+            }
+          }
+        ],
+        "compilations": [
+          {
+            "name": "compileKotlinJvm",
+            "language": "kotlin",
+            "target": "jvm",
+            "variant": null,
+            "test": false,
+            "sourceSets": ["jvmMain", "commonMain"],
+            "unplaced": null,
+            "selector": null,
+            "outputs": [],
+            "compiler": null,
+            "kotlin": null,
+            "unknown": "it was not read",
+            "jdk": null,
+            "observed": false
+          },
+          {
+            "name": "compileKotlinWeb",
+            "language": "kotlin",
+            "target": "web",
+            "variant": null,
+            "test": false,
+            "sourceSets": ["commonMain"],
+            "unplaced": null,
+            "selector": null,
+            "outputs": [],
+            "compiler": null,
+            "kotlin": null,
+            "unknown": "it was not read",
+            "jdk": null,
+            "observed": false
+          },
+          {
+            "name": "compileJvmMainJava",
+            "language": "java",
+            "target": "jvm",
+            "variant": null,
+            "test": false,
+            "sourceSets": ["jvmMain"],
+            "unplaced": null,
+            "selector": null,
+            "outputs": [],
+            "compiler": null,
+            "kotlin": null,
+            "unknown": "it was not read",
+            "jdk": null,
+            "observed": false
+          }
+        ],
+        "android": null,
+        "problems": []
+      }
+    },
+    "android": {
+      "id": "m",
+      "build": ":",
+      "path": ":m",
+      "displayName": "m",
+      "baseDirectory": "/work/m",
+      "languageIds": ["java"],
+      "jvmBuildTarget": null,
+      "runEnvironment": null,
+      "sourceSets": [],
+      "tasks": [],
+      "mainClasses": [],
+      "activeProfiles": [],
+      "absentLibraries": [],
+      "problem": null,
+      "siblings": [],
+      "compilations": [],
+      "platforms": {
+        "targets": [{"name": "android", "platform": "androidJvm", "wasm": null}],
+        "sourceSets": [
+          {
+            "id": "m:debug",
+            "key": "debug",
+            "name": "debug",
+            "test": false,
+            "sources": [],
+            "outputs": [],
+            "dependencyModules": { "compile": [] },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": [],
+              "friends": [],
+              "uses": [],
+              "owners": [{"name": "compileDebugKotlin", "target": "android", "variant": "debug"}],
+              "settings": null,
+              "unknown": null,
+              "made": [],
+              "unread": null
+            }
+          }
+        ],
+        "compilations": [
+          {
+            "name": "compileDebugKotlin",
+            "language": "kotlin",
+            "target": "android",
+            "variant": "debug",
+            "test": false,
+            "sourceSets": ["debug"],
+            "unplaced": null,
+            "selector": null,
+            "outputs": [],
+            "compiler": null,
+            "kotlin": null,
+            "unknown": "it was not read",
+            "jdk": null,
+            "observed": false
+          }
+        ],
+        "android": {
+          "pluginVersion": "9.5.3",
+          "variants": ["debug", "release"],
+          "selected": "debug",
+          "selectedBy": "declared",
+          "asked": "request",
+          "unselected": null,
+          "absent": false,
+          "sdk": "/sdk",
+          "bootClasspath": ["/sdk/android.jar"],
+          "unknown": null,
+          "unread": null
+        },
+        "problems": []
+      }
+    }
+  },
+  "cases": [
+    { "name": "as it is", "base": "multiplatform", "refused": false, "edits": {} },
+    { "name": "as it is", "base": "android", "refused": false, "edits": {} },
+    {
+      "name": "a problem, and a field that is not known",
+      "base": "multiplatform",
+      "refused": false,
+      "edits": {
+        "/platforms/problems": ["it could not be read"],
+        "/platforms/sourceSets/1/kotlin/dependsOn": null,
+        "/platforms/sourceSets/1/kotlin/unread": { "dependsOn": "it could not be read" }
+      }
+    },
+    {
+      "name": "a set of two compilations",
+      "base": "multiplatform",
+      "refused": false,
+      "edits": {
+        "/platforms/sourceSets/0/kotlin/owners": [{"name": "compileKotlinJvm", "target": "jvm", "variant": null}, {"name": "compileKotlinWeb", "target": "web", "variant": null}]
+      }
+    },
+    {
+      "name": "no boot classpath, for a reason",
+      "base": "android",
+      "refused": false,
+      "edits": { "/platforms/android/bootClasspath": null, "/platforms/android/unknown": "no SDK" }
+    },
+    {
+      "name": "none selected",
+      "base": "android",
+      "refused": false,
+      "edits": {
+        "/platforms/android/selected": null,
+        "/platforms/android/selectedBy": null,
+        "/platforms/android/unselected": "no variant is called x",
+        "/platforms/sourceSets": [],
+        "/platforms/compilations": []
+      }
+    },
+    { "name": "a list of its platforms missing", "base": "multiplatform", "refused": true, "edits": {"/platforms/problems": null} },
+    { "name": "no targets", "base": "multiplatform", "refused": true, "edits": {"/platforms/targets": null} },
+    { "name": "a problem that says nothing", "base": "multiplatform", "refused": true, "edits": {"/platforms/problems": [" "]} },
+    { "name": "a target twice", "base": "multiplatform", "refused": true, "edits": {"/platforms/targets/1/name": "jvm"} },
+    { "name": "a target with no name", "base": "multiplatform", "refused": true, "edits": {"/platforms/targets/1/name": null} },
+    { "name": "a platform that is none", "base": "multiplatform", "refused": true, "edits": {"/platforms/targets/0/platform": "swift"} },
+    { "name": "a Wasm of the JVM", "base": "multiplatform", "refused": true, "edits": {"/platforms/targets/0/wasm": "js"} },
+    { "name": "a set twice", "base": "multiplatform", "refused": true, "edits": {"/platforms/sourceSets/0/key": "jvmMain"} },
+    { "name": "a set without what Kotlin has", "base": "multiplatform", "refused": true, "edits": {"/platforms/sourceSets/0/kotlin": null} },
+    { "name": "a set with Java's compile", "base": "multiplatform", "refused": true, "edits": {"/platforms/sourceSets/1/compile": "compileJava"} },
+    {
+      "name": "a set that refines itself",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/dependsOn": ["jvmMain"] }
+    },
+    {
+      "name": "a set that refines one that is not there",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/dependsOn": ["nativeMain"] }
+    },
+    {
+      "name": "friends missing without a reason",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/friends": null }
+    },
+    { "name": "uses missing without a reason", "base": "multiplatform", "refused": true, "edits": {"/platforms/sourceSets/1/kotlin/uses": null} },
+    { "name": "made missing without a reason", "base": "multiplatform", "refused": true, "edits": {"/platforms/sourceSets/1/kotlin/made": null} },
+    {
+      "name": "edges missing without a reason",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/dependsOn": null }
+    },
+    {
+      "name": "a reason beside what is known",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/unread": {"friends": "it could not be read"} }
+    },
+    {
+      "name": "a reason for what there is not",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/unread": {"colour": "it could not be read"} }
+    },
+    {
+      "name": "a reason that says nothing",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/friends": null, "/platforms/sourceSets/1/kotlin/unread": {"friends": ""} }
+    },
+    {
+      "name": "a friend that is nothing",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": {
+        "/platforms/sourceSets/1/kotlin/friends": [{"build": null, "module": null, "sourceSet": null, "unresolved": null, "compilation": null, "compilationUnknown": null}]
+      }
+    },
+    { "name": "owners missing", "base": "multiplatform", "refused": true, "edits": {"/platforms/sourceSets/1/kotlin/owners": null} },
+    {
+      "name": "an owner that is not there",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/owners": [{"name": "compileKotlinGone", "target": "jvm", "variant": null}] }
+    },
+    {
+      "name": "an owner that does not compile the set",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/owners": [{"name": "compileKotlinWeb", "target": "web", "variant": null}] }
+    },
+    {
+      "name": "an owner that is Java's",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/1/kotlin/owners": [{"name": "compileJvmMainJava", "target": "jvm", "variant": null}] }
+    },
+    {
+      "name": "an owner twice",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": {
+        "/platforms/sourceSets/1/kotlin/owners": [{"name": "compileKotlinJvm", "target": "jvm", "variant": null}, {"name": "compileKotlinJvm", "target": "jvm", "variant": null}]
+      }
+    },
+    {
+      "name": "a shared set that does not say how it is read",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/sourceSets/0/kotlin/unknown": null }
+    },
+    {
+      "name": "a compilation twice",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/name": "compileKotlinJvm", "/platforms/compilations/1/target": "jvm" }
+    },
+    { "name": "a compilation with no name", "base": "multiplatform", "refused": true, "edits": {"/platforms/compilations/1/name": " "} },
+    {
+      "name": "a compilation of a target that is not there",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/target": "js" }
+    },
+    {
+      "name": "a compilation of a language that is none",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/language": "groovy" }
+    },
+    {
+      "name": "a compilation of a set that is not there",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/sourceSets": ["nativeMain"] }
+    },
+    {
+      "name": "a compilation of a set twice",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/sourceSets": ["commonMain", "commonMain"] }
+    },
+    {
+      "name": "a compilation of no set and no reason",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/sourceSets": [] }
+    },
+    { "name": "a compilation without sets", "base": "multiplatform", "refused": true, "edits": {"/platforms/compilations/1/sourceSets": null} },
+    {
+      "name": "a compilation of a variant without Android",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/variant": "debug" }
+    },
+    {
+      "name": "a compilation without options or a reason",
+      "base": "multiplatform",
+      "refused": true,
+      "edits": { "/platforms/compilations/1/unknown": null }
+    },
+    {
+      "name": "an empty boot classpath",
+      "base": "android",
+      "refused": true,
+      "edits": { "/platforms/android/bootClasspath": [], "/platforms/android/unknown": "no SDK" }
+    },
+    { "name": "an empty boot classpath and no reason", "base": "android", "refused": true, "edits": {"/platforms/android/bootClasspath": []} },
+    { "name": "no boot classpath and no reason", "base": "android", "refused": true, "edits": {"/platforms/android/bootClasspath": null} },
+    { "name": "a boot classpath and a reason", "base": "android", "refused": true, "edits": {"/platforms/android/unknown": "no SDK"} },
+    { "name": "a selected variant there is not", "base": "android", "refused": true, "edits": {"/platforms/android/selected": "paid"} },
+    { "name": "selected by nothing", "base": "android", "refused": true, "edits": {"/platforms/android/selectedBy": null} },
+    { "name": "selected by what is unknown", "base": "android", "refused": true, "edits": {"/platforms/android/selectedBy": "guess"} },
+    { "name": "declared by nobody", "base": "android", "refused": true, "edits": {"/platforms/android/asked": null} },
+    { "name": "inferred, and asked for", "base": "android", "refused": true, "edits": {"/platforms/android/selectedBy": "inferred"} },
+    { "name": "asked for by what is unknown", "base": "android", "refused": true, "edits": {"/platforms/android/asked": "somebody"} },
+    { "name": "no such variant, and one selected", "base": "android", "refused": true, "edits": {"/platforms/android/absent": true} },
+    { "name": "selected and not", "base": "android", "refused": true, "edits": {"/platforms/android/unselected": "no"} },
+    {
+      "name": "none selected and no reason",
+      "base": "android",
+      "refused": true,
+      "edits": { "/platforms/android/selected": null, "/platforms/android/selectedBy": null, "/platforms/sourceSets": [], "/platforms/compilations": [] }
+    },
+    {
+      "name": "none selected, and its sets",
+      "base": "android",
+      "refused": true,
+      "edits": {
+        "/platforms/android/selected": null,
+        "/platforms/android/selectedBy": null,
+        "/platforms/android/unselected": "no",
+        "/platforms/compilations/0/variant": null,
+        "/platforms/sourceSets/0/kotlin/owners/0/variant": null
+      }
+    },
+    {
+      "name": "none selected, and a compilation of none",
+      "base": "android",
+      "refused": true,
+      "edits": {
+        "/platforms/android/selected": null,
+        "/platforms/android/selectedBy": null,
+        "/platforms/android/unselected": "no",
+        "/platforms/sourceSets": [],
+        "/platforms/compilations/0/variant": null,
+        "/platforms/compilations/0/sourceSets": [],
+        "/platforms/compilations/0/unplaced": "why"
+      }
+    },
+    { "name": "a compilation of another variant", "base": "android", "refused": true, "edits": {"/platforms/compilations/0/variant": "release"} },
+    { "name": "a compilation of no variant", "base": "android", "refused": true, "edits": {"/platforms/compilations/0/variant": null} },
+    { "name": "variants missing", "base": "android", "refused": true, "edits": {"/platforms/android/variants": null} },
+    { "name": "a variant twice", "base": "android", "refused": true, "edits": {"/platforms/android/variants": ["debug", "debug"]} },
+    {
+      "name": "an SDK and why it is not known",
+      "base": "android",
+      "refused": true,
+      "edits": { "/platforms/android/unread": {"sdk": "it could not be read"} }
+    }
+  ]
+}

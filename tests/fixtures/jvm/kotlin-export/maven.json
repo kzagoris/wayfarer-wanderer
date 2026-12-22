@@ -211,7 +211,7 @@
       "type": "repository",
       "roots": [
         {
-          "path": "<JAR>/commons-io-2.16.1.jar"
+          "path": "<JAR>/commons-io:commons-io:2.16.1/commons-io-2.16.1.jar"
         }
       ],
       "properties": {
@@ -228,7 +228,7 @@
       "type": "repository",
       "roots": [
         {
-          "path": "<JAR>/commons-lang3-3.17.0.jar"
+          "path": "<JAR>/org.apache.commons:commons-lang3:3.17.0/commons-lang3-3.17.0.jar"
         }
       ],
       "properties": {
@@ -245,7 +245,7 @@
       "type": "repository",
       "roots": [
         {
-          "path": "<JAR>/commons-text-1.12.0.jar"
+          "path": "<JAR>/org.apache.commons:commons-text:1.12.0/commons-text-1.12.0.jar"
         }
       ],
       "properties": {
@@ -262,7 +262,7 @@
       "type": "repository",
       "roots": [
         {
-          "path": "<JAR>/kotlin-stdlib-2.2.20.jar"
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-stdlib:2.2.20/kotlin-stdlib-2.2.20.jar"
         }
       ],
       "properties": {
@@ -279,7 +279,7 @@
       "type": "repository",
       "roots": [
         {
-          "path": "<JAR>/annotations-13.0.jar"
+          "path": "<JAR>/org.jetbrains:annotations:13.0/annotations-13.0.jar"
         }
       ],
       "properties": {
@@ -296,7 +296,7 @@
       "type": "repository",
       "roots": [
         {
-          "path": "<JAR>/probe-1-SNAPSHOT.jar"
+          "path": "<JAR>/wayfarer.counted:probe:1-SNAPSHOT/probe-1-SNAPSHOT.jar"
         }
       ],
       "properties": {
@@ -340,7 +340,7 @@
       "isHmppEnabled": true,
       "pureKotlinSourceFolders": [],
       "kind": "default",
-      "compilerArguments": "J{\"languageVersion\":\"2.2\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:all-open:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/kotlin-allopen-compiler-plugin-embeddable-2.2.20.jar\"]}",
+      "compilerArguments": "J{\"languageVersion\":\"2.2\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:all-open:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-allopen-compiler-plugin-embeddable:2.2.20/kotlin-allopen-compiler-plugin-embeddable-2.2.20.jar\"]}",
       "additionalArguments": "-Xcontext-parameters -opt-in=app.Careful",
       "scriptTemplates": null,
       "scriptTemplatesClasspath": null,

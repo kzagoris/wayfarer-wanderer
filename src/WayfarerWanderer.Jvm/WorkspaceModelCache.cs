@@ -15,7 +15,7 @@ public sealed record CachedWorkspaceModel(WorkspaceSnapshot Snapshot, bool Curre
 /// </summary>
 public static class WorkspaceModelCache
 {
-    public const int Version = 11;
+    public const int Version = 12;
 
     public const string FileName = "workspace-model.json";
 
@@ -42,8 +42,8 @@ public static class WorkspaceModelCache
             Directory.CreateDirectory(folder);
             RemoveAbandoned(folder);
             (HostWorkspaceResult result, bool withheld) = WithoutSecrets(payload.Result);
-            Kept kept = new(Version, payload.Settings, !withheld && payload.Retained.Count == 0 && result.Targets.All(target => target.Problem is null),
-                payload.Jdks, payload.Retained, result, payload.ToolingJvm);
+            Kept kept = new(Version, payload.Settings, !withheld && payload.Retained.Count == 0 && payload.RetainedPlatforms.Count == 0 && result.Targets.All(target => target.Problem is null),
+                payload.Jdks, payload.Retained, result, payload.ToolingJvm, payload.RetainedPlatforms, payload.AndroidSettings);
             // Not AtomicFile.Write, which writes into a file that has another name too, without asking whether it may.
             string temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + Temporary);
             try
@@ -85,11 +85,16 @@ public static class WorkspaceModelCache
         }
         try
         {
-            WorkspaceModelPayload payload = new(kept.Result!, kept.ToolingJvm!, kept.Settings ?? string.Empty, kept.Jdks!) { Retained = kept.Retained ?? [] };
-            WorkspaceSnapshot snapshot = HostModel.ToSnapshot(payload.Result, payload.ToolingJvm);
-            if (payload.Retained.Count > 0)
+            WorkspaceModelPayload payload = new(kept.Result!, kept.ToolingJvm!, kept.Settings ?? string.Empty, kept.Jdks!) { Retained = kept.Retained ?? [], RetainedPlatforms = kept.RetainedPlatforms ?? [], AndroidSettings = kept.AndroidSettings };
+            WorkspaceSnapshot snapshot = HostModel.ToSnapshot(payload.Result, payload.ToolingJvm) with { AndroidSettings = payload.AndroidSettings };
+            if (payload.Retained.Count > 0 || payload.RetainedPlatforms.Count > 0)
             {
-                snapshot = snapshot with { Retained = payload.Retained.Select(at => snapshot.Modules[at].Key).ToHashSet(), IsPartlyOld = true };
+                HashSet<int> old = [.. payload.RetainedPlatforms];
+                snapshot = snapshot with
+                {
+                    Retained = payload.Retained.Select(at => snapshot.Modules[at].Key).ToHashSet(), IsPartlyOld = true,
+                    Modules = [.. snapshot.Modules.Select((module, at) => old.Contains(at) && module.Platforms is { } platforms ? module with { Platforms = platforms with { IsRetained = true } } : module)],
+                };
             }
             if (!HasPaths(snapshot))
             {
@@ -97,6 +102,7 @@ public static class WorkspaceModelCache
             }
             bool stand = snapshot.BuildInputs.Count > 0 && snapshot.BuildInputs.All(Stands);
             return new CachedWorkspaceModel(snapshot, stand && kept.Whole && payload.Settings == (settings?.Invoke(snapshot.BuildSystem) ?? string.Empty)
+                && (settings is null || payload.AndroidSettings is not { } android || !snapshot.Modules.Any(module => module.Platforms?.Android is not null) || android == ProjectJdk.AndroidSettings(root))
                 && payload.Jdks.All(jdk => jdk.Version is { } version && JdkRelease.At(jdk.Home)?.Version == version) && !IsJdkFound(snapshot), payload);
         }
         catch (Exception)
@@ -149,6 +155,7 @@ public static class WorkspaceModelCache
             Add(module.RuntimeToolchain);
             foreach (JvmSourceSet set in module.SourceSets) Add(set.Jdk);
             foreach (JvmCompilation one in module.Compilations) Add(one.Jdk);
+            foreach (JvmCompilation one in module.Platforms?.Compilations ?? []) Add(one.Jdk);
         }
         return missing.Count > 0 && JdkEnvironment.Current.All() is var all && missing.Any(jdk => JdkResolution.Choose(jdk, all) is not null);
     }
@@ -156,7 +163,7 @@ public static class WorkspaceModelCache
     /// <summary>The JDKs an answer has, the one it was imported with and the host's, with the versions they had when it was asked for:
     /// those of the JDKs it was given to choose from (<paramref name="given"/>), and of any other as it is now.</summary>
     internal static IReadOnlyList<HostJvm> JdksOf(HostWorkspaceResult result, HostJvm toolingJvm, IReadOnlyList<HostJdk> given) =>
-        [.. result.Targets.SelectMany(target => (target.SourceSets ?? []).Select(set => set.Jdk).Concat((target.Compilations ?? []).Select(one => one.Jdk)).Append(target.JvmBuildTarget).Append(target.RunEnvironment))
+        [.. result.Targets.SelectMany(target => (target.SourceSets ?? []).Select(set => set.Jdk).Concat((target.Compilations ?? []).Concat(target.Platforms?.Compilations ?? []).Select(one => one.Jdk)).Append(target.JvmBuildTarget).Append(target.RunEnvironment))
             .Select(jdk => jdk?.JavaHome).Append(result.ImportJvm?.Home).Append(toolingJvm.Home).OfType<string>().Distinct(PathNames.Comparer)
             .Select(home => new HostJvm(home, given.FirstOrDefault(jdk => PathNames.Same(jdk.Home, home))?.Version ?? JdkRelease.At(home)?.Version, null, null))];
 
@@ -164,7 +171,7 @@ public static class WorkspaceModelCache
     /// each with its problem now.</summary>
     public static WorkspaceModelPayload Retaining(WorkspaceModelPayload payload, WorkspaceSnapshot accepted, WorkspaceModelPayload? last)
     {
-        if (last is null || accepted.Retained.Count == 0)
+        if (last is null || accepted.Retained.Count == 0 && !accepted.Modules.Any(module => module.Platforms is { IsRetained: true }))
         {
             return payload;
         }
@@ -176,22 +183,26 @@ public static class WorkspaceModelCache
         }
         Dictionary<JvmModuleKey, HostBuildTarget> had = HostModel.ToSnapshot(last.Result, last.ToolingJvm).Modules.Select(module => module.Key).Zip(last.Result.Targets).ToDictionary();
         List<HostBuildTarget> targets = [];
-        List<int> retained = [];
+        List<int> retained = [], platforms = [];
         // The modules of a model are its answer's in order, and those no longer listed follow them.
         for (int at = 0; at < accepted.Modules.Count; at++)
         {
             JvmModule module = accepted.Modules[at];
-            if (accepted.Retained.Contains(module.Key) && had.GetValueOrDefault(module.Key) is { } kept && builds.ContainsKey(kept.Build))
+            HostBuildTarget? now = at < payload.Result.Targets.Count ? payload.Result.Targets[at] : null, before = had.GetValueOrDefault(module.Key);
+            // Of one read in another variant than before there are none of either import's.
+            HostPlatforms? of = module.Platforms is not { } read ? null : read.IsRetained ? before?.Platforms : now?.Platforms;
+            if (of is not null && module.Platforms!.IsRetained) platforms.Add(targets.Count);
+            if (accepted.Retained.Contains(module.Key) && before is { } kept && builds.ContainsKey(kept.Build))
             {
                 retained.Add(targets.Count);
-                targets.Add(kept with { Problem = module.Problem });
+                targets.Add(kept with { Problem = module.Problem, Platforms = of });
             }
-            else if (at < payload.Result.Targets.Count)
+            else if (now is not null)
             {
-                targets.Add(payload.Result.Targets[at]);
+                targets.Add(now with { Platforms = of });
             }
         }
-        return payload with { Result = payload.Result with { Targets = targets }, Retained = retained };
+        return payload with { Result = payload.Result with { Targets = targets }, Retained = retained, RetainedPlatforms = platforms };
     }
 
     /// <summary>An answer without the secrets it may have (<see cref="Secrets"/>), and whether a compiler's argument went: a model that
@@ -206,9 +217,9 @@ public static class WorkspaceModelCache
             return compiler with { Arguments = left };
         }
         // A Kotlin compile's option that has one is not kept at all, and said to be so: what is left of it would be taken for the whole.
-        HostCompilation Kotlin(HostCompilation one)
+        (HostKotlinCompiler?, string?) Settings(HostKotlinCompiler? given, string? unknown)
         {
-            if (one.Kotlin is not { } kotlin) return one;
+            if (given is not { } kotlin) return (given, unknown);
             HashSet<JvmKotlinOption> lost = [.. Enum.GetValues<JvmKotlinOption>().Where(option => kotlin.ValueOf(option) switch
             {
                 IReadOnlyList<string> arguments when option == JvmKotlinOption.Arguments => Secrets.HoldsKotlincs(arguments),
@@ -218,21 +229,50 @@ public static class WorkspaceModelCache
                 string word => Secrets.HasUser(word),
                 _ => false,
             })];
-            if (lost.Count == 0) return one;
+            if (lost.Count == 0) return (kotlin, unknown);
             withheld = true;
             string why = string.Join("; ", lost.Select(option => $"its {JvmKotlinSettings.Name(option)} withheld from the saved model"));
-            return one with { Kotlin = kotlin.Without(lost), Unknown = string.IsNullOrWhiteSpace(one.Unknown) ? why : $"{one.Unknown}; {why}" };
+            return (kotlin.Without(lost), string.IsNullOrWhiteSpace(unknown) ? why : $"{unknown}; {why}");
         }
         string? Words(string? said) => said is null ? null : Secrets.WithoutUsers(said);
+        IReadOnlyDictionary<string, string>? Reasons(IReadOnlyDictionary<string, string>? unread) => unread?.ToDictionary(one => one.Key, one => Secrets.Redacted(one.Value));
+        HostCompilation Compilation(HostCompilation one)
+        {
+            (HostKotlinCompiler? kotlin, string? unknown) = Settings(one.Kotlin, one.Unknown);
+            return one with { Kotlin = kotlin, Compiler = Compiler(one.Compiler), Unknown = Words(unknown), Unplaced = Words(one.Unplaced) };
+        }
+        HostReference Reference(HostReference one) => one.Unresolved is null && one.CompilationUnknown is null ? one
+            : one with { Unresolved = one.Unresolved is { } why ? Secrets.Redacted(why) : null, CompilationUnknown = one.CompilationUnknown is { } unmade ? Secrets.Redacted(unmade) : null };
+        HostSourceSet Set(HostSourceSet set)
+        {
+            HostSourceSet kept = set with
+            {
+                Compiler = Compiler(set.Compiler),
+                DependencyModules = set.DependencyModules?.ToDictionary(scope => scope.Key,
+                    scope => (IReadOnlyList<HostDependencyModule>)[.. scope.Value.Select(entry => entry.Target is { } why ? entry with { Target = Reference(why) } : entry)]),
+            };
+            if (set.Kotlin is not { } kotlin) return kept;
+            (HostKotlinCompiler? settings, string? unknown) = Settings(kotlin.Settings, kotlin.Unknown);
+            return kept with { Kotlin = kotlin with { Settings = settings, Unknown = unknown is null ? null : Secrets.Redacted(unknown), Friends = kotlin.Friends is { } friends ? [.. friends.Select(Reference)] : null, Uses = kotlin.Uses is { } uses ? [.. uses.Select(Reference)] : null, Unread = Reasons(kotlin.Unread) } };
+        }
         IReadOnlyList<HostBuildTarget> targets = [.. result.Targets.Select(target => target with
         {
             // Every place a compiler's arguments travel in: a set has them where no compilation of it is known.
-            SourceSets = target.SourceSets is { } sets ? [.. sets.Select(set => set with { Compiler = Compiler(set.Compiler) })] : null,
-            Compilations = target.Compilations is { } compilations
-                ? [.. compilations.Select(Kotlin).Select(one => one with { Compiler = Compiler(one.Compiler), Unknown = Words(one.Unknown), Unplaced = Words(one.Unplaced) })] : null,
+            SourceSets = target.SourceSets is { } sets ? [.. sets.Select(Set)] : null,
+            Compilations = target.Compilations is { } compilations ? [.. compilations.Select(Compilation)] : null,
+            Platforms = target.Platforms is { } platforms ? platforms with
+            {
+                SourceSets = [.. platforms.SourceSets.Select(Set)], Compilations = [.. platforms.Compilations.Select(Compilation).Select(one => one with { Unknown = one.Unknown is { } why ? Secrets.Redacted(why) : null, Unplaced = one.Unplaced is { } none ? Secrets.Redacted(none) : null })],
+                Problems = [.. platforms.Problems.Select(Secrets.Redacted)],
+                Android = platforms.Android is { } android ? android with
+                {
+                    Unselected = android.Unselected is { } none ? Secrets.Redacted(none) : null, Unknown = android.Unknown is { } unknown ? Secrets.Redacted(unknown) : null, Unread = Reasons(android.Unread),
+                } : null,
+            } : null,
             Problem = Words(target.Problem),
         })];
-        return (result with { Targets = targets }, withheld);
+        // A name that no variant could have is not one, whoever wrote it here.
+        return (result with { Targets = targets, AndroidVariant = result.AndroidVariant is { } asked && ProjectJdk.IsVariantName(asked) ? asked : null }, withheld);
     }
 
     /// <summary>Whether every path of a model parses that is read as one later, by whoever asks whose a file is or compiles by it.
@@ -245,22 +285,32 @@ public static class WorkspaceModelCache
         foreach (JvmModule module in snapshot.Modules)
         {
             if (!IsPath(module.Root)) return false;
-            foreach (JvmSourceSet set in module.SourceSets)
-            {
-                foreach (JvmSourceRoot root in set.Roots)
-                    if (!IsPath(root.Path)) return false;
-                foreach (JvmClasspathEntry entry in set.CompileClasspath)
-                    if (!IsPath(entry.Path)) return false;
-                foreach (JvmClasspathEntry entry in set.RuntimeClasspath)
-                    if (!IsPath(entry.Path)) return false;
-                foreach (JvmLanguageSources language in set.Languages)
-                    if (!ArePaths(language.Folders)) return false;
-                if (!ArePaths(set.Outputs)) return false;
-                if (!HasPaths(set.Compiler)) return false;
-            }
-            foreach (JvmCompilation one in module.Compilations)
-                if (!ArePaths(one.Outputs) || !HasPaths(one.Options) || !HasPaths(one.Kotlin)) return false;
+            if (!HavePaths(module.SourceSets, module.Compilations)) return false;
+            if (module.Platforms is not { } platforms) continue;
+            if (!HavePaths(platforms.SourceSets, platforms.Compilations) || !ArePaths(platforms.Android?.BootClasspath) || platforms.Android?.Sdk is { } sdk && !IsPath(sdk)) return false;
+            foreach (JvmSourceSet set in platforms.SourceSets)
+                if (!HasPaths(set.Kotlin?.Settings)) return false;
         }
+        return true;
+    }
+
+    private static bool HavePaths(IReadOnlyList<JvmSourceSet> sets, IReadOnlyList<JvmCompilation> compilations)
+    {
+        foreach (JvmSourceSet set in sets)
+        {
+            foreach (JvmSourceRoot root in set.Roots)
+                if (!IsPath(root.Path)) return false;
+            foreach (JvmClasspathEntry entry in set.CompileClasspath)
+                if (!IsPath(entry.Path)) return false;
+            foreach (JvmClasspathEntry entry in set.RuntimeClasspath)
+                if (!IsPath(entry.Path)) return false;
+            foreach (JvmLanguageSources language in set.Languages)
+                if (!ArePaths(language.Folders)) return false;
+            if (!ArePaths(set.Outputs)) return false;
+            if (!HasPaths(set.Compiler)) return false;
+        }
+        foreach (JvmCompilation one in compilations)
+            if (!ArePaths(one.Outputs) || !HasPaths(one.Options) || !HasPaths(one.Kotlin)) return false;
         return true;
     }
 
@@ -317,5 +367,6 @@ public static class WorkspaceModelCache
 
     /// <summary>The file: what the evaluation went by, whether the model is all there (no module with a problem, nothing withheld),
     /// the JDKs it had, which modules are an earlier model's, and the answer.</summary>
-    private sealed record Kept(int Version, string? Settings, bool Whole, IReadOnlyList<HostJvm>? Jdks, IReadOnlyList<int>? Retained, HostWorkspaceResult? Result, HostJvm? ToolingJvm);
+    private sealed record Kept(int Version, string? Settings, bool Whole, IReadOnlyList<HostJvm>? Jdks, IReadOnlyList<int>? Retained, HostWorkspaceResult? Result, HostJvm? ToolingJvm,
+        IReadOnlyList<int>? RetainedPlatforms = null, string? AndroidSettings = null);
 }

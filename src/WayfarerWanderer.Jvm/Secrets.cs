@@ -27,6 +27,19 @@ internal static partial class Secrets
 
     public static string WithoutUsers(string said) => UserOfAddress().Replace(said, "://");
 
+    /// <summary>The longest message of <see cref="Redacted"/>, in characters.</summary>
+    internal const int LongestMessage = 500;
+
+    /// <summary>Why something of a module's platforms is not known, without what may be a secret: the host has said it so already (its
+    /// <c>Redaction</c>, the same rules), and what is kept was written by whoever wrote it. An address loses its user and query, <c>-P</c> and
+    /// <c>-D</c> their value, and whatever is called a password, token, secret, key or credential its own.</summary>
+    public static string Redacted(string said)
+    {
+        string left = QueryOfAddress().Replace(WholeUserOfAddress().Replace(said.Length > 8 * LongestMessage ? said[..(8 * LongestMessage)] : said, "://"), "$1");
+        left = NamedValue().Replace(PropertyValue().Replace(left, "$1(withheld)"), "$1(withheld)");
+        return left.Length > LongestMessage ? left[..(LongestMessage - 1)] + "…" : left;
+    }
+
     /// <summary>Words to be shown or logged that a build may have had a part in: each that may be a secret, or is the value of what is one
     /// by its name (<c>--auth-token …</c>, <c>password: …</c>), is said to be withheld.</summary>
     public static string WithoutAny(string said)
@@ -110,6 +123,20 @@ internal static partial class Secrets
     /// <summary>Whether a run has letters and digits, at three bits a character or more, as words with a number after them seldom do.</summary>
     private static bool IsMixed(string run) => run.Any(char.IsAsciiDigit) && run.Any(char.IsAsciiLetter)
         && -run.GroupBy(letter => letter).Select(same => (double)same.Count() / run.Length).Sum(share => share * Math.Log2(share)) >= 3;
+
+    private const string Value = @"(?:""[^""]*""?|'[^']*'?|[^\s'"",;&)\]}]+)";
+
+    [GeneratedRegex(@"://[^/\s'""]*@", RegexOptions.CultureInvariant)]
+    private static partial Regex WholeUserOfAddress();
+
+    [GeneratedRegex(@"(://[^\s'""?#]*)[?#][^\s'""]*", RegexOptions.CultureInvariant)]
+    private static partial Regex QueryOfAddress();
+
+    [GeneratedRegex(@"(?<![\w-])((?:-[PD]|--(?:project|system)-prop[= ])\s?[\w.\-]+=)(?!\(withheld\))" + Value, RegexOptions.CultureInvariant)]
+    private static partial Regex PropertyValue();
+
+    [GeneratedRegex(@"([\w.\-]*(?:passw(?:or)?d|passphrase|token|secret|key|credential|authorization)[\w.\-]*[""']?\s*[=:]\s*)(?:(?:bearer|basic)\s+)?(?!//|\(withheld\))" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NamedValue();
 
     [GeneratedRegex(@"\S+", RegexOptions.CultureInvariant)]
     private static partial Regex Word();

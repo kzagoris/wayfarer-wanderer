@@ -1,0 +1,1620 @@
+{
+  "modules": [
+    {
+      "name": "multiplatform-fixture",
+      "dependencies": [
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/"
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/",
+      "externalProjectId": ":"
+    },
+    {
+      "name": "multiplatform-fixture.consumer",
+      "dependencies": [
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/consumer"
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/consumer",
+      "externalProjectId": ":consumer"
+    },
+    {
+      "name": "multiplatform-fixture.consumer.main",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.jvmMain",
+          "scope": "compile"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains:annotations:13.0",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-jvm:0.28.0",
+          "scope": "runtime"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: commons-io:commons-io:2.16.1",
+          "scope": "runtime"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/consumer/src/main",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/consumer/src/main/kotlin",
+              "type": "java-source"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/consumer",
+      "externalProjectId": ":consumer"
+    },
+    {
+      "name": "multiplatform-fixture.consumer.test",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.consumer.main",
+          "scope": "compile"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.jvmMain",
+          "scope": "compile"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains:annotations:13.0",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-jvm:0.28.0",
+          "scope": "runtime"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: commons-io:commons-io:2.16.1",
+          "scope": "runtime"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/consumer/src/test"
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/consumer",
+      "externalProjectId": ":consumer"
+    },
+    {
+      "name": "multiplatform-fixture.shared",
+      "dependencies": [
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared"
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared",
+      "externalProjectId": ":shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.commonMain",
+      "dependencies": [
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonMain:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu:commonMain:0.28.0",
+          "scope": "compile"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/commonMain",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/commonMain/kotlin",
+              "type": "kotlin-source"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/commonMain/resources",
+              "type": "kotlin-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.commonTest",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu:commonMain:0.28.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test:annotationsCommonMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test:assertionsCommonMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/commonTest",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/commonTest/kotlin",
+              "type": "kotlin-test"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/commonTest/resources",
+              "type": "kotlin-test-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.jsMain",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.webMain",
+          "scope": "compile"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser-js:0.5.0",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-dom-api-compat:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib-js:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-js:0.28.0",
+          "scope": "compile"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/jsMain",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/jsMain/kotlin",
+              "type": "kotlin-source"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/jsMain/resources",
+              "type": "kotlin-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.jsTest",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.webTest",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonTest",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.jsMain",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.webMain",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser-js:0.5.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-dom-api-compat:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test-js:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib-js:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-js:0.28.0",
+          "scope": "test"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/jsTest",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/jsTest/kotlin",
+              "type": "kotlin-test"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/jsTest/resources",
+              "type": "kotlin-test-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.jvmMain",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: commons-io:commons-io:2.16.1",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains:annotations:13.0",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-jvm:0.28.0",
+          "scope": "compile"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/jvmMain",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/jvmMain/kotlin",
+              "type": "java-source"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/jvmMain/java",
+              "type": "java-source"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/jvmMain/resources",
+              "type": "java-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared",
+      "externalProjectId": ":shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.jvmTest",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonTest",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.jvmMain",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test-junit:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: commons-io:commons-io:2.16.1",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains:annotations:13.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-jvm:0.28.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: junit:junit:4.13.2",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.hamcrest:hamcrest-core:1.3",
+          "scope": "test"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/jvmTest",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/jvmTest/kotlin",
+              "type": "java-test"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/jvmTest/java",
+              "type": "java-test"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/jvmTest/resources",
+              "type": "java-test-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared",
+      "externalProjectId": ":shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.wasmJsMain",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.webMain",
+          "scope": "compile"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser-wasm-js:0.5.0",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib-wasm-js:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-wasm-js:0.28.0",
+          "scope": "compile"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/wasmJsMain",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/wasmJsMain/kotlin",
+              "type": "kotlin-source"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/wasmJsMain/resources",
+              "type": "kotlin-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.wasmJsTest",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.webTest",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonTest",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.wasmJsMain",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.webMain",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test-wasm-js:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser-wasm-js:0.5.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib-wasm-js:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu-wasm-js:0.28.0",
+          "scope": "test"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/wasmJsTest",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/wasmJsTest/kotlin",
+              "type": "kotlin-test"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/wasmJsTest/resources",
+              "type": "kotlin-test-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.webMain",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonNonJvmMain:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:webMain:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonMain:2.4.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu:jsAndWasmSharedMain:0.28.0",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu:commonMain:0.28.0",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser:webMain:0.5.0",
+          "scope": "compile"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/webMain",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/webMain/kotlin",
+              "type": "kotlin-source"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/webMain/resources",
+              "type": "kotlin-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    },
+    {
+      "name": "multiplatform-fixture.shared.webTest",
+      "dependencies": [
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonTest",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.webMain",
+          "scope": "test"
+        },
+        {
+          "type": "module",
+          "name": "multiplatform-fixture.shared.commonMain",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonNonJvmMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:webMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu:jsAndWasmSharedMain:0.28.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:atomicfu:commonMain:0.28.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test:annotationsCommonMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlin:kotlin-test:assertionsCommonMain:2.4.20",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser:webMain:0.5.0",
+          "scope": "test"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/shared/src/webTest",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/shared/src/webTest/kotlin",
+              "type": "kotlin-test"
+            },
+            {
+              "path": "<WORKSPACE>/shared/src/webTest/resources",
+              "type": "kotlin-test-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/shared"
+    }
+  ],
+  "libraries": [
+    {
+      "name": "Gradle: commons-io:commons-io:2.16.1",
+      "type": "RUNTIME",
+      "roots": [
+        {
+          "path": "<JAR>/commons-io:commons-io:2.16.1/commons-io-2.16.1.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "commons-io",
+          "artifactId": "commons-io",
+          "version": "2.16.1",
+          "baseVersion": "2.16.1"
+        }
+      }
+    },
+    {
+      "name": "Gradle: junit:junit:4.13.2",
+      "type": "COMPILE",
+      "roots": [
+        {
+          "path": "<JAR>/junit:junit:4.13.2/junit-4.13.2.jar"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.hamcrest:hamcrest-core:1.3",
+      "type": "COMPILE",
+      "roots": [
+        {
+          "path": "<JAR>/org.hamcrest:hamcrest-core:1.3/hamcrest-core-1.3.jar"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-dom-api-compat:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-dom-api-compat:2.4.20/kotlin-dom-api-compat-2.4.20.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib-js:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-stdlib-js:2.4.20/kotlin-stdlib-js-2.4.20.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib-wasm-js:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-stdlib-wasm-js:2.4.20/kotlin-stdlib-wasm-js-2.4.20.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:2.4.20",
+      "type": "COMPILE",
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "org.jetbrains.kotlin",
+          "artifactId": "kotlin-stdlib",
+          "version": "2.4.20",
+          "baseVersion": "2.4.20"
+        }
+      }
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonMain:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlin-kotlin-stdlib-2.4.20-commonMain-MgaIfA.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:commonNonJvmMain:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlin-kotlin-stdlib-2.4.20-commonNonJvmMain-MgaIfA.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:webMain:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlin-kotlin-stdlib-2.4.20-webMain-MgaIfA.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-test-js:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-test-js:2.4.20/kotlin-test-js-2.4.20.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-test-junit:2.4.20",
+      "type": "COMPILE",
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-test-junit:2.4.20/kotlin-test-junit-2.4.20.jar"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-test-wasm-js:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-test-wasm-js:2.4.20/kotlin-test-wasm-js-2.4.20.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-test:2.4.20",
+      "type": "COMPILE",
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-test:2.4.20/kotlin-test-2.4.20.jar"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-test:annotationsCommonMain:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlin-kotlin-test-2.4.20-annotationsCommonMain-7zDpFw.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlin:kotlin-test:assertionsCommonMain:2.4.20",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlin-kotlin-test-2.4.20-assertionsCommonMain-7zDpFw.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:atomicfu-js:0.28.0",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlinx:atomicfu-js:0.28.0/atomicfu-js-0.28.0.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:atomicfu-jvm:0.28.0",
+      "type": "RUNTIME",
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlinx:atomicfu-jvm:0.28.0/atomicfu-jvm-0.28.0.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "org.jetbrains.kotlinx",
+          "artifactId": "atomicfu-jvm",
+          "version": "0.28.0",
+          "baseVersion": "0.28.0"
+        }
+      }
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:atomicfu-wasm-js:0.28.0",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlinx:atomicfu-wasm-js:0.28.0/atomicfu-wasm-js-0.28.0.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:atomicfu:commonMain:0.28.0",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlinx-atomicfu-0.28.0-commonMain-UmPgNA.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:atomicfu:jsAndWasmSharedMain:0.28.0",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlinx-atomicfu-0.28.0-jsAndWasmSharedMain-UmPgNA.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser-js:0.5.0",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlinx:kotlinx-browser-js:0.5.0/kotlinx-browser-js-0.5.0.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser-wasm-js:0.5.0",
+      "type": null,
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains.kotlinx:kotlinx-browser-wasm-js:0.5.0/kotlinx-browser-wasm-js-0.5.0.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains.kotlinx:kotlinx-browser:webMain:0.5.0",
+      "type": null,
+      "roots": [
+        {
+          "path": "<WORKSPACE>/.kotlin/metadata/kotlinTransformedMetadataLibraries/org.jetbrains.kotlinx-kotlinx-browser-0.5.0-webMain-LuyR1Q.klib"
+        }
+      ]
+    },
+    {
+      "name": "Gradle: org.jetbrains:annotations:13.0",
+      "type": "COMPILE",
+      "roots": [
+        {
+          "path": "<JAR>/org.jetbrains:annotations:13.0/annotations-13.0.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "org.jetbrains",
+          "artifactId": "annotations",
+          "version": "13.0",
+          "baseVersion": "13.0"
+        }
+      }
+    }
+  ],
+  "sdks": [
+    {
+      "name": "<JDK>",
+      "type": "JavaSDK",
+      "version": "<version>",
+      "homePath": "<JDK>",
+      "additionalData": ""
+    }
+  ],
+  "kotlinSettings": [
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/consumer/src/main/kotlin"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.consumer.main",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "isTestModule": false,
+      "externalProjectId": "multiplatform-fixture.consumer.main",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "default",
+      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[],\"pluginClasspaths\":[],\"optIn\":[]}",
+      "additionalArguments": null,
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JVM [17]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/commonMain/kotlin",
+        "<WORKSPACE>/shared/src/commonMain/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.commonMain",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "isTestModule": false,
+      "externalProjectId": "multiplatform-fixture.shared.commonMain",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "source_set_holder",
+      "compilerArguments": "M{\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JS []/JVM [17]/Wasm [JS]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/commonTest/kotlin",
+        "<WORKSPACE>/shared/src/commonTest/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.commonTest",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "additionalVisibleModuleNames": [
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "isTestModule": true,
+      "externalProjectId": "multiplatform-fixture.shared.commonTest",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "source_set_holder",
+      "compilerArguments": "M{\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JS []/JVM [17]/Wasm [JS]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/jsMain/kotlin",
+        "<WORKSPACE>/shared/src/jsMain/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.jsMain",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.webMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [
+        "multiplatform-fixture.shared.webMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "isTestModule": false,
+      "externalProjectId": "multiplatform-fixture.shared.jsMain",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "compilation_and_source_set_holder",
+      "compilerArguments": "S{\"target\":\"es5\",\"outputDir\":\"\\u003CWORKSPACE\\u003E/shared/build/classes/kotlin/js/main\",\"moduleName\":\"multiplatform-fixture:shared\",\"sourceMap\":true,\"sourceMapEmbedSources\":\"never\",\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"fragmentRefines\":[\"jsMain:webMain\",\"webMain:commonMain\"],\"fragments\":[\"jsMain\",\"webMain\",\"commonMain\"],\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xir-module-name=multiplatform-fixture:shared -Xir-per-module-output-name=multiplatform-fixture-shared -main call -nopack -Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JS []",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/jsTest/kotlin",
+        "<WORKSPACE>/shared/src/jsTest/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.jsTest",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.webTest",
+        "multiplatform-fixture.shared.commonTest"
+      ],
+      "additionalVisibleModuleNames": [
+        "multiplatform-fixture.shared.jsMain",
+        "multiplatform-fixture.shared.webMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [
+        "multiplatform-fixture.shared.webTest",
+        "multiplatform-fixture.shared.commonTest"
+      ],
+      "isTestModule": true,
+      "externalProjectId": "multiplatform-fixture.shared.jsTest",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "compilation_and_source_set_holder",
+      "compilerArguments": "S{\"target\":\"es5\",\"outputDir\":\"\\u003CWORKSPACE\\u003E/shared/build/classes/kotlin/js/test\",\"moduleName\":\"multiplatform-fixture:shared_test\",\"sourceMap\":true,\"sourceMapEmbedSources\":\"never\",\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"fragmentRefines\":[\"jsTest:webTest\",\"webTest:commonTest\"],\"fragments\":[\"jsTest\",\"webTest\",\"commonTest\"],\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xir-module-name=multiplatform-fixture:shared_test -Xir-per-module-output-name=multiplatform-fixture-shared-test -main call -nopack -Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JS []",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/jvmMain/kotlin",
+        "<WORKSPACE>/shared/src/jvmMain/java",
+        "<WORKSPACE>/shared/src/jvmMain/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.jvmMain",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "isTestModule": false,
+      "externalProjectId": "multiplatform-fixture.shared.jvmMain",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "compilation_and_source_set_holder",
+      "compilerArguments": "J{\"allowNoSourceFiles\":true,\"destination\":\"\\u003CWORKSPACE\\u003E/shared/build/classes/kotlin/jvm/main\",\"jvmTarget\":\"17\",\"moduleName\":\"multiplatform-fixture:shared\",\"noReflect\":true,\"noStdlib\":true,\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"fragmentRefines\":[\"jvmMain:commonMain\"],\"fragments\":[\"jvmMain\",\"commonMain\"],\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JVM [17]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/jvmTest/kotlin",
+        "<WORKSPACE>/shared/src/jvmTest/java",
+        "<WORKSPACE>/shared/src/jvmTest/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.jvmTest",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.commonTest"
+      ],
+      "additionalVisibleModuleNames": [
+        "multiplatform-fixture.shared.jvmMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [
+        "multiplatform-fixture.shared.commonTest"
+      ],
+      "isTestModule": true,
+      "externalProjectId": "multiplatform-fixture.shared.jvmTest",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "compilation_and_source_set_holder",
+      "compilerArguments": "J{\"allowNoSourceFiles\":true,\"destination\":\"\\u003CWORKSPACE\\u003E/shared/build/classes/kotlin/jvm/test\",\"jvmTarget\":\"17\",\"moduleName\":\"multiplatform-fixture:shared_test\",\"noReflect\":true,\"noStdlib\":true,\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"fragmentRefines\":[\"jvmTest:commonTest\"],\"fragments\":[\"jvmTest\",\"commonTest\"],\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JVM [17]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/wasmJsMain/kotlin",
+        "<WORKSPACE>/shared/src/wasmJsMain/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.wasmJsMain",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.webMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [
+        "multiplatform-fixture.shared.webMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "isTestModule": false,
+      "externalProjectId": "multiplatform-fixture.shared.wasmJsMain",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "compilation_and_source_set_holder",
+      "compilerArguments": "W{\"outputDir\":\"\\u003CWORKSPACE\\u003E/shared/build/classes/kotlin/wasmJs/main\",\"moduleName\":\"multiplatform-fixture:shared\",\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"fragmentRefines\":[\"wasmJsMain:webMain\",\"webMain:commonMain\"],\"fragments\":[\"wasmJsMain\",\"webMain\",\"commonMain\"],\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xwasm-target=wasm-js -Xir-module-name=multiplatform-fixture:shared -Xir-per-module-output-name=multiplatform-fixture-shared -main call -nopack -source-map -source-map-embed-sources never -Xexpect-actual-classes -opt-in kotlin.js.ExperimentalWasmJsInterop es5",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "Wasm [JS]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/wasmJsTest/kotlin",
+        "<WORKSPACE>/shared/src/wasmJsTest/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.wasmJsTest",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.webTest",
+        "multiplatform-fixture.shared.commonTest"
+      ],
+      "additionalVisibleModuleNames": [
+        "multiplatform-fixture.shared.wasmJsMain",
+        "multiplatform-fixture.shared.webMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [
+        "multiplatform-fixture.shared.webTest",
+        "multiplatform-fixture.shared.commonTest"
+      ],
+      "isTestModule": true,
+      "externalProjectId": "multiplatform-fixture.shared.wasmJsTest",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "compilation_and_source_set_holder",
+      "compilerArguments": "W{\"outputDir\":\"\\u003CWORKSPACE\\u003E/shared/build/classes/kotlin/wasmJs/test\",\"moduleName\":\"multiplatform-fixture:shared_test\",\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"fragmentRefines\":[\"wasmJsTest:webTest\",\"webTest:commonTest\"],\"fragments\":[\"wasmJsTest\",\"webTest\",\"commonTest\"],\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xwasm-target=wasm-js -Xir-module-name=multiplatform-fixture:shared_test -Xir-per-module-output-name=multiplatform-fixture-shared-test -main call -nopack -source-map -source-map-embed-sources never -Xexpect-actual-classes es5",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "Wasm [JS]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/webMain/kotlin",
+        "<WORKSPACE>/shared/src/webMain/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.webMain",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "isTestModule": false,
+      "externalProjectId": "multiplatform-fixture.shared.webMain",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "source_set_holder",
+      "compilerArguments": "M{\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JS []/Wasm [JS]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/shared/src/webTest/kotlin",
+        "<WORKSPACE>/shared/src/webTest/resources"
+      ],
+      "configFileItems": [],
+      "module": "multiplatform-fixture.shared.webTest",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [
+        "multiplatform-fixture.shared.commonTest"
+      ],
+      "additionalVisibleModuleNames": [
+        "multiplatform-fixture.shared.webMain",
+        "multiplatform-fixture.shared.commonMain"
+      ],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "isTestModule": true,
+      "externalProjectId": "multiplatform-fixture.shared.webTest",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "source_set_holder",
+      "compilerArguments": "M{\"autoAdvanceLanguageVersion\":false,\"autoAdvanceApiVersion\":false,\"multiPlatform\":true,\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-jvm:2.4.20/kotlin-scripting-jvm-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-scripting-common:2.4.20/kotlin-scripting-common-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-script-runtime:2.4.20/kotlin-script-runtime-2.4.20.jar\",\"\\u003CJAR\\u003E/org.jetbrains:annotations:13.0/annotations-13.0.jar\"],\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\"}",
+      "additionalArguments": "-Xexpect-actual-classes",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JS []/Wasm [JS]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    }
+  ],
+  "javaSettings": [
+    {
+      "module": "multiplatform-fixture.consumer",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "languageLevelId": "JDK_17",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.consumer.main",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/consumer/build/classes/java/main",
+        "<WORKSPACE>/consumer/build/classes/kotlin/main",
+        "<WORKSPACE>/consumer/build/resources/main"
+      ],
+      "languageLevelId": "JDK_17",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.consumer.test",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/consumer/build/classes/java/test",
+        "<WORKSPACE>/consumer/build/classes/kotlin/test",
+        "<WORKSPACE>/consumer/build/resources/test"
+      ],
+      "languageLevelId": "JDK_17",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.commonMain",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.commonTest",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.jsMain",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/shared/build/classes/kotlin/js/main",
+        "<WORKSPACE>/shared/build/processedResources/js/main"
+      ],
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.jsTest",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/shared/build/classes/kotlin/js/test",
+        "<WORKSPACE>/shared/build/processedResources/js/test"
+      ],
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.jvmMain",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/shared/build/classes/java/jvmMain",
+        "<WORKSPACE>/shared/build/classes/kotlin/jvm/main",
+        "<WORKSPACE>/shared/build/processedResources/jvm/main"
+      ],
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.jvmTest",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/shared/build/classes/java/jvmTest",
+        "<WORKSPACE>/shared/build/classes/kotlin/jvm/test",
+        "<WORKSPACE>/shared/build/processedResources/jvm/test"
+      ],
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.wasmJsMain",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/shared/build/classes/kotlin/wasmJs/main",
+        "<WORKSPACE>/shared/build/processedResources/wasmJs/main"
+      ],
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.wasmJsTest",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/shared/build/classes/kotlin/wasmJs/test",
+        "<WORKSPACE>/shared/build/processedResources/wasmJs/test"
+      ],
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.webMain",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "multiplatform-fixture.shared.webTest",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "languageLevelId": "JDK_24",
+      "manifestAttributes": {}
+    }
+  ],
+  "externalSystem": "GRADLE"
+}

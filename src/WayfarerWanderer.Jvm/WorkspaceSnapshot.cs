@@ -83,6 +83,18 @@ public sealed record JvmClasspathEntry(string Path, string? Coordinates, string?
 
     /// <summary>Why it is not known which source set an entry of the workspace's own is made of; null where it is, and for a library.</summary>
     public string? Unresolved { get; init; }
+
+    /// <summary>The compilation of another module's <see cref="JvmModule.Platforms"/> that made it, by the target or the variant the build
+    /// tool resolved, whichever sets that has; null for what no such made, and where the build tool does not say. Beside
+    /// <see cref="Target"/>, which stays as Java's view of the workspace has it.</summary>
+    public JvmCompilationKey? MadeBy { get; init; }
+
+    /// <summary>Why it is not known which compilation of a module with platforms made it; null where it is, and for what no such made.</summary>
+    public string? MadeByUnknown { get; init; }
+
+    /// <summary>The module it is of, on a classpath of <see cref="JvmPlatforms"/> where that is known and which of its sets is not, as of an Android library
+    /// with no variant selected; null for any other.</summary>
+    public JvmModuleKey? Module { get; init; }
 }
 
 /// <summary>What a set is known to use in a scope (<c>compile</c> or <c>runtime</c>) and no file is known for, as two modules
@@ -133,6 +145,9 @@ public sealed record JvmSourceSet(
     /// <summary>The folders the build writes sources of the set to, and what writes them; <see cref="GeneratedSources"/> says
     /// which are there.</summary>
     public IReadOnlyList<JvmGenerator> Generators { get; init; } = [];
+
+    /// <summary>What Kotlin has of a set of <see cref="JvmPlatforms"/>; null for any other.</summary>
+    public JvmKotlinSet? Kotlin { get; init; }
 }
 
 /// <summary>One run of a compiler that the build has, over the sources of one set, several, or none that is known. It is there
@@ -140,7 +155,7 @@ public sealed record JvmSourceSet(
 /// several, as a multi-release jar's sources are.</summary>
 /// <param name="Key">Which one it is.</param>
 /// <param name="Language">What it compiles: <c>java</c> or <c>kotlin</c>.</param>
-/// <param name="Target">What it compiles for: <c>jvm</c>.</param>
+/// <param name="Target">What it compiles for: <c>jvm</c>, or the <see cref="JvmKotlinTarget"/> of that name of one in <see cref="JvmPlatforms"/>.</param>
 /// <param name="IsTest">Whether it compiles tests.</param>
 /// <param name="Sets">The sets of its module whose sources it takes, in the build's order; empty where none is known to hold them.</param>
 public sealed record JvmCompilation(JvmCompilationKey Key, string Language, string Target, bool IsTest, IReadOnlyList<JvmSourceSetKey> Sets)
@@ -151,6 +166,9 @@ public sealed record JvmCompilation(JvmCompilationKey Key, string Language, stri
 
     /// <summary>The folders it writes classes to; none where that is not known, and for one that only runs annotation processors.</summary>
     public IReadOnlyList<string> Outputs { get; init; } = [];
+
+    /// <summary>The Android variant it is of; null for none.</summary>
+    public string? Variant => Key.Variant;
 
     /// <summary>What a Java one compiles with; null for Kotlin's, and where that is not known (<see cref="Unknown"/>).</summary>
     public JvmCompilerSettings? Options { get; init; }
@@ -194,7 +212,11 @@ public sealed record JvmLanguageSources(string Language, IReadOnlyList<string> F
 
 /// <summary>A file a build evaluation read, stamped as it was read: last write in milliseconds since the epoch and
 /// length, -1 for one that was absent.</summary>
-public sealed record JvmBuildInput(string Path, long Modified, long Length);
+public sealed record JvmBuildInput(string Path, long Modified, long Length)
+{
+    /// <summary>Whether only <see cref="JvmModule.Platforms"/> are read by it, and nothing that is compiled or run now: a change to it is another import all the same.</summary>
+    public bool IsPlatforms { get; init; }
+}
 
 public sealed record JvmModule(
     string Id,
@@ -271,6 +293,10 @@ public sealed record JvmModule(
     /// <summary>Why part of the module could not be evaluated (a dependency that does not resolve, a missing toolchain)
     /// while the rest of it stands; null when it evaluated whole.</summary>
     public string? Problem { get; init; }
+
+    /// <summary>What a multiplatform or an Android module is compiled for, which nothing but the Kotlin server's projection goes by; null
+    /// for any other module.</summary>
+    public JvmPlatforms? Platforms { get; init; }
 
     /// <summary>Whether nothing of the module could be evaluated: its build file is wrong, and the others' stand.</summary>
     public bool Failed => Problem is not null && SourceSets.Count == 0;
@@ -353,6 +379,12 @@ public sealed record WorkspaceSnapshot(
 
     /// <summary>The folder an IntelliJ project compiles into (<c>out</c>), when this snapshot is one.</summary>
     public string? OutputRoot { get; init; }
+
+    /// <summary>The Android variant the import asked for; null where it left that to the rule (<see cref="JvmAndroid.SelectedBy"/>).</summary>
+    public string? AndroidVariant { get; init; }
+
+    /// <summary>What an import of an Android module went by that no file of the build says (<see cref="ProjectJdk.AndroidSettings"/>); null where nobody asked.</summary>
+    public string? AndroidSettings { get; init; }
 
     /// <summary>The files the evaluation read: a change to one means the snapshot may no longer stand.</summary>
     public IReadOnlyList<JvmBuildInput> BuildInputs { get; init; } = [];
@@ -493,6 +525,9 @@ public sealed record WorkspaceSnapshot(
         if (last is null || failed.Count == 0 || !Passenger.Core.PathNames.Same(last.Root, Root)) return this;
         Dictionary<JvmModuleKey, JvmModule> before = last.Modules.ToDictionary(module => module.Key);
         HashSet<JvmModuleKey> retained = [];
+        bool isSameChoice = ChoosesAs(last, failed);
+        bool UsesFailed(JvmPlatforms platforms) => platforms.SourceSets.Any(set => set.CompileClasspath.Any(entry => entry.Target is { } used && failed.Contains(used.Module))
+            || set.Kotlin?.Uses.Any(used => used.Target is { } other && failed.Contains(other.Module)) == true);
         // Gradle's settings and IntelliJ's modules.xml list every module; a Maven POM that has no sources of its own lists some.
         List<JvmModule> unlisted = [];
         if (BuildSystem == JvmBuildSystem.Maven)
@@ -519,9 +554,72 @@ public sealed record WorkspaceSnapshot(
             JvmModule? kept = module.Problem is { } problem && before.GetValueOrDefault(module.Key) is { SourceSets.Count: > 0 } had
                 && (module.Failed || (had.Problem is null || last.Retained.Contains(had.Key)) && Uses(had)) ? had with { Problem = problem } : null;
             if (kept is not null) retained.Add(module.Key);
-            modules.Add(kept ?? module);
+            modules.Add(WithPlatforms(kept ?? module, module));
         }
-        return this with { IsPartlyOld = true, Modules = [.. modules, .. unlisted], Retained = retained };
+        return Compatible(this with { IsPartlyOld = true, Modules = [.. modules, .. unlisted], Retained = retained });
+
+        // Platforms are kept apart from the module's own view of itself, and by more: never those of another variant than this import has or would have.
+        JvmModule WithPlatforms(JvmModule kept, JvmModule now)
+        {
+            JvmPlatforms? old = before.GetValueOrDefault(now.Key)?.Platforms;
+            bool isLost = now.Platforms is { } read ? read.Problems.Count > 0 && old is { Problems.Count: 0 } && UsesFailed(old) && read.Android is null == old.Android is null
+                    || IsUntold(read.Android, old?.Android)
+                : now.Failed || retained.Contains(now.Key);
+            return isLost && old is not null && (old.Android is null || isSameChoice) ? kept with { Platforms = old with { IsRetained = true } } : kept with { Platforms = now.Platforms };
+        }
+    }
+
+    /// <summary>Whether this import chose, and for what failed in it would choose, the Android variants that <paramref name="last"/> did: it went by the same
+    /// settings, each module read both times has the same selection whole, and no file but the failed modules' own is another. A variant follows of all the
+    /// build's scripts (a fallback of the one that uses a library, the names there are), so what a changed one makes of a module that failed is not known.</summary>
+    private bool ChoosesAs(WorkspaceSnapshot last, HashSet<JvmModuleKey> failed)
+    {
+        if (last.AndroidVariant != AndroidVariant || last.AndroidSettings != AndroidSettings) return false;
+        Dictionary<JvmModuleKey, JvmAndroid> before = last.Modules.Where(module => module.Platforms?.Android is not null).ToDictionary(module => module.Key, module => module.Platforms!.Android!);
+        foreach (JvmModule module in Modules)
+            if (module.Platforms?.Android is { } now && before.GetValueOrDefault(module.Key) is { } then && !now.IsSelectedAs(then) && !IsUntold(now, then)) return false;
+        string[] roots = [.. Modules.Where(module => failed.Contains(module.Key)).Select(module => module.Root)];
+        // The nearest module's: the root's script is not a failed one's for lying above it, nor is what a module below a failed one has.
+        bool IsOfFailed(string path) => Modules.Where(module => Passenger.Core.PathNames.IsUnder(path, module.Root)).MaxBy(module => module.Root.Length) is { } of && roots.Contains(of.Root);
+        Dictionary<string, JvmBuildInput> inputs = new(Passenger.Core.PathNames.Comparer);
+        foreach (JvmBuildInput input in last.BuildInputs) inputs[input.Path] = input;
+        foreach (JvmBuildInput input in BuildInputs)
+            if (inputs.Remove(input.Path, out JvmBuildInput? then) ? then != input && !IsOfFailed(input.Path) : !IsOfFailed(input.Path)) return false;
+        return inputs.Keys.All(IsOfFailed);
+    }
+
+    /// <summary>Whether a module had a variant and has none now, which nobody asked for: beside a module that failed that is for not knowing what uses it.</summary>
+    private static bool IsUntold(JvmAndroid? now, JvmAndroid? then) => now is { Selected: null, Asked: null } && then is { Selected: not null };
+
+    /// <summary>A model some of whose modules are an earlier import's, with no such module as it was where it is compiled with a variant that its dependency
+    /// is not read in now: its platforms go, and of its own view what named the compilation.</summary>
+    private static WorkspaceSnapshot Compatible(WorkspaceSnapshot snapshot)
+    {
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            HashSet<JvmCompilationKey> read = [.. snapshot.Modules.SelectMany(module => module.Platforms?.Compilations ?? []).Select(one => one.Key)];
+            bool IsGone(JvmClasspathEntry entry) => entry.MadeBy is { } made && !read.Contains(made);
+            List<JvmModule> modules = [];
+            foreach (JvmModule module in snapshot.Modules)
+            {
+                JvmModule kept = module;
+                if (module.Platforms is { IsRetained: true } platforms && platforms.SourceSets.Any(set => set.CompileClasspath.Any(IsGone))) kept = kept with { Platforms = null };
+                if (snapshot.Retained.Contains(module.Key) && module.SourceSets.Any(set => set.CompileClasspath.Concat(set.RuntimeClasspath).Any(IsGone)))
+                    kept = kept with
+                    {
+                        SourceSets = [.. kept.SourceSets.Select(set => set with
+                        {
+                            CompileClasspath = [.. set.CompileClasspath.Select(entry => IsGone(entry) ? Unmade(entry) : entry)], RuntimeClasspath = [.. set.RuntimeClasspath.Select(entry => IsGone(entry) ? Unmade(entry) : entry)],
+                        })],
+                    };
+                changed |= !ReferenceEquals(kept, module);
+                modules.Add(kept);
+            }
+            if (changed) snapshot = snapshot with { Modules = modules };
+        }
+        return snapshot;
+        static JvmClasspathEntry Unmade(JvmClasspathEntry entry) => entry with { MadeBy = null, MadeByUnknown = "it is of an earlier import, and the module that made it is not read so now" };
     }
 
     /// <summary>The modules a person or a saved configuration may mean by a name: every one of that id, else of that id in another case, else

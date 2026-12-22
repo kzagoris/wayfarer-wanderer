@@ -346,7 +346,7 @@ public sealed class KotlinWorkspaceExportTests
             }
             KotlinDisk disk = Everything with { HasFile = file => !file.EndsWith("lost", StringComparison.Ordinal), HasFolder = folder => !folder.Contains("hunter2", StringComparison.Ordinal) || !word.Contains("JDK", StringComparison.Ordinal) };
             KotlinProjection made = Of(Snapshot(module with { SourceSets = [main], Compilations = [compile with { Kotlin = kotlin }] }), disk);
-            string all = JsonSerializer.Serialize(made.Workspace, KotlinWorkspace.Json) + Gaps(made) + string.Join('\n', made.Gaps) + string.Join('\n', made.Awaited);
+            string all = JsonSerializer.Serialize(made.Workspace, KotlinWorkspace.Json) + Gaps(made) + string.Join('\n', made.Gaps) + string.Join('\n', made.Awaited.Select(one => $"{one.Path} {string.Join(' ', one.Producers)}"));
             Assert.DoesNotContain("hunter2", all, StringComparison.Ordinal);
             // A library has its file's name in place of its own, which says nothing less.
             Assert.True(made.Gaps.Count > 0 || word == "library", $"{word}: {secret} is left out without a word");
@@ -413,7 +413,7 @@ public sealed class KotlinWorkspaceExportTests
         KotlinProjection before = Of(snapshot, disk);
         there = true;
         KotlinProjection after = Of(snapshot, disk);
-        Assert.Equal([generated], before.Awaited);
+        Assert.Equal([generated], before.Awaited.Select(one => one.Path));
         Assert.Single(before.Workspace!.Modules[0].ContentRoots);
         Assert.Empty(after.Awaited);
         Assert.Equal([false, true], after.Workspace!.Modules[0].ContentRoots.Select(root => Assert.Single(root.SourceRoots).Generated));
@@ -421,5 +421,44 @@ public sealed class KotlinWorkspaceExportTests
         // The classes of a set's other languages, as a compile since the import gave them, to it and to what uses it.
         KotlinProjection bridged = KotlinWorkspaceModels.Of(snapshot.Queries.Observing(new(snapshot, 1) { Classes = new Dictionary<JvmSourceSetKey, string> { [main.Key] = classes } }, Cancel), disk, Cancel);
         Assert.Equal(($"{PathNames.Slashed(classes)} compile, moduleSource, 21", $"app.main provided, {PathNames.Slashed(classes)} provided, moduleSource, 21"), (Uses(bridged, "app.main"), Uses(bridged, "app.test")));
+    }
+
+    /// <summary>A comparison with a server's export sees one file in the place of another that is called the same: of two variants of a library, of the project's own and a
+    /// library's, and of two versions or two groups.</summary>
+    [Theory]
+    [InlineData("android-paid", "createFullJarDebug/full.jar", "createFullJarRelease/full.jar")]
+    [InlineData("android", "bundleFreeDebugClassesToCompileJar/classes.jar", "tracing-1.2.0/jars/classes.jar")]
+    [InlineData("gradle", "commons-lang3-3.14.0.jar", "commons-lang3-3.17.0.jar")]
+    public void AComparisonTellsTwoFilesOfOneName(string kept, string one, string other)
+    {
+        string text = File.ReadAllText(KotlinExportProjects.Kept(kept));
+        SortedDictionary<(string Module, string Field), string> Told(Action<JsonNode>? change = null)
+        {
+            JsonNode whole = JsonNode.Parse(text)!;
+            change?.Invoke(whole);
+            return KotlinExportProjects.Described(whole, Work, isFolded: false);
+        }
+        static JsonNode Library(JsonNode whole, string file) => Assert.Single(whole["libraries"]!.AsArray(), library => library!["roots"]![0]!["path"]!.GetValue<string>().EndsWith(file, StringComparison.Ordinal))!;
+        string[] Changed(Action<JsonNode> change)
+        {
+            var (before, after) = (Told(), Told(change));
+            Assert.Equal(before.Keys, after.Keys);
+            return [.. before.Keys.Where(key => before[key] != after[key]).Select(key => key.Field).Distinct()];
+        }
+        Assert.Empty(Changed(_ => { }));
+        // The files change places, and then what uses the one uses the other.
+        Assert.Contains("uses", Changed(whole =>
+        {
+            JsonNode a = Library(whole, one)["roots"]![0]!, b = Library(whole, other)["roots"]![0]!;
+            (a["path"], b["path"]) = (b["path"]!.GetValue<string>(), a["path"]!.GetValue<string>());
+        }));
+        Assert.Equal(["uses"], Changed(whole =>
+        {
+            string first = Library(whole, one)["name"]!.GetValue<string>(), second = Library(whole, other)["name"]!.GetValue<string>();
+            foreach (JsonNode? on in whole["modules"]!.AsArray().SelectMany(module => module!["dependencies"]!.AsArray()))
+                if (on!["name"]?.GetValue<string>() is { } name && (name == first || name == second)) on["name"] = name == first ? second : first;
+        }));
+        // One that is another file altogether.
+        Assert.Equal(["libraries", "uses"], Changed(whole => Library(whole, other)["roots"]![0]!["path"] = Library(whole, other)["roots"]![0]!["path"]!.GetValue<string>().Replace(".jar", "-other.jar", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
     }
 }

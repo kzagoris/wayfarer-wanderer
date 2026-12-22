@@ -1,0 +1,403 @@
+workspace: Gradle build <root>/settings.gradle.kts output - partly old False
+workspace build[0]: : is <root> of Gradle <root> settings.gradle.kts
+workspace main[0]: consumer.UseKt of main
+.: module multiplatform-fixture in <root>
+. key: : in <root>
+consumer: module consumer in <root>/consumer
+consumer key: :consumer in <root>
+consumer main[0]: consumer.UseKt of main in <root>/consumer/src/main/kotlin/consumer/Use.kt
+consumer:main: set main test False
+consumer:main key: main of :consumer in <root>
+consumer:main root[0]: MainJava <root>/consumer/src/main/java
+consumer:main root[1]: MainKotlin <root>/consumer/src/main/kotlin
+consumer:main root[2]: MainResources <root>/consumer/src/main/resources
+consumer:main output[0]: <root>/consumer/build/classes/java/main
+consumer:main output[1]: <root>/consumer/build/classes/kotlin/main
+consumer:main output[2]: <root>/consumer/build/resources/main
+consumer:main compile[0]: <root>/shared/build/libs/shared-jvm.jar library - set shared:main
+consumer:main compile[1]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+consumer:main compile[2]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+consumer:main runtime[0]: <root>/consumer/build/classes/java/main library - set consumer:main
+consumer:main runtime[1]: <root>/consumer/build/classes/kotlin/main library - set consumer:main
+consumer:main runtime[2]: <root>/consumer/build/resources/main library - set consumer:main
+consumer:main runtime[3]: <root>/shared/build/libs/shared-jvm.jar library - set shared:main
+consumer:main runtime[4]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar library org.jetbrains.kotlinx:atomicfu-jvm:0.28.0 set -
+consumer:main runtime[5]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+consumer:main runtime[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+consumer:main runtime[7]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar library commons-io:commons-io:2.16.1 set -
+consumer:main compile target[0]: unresolved, module shared has no source set main
+consumer:main compile target[1]: library
+consumer:main compile target[2]: library
+consumer:main runtime target[0]: main of :consumer in <root>
+consumer:main runtime target[1]: main of :consumer in <root>
+consumer:main runtime target[2]: main of :consumer in <root>
+consumer:main runtime target[3]: unresolved, module shared has no source set main
+consumer:main runtime target[4]: library
+consumer:main runtime target[5]: library
+consumer:main runtime target[6]: library
+consumer:main runtime target[7]: library
+consumer:main own compilation: compileJava
+consumer:main compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/consumer/build/generated/sources/annotationProcessor/java/main source output -
+consumer:test: set test test True
+consumer:test key: test of :consumer in <root>
+consumer:test root[0]: TestJava <root>/consumer/src/test/java
+consumer:test root[1]: TestKotlin <root>/consumer/src/test/kotlin
+consumer:test root[2]: TestResources <root>/consumer/src/test/resources
+consumer:test output[0]: <root>/consumer/build/classes/java/test
+consumer:test output[1]: <root>/consumer/build/classes/kotlin/test
+consumer:test output[2]: <root>/consumer/build/resources/test
+consumer:test compile[0]: <root>/consumer/build/classes/java/main library - set consumer:main
+consumer:test compile[1]: <root>/consumer/build/classes/kotlin/main library - set consumer:main
+consumer:test compile[2]: <root>/shared/build/libs/shared-jvm.jar library - set shared:main
+consumer:test compile[3]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+consumer:test compile[4]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+consumer:test runtime[0]: <root>/consumer/build/classes/java/test library - set consumer:test
+consumer:test runtime[1]: <root>/consumer/build/classes/kotlin/test library - set consumer:test
+consumer:test runtime[2]: <root>/consumer/build/resources/test library - set consumer:test
+consumer:test runtime[3]: <root>/consumer/build/classes/java/main library - set consumer:main
+consumer:test runtime[4]: <root>/consumer/build/classes/kotlin/main library - set consumer:main
+consumer:test runtime[5]: <root>/consumer/build/resources/main library - set consumer:main
+consumer:test runtime[6]: <root>/shared/build/libs/shared-jvm.jar library - set shared:main
+consumer:test runtime[7]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar library org.jetbrains.kotlinx:atomicfu-jvm:0.28.0 set -
+consumer:test runtime[8]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+consumer:test runtime[9]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+consumer:test runtime[10]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar library commons-io:commons-io:2.16.1 set -
+consumer:test compile target[0]: main of :consumer in <root>
+consumer:test compile target[1]: main of :consumer in <root>
+consumer:test compile target[2]: unresolved, module shared has no source set main
+consumer:test compile target[3]: library
+consumer:test compile target[4]: library
+consumer:test runtime target[0]: test of :consumer in <root>
+consumer:test runtime target[1]: test of :consumer in <root>
+consumer:test runtime target[2]: test of :consumer in <root>
+consumer:test runtime target[3]: main of :consumer in <root>
+consumer:test runtime target[4]: main of :consumer in <root>
+consumer:test runtime target[5]: main of :consumer in <root>
+consumer:test runtime target[6]: unresolved, module shared has no source set main
+consumer:test runtime target[7]: library
+consumer:test runtime target[8]: library
+consumer:test runtime target[9]: library
+consumer:test runtime target[10]: library
+consumer:test own compilation: compileTestJava
+consumer:test compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/consumer/build/generated/sources/annotationProcessor/java/test source output -
+consumer module root[0]: MainJava <root>/consumer/src/main/java
+consumer module root[1]: MainKotlin <root>/consumer/src/main/kotlin
+consumer module root[2]: MainResources <root>/consumer/src/main/resources
+consumer module root[3]: TestJava <root>/consumer/src/test/java
+consumer module root[4]: TestKotlin <root>/consumer/src/test/kotlin
+consumer module root[5]: TestResources <root>/consumer/src/test/resources
+consumer module compile[0]: <root>/shared/build/libs/shared-jvm.jar
+consumer module compile[1]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar
+consumer module compile[2]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar
+consumer module test[0]: <root>/consumer/build/classes/java/test
+consumer module test[1]: <root>/consumer/build/classes/kotlin/test
+consumer module test[2]: <root>/consumer/build/resources/test
+consumer module test[3]: <root>/consumer/build/classes/java/main
+consumer module test[4]: <root>/consumer/build/classes/kotlin/main
+consumer module test[5]: <root>/consumer/build/resources/main
+consumer module test[6]: <root>/shared/build/libs/shared-jvm.jar
+consumer module test[7]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar
+consumer module test[8]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar
+consumer module test[9]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar
+consumer module test[10]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar
+consumer module runtime[0]: <root>/consumer/build/classes/java/main
+consumer module runtime[1]: <root>/consumer/build/classes/kotlin/main
+consumer module runtime[2]: <root>/consumer/build/resources/main
+consumer module runtime[3]: <root>/shared/build/libs/shared-jvm.jar
+consumer module runtime[4]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar
+consumer module runtime[5]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar
+consumer module runtime[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar
+consumer module runtime[7]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar
+consumer compilation compileJava: java for jvm test False by :consumer:compileJava
+consumer compilation compileJava key: compileJava of :consumer in <root>
+consumer compilation compileJava set[0]: main of :consumer in <root>
+consumer compilation compileJava output[0]: <root>/consumer/build/classes/java/main
+consumer compilation compileJava unknown: nothing
+consumer compilation compileJava compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/consumer/build/generated/sources/annotationProcessor/java/main source output -
+consumer compilation compileJava origin: Level Effective over nothing
+consumer compilation compileJava origin: Release Effective over nothing
+consumer compilation compileJava origin: Processing Effective over nothing
+consumer compilation compileJava origin: ProcessorPath Effective over nothing
+consumer compilation compileJava origin: GeneratedSources Effective over nothing
+consumer compilation compileJava origin: Arguments Effective over nothing
+consumer compilation compileKotlin: kotlin for jvm test False by :consumer:compileKotlin
+consumer compilation compileKotlin key: compileKotlin of :consumer in <root>
+consumer compilation compileKotlin set[0]: main of :consumer in <root>
+consumer compilation compileKotlin output[0]: <root>/consumer/build/classes/kotlin/main
+consumer compilation compileKotlin unknown: nothing
+consumer compilation compileKotlin kotlin: plugin 2.4.20 language - api - target 17 module multiplatform-fixture:consumer JDK home - release - no JDK False no stdlib True no reflect True parameters False progressive False JVM default - warnings as errors False
+consumer compilation compileKotlin plugin classpath[0]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-compiler-embeddable/2.4.20/4f2da3ebf59c81c93b9531bb74eea2feb7afb3c5/kotlin-scripting-compiler-embeddable-2.4.20.jar
+consumer compilation compileKotlin plugin classpath[1]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-compiler-impl-embeddable/2.4.20/dd9baca931c92a0de6fcce3002dd28842c5669cd/kotlin-scripting-compiler-impl-embeddable-2.4.20.jar
+consumer compilation compileKotlin plugin classpath[2]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-jvm/2.4.20/39ca6ccd08895b3142cdb5cc6dda4d692287ef6/kotlin-scripting-jvm-2.4.20.jar
+consumer compilation compileKotlin plugin classpath[3]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-common/2.4.20/eeb64d851a4546cde0548acafb1307a89ffb34f9/kotlin-scripting-common-2.4.20.jar
+consumer compilation compileKotlin plugin classpath[4]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar
+consumer compilation compileKotlin plugin classpath[5]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-script-runtime/2.4.20/c5d2fe2964e557067ce970573bbc7ffa74f57cf4/kotlin-script-runtime-2.4.20.jar
+consumer compilation compileKotlin plugin classpath[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar
+consumer compilation compileKotlin Java output[0]: <root>/consumer/build/classes/java/main
+consumer compilation compileKotlin origin: PluginVersion Effective over nothing
+consumer compilation compileKotlin origin: JvmTarget Effective over nothing
+consumer compilation compileKotlin origin: ModuleName Effective over nothing
+consumer compilation compileKotlin origin: JdkHome Unsupported over nothing
+consumer compilation compileKotlin origin: JdkRelease Unsupported over nothing
+consumer compilation compileKotlin origin: NoJdk Effective over nothing
+consumer compilation compileKotlin origin: NoStdlib Inferred over nothing
+consumer compilation compileKotlin origin: NoReflect Inferred over nothing
+consumer compilation compileKotlin origin: JavaParameters Effective over nothing
+consumer compilation compileKotlin origin: Progressive Effective over nothing
+consumer compilation compileKotlin origin: AllWarningsAsErrors Effective over nothing
+consumer compilation compileKotlin origin: OptIn Effective over nothing
+consumer compilation compileKotlin origin: Arguments Effective over nothing
+consumer compilation compileKotlin origin: PluginClasspath Effective over nothing
+consumer compilation compileKotlin origin: PluginOptions Effective over nothing
+consumer compilation compileKotlin origin: Friends Effective over nothing
+consumer compilation compileKotlin origin: Generated Effective over nothing
+consumer compilation compileKotlin origin: JavaOutputs Effective over nothing
+consumer compilation compileTestJava: java for jvm test True by :consumer:compileTestJava
+consumer compilation compileTestJava key: compileTestJava of :consumer in <root>
+consumer compilation compileTestJava set[0]: test of :consumer in <root>
+consumer compilation compileTestJava output[0]: <root>/consumer/build/classes/java/test
+consumer compilation compileTestJava unknown: nothing
+consumer compilation compileTestJava compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/consumer/build/generated/sources/annotationProcessor/java/test source output -
+consumer compilation compileTestJava origin: Level Effective over nothing
+consumer compilation compileTestJava origin: Release Effective over nothing
+consumer compilation compileTestJava origin: Processing Effective over nothing
+consumer compilation compileTestJava origin: ProcessorPath Effective over nothing
+consumer compilation compileTestJava origin: GeneratedSources Effective over nothing
+consumer compilation compileTestJava origin: Arguments Effective over nothing
+consumer compilation compileTestKotlin: kotlin for jvm test True by :consumer:compileTestKotlin
+consumer compilation compileTestKotlin key: compileTestKotlin of :consumer in <root>
+consumer compilation compileTestKotlin set[0]: test of :consumer in <root>
+consumer compilation compileTestKotlin output[0]: <root>/consumer/build/classes/kotlin/test
+consumer compilation compileTestKotlin unknown: nothing
+consumer compilation compileTestKotlin kotlin: plugin 2.4.20 language - api - target 17 module multiplatform-fixture:consumer_test JDK home - release - no JDK False no stdlib True no reflect True parameters False progressive False JVM default - warnings as errors False
+consumer compilation compileTestKotlin plugin classpath[0]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-compiler-embeddable/2.4.20/4f2da3ebf59c81c93b9531bb74eea2feb7afb3c5/kotlin-scripting-compiler-embeddable-2.4.20.jar
+consumer compilation compileTestKotlin plugin classpath[1]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-compiler-impl-embeddable/2.4.20/dd9baca931c92a0de6fcce3002dd28842c5669cd/kotlin-scripting-compiler-impl-embeddable-2.4.20.jar
+consumer compilation compileTestKotlin plugin classpath[2]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-jvm/2.4.20/39ca6ccd08895b3142cdb5cc6dda4d692287ef6/kotlin-scripting-jvm-2.4.20.jar
+consumer compilation compileTestKotlin plugin classpath[3]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-scripting-common/2.4.20/eeb64d851a4546cde0548acafb1307a89ffb34f9/kotlin-scripting-common-2.4.20.jar
+consumer compilation compileTestKotlin plugin classpath[4]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar
+consumer compilation compileTestKotlin plugin classpath[5]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-script-runtime/2.4.20/c5d2fe2964e557067ce970573bbc7ffa74f57cf4/kotlin-script-runtime-2.4.20.jar
+consumer compilation compileTestKotlin plugin classpath[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar
+consumer compilation compileTestKotlin friend[0]: <root>/consumer/build/classes/java/main of main of :consumer in <root>
+consumer compilation compileTestKotlin friend[1]: <root>/consumer/build/classes/kotlin/main of main of :consumer in <root>
+consumer compilation compileTestKotlin friend[2]: <root>/consumer/build/libs/consumer.jar of no set
+consumer compilation compileTestKotlin Java output[0]: <root>/consumer/build/classes/java/test
+consumer compilation compileTestKotlin origin: PluginVersion Effective over nothing
+consumer compilation compileTestKotlin origin: JvmTarget Effective over nothing
+consumer compilation compileTestKotlin origin: ModuleName Effective over nothing
+consumer compilation compileTestKotlin origin: JdkHome Unsupported over nothing
+consumer compilation compileTestKotlin origin: JdkRelease Unsupported over nothing
+consumer compilation compileTestKotlin origin: NoJdk Effective over nothing
+consumer compilation compileTestKotlin origin: NoStdlib Inferred over nothing
+consumer compilation compileTestKotlin origin: NoReflect Inferred over nothing
+consumer compilation compileTestKotlin origin: JavaParameters Effective over nothing
+consumer compilation compileTestKotlin origin: Progressive Effective over nothing
+consumer compilation compileTestKotlin origin: AllWarningsAsErrors Effective over nothing
+consumer compilation compileTestKotlin origin: OptIn Effective over nothing
+consumer compilation compileTestKotlin origin: Arguments Effective over nothing
+consumer compilation compileTestKotlin origin: PluginClasspath Effective over nothing
+consumer compilation compileTestKotlin origin: PluginOptions Effective over nothing
+consumer compilation compileTestKotlin origin: Friends Effective over nothing
+consumer compilation compileTestKotlin origin: Generated Effective over nothing
+consumer compilation compileTestKotlin origin: JavaOutputs Effective over nothing
+shared: module shared in <root>/shared
+shared key: :shared in <root>
+shared:jvmMain: set jvmMain test False
+shared:jvmMain key: jvmMain of :shared in <root>
+shared:jvmMain root[0]: MainJava <root>/shared/src/jvmMain/java
+shared:jvmMain root[1]: MainResources <root>/shared/src/jvmMain/resources
+shared:jvmMain output[0]: <root>/shared/build/classes/java/jvmMain
+shared:jvmMain output[1]: <root>/shared/build/classes/kotlin/jvm/main
+shared:jvmMain output[2]: <root>/shared/build/processedResources/jvm/main
+shared:jvmMain compile[0]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+shared:jvmMain compile[1]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar library commons-io:commons-io:2.16.1 set -
+shared:jvmMain compile[2]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+shared:jvmMain compile[3]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar library org.jetbrains.kotlinx:atomicfu-jvm:0.28.0 set -
+shared:jvmMain runtime[0]: <root>/shared/build/classes/java/jvmMain library - set shared:jvmMain
+shared:jvmMain runtime[1]: <root>/shared/build/classes/kotlin/jvm/main library - set shared:jvmMain
+shared:jvmMain runtime[2]: <root>/shared/build/processedResources/jvm/main library - set shared:jvmMain
+shared:jvmMain runtime[3]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar library org.jetbrains.kotlinx:atomicfu-jvm:0.28.0 set -
+shared:jvmMain runtime[4]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+shared:jvmMain runtime[5]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar library commons-io:commons-io:2.16.1 set -
+shared:jvmMain runtime[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+shared:jvmMain compile target[0]: library
+shared:jvmMain compile target[1]: library
+shared:jvmMain compile target[2]: library
+shared:jvmMain compile target[3]: library
+shared:jvmMain runtime target[0]: jvmMain of :shared in <root>
+shared:jvmMain runtime target[1]: jvmMain of :shared in <root>
+shared:jvmMain runtime target[2]: jvmMain of :shared in <root>
+shared:jvmMain runtime target[3]: library
+shared:jvmMain runtime target[4]: library
+shared:jvmMain runtime target[5]: library
+shared:jvmMain runtime target[6]: library
+shared:jvmMain own compilation: compileJvmMainJava
+shared:jvmMain compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/shared/build/generated/sources/annotationProcessor/java/jvmMain source output -
+shared:jvmTest: set jvmTest test True
+shared:jvmTest key: jvmTest of :shared in <root>
+shared:jvmTest root[0]: TestJava <root>/shared/src/jvmTest/java
+shared:jvmTest root[1]: TestResources <root>/shared/src/jvmTest/resources
+shared:jvmTest output[0]: <root>/shared/build/classes/java/jvmTest
+shared:jvmTest output[1]: <root>/shared/build/classes/kotlin/jvm/test
+shared:jvmTest output[2]: <root>/shared/build/processedResources/jvm/test
+shared:jvmTest compile[0]: <root>/shared/build/classes/kotlin/jvm/main library - set -
+shared:jvmTest compile[1]: <root>/shared/build/classes/java/jvmMain library - set -
+shared:jvmTest compile[2]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-test-junit/2.4.20/7eb3289e802e4c6cdba3ad5488d125b8d74ed396/kotlin-test-junit-2.4.20.jar library org.jetbrains.kotlin:kotlin-test-junit:2.4.20 set -
+shared:jvmTest compile[3]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-test/2.4.20/ccb0e2baa3fa3a572a753019ce0be5889c587803/kotlin-test-2.4.20.jar library org.jetbrains.kotlin:kotlin-test:2.4.20 set -
+shared:jvmTest compile[4]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+shared:jvmTest compile[5]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar library commons-io:commons-io:2.16.1 set -
+shared:jvmTest compile[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+shared:jvmTest compile[7]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar library org.jetbrains.kotlinx:atomicfu-jvm:0.28.0 set -
+shared:jvmTest compile[8]: <gradle>/caches/modules-2/files-2.1/junit/junit/4.13.2/8ac9e16d933b6fb43bc7f576336b8f4d7eb5ba12/junit-4.13.2.jar library junit:junit:4.13.2 set -
+shared:jvmTest compile[9]: <gradle>/caches/modules-2/files-2.1/org.hamcrest/hamcrest-core/1.3/42a25dc3219429f0e5d060061f71acb49bf010a0/hamcrest-core-1.3.jar library org.hamcrest:hamcrest-core:1.3 set -
+shared:jvmTest runtime[0]: <root>/shared/build/classes/java/jvmTest library - set shared:jvmTest
+shared:jvmTest runtime[1]: <root>/shared/build/classes/kotlin/jvm/test library - set shared:jvmTest
+shared:jvmTest runtime[2]: <root>/shared/build/processedResources/jvm/test library - set shared:jvmTest
+shared:jvmTest runtime[3]: <root>/shared/build/classes/kotlin/jvm/main library - set -
+shared:jvmTest runtime[4]: <root>/shared/build/classes/java/jvmMain library - set -
+shared:jvmTest runtime[5]: <root>/shared/build/processedResources/jvm/main library - set -
+shared:jvmTest runtime[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-test-junit/2.4.20/7eb3289e802e4c6cdba3ad5488d125b8d74ed396/kotlin-test-junit-2.4.20.jar library org.jetbrains.kotlin:kotlin-test-junit:2.4.20 set -
+shared:jvmTest runtime[7]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-test/2.4.20/ccb0e2baa3fa3a572a753019ce0be5889c587803/kotlin-test-2.4.20.jar library org.jetbrains.kotlin:kotlin-test:2.4.20 set -
+shared:jvmTest runtime[8]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar library org.jetbrains.kotlinx:atomicfu-jvm:0.28.0 set -
+shared:jvmTest runtime[9]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar library org.jetbrains.kotlin:kotlin-stdlib:2.4.20 set -
+shared:jvmTest runtime[10]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar library commons-io:commons-io:2.16.1 set -
+shared:jvmTest runtime[11]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar library org.jetbrains:annotations:13.0 set -
+shared:jvmTest runtime[12]: <gradle>/caches/modules-2/files-2.1/junit/junit/4.13.2/8ac9e16d933b6fb43bc7f576336b8f4d7eb5ba12/junit-4.13.2.jar library junit:junit:4.13.2 set -
+shared:jvmTest runtime[13]: <gradle>/caches/modules-2/files-2.1/org.hamcrest/hamcrest-core/1.3/42a25dc3219429f0e5d060061f71acb49bf010a0/hamcrest-core-1.3.jar library org.hamcrest:hamcrest-core:1.3 set -
+shared:jvmTest compile target[0]: library
+shared:jvmTest compile target[1]: library
+shared:jvmTest compile target[2]: library
+shared:jvmTest compile target[3]: library
+shared:jvmTest compile target[4]: library
+shared:jvmTest compile target[5]: library
+shared:jvmTest compile target[6]: library
+shared:jvmTest compile target[7]: library
+shared:jvmTest compile target[8]: library
+shared:jvmTest compile target[9]: library
+shared:jvmTest runtime target[0]: jvmTest of :shared in <root>
+shared:jvmTest runtime target[1]: jvmTest of :shared in <root>
+shared:jvmTest runtime target[2]: jvmTest of :shared in <root>
+shared:jvmTest runtime target[3]: library
+shared:jvmTest runtime target[4]: library
+shared:jvmTest runtime target[5]: library
+shared:jvmTest runtime target[6]: library
+shared:jvmTest runtime target[7]: library
+shared:jvmTest runtime target[8]: library
+shared:jvmTest runtime target[9]: library
+shared:jvmTest runtime target[10]: library
+shared:jvmTest runtime target[11]: library
+shared:jvmTest runtime target[12]: library
+shared:jvmTest runtime target[13]: library
+shared:jvmTest own compilation: compileJvmTestJava
+shared:jvmTest compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/shared/build/generated/sources/annotationProcessor/java/jvmTest source output -
+shared module root[0]: MainJava <root>/shared/src/jvmMain/java
+shared module root[1]: MainResources <root>/shared/src/jvmMain/resources
+shared module root[2]: TestJava <root>/shared/src/jvmTest/java
+shared module root[3]: TestResources <root>/shared/src/jvmTest/resources
+shared module test[0]: <root>/shared/build/classes/java/jvmTest
+shared module test[1]: <root>/shared/build/classes/kotlin/jvm/test
+shared module test[2]: <root>/shared/build/processedResources/jvm/test
+shared module test[3]: <root>/shared/build/classes/kotlin/jvm/main
+shared module test[4]: <root>/shared/build/classes/java/jvmMain
+shared module test[5]: <root>/shared/build/processedResources/jvm/main
+shared module test[6]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-test-junit/2.4.20/7eb3289e802e4c6cdba3ad5488d125b8d74ed396/kotlin-test-junit-2.4.20.jar
+shared module test[7]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-test/2.4.20/ccb0e2baa3fa3a572a753019ce0be5889c587803/kotlin-test-2.4.20.jar
+shared module test[8]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar
+shared module test[9]: <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar
+shared module test[10]: <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar
+shared module test[11]: <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar
+shared module test[12]: <gradle>/caches/modules-2/files-2.1/junit/junit/4.13.2/8ac9e16d933b6fb43bc7f576336b8f4d7eb5ba12/junit-4.13.2.jar
+shared module test[13]: <gradle>/caches/modules-2/files-2.1/org.hamcrest/hamcrest-core/1.3/42a25dc3219429f0e5d060061f71acb49bf010a0/hamcrest-core-1.3.jar
+shared compilation compileJvmMainJava: java for jvm test False by :shared:compileJvmMainJava
+shared compilation compileJvmMainJava key: compileJvmMainJava of :shared in <root>
+shared compilation compileJvmMainJava set[0]: jvmMain of :shared in <root>
+shared compilation compileJvmMainJava output[0]: <root>/shared/build/classes/java/jvmMain
+shared compilation compileJvmMainJava unknown: nothing
+shared compilation compileJvmMainJava compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/shared/build/generated/sources/annotationProcessor/java/jvmMain source output -
+shared compilation compileJvmMainJava origin: Level Effective over nothing
+shared compilation compileJvmMainJava origin: Release Effective over nothing
+shared compilation compileJvmMainJava origin: Processing Effective over nothing
+shared compilation compileJvmMainJava origin: ProcessorPath Effective over nothing
+shared compilation compileJvmMainJava origin: GeneratedSources Effective over nothing
+shared compilation compileJvmMainJava origin: Arguments Effective over nothing
+shared compilation compileJvmTestJava: java for jvm test True by :shared:compileJvmTestJava
+shared compilation compileJvmTestJava key: compileJvmTestJava of :shared in <root>
+shared compilation compileJvmTestJava set[0]: jvmTest of :shared in <root>
+shared compilation compileJvmTestJava output[0]: <root>/shared/build/classes/java/jvmTest
+shared compilation compileJvmTestJava unknown: nothing
+shared compilation compileJvmTestJava compiler: source - target - release 17 preview False parameters False encoding - processing Off generated <root>/shared/build/generated/sources/annotationProcessor/java/jvmTest source output -
+shared compilation compileJvmTestJava origin: Level Effective over nothing
+shared compilation compileJvmTestJava origin: Release Effective over nothing
+shared compilation compileJvmTestJava origin: Processing Effective over nothing
+shared compilation compileJvmTestJava origin: ProcessorPath Effective over nothing
+shared compilation compileJvmTestJava origin: GeneratedSources Effective over nothing
+shared compilation compileJvmTestJava origin: Arguments Effective over nothing
+input <root>/settings.gradle.kts
+input <root>/settings.gradle
+input <root>/gradle.properties
+input <root>/gradle/libs.versions.toml
+input <root>/gradle/wrapper/gradle-wrapper.properties
+input <root>/gradle/gradle-daemon-jvm.properties
+input <root>/.sdkmanrc
+input <root>/.tool-versions
+input <root>/.java-version
+input <root>/build.gradle.kts
+input <root>/consumer/build.gradle.kts
+input <root>/shared/build.gradle.kts
+file <root>/build.gradle.kts: False False False [] []
+file <root>/build.gradle.kts target: none build.gradle.kts is in no source folder of module 'multiplatform-fixture', so the build compiles it nowhere.
+file <root>/consumer/build.gradle.kts: False False False [] []
+file <root>/consumer/build.gradle.kts target: none build.gradle.kts is in no source folder of module 'consumer', so the build compiles it nowhere.
+file <root>/consumer/src/main/kotlin/consumer/Use.kt: True True False [consumer consumer:main <root>/consumer/src/main/kotlin Sources] [compileKotlin of :consumer]
+file <root>/consumer/src/main/kotlin/consumer/Use.kt target: consumer main classes in <root>/consumer outputs [<root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main] classpath [<root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main, <root>/shared/build/libs/shared-jvm.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar] runtime [<root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main, <root>/shared/build/libs/shared-jvm.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar] 
+file <root>/settings.gradle.kts: False False False [] []
+file <root>/settings.gradle.kts target: none settings.gradle.kts is in no source folder of module 'multiplatform-fixture', so the build compiles it nowhere.
+file <root>/shared/build.gradle.kts: False False False [] []
+file <root>/shared/build.gradle.kts target: none build.gradle.kts is in no source folder of module 'shared', so the build compiles it nowhere.
+file <root>/shared/src/commonMain/kotlin/example/Platform.kt: False False False [] []
+file <root>/shared/src/commonMain/kotlin/example/Platform.kt target: none Platform.kt is in no source folder of module 'shared', so the build compiles it nowhere.
+file <root>/shared/src/commonTest/kotlin/example/PlatformTest.kt: False False False [] []
+file <root>/shared/src/commonTest/kotlin/example/PlatformTest.kt target: none PlatformTest.kt is in no source folder of module 'shared', so the build compiles it nowhere.
+file <root>/shared/src/jsMain/kotlin/example/Platform.js.kt: False False False [] []
+file <root>/shared/src/jsMain/kotlin/example/Platform.js.kt target: none Platform.js.kt is in no source folder of module 'shared', so the build compiles it nowhere.
+file <root>/shared/src/jvmMain/java/example/JavaSide.java: True True False [shared shared:jvmMain <root>/shared/src/jvmMain/java Sources] [compileJvmMainJava of :shared]
+file <root>/shared/src/jvmMain/java/example/JavaSide.java target: shared jvmMain jvmMainClasses in <root>/shared outputs [<root>/shared/build/classes/java/jvmMain, <root>/shared/build/classes/kotlin/jvm/main, <root>/shared/build/processedResources/jvm/main] classpath [<root>/shared/build/classes/java/jvmMain, <root>/shared/build/classes/kotlin/jvm/main, <root>/shared/build/processedResources/jvm/main, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar] runtime [<root>/shared/build/classes/java/jvmMain, <root>/shared/build/classes/kotlin/jvm/main, <root>/shared/build/processedResources/jvm/main, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar] 
+file <root>/shared/src/jvmMain/kotlin/example/Platform.jvm.kt: False False False [] []
+file <root>/shared/src/jvmMain/kotlin/example/Platform.jvm.kt target: none Platform.jvm.kt is in no source folder of module 'shared', so the build compiles it nowhere.
+file <root>/shared/src/jvmTest/kotlin/example/JvmTest.kt: False False False [] []
+file <root>/shared/src/jvmTest/kotlin/example/JvmTest.kt target: none JvmTest.kt is in no source folder of module 'shared', so the build compiles it nowhere.
+file <root>/shared/src/wasmJsMain/kotlin/example/Platform.wasmJs.kt: False False False [] []
+file <root>/shared/src/wasmJsMain/kotlin/example/Platform.wasmJs.kt target: none Platform.wasmJs.kt is in no source folder of module 'shared', so the build compiles it nowhere.
+file <root>/shared/src/webMain/kotlin/example/Host.web.kt: False False False [] []
+file <root>/shared/src/webMain/kotlin/example/Host.web.kt target: none Host.web.kt is in no source folder of module 'shared', so the build compiles it nowhere.
+test .: : main test in <root> outputs [] classpath [] runtime [] 
+launch . example.Main: : main classes in <root> outputs [] classpath [] runtime [] 
+test consumer: consumer test test in <root>/consumer outputs [<root>/consumer/build/classes/java/test, <root>/consumer/build/classes/kotlin/test, <root>/consumer/build/resources/test] classpath [<root>/consumer/build/classes/java/test, <root>/consumer/build/classes/kotlin/test, <root>/consumer/build/resources/test, <root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main, <root>/shared/build/libs/shared-jvm.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar] runtime [<root>/consumer/build/classes/java/test, <root>/consumer/build/classes/kotlin/test, <root>/consumer/build/resources/test, <root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main, <root>/shared/build/libs/shared-jvm.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar] 
+launch consumer consumer.UseKt: consumer main classes in <root>/consumer outputs [<root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main] classpath [<root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main, <root>/shared/build/libs/shared-jvm.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar] runtime [<root>/consumer/build/classes/java/main, <root>/consumer/build/classes/kotlin/main, <root>/consumer/build/resources/main, <root>/shared/build/libs/shared-jvm.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar, <gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar, <gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar] 
+test shared: shared main test in <root>/shared outputs [] classpath [] runtime [] 
+launch shared example.Main: shared main classes in <root>/shared outputs [] classpath [] runtime [] 
+tree <root>: ExplorerMark { Kind = Module, Detail = multiplatform-fixture, Module = JvmModuleKey { Build = JvmBuildKey { Owner = JvmOwnerKey { System = Gradle, Root = <root>, EntryFile = settings.gradle.kts }, Root = <root> }, Path = : } }
+tree <root>/consumer: ExplorerMark { Kind = Module, Detail = module, Module = JvmModuleKey { Build = JvmBuildKey { Owner = JvmOwnerKey { System = Gradle, Root = <root>, EntryFile = settings.gradle.kts }, Root = <root> }, Path = :consumer } }
+tree <root>/consumer/build/generated/sources/annotationProcessor/java/main: ExplorerMark { Kind = SourceRoot, Detail = generated, Module =  }
+tree <root>/consumer/build/generated/sources/annotationProcessor/java/test: ExplorerMark { Kind = SourceRoot, Detail = generated, Module =  }
+tree <root>/consumer/src/main/java: ExplorerMark { Kind = SourceRoot, Detail = sources, Module =  }
+tree <root>/consumer/src/main/kotlin: ExplorerMark { Kind = SourceRoot, Detail = sources, Module =  }
+tree <root>/consumer/src/main/resources: ExplorerMark { Kind = SourceRoot, Detail = resources, Module =  }
+tree <root>/consumer/src/test/java: ExplorerMark { Kind = SourceRoot, Detail = tests, Module =  }
+tree <root>/consumer/src/test/kotlin: ExplorerMark { Kind = SourceRoot, Detail = tests, Module =  }
+tree <root>/consumer/src/test/resources: ExplorerMark { Kind = SourceRoot, Detail = test resources, Module =  }
+tree <root>/shared: ExplorerMark { Kind = Module, Detail = module, Module = JvmModuleKey { Build = JvmBuildKey { Owner = JvmOwnerKey { System = Gradle, Root = <root>, EntryFile = settings.gradle.kts }, Root = <root> }, Path = :shared } }
+tree <root>/shared/build/generated/sources/annotationProcessor/java/jvmMain: ExplorerMark { Kind = SourceRoot, Detail = generated, Module =  }
+tree <root>/shared/build/generated/sources/annotationProcessor/java/jvmTest: ExplorerMark { Kind = SourceRoot, Detail = generated, Module =  }
+tree <root>/shared/src/jvmMain/java: ExplorerMark { Kind = SourceRoot, Detail = sources, Module =  }
+tree <root>/shared/src/jvmMain/resources: ExplorerMark { Kind = SourceRoot, Detail = resources, Module =  }
+tree <root>/shared/src/jvmTest/java: ExplorerMark { Kind = SourceRoot, Detail = tests, Module =  }
+tree <root>/shared/src/jvmTest/resources: ExplorerMark { Kind = SourceRoot, Detail = test resources, Module =  }
+server kotlin start: {"processId":0,"rootUri":"<root>","rootPath":"<root>","workspaceFolders":[{"uri":"<root>","name":"project"}],"initializationOptions":{"bundles":["bundle"]},"capabilities":{"workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":["create","rename","delete"]},"inlayHint":{"refreshSupport":true}},"textDocument":{"completion":{"completionItem":{"snippetSupport":true}},"publishDiagnostics":{"relatedInformation":true,"versionSupport":true},"hover":{"dynamicRegistration":false,"contentFormat":["markdown","plaintext"]},"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"references":{"dynamicRegistration":false},"documentHighlight":{"dynamicRegistration":false},"selectionRange":{"dynamicRegistration":false},"implementation":{"dynamicRegistration":false,"linkSupport":true},"typeDefinition":{"dynamicRegistration":false,"linkSupport":true},"foldingRange":{"dynamicRegistration":false},"typeHierarchy":{"dynamicRegistration":false},"callHierarchy":{"dynamicRegistration":false},"formatting":{"dynamicRegistration":false},"rangeFormatting":{"dynamicRegistration":false},"codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","refactor","refactor.extract","refactor.extract.function","refactor.extract.variable","refactor.extract.constant","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}},"inlayHint":{"dynamicRegistration":false,"resolveSupport":{"properties":["tooltip","label.tooltip","label.location"]}}}}}
+server kotlin reload: {"jsonrpc":"2.0","id":1,"method":"intellij/reloadWorkspace","params":{"initializationOptions":{"bundles":[]}}}
+server kotlin reload: {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+server kotlin reload: {"jsonrpc":"2.0","method":"exit","params":{}}
+server java start: {"processId":0,"rootUri":"<root>","rootPath":"<root>","workspaceFolders":[{"uri":"<root>","name":"project"}],"initializationOptions":{"bundles":["bundle"],"settings":{"java":{"import":{"gradle":{"enabled":false},"maven":{"enabled":false}},"inlayHints":{"parameterNames":{"enabled":"literals"},"variableTypes":{"enabled":true},"parameterTypes":{"enabled":true}},"signatureHelp":{"enabled":true},"references":{"includeDecompiledSources":false},"format":{"enabled":true,"settings":{"url":"formatter","profile":"Wayfarer IntelliJ IDEA"}}}},"extendedClientCapabilities":{"skipProjectConfiguration":true,"classFileContentsSupport":true}},"capabilities":{"workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":["create","rename","delete"]},"inlayHint":{"refreshSupport":true}},"textDocument":{"completion":{"completionItem":{"snippetSupport":true}},"publishDiagnostics":{"relatedInformation":true,"versionSupport":true},"hover":{"dynamicRegistration":false,"contentFormat":["markdown","plaintext"]},"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"references":{"dynamicRegistration":false},"documentHighlight":{"dynamicRegistration":false},"selectionRange":{"dynamicRegistration":false},"implementation":{"dynamicRegistration":false,"linkSupport":true},"typeDefinition":{"dynamicRegistration":false,"linkSupport":true},"foldingRange":{"dynamicRegistration":false},"typeHierarchy":{"dynamicRegistration":false},"callHierarchy":{"dynamicRegistration":false},"formatting":{"dynamicRegistration":false},"rangeFormatting":{"dynamicRegistration":false},"codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","refactor","refactor.extract","refactor.extract.function","refactor.extract.variable","refactor.extract.constant","refactor.inline","refactor.rewrite","source","source.organizeImports"]}}},"inlayHint":{"dynamicRegistration":false,"resolveSupport":{"properties":["tooltip","label.tooltip","label.location"]}}}}}
+server java reload: {"jsonrpc":"2.0","id":1,"method":"workspace/executeCommand","params":{"command":"wayfarer.applyWorkspaceModel","arguments":["<state>/wayfarer-model.json"]}}
+server java reload: {"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}
+server java reload: {"jsonrpc":"2.0","method":"exit","params":{}}
+server java project: {"name":"shared.jvmMain","set":"shared:jvmMain","module":"shared","moduleRoot":"<root>/shared","test":false,"roots":[{"path":"<root>/shared/src/jvmMain/java","includes":[],"excludes":[],"generated":false,"shared":false}],"entries":[{"project":null,"path":"<gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/94c1451890d164aed65d43b3db0b7ecef7c183e7/kotlin-stdlib-2.4.20.jar","sources":"<gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.4.20/2f8288ecb75d737df852f0044f88787b4f739e27/kotlin-stdlib-2.4.20-sources.jar","closed":false,"module":false},{"project":null,"path":"<gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/377d592e740dc77124e0901291dbfaa6810a200e/commons-io-2.16.1.jar","sources":"<gradle>/caches/modules-2/files-2.1/commons-io/commons-io/2.16.1/e0dbaef3c79b647e9c510b40a8366b6765cff249/commons-io-2.16.1-sources.jar","closed":false,"module":false},{"project":null,"path":"<gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/919f0dfe192fb4e063e7dacadee7f8bb9a2672a9/annotations-13.0.jar","sources":"<gradle>/caches/modules-2/files-2.1/org.jetbrains/annotations/13.0/5991ca87ef1fb5544943d9abc5a9a37583fabe03/annotations-13.0-sources.jar","closed":false,"module":false},{"project":null,"path":"<gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/6a9ac536f4b2144e57c176fd4e26821eb12084f4/atomicfu-jvm-0.28.0.jar","sources":"<gradle>/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-jvm/0.28.0/4c21df6fc8ca1dc58dfed05b1e979ad38b9ca3bf/atomicfu-jvm-0.28.0-sources.jar","closed":false,"module":false}],"jdk":null,"level":17,"release":true,"preview":false,"parameters":false,"encoding":null,"modular":false,"addExports":[],"addReads":[],"processing":null}

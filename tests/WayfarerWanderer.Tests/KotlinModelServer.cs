@@ -240,10 +240,18 @@ internal sealed class KotlinModelServer : IAsyncDisposable
         new { textDocument = new { uri = new Uri(path).AbsoluteUri }, position = new { line = line - 1, character = column } }, cancel).WaitAsync(TimeSpan.FromSeconds(60), cancel))];
 
     /// <summary>Where the word <paramref name="word"/> of a line is declared, as the server gives it.</summary>
-    public async Task<string> DeclaredAsync(string path, int line, string word, CancellationToken cancel)
+    public Task<string> DeclaredAsync(string path, int line, string word, CancellationToken cancel) => PlacesAsync("definition", path, line, word, cancel);
+
+    /// <summary>Where the word <paramref name="word"/> of a line is implemented: of what is expected of each platform, its actual ones.</summary>
+    public Task<string> ImplementedAsync(string path, int line, string word, CancellationToken cancel) => PlacesAsync("implementation", path, line, word, cancel);
+
+    /// <summary>Where what the word <paramref name="word"/> of a line declares is used, its declaration left out.</summary>
+    public Task<string> UsedAsync(string path, int line, string word, CancellationToken cancel) => PlacesAsync("references", path, line, word, cancel);
+
+    private async Task<string> PlacesAsync(string what, string path, int line, string word, CancellationToken cancel)
     {
         string text = File.ReadAllLines(path)[line - 1];
-        JsonElement answer = await Client.RequestAsync("textDocument/definition", new { textDocument = new { uri = new Uri(path).AbsoluteUri }, position = new { line = line - 1, character = text.LastIndexOf(word, StringComparison.Ordinal) + 1 } }, cancel)
+        JsonElement answer = await Client.RequestAsync("textDocument/" + what, new { textDocument = new { uri = new Uri(path).AbsoluteUri }, position = new { line = line - 1, character = text.LastIndexOf(word, StringComparison.Ordinal) + 1 }, context = new { includeDeclaration = false } }, cancel)
             .WaitAsync(TimeSpan.FromSeconds(60), cancel);
         return Uri.UnescapeDataString(answer.GetRawText()).Replace('\\', '/');
     }

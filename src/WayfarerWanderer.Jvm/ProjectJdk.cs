@@ -172,6 +172,51 @@ public static partial class ProjectJdk
         AtomicFile.Write(file, Encoding.UTF8.GetBytes(document.ToJsonString(JsonOptions)));
     }
 
+    /// <summary>The longest name of an Android variant that is read.</summary>
+    internal const int LongestVariant = 200;
+
+    /// <summary>The longest settings file that is read, in bytes. It comes with the project, and is a few lines.</summary>
+    internal const int LongestSettings = 1024 * 1024;
+
+    /// <summary>Whether a word may be the name of a variant: letters, digits and <c>_</c>, a letter first.</summary>
+    internal static bool IsVariantName(string word) => word.Length is > 0 and <= LongestVariant && char.IsAsciiLetter(word[0]) && word.All(each => char.IsAsciiLetterOrDigit(each) || each == '_');
+
+    /// <summary>What an Android module is imported by that no file of the build says: the variant the project asks for, and of the environment where the SDK
+    /// is and which variant the Kotlin server is to take. A digest, as it is kept beside the model and none of it is to be read there.</summary>
+    public static string AndroidSettings(string projectRoot) => AndroidSettings(AndroidVariant(projectRoot));
+
+    internal static string AndroidSettings((string? Name, string? Problem) variant) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0',
+        new[] { variant.Name, variant.Problem }.Concat(new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT", "LSP_ANDROID_VARIANT", "ORG_GRADLE_PROJECT_lsp.android.variant" }.Select(Environment.GetEnvironmentVariable))))));
+
+    /// <summary>The variant of its Android modules the project asks for (<c>androidVariant</c>), as <c>paidRelease</c>; null when it names none,
+    /// and the import then takes the one of the Kotlin server's rule (<see cref="JvmAndroid.SelectedBy"/>). The file comes with the project:
+    /// what in it is no name is a problem that every Android module has, and no variant is read in its place.</summary>
+    public static (string? Name, string? Problem) AndroidVariant(string projectRoot)
+    {
+        const string Of = "androidVariant in .wayfarer/project.json";
+        if (Read(projectRoot) is not { } document)
+        {
+            return (null, File.Exists(FileOf(projectRoot)) ? ".wayfarer/project.json does not read, so the Android variant it asks for is not known" : null);
+        }
+        try
+        {
+            if (document["androidVariant"] is not { } variant) return (null, null);
+            if (variant.GetValueKind() != JsonValueKind.String) return (null, $"{Of} is not the name of a variant, but {variant.GetValueKind() switch
+            {
+                JsonValueKind.Array => "a list", JsonValueKind.Object => "an object", JsonValueKind.Number => "a number", _ => "true or false",
+            }}");
+            string name = variant.GetValue<string>().Trim();
+            return name.Length == 0 ? (null, $"{Of} is empty")
+                : name.Length > LongestVariant ? (null, $"{Of} is longer than the {LongestVariant} characters a name may have")
+                : !IsVariantName(name) ? (null, $"{Of} has a character that no variant's name has") : (name, null);
+        }
+        catch (Exception wrong) when (wrong is ArgumentException or InvalidOperationException)
+        {
+            // A key that is there twice shows only as one is asked for.
+            return (null, ".wayfarer/project.json does not read, so the Android variant it asks for is not known");
+        }
+    }
+
     /// <summary>The JDK Maven, Gradle and the program run on: the resolved one, else <c>JAVA_HOME</c>.</summary>
     public static string? HomeOf(string projectRoot, JdkRegistry registry, ProjectJdkChoices? choices = null) =>
         Recorded(projectRoot, registry, choices) ??
@@ -269,7 +314,10 @@ public static partial class ProjectJdk
         }
         try
         {
-            return JsonNode.Parse(File.ReadAllText(file)) as JsonObject;
+            using FileStream stream = File.OpenRead(file);
+            if (stream.Length > LongestSettings) return null;
+            using StreamReader reader = new(stream);
+            return JsonNode.Parse(reader.ReadToEnd()) as JsonObject;
         }
         catch (Exception failure) when (failure is JsonException or IOException or UnauthorizedAccessException)
         {

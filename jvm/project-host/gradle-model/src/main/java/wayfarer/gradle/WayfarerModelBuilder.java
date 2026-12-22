@@ -130,12 +130,29 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         target.put("tasks", tasks(project, problems));
         // Every task has been made for that, and what these ask of one makes none.
         later.forEach(Runnable::run);
+        target.put("platforms", hasPlatforms(project) ? KotlinPlatforms.of(project, compilations) : null);
         target.put("mainClasses", mains(project));
         target.put("activeProfiles", Collections.emptyList());
         target.put("absentLibraries", Collections.emptyList());
         target.put("problem", problems.isEmpty() ? null : String.join("; ", new LinkedHashSet<>(problems)));
         target.put("buildFiles", Collections.singletonList(project.getBuildFile().getAbsolutePath()));
+        // Where the SDK is, and which variant the build asks for, which nothing but the platforms goes by.
+        target.put("platformFiles", !isAndroid(project) ? Collections.emptyList() : Arrays.asList(new File(project.getRootDir(), "local.properties").getAbsolutePath(),
+                new File(project.getRootDir(), "gradle.properties").getAbsolutePath()));
         return target;
+    }
+
+    /** Whether the module's Kotlin is compiled for more than the one JVM whose sets are Java's: a multiplatform module, or an Android one. */
+    static boolean hasPlatforms(Project project) {
+        return isMultiplatform(project) || isAndroid(project);
+    }
+
+    static boolean isMultiplatform(Project project) {
+        return project.getPluginManager().hasPlugin("org.jetbrains.kotlin.multiplatform");
+    }
+
+    private static boolean isAndroid(Project project) {
+        return project.getPluginManager().hasPlugin("com.android.base");
     }
 
     /**
@@ -163,7 +180,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
     }
 
     /** The build of a project that an artifact is of, as {@link #buildPath(Project)} has it; null where this Gradle does not tell. */
-    private static String buildPath(ProjectComponentIdentifier component) {
+    static String buildPath(ProjectComponentIdentifier component) {
         String path = within(call(component, "getBuildTreePath"), component.getProjectPath());
         return path != null ? path : within(call(component, "getIdentityPath"), component.getProjectPath());
     }
@@ -178,7 +195,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
     }
 
     /** What a method answers that not every Gradle has; null of one that lacks it. */
-    private static Object call(Object target, String getter) {
+    static Object call(Object target, String getter) {
         try {
             return target.getClass().getMethod(getter).invoke(target);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError absent) {
@@ -422,7 +439,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
     }
 
     /** A task's path from the root of the build tree, where an included build's project has that build's name before it. */
-    private static String taskPath(Project project, String task) {
+    static String taskPath(Project project, String task) {
         String module = id(project);
         return ":" + (".".equals(module) ? "" : module + ":") + task;
     }
@@ -431,7 +448,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
      * What a JavaCompile task compiles and how, but for one with something {@code wrong}. A set's own takes that set's sources, as Gradle's java plugin wires it; what any
      * other takes is told by the files themselves, as only the task knows where they are from.
      */
-    private static Map<String, Object> javaCompilation(Project project, String name, String wrong, SourceSet own, SourceSetContainer sets, boolean test, List<String> problems) {
+    static Map<String, Object> javaCompilation(Project project, String name, String wrong, SourceSet own, SourceSetContainer sets, boolean test, List<String> problems) {
         Map<String, Object> result = compilation(name, "java", test, selector(project, name));
         if (own != null) {
             result.put("sourceSets", Collections.singletonList(own.getName()));
@@ -512,7 +529,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
      * {@code :core:compileJava}, {@code :tools:compileJava} for an included build's root project. Null where this Gradle does not
      * tell the build's path (the host then also takes out any that two tasks would share).
      */
-    private static String selector(Project project, String task) {
+    static String selector(Project project, String task) {
         String build = buildPath(project);
         if (!build.startsWith(":")) {
             return null;
@@ -682,7 +699,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
     }
 
     /** A compilation of which nothing more is known. */
-    private static Map<String, Object> compilation(String name, String language, boolean test, String selector) {
+    static Map<String, Object> compilation(String name, String language, boolean test, String selector) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("name", name);
         result.put("language", language);
@@ -915,7 +932,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         }
     }
 
-    private static void addRoot(List<Object> sources, Set<File> seen, File dir, String kind, File buildDir) {
+    static void addRoot(List<Object> sources, Set<File> seen, File dir, String kind, File buildDir) {
         File absolute = dir.getAbsoluteFile();
         if (!seen.add(absolute)) {
             return;
@@ -982,6 +999,10 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
                 ComponentIdentifier component = artifact.getId().getComponentIdentifier();
                 if (component instanceof ProjectComponentIdentifier) {
                     used = used(project, build, (ProjectComponentIdentifier) component, artifact, file, runtime);
+                    Project other = build.equals(used.build) ? project.findProject(used.project) : null;
+                    if (other != null && hasPlatforms(other)) {
+                        used.made = KotlinPlatforms.madeBy(other, configuration, artifact);
+                    }
                 } else if (component instanceof ModuleComponentIdentifier) {
                     coordinates = coordinates((ModuleComponentIdentifier) component, file);
                 }
@@ -1008,7 +1029,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
     }
 
     /** A source set an entry of a classpath is the outputs of: which it is, the id its module is shown by, and its files. */
-    private static final class Used {
+    static final class Used {
         final String build;
         final String project;
         final String set;
@@ -1016,6 +1037,8 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         final List<File> files;
         /** Why it is not known to be that one; null where it is. */
         final String unresolved;
+        /** The compilation of the other's platforms that made it, or why it is not known; null for any other module's. */
+        KotlinPlatforms.Made made;
 
         Used(String build, String project, String set, String id, List<File> files, String unresolved) {
             this.build = build;
@@ -1032,13 +1055,17 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
             target.put("module", unresolved == null ? project : null);
             target.put("sourceSet", unresolved == null ? set : null);
             target.put("unresolved", unresolved);
+            if (made != null) {
+                target.put("compilation", made.compilation);
+                target.put("compilationUnknown", made.why);
+            }
             return target;
         }
     }
 
     /** The source set another project's artifact is the outputs of, and those outputs: by the files where that project is
      * this build's, else by the artifact's capability (the default one is main, {@code name-test-fixtures} is testFixtures). */
-    private static Used used(Project project, String build, ProjectComponentIdentifier component, ResolvedArtifactResult artifact, File file, boolean runtime) {
+    static Used used(Project project, String build, ProjectComponentIdentifier component, ResolvedArtifactResult artifact, File file, boolean runtime) {
         String path = component.getProjectPath();
         String theirs = buildPath(component);
         // Each build has its own project of a path, ":" for one.
@@ -1125,7 +1152,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         return "";
     }
 
-    private static String coordinates(ModuleComponentIdentifier component, File file) {
+    static String coordinates(ModuleComponentIdentifier component, File file) {
         String base = component.getGroup() + ":" + component.getModule() + ":" + component.getVersion();
         String name = file.getName();
         String stem = component.getModule() + "-" + component.getVersion() + "-";
@@ -1136,7 +1163,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         return base;
     }
 
-    private static Map<String, Object> entry(String path, String coordinates, String moduleRef, Map<String, Object> target) {
+    static Map<String, Object> entry(String path, String coordinates, String moduleRef, Map<String, Object> target) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("path", path);
         entry.put("coordinates", coordinates);

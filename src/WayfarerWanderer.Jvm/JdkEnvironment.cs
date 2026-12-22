@@ -266,4 +266,10 @@ public sealed class JdkEnvironment
 
     /// <summary>The Maven profiles the project asks for beyond Maven's own activation.</summary>
     public IReadOnlyList<string> MavenProfiles(string projectRoot) => ProjectJdk.MavenProfiles(projectRoot);
+
+    /// <summary>The variant of its Android modules the project asks for, null for none in particular, and what is wrong with how it does.</summary>
+    public (string? Name, string? Problem) AndroidVariant(string projectRoot) => ProjectJdk.AndroidVariant(projectRoot);
+
+    /// <summary><see cref="ProjectJdk.AndroidSettings"/> of what <see cref="AndroidVariant"/> said.</summary>
+    public string AndroidSettings((string? Name, string? Problem) variant) => ProjectJdk.AndroidSettings(variant);
 }

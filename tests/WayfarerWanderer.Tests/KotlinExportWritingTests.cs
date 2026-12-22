@@ -115,6 +115,82 @@ public sealed class KotlinExportWritingTests
         Assert.Equal(["g:good:1", "g:half \ufffd:1"], Libraries(export));
     });
 
+    /// <summary>An application of Android's of which no variant is read, as an import says it.</summary>
+    private static WorkspaceSnapshot Unselected(WorkspaceSnapshot snapshot, JvmAndroid android) => snapshot with
+    {
+        Modules = [snapshot.Modules[0] with { SourceSets = [], Compilations = [], Platforms = new([new("android", "androidJvm")], [], []) { Android = android, Problems = [android.Unselected!] } }],
+    };
+
+    private static JvmAndroid Gone { get; } = new(["debug", "release"]) { Asked = "gradleProperty", IsAbsent = true, Unselected = "no variant is called gone: there are debug, release", Unknown = "it was not asked for" };
+
+    private const string OutOfDate = "The model it was last given, if any, stands and is out of date.";
+
+    /// <summary>What says nothing of whether there is a variant takes no good workspace from the server: neither variants that were not read, nor a request that is no name, nor
+    /// a module that failed beside, nor a model kept from an earlier import. The file stands and is said to be old.</summary>
+    [Theory]
+    [InlineData("variants that were not read")]
+    [InlineData("a request that is no name")]
+    [InlineData("a module that failed beside")]
+    [InlineData("all that failed")]
+    [InlineData("an earlier import's")]
+    public Task AnEmptyWorkspaceThatMayNotBeSoReplacesNothing(string what) => InAsync(async project =>
+    {
+        using KotlinWorkspaceExport export = new(project.Root, project.Exports);
+        Assert.True((await export.WriteAsync(await project.ImportAsync("good"), cancel: Cancel)).Written);
+        string before = File.ReadAllText(export.File);
+        JvmModule Failed(WorkspaceSnapshot snapshot) => snapshot.Modules[0] with { Id = "other", Name = "other", Key = TestKeys.Module("other"), SourceSets = [], Compilations = [], Problem = "its script is wrong" };
+        project.Models.As = snapshot => what switch
+        {
+            "variants that were not read" => Unselected(snapshot, Gone with { Asked = null, IsAbsent = false, Unselected = "its variants could not be asked for (IllegalStateException)" }),
+            "a request that is no name" => Unselected(snapshot, Gone with { Asked = "request", IsAbsent = false, Unselected = "androidVariant in .wayfarer/project.json is empty" }),
+            "a module that failed beside" => Unselected(snapshot, Gone) with { Modules = [.. Unselected(snapshot, Gone).Modules, Failed(snapshot)] },
+            "all that failed" => snapshot with { Modules = [Failed(snapshot)] },
+            _ => Unselected(snapshot, Gone) with { Modules = [Unselected(snapshot, Gone).Modules[0] with { Platforms = Unselected(snapshot, Gone).Modules[0].Platforms! with { IsRetained = true } }] },
+        };
+        KotlinWritten none = await export.WriteAsync(await project.ImportAsync(), cancel: Cancel);
+        Assert.Equal((false, 1L), (none.Written, none.Revision));
+        Assert.EndsWith(OutOfDate, none.Why, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllText(export.File));
+        Assert.Equal([export.File], Directory.GetFiles(export.Folder));
+        // The same modules, where it is known: the empty one is right.
+        project.Models.As = snapshot => Unselected(snapshot, Gone);
+        KotlinWritten right = await export.WriteAsync(await project.ImportAsync(), cancel: Cancel);
+        Assert.True(right.Written, right.Why);
+        Assert.Contains(Gone.Unselected!, right.Why, StringComparison.Ordinal);
+        Assert.Empty(Libraries(export));
+    });
+
+    /// <summary>A model older than the build files says nothing of the variants there are now, whether it was so as the write began or came to be until the file was to be
+    /// replaced. A good one is written all the same: it is what the server had.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AnEmptyWorkspaceOfAStaleModelReplacesNothing(bool isLate) => InAsync(async project =>
+    {
+        using KotlinWorkspaceExport export = new(project.Root, project.Exports);
+        Assert.True((await export.WriteAsync(await project.ImportAsync("good"), cancel: Cancel)).Written);
+        project.Models.As = snapshot => Unselected(snapshot, Gone);
+        WorkspaceImportSession.ModelHold hold = await project.ImportAsync();
+        project.Models.As = _ => throw new InvalidOperationException("the build does not read");
+        void Fails() => Assert.Throws<InvalidOperationException>(() => project.Session.RefreshAsync(project.Root, Cancel).GetAwaiter().GetResult());
+        int replacing = 0;
+        export.Replacing = _ => { replacing++; Fails(); };
+        if (!isLate) Fails();
+        KotlinWritten none = await export.WriteAsync(isLate ? hold : project.Session.Hold()!, cancel: Cancel);
+        Assert.Equal((false, 1L, isLate ? 1 : 0), (none.Written, none.Revision, replacing));
+        Assert.StartsWith("The project's build files changed since its model was read", none.Why, StringComparison.Ordinal);
+        Assert.EndsWith(OutOfDate, none.Why, StringComparison.Ordinal);
+        Assert.Equal(["g:good:1"], Libraries(export));
+        Assert.Equal([export.File], Directory.GetFiles(export.Folder));
+        export.Replacing = null;
+        project.Models.As = snapshot => snapshot;
+        hold = await project.ImportAsync("older");
+        project.Models.As = _ => throw new InvalidOperationException("the build does not read");
+        Fails();
+        Assert.True((await export.WriteAsync(project.Session.Hold()!, cancel: Cancel)).Written);
+        Assert.Equal(["g:older:1"], Libraries(export));
+    });
+
     /// <summary>A write gives way to whatever was asked for after it, whether that was written, is being written or failed.</summary>
     [Fact]
     public Task AWriteGivesWayToWhatWasAskedForSince() => InAsync(async project =>
@@ -248,7 +324,7 @@ public sealed class KotlinExportWritingTests
         return Task.CompletedTask;
     });
 
-    private static void MakeLink(string link, string to)
+    internal static void MakeLink(string link, string to)
     {
         try { Directory.CreateSymbolicLink(link, to); }
         catch (IOException)

@@ -6,7 +6,8 @@ namespace WayfarerWanderer.Jvm;
 /// <summary>What came of writing a workspace for the Kotlin server.</summary>
 /// <param name="Revision">The revision that is in the file now; 0 for none.</param>
 /// <param name="Written">Whether this write put it there.</param>
-/// <param name="Why">Why not, in words; null where it did.</param>
+/// <param name="Why">Why not, in words. Where it did, null, or why the workspace is empty though the project has Kotlin: no variant has the name that is asked
+/// for, and it takes the place of the one before, which is of another.</param>
 /// <param name="Projection">What was made; null where it did not come to that.</param>
 internal sealed record KotlinWritten(long Revision, bool Written, string? Why, KotlinProjection? Projection);
 
@@ -20,7 +21,8 @@ internal sealed class KotlinWorkspaceExport : IDisposable
     /// <summary>The most that is written: a project ten times Elasticsearch's size fits.</summary>
     public const int MostBytes = 64 * 1024 * 1024;
 
-    private const string Closed = "The project was closed.", Newer = "A newer model of the project took its place.";
+    private const string Closed = "The project was closed.", Newer = "A newer model of the project took its place.",
+        Old = "The model it was last given, if any, stands and is out of date.", Stale = "The project's build files changed since its model was read, and by that none of its Kotlin can be told to the Kotlin server. " + Old;
 
     private readonly string root;
     private readonly int most;
@@ -84,8 +86,12 @@ internal sealed class KotlinWorkspaceExport : IDisposable
     private KotlinWritten Write(WorkspaceImportSession.ModelHold hold, WorkspaceQueries queries, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, long revision, CancellationToken cancel)
     {
         KotlinProjection made = KotlinWorkspaceModels.Of(queries.Observing(JvmObserved.Read(hold.Snapshot, classes: classes, cancel: cancel), cancel), cancel: cancel);
-        if (made.Workspace is not { } workspace) return Not("The project has no Kotlin, so the Kotlin server is given nothing.", made);
-        string? late = Ended(hold.End) ?? folder.WhyNot();
+        if (made.Workspace is not { } workspace)
+            return Not(hold.Snapshot.Modules.Any(module => module.Failed) ? "No Kotlin of the project is known, as not all of it could be imported. " + Old : "The project has no Kotlin, so the Kotlin server is given nothing.", made);
+        // Kotlin, and none of it to tell: an empty workspace takes the place of a good one only where it is known that there is nothing to have.
+        string? none = workspace.Modules.Count > 0 ? null : "None of the project's Kotlin can be told to the Kotlin server. " + string.Join("; ", made.Gaps);
+        if (none is not null && !HasNoSuchVariant(hold.Snapshot)) return Not($"{none}. {Old}", made);
+        string? late = Ended(hold.End) ?? folder.WhyNot() ?? (none is not null && hold.IsStale ? Stale : null);
         lock (gate) late ??= WhyNot(revision);
         if (late is not null) return Not(late, made);
         try
@@ -104,7 +110,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
                     lock (gate)
                     {
                         cancel.ThrowIfCancellationRequested();
-                        late = WhyNot(revision) ?? late;
+                        late = WhyNot(revision) ?? late ?? (none is not null && hold.IsStale ? Stale : null);
                         if (late is not null) return;
                         AtomicFile.Move(temporary, file);
                         last = revision;
@@ -123,8 +129,13 @@ internal sealed class KotlinWorkspaceExport : IDisposable
             lock (gate) over = closed;
             if (over) folder.Dispose();
         }
-        return new(revision, true, null, made);
+        return new(revision, true, none, made);
     }
+
+    /// <summary>Whether all there is of Kotlin is Android modules whose variants were read, none of which has the name asked for: not where any of it
+    /// could not be read, is an earlier import's, or was asked for by what is no name.</summary>
+    private static bool HasNoSuchVariant(WorkspaceSnapshot snapshot) => !snapshot.IsPartlyOld && snapshot.Modules.All(module => !module.Failed
+        && (module.Platforms is { } platforms ? platforms is { IsRetained: false, Android.IsAbsent: true } : module.Compilations.All(one => one.Language != "kotlin")));
 
     /// <summary>Why a revision may not take the place of the one there, for the export's own part; null where it may. Asked with the gate held.</summary>
     private string? WhyNot(long revision) => closed ? Closed : revision != asked ? Newer : null;

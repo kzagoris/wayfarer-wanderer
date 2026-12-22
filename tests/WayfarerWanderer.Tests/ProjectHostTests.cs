@@ -261,12 +261,12 @@ public sealed class ProjectHostTests
 
     /// <summary>A host staged by another version is told by its first line, whatever else that says.</summary>
     [Theory]
-    [InlineData("""{"id":0,"result":{"protocol":3,"java":{"home":"/jdk","version":"24","feature":24,"vendor":null},"pid":1}}""", "speaks protocol 3, and Wayfarer speaks 5")]
-    [InlineData("""{"id":0,"result":{"protocol":4,"runtime":"/jdk"}}""", "speaks protocol 4, and Wayfarer speaks 5")]
-    [InlineData("""{"id":0,"result":{"protocol":6,"runtime":"/jdk"}}""", "speaks protocol 6, and Wayfarer speaks 5")]
+    [InlineData("""{"id":0,"result":{"protocol":3,"java":{"home":"/jdk","version":"24","feature":24,"vendor":null},"pid":1}}""", "speaks protocol 3, and Wayfarer speaks 6")]
+    [InlineData("""{"id":0,"result":{"protocol":5,"runtime":"/jdk"}}""", "speaks protocol 5, and Wayfarer speaks 6")]
+    [InlineData("""{"id":0,"result":{"protocol":7,"runtime":"/jdk"}}""", "speaks protocol 7, and Wayfarer speaks 6")]
     [InlineData("""{"id":0,"result":{"java":null}}""", "did not say which protocol it speaks")]
-    [InlineData("""{"id":0,"result":{"protocol":5}}""", "did not say which JVM it runs on")]
-    [InlineData("""{"id":0,"result":{"protocol":5,"java":7}}""", "first line does not read")]
+    [InlineData("""{"id":0,"result":{"protocol":6}}""", "did not say which JVM it runs on")]
+    [InlineData("""{"id":0,"result":{"protocol":6,"java":7}}""", "first line does not read")]
     [InlineData("""{"id":0,"result":{"proto""", "first line does not read")]
     public void AFirstLineThatIsNotThisVersionsSaysSo(string line, string said) =>
         Assert.Contains(said, Assert.Throws<ProjectHostFailed>(() => JvmProjectHost.ReadReady(line)).Reason, StringComparison.Ordinal);
@@ -285,7 +285,7 @@ public sealed class ProjectHostTests
         HostRequest request = new(7, HostProtocol.Import, new HostImportParams("/work/layouts", 12, null,
             new HostRequirement("temurin-24", 24, "temurin", JdkRequirement.Project), ["-slow"], null,
             [new HostJdk("temurin-24", "/jdks/temurin-24.0.2", "24.0.2", 24, "Eclipse Adoptium")],
-            new Dictionary<string, string> { ["SHARED_LIBS"] = "/libs" }, [new HostLibrary("Shared", ["jar://$SHARED_LIBS$/shared.jar!/"], null, null)]));
+            new Dictionary<string, string> { ["SHARED_LIBS"] = "/libs" }, [new HostLibrary("Shared", ["jar://$SHARED_LIBS$/shared.jar!/"], null, null)], "paidRelease"));
         JsonElement written = JsonSerializer.SerializeToElement(request, HostProtocol.Json);
         using JsonDocument expected = JsonDocument.Parse(File.ReadAllText(Example("request-import.json")));
         Assert.True(JsonElement.DeepEquals(expected.RootElement, written), written.GetRawText());

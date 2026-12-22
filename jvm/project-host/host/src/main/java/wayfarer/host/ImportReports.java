@@ -15,6 +15,7 @@ import org.gradle.tooling.events.ProgressEvent;
 import org.gradle.tooling.events.StartEvent;
 import org.gradle.tooling.events.StatusEvent;
 import org.gradle.tooling.events.download.FileDownloadOperationDescriptor;
+import wayfarer.gradle.Redaction;
 
 /**
  * What an import tells the app while it runs, so a slow one is never silent: each line the build prints
@@ -104,7 +105,7 @@ final class ImportReports {
     }
 
     /**
-     * Splits what is written into lines (\n, a \r before it dropped) and hands each whole line on, as well as the bytes. Of a
+     * Splits what is written into lines (\n, a \r before it dropped) and hands each whole line on, here and to the copy, without what may be a secret ({@link Redaction}). Of a
      * line longer than {@link #LONGEST} the start is handed on: a person reads it, and the app takes no line without end.
      */
     static final class Lines extends OutputStream {
@@ -122,9 +123,8 @@ final class ImportReports {
 
         @Override
         public synchronized void write(int b) throws IOException {
-            copy.write(b);
             if (b == '\n') {
-                emit();
+                emit(true);
             } else {
                 keep(new byte[] {(byte) b}, 0, 1);
             }
@@ -132,12 +132,11 @@ final class ImportReports {
 
         @Override
         public synchronized void write(byte[] bytes, int offset, int length) throws IOException {
-            copy.write(bytes, offset, length);
             int start = offset;
             for (int i = offset; i < offset + length; i++) {
                 if (bytes[i] == '\n') {
                     keep(bytes, start, i - start);
-                    emit();
+                    emit(true);
                     start = i + 1;
                 }
             }
@@ -156,14 +155,15 @@ final class ImportReports {
         @Override
         public synchronized void close() throws IOException {
             if (pending.size() > 0) {
-                emit();
+                emit(false);
             }
             copy.flush();
         }
 
-        private void emit() {
-            String text = pending.toString(StandardCharsets.UTF_8);
+        private void emit(boolean whole) throws IOException {
+            String text = Redaction.of(pending.toString(StandardCharsets.UTF_8));
             pending.reset();
+            copy.write((whole ? text + "\n" : text).getBytes(StandardCharsets.UTF_8));
             if (text.endsWith("\r")) {
                 text = text.substring(0, text.length() - 1);
             }

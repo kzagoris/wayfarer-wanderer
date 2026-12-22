@@ -1,5 +1,7 @@
 package wayfarer.host;
 
+import wayfarer.gradle.Redaction;
+
 /** A failure in words the window can show: the outermost message that says something, without exception class names. */
 public final class Problems {
     private Problems() {
@@ -16,7 +18,8 @@ public final class Problems {
                 said = message.strip();
             }
         }
-        return said != null ? said : error.getClass().getSimpleName();
+        // The build's own words, which may have a secret of its.
+        return said != null ? Redaction.of(said) : error.getClass().getSimpleName();
     }
 
     /** What the window can do something about in {@code error}; null for nothing. */

@@ -16,12 +16,15 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntPredicate;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.gradle.tooling.BuildActionExecuter;
 import org.gradle.tooling.CancellationTokenSource;
 import org.gradle.tooling.GradleConnectionException;
@@ -30,6 +33,7 @@ import org.gradle.tooling.ModelBuilder;
 import org.gradle.tooling.ProjectConnection;
 import org.gradle.tooling.model.build.BuildEnvironment;
 import org.gradle.util.GradleVersion;
+import wayfarer.gradle.Redaction;
 import wayfarer.gradle.WorkspaceAction;
 
 /**
@@ -42,6 +46,11 @@ import wayfarer.gradle.WorkspaceAction;
  */
 final class GradleEvaluator {
     private static final String UNCONFIGURED = "wayfarer.unconfigured";
+    /** The Android variant asked for, as the model's builder reads it (AndroidVariants.REQUESTED). */
+    private static final String VARIANT = "wayfarer.android.variant";
+    /** Why what is asked for is no variant's name (AndroidVariants.UNREAD). */
+    private static final String NO_VARIANT = "wayfarer.android.variant.unread";
+    private static final Pattern VARIANT_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,199}");
     static final GradleVersion MINIMUM = GradleVersion.version("8.0");
 
     private final Map<Path, ProjectConnection> connections = new ConcurrentHashMap<>();
@@ -77,6 +86,16 @@ final class GradleEvaluator {
             refuseOld(version);
             Protocol.Jvm importJvm = Jvms.at(environment.getJava().getJavaHome().toPath());
             List<String> arguments = new ArrayList<>(List.of("--init-script", initScript().toString()));
+            // What is no variant's name goes nowhere from here, not into the reason either.
+            String variant = params.androidVariant() != null && params.androidVariantProblem() == null && VARIANT_NAME.matcher(params.androidVariant()).matches()
+                    ? params.androidVariant() : null;
+            String noVariant = params.androidVariantProblem() != null ? Redaction.message(params.androidVariantProblem())
+                    : variant == null && params.androidVariant() != null ? "what is asked for is no variant's name" : null;
+            if (noVariant != null) {
+                arguments.add("-D" + NO_VARIANT + "=" + noVariant);
+            } else if (variant != null) {
+                arguments.add("-D" + VARIANT + "=" + variant);
+            }
             // The IDE's JDKs, so a toolchain resolves to one Gradle's own detection would miss.
             Map<String, String> jdkPaths = GradleJdks.environment(root, params.jdks());
             reports.step("Evaluating the build with Gradle " + version.getVersion());
@@ -115,12 +134,17 @@ final class GradleEvaluator {
             List<Protocol.BuildTarget> targets = new ArrayList<>();
             Map<String, String> builds = new LinkedHashMap<>();
             Set<List<String>> known = new HashSet<>();
-            Set<String> inputs = new LinkedHashSet<>(rootInputs(root));
+            Set<String> inputs = new LinkedHashSet<>(rootInputs(root)), platformInputs = new LinkedHashSet<>();
             for (String json : models) {
+                context.cancellation().throwIfCancelled();
                 JsonObject model = Host.JSON.fromJson(json, JsonObject.class);
                 JsonElement buildFiles = model.remove("buildFiles");
                 if (buildFiles instanceof JsonArray files) {
                     files.forEach(file -> inputs.add(file.getAsString()));
+                }
+                JsonElement platformFiles = model.remove("platformFiles");
+                if (platformFiles instanceof JsonArray files) {
+                    files.forEach(file -> platformInputs.add(file.getAsString()));
                 }
                 String buildRoot = model.remove("buildRoot").getAsString();
                 Protocol.BuildTarget target = withImportHome(Host.JSON.fromJson(model, Protocol.BuildTarget.class), importJvm);
@@ -141,13 +165,22 @@ final class GradleEvaluator {
                 context.partial(new Protocol.TargetEvaluated(target));
             }
             targets = withoutSharedSelectors(targets);
+            if (targets.stream().anyMatch(target -> target.platforms() != null && target.platforms().android() != null)) {
+                // Which variant is read is asked for there.
+                platformInputs.add(root.resolve(".wayfarer/project.json").toString());
+            }
+            List<Protocol.BuildInput> stamped = new ArrayList<>(BuildInputs.stamp(inputs));
+            Set<String> plain = new HashSet<>();
+            stamped.forEach(input -> plain.add(input.path()));
+            BuildInputs.stamp(platformInputs).stream().filter(input -> !plain.contains(input.path()))
+                    .forEach(input -> stamped.add(new Protocol.BuildInput(input.path(), input.modified(), input.length(), true)));
             String settings = Files.isRegularFile(root.resolve("settings.gradle.kts")) ? root.resolve("settings.gradle.kts").toString()
                     : Files.isRegularFile(root.resolve("settings.gradle")) ? root.resolve("settings.gradle").toString()
                     : Files.isRegularFile(root.resolve("build.gradle.kts")) ? root.resolve("build.gradle.kts").toString()
                     : root.resolve("build.gradle").toString();
             return new Protocol.WorkspaceResult(params.generation(), root.toString(), "gradle", settings, importJvm,
                     builds.entrySet().stream().map(build -> new Protocol.Build(build.getKey(), build.getValue())).toList(), targets,
-                    BuildInputs.stamp(inputs), null);
+                    stamped, null, variant);
         } catch (GradleConnectionException | IllegalStateException failure) {
             context.cancellation().throwIfCancelled();
             if (failure.getClass().getSimpleName().contains("Cancel")) {
@@ -171,21 +204,26 @@ final class GradleEvaluator {
     static List<Protocol.BuildTarget> withoutSharedSelectors(List<Protocol.BuildTarget> targets) {
         Map<String, Integer> counted = new HashMap<>();
         for (Protocol.BuildTarget target : targets) {
-            for (Protocol.Compilation compilation : target.compilations() == null ? List.<Protocol.Compilation>of() : target.compilations()) {
-                if (compilation.selector() != null) {
-                    counted.merge(compilation.selector(), 1, Integer::sum);
-                }
-            }
+            // A task that Java's view of a module and its platforms both have is one.
+            all(target).map(Protocol.Compilation::selector).filter(Objects::nonNull).distinct().forEach(selector -> counted.merge(selector, 1, Integer::sum));
         }
         if (counted.values().stream().allMatch(count -> count == 1)) {
             return targets;
         }
+        UnaryOperator<List<Protocol.Compilation>> without = compilations -> compilations.stream()
+                .map(one -> one.selector() != null && counted.get(one.selector()) > 1 ? one.withoutSelector() : one).toList();
         List<Protocol.BuildTarget> kept = new ArrayList<>();
         for (Protocol.BuildTarget target : targets) {
-            kept.add(target.compilations() == null ? target : target.with(target.jvmBuildTarget(), target.runEnvironment(), target.sourceSets(), target.mainClasses(),
-                    target.compilations().stream().map(one -> one.selector() != null && counted.get(one.selector()) > 1 ? one.withoutSelector() : one).toList()));
+            Protocol.BuildTarget one = target.compilations() == null ? target : target.with(target.jvmBuildTarget(), target.runEnvironment(), target.sourceSets(),
+                    target.mainClasses(), without.apply(target.compilations()));
+            kept.add(target.platforms() == null ? one : one.with(target.platforms().with(without.apply(target.platforms().compilations()))));
         }
         return kept;
+    }
+
+    private static Stream<Protocol.Compilation> all(Protocol.BuildTarget target) {
+        return Stream.concat(target.compilations() == null ? Stream.empty() : target.compilations().stream(),
+                target.platforms() == null ? Stream.empty() : target.platforms().compilations().stream());
     }
 
     /** A folder as the disk has it, links followed and in its own case; as it was given where the disk does not say. */
@@ -269,7 +307,7 @@ final class GradleEvaluator {
                 said = cause.getMessage().strip();
             }
         }
-        return said;
+        return Redaction.of(said);
     }
 
     private ProjectConnection connect(Path root, Protocol.ImportParams params) {

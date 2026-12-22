@@ -17,5 +17,9 @@ public class WayfarerModelPlugin implements Plugin<Project> {
     @Override
     public void apply(Project project) {
         registry.register(new WayfarerModelBuilder());
+        // Android's plugin tells its variants only to who asks as it is applied.
+        for (String id : new String[] {"com.android.application", "com.android.dynamic-feature", "com.android.test", "com.android.library"}) {
+            project.getPluginManager().withPlugin(id, plugin -> AndroidVariants.watch(project, !id.endsWith("library")));
+        }
     }
 }

@@ -1,0 +1,364 @@
+{
+  "id": 7,
+  "partial": {
+    "target": {
+      "id": "app",
+      "build": ":",
+      "path": ":app",
+      "displayName": "app",
+      "baseDirectory": "/work/android/app",
+      "languageIds": ["java"],
+      "jvmBuildTarget": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Adoptium", "required": null },
+      "runEnvironment": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Adoptium", "required": null },
+      "sourceSets": [],
+      "tasks": ["assemble", "assembleAndroidTest"],
+      "mainClasses": [],
+      "activeProfiles": [],
+      "absentLibraries": [],
+      "problem": null,
+      "siblings": null,
+      "compilations": [
+        {
+          "name": "compileFreeDebugAndroidTestJavaWithJavac",
+          "language": "java",
+          "target": "jvm",
+          "variant": null,
+          "test": false,
+          "sourceSets": [],
+          "unplaced": "none of its sources is there",
+          "selector": ":app:compileFreeDebugAndroidTestJavaWithJavac",
+          "outputs": ["/work/android/app/build/intermediates/javac/freeDebugAndroidTest/compileFreeDebugAndroidTestJavaWithJavac/classes"],
+          "compiler": {
+            "source": "11",
+            "target": "11",
+            "release": null,
+            "preview": null,
+            "parameters": null,
+            "encoding": "UTF-8",
+            "includes": [],
+            "excludes": [],
+            "arguments": ["-XDstringConcat=inline"],
+            "proc": null,
+            "processorPath": [],
+            "processors": [],
+            "generated": "/work/android/app/build/generated/ap_generated_sources/freeDebugAndroidTest/out",
+            "origin": "effective",
+            "origins": { "arguments": "unknown" }
+          },
+          "kotlin": null,
+          "unknown": null,
+          "jdk": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Temurin", "required": null },
+          "observed": true
+        }
+      ],
+      "platforms": {
+        "targets": [{"name": "android", "platform": "androidJvm", "wasm": null}],
+        "sourceSets": [
+          {
+            "id": "app:freeDebug",
+            "key": "freeDebug",
+            "name": "freeDebug",
+            "test": false,
+            "sources": [
+              { "uri": "/work/android/app/src/main/java", "kind": "java", "generated": false },
+              { "uri": "/work/android/app/build/generated/source/buildConfig/free/debug", "kind": "java", "generated": true }
+            ],
+            "outputs": [
+              "/work/android/app/build/intermediates/built_in_kotlinc/freeDebug/compileFreeDebugKotlin/classes",
+              "/work/android/app/build/intermediates/javac/freeDebug/compileFreeDebugJavaWithJavac/classes"
+            ],
+            "dependencyModules": {
+              "compile": [
+                {
+                  "path": "/work/android/library/build/intermediates/full_jar/debug/createFullJarDebug/full.jar",
+                  "coordinates": null,
+                  "moduleRef": "library:debug",
+                  "target": {
+                    "build": ":",
+                    "module": ":library",
+                    "sourceSet": "debug",
+                    "unresolved": null,
+                    "compilation": { "name": "compileDebugKotlin", "target": "android", "variant": "debug" },
+                    "compilationUnknown": null
+                  }
+                },
+                {
+                  "path": "/work/android/app/build/intermediates/compile_and_runtime_r_class_jar/freeDebug/processFreeDebugResources/R.jar",
+                  "coordinates": null,
+                  "moduleRef": null,
+                  "target": null
+                }
+              ]
+            },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [
+              { "path": "/work/android/app/build/generated/source/buildConfig/free/debug", "producers": [":app:generateFreeDebugBuildConfig"] },
+              { "path": "/work/android/app/build/generated/kotlin/generateFreeDebugMade", "producers": [":app:generateFreeDebugMade"] }
+            ],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": [],
+              "friends": [],
+              "uses": [],
+              "owners": [{"name": "compileFreeDebugKotlin", "target": "android", "variant": "freeDebug"}],
+              "settings": null,
+              "unknown": null,
+              "made": [
+                {
+                  "path": "/work/android/app/build/intermediates/compile_and_runtime_r_class_jar/freeDebug/processFreeDebugResources/R.jar",
+                  "producers": [":app:processFreeDebugResources"]
+                }
+              ],
+              "unread": null
+            }
+          },
+          {
+            "id": "app:freeDebugUnitTest",
+            "key": "freeDebugUnitTest",
+            "name": "freeDebugUnitTest",
+            "test": true,
+            "sources": [{"uri": "/work/android/app/src/test/java", "kind": "java", "generated": false}],
+            "outputs": [
+              "/work/android/app/build/intermediates/built_in_kotlinc/freeDebugUnitTest/compileFreeDebugUnitTestKotlin/classes",
+              "/work/android/app/build/intermediates/javac/freeDebugUnitTest/compileFreeDebugUnitTestJavaWithJavac/classes"
+            ],
+            "dependencyModules": {
+              "compile": [
+                {
+                  "path": "/work/android/app/build/intermediates/compile_app_classes_jar/freeDebug/bundleFreeDebugClassesToCompileJar/classes.jar",
+                  "coordinates": null,
+                  "moduleRef": "app:freeDebug",
+                  "target": {
+                    "build": ":",
+                    "module": ":app",
+                    "sourceSet": "freeDebug",
+                    "unresolved": null,
+                    "compilation": { "name": "compileFreeDebugKotlin", "target": "android", "variant": "freeDebug" },
+                    "compilationUnknown": null
+                  }
+                },
+                {
+                  "path": "/work/android/library/build/intermediates/full_jar/debug/createFullJarDebug/full.jar",
+                  "coordinates": null,
+                  "moduleRef": "library:debug",
+                  "target": {
+                    "build": ":",
+                    "module": ":library",
+                    "sourceSet": "debug",
+                    "unresolved": null,
+                    "compilation": { "name": "compileDebugKotlin", "target": "android", "variant": "debug" },
+                    "compilationUnknown": null
+                  }
+                },
+                {
+                  "path": "/caches/org.jetbrains.kotlin/kotlin-stdlib/2.2.10/kotlin-stdlib-2.2.10.jar",
+                  "coordinates": "org.jetbrains.kotlin:kotlin-stdlib:2.2.10",
+                  "moduleRef": null,
+                  "target": null
+                }
+              ]
+            },
+            "compiler": null,
+            "jdk": null,
+            "languages": [],
+            "generators": [],
+            "compile": null,
+            "kotlin": {
+              "dependsOn": [],
+              "friends": [
+                {
+                  "build": ":",
+                  "module": ":app",
+                  "sourceSet": "freeDebug",
+                  "unresolved": null,
+                  "compilation": { "name": "compileFreeDebugKotlin", "target": "android", "variant": "freeDebug" },
+                  "compilationUnknown": null
+                }
+              ],
+              "uses": [],
+              "owners": [{"name": "compileFreeDebugUnitTestKotlin", "target": "android", "variant": "freeDebug"}],
+              "settings": null,
+              "unknown": null,
+              "made": [],
+              "unread": null
+            }
+          }
+        ],
+        "compilations": [
+          {
+            "name": "compileFreeDebugJavaWithJavac",
+            "language": "java",
+            "target": "android",
+            "variant": "freeDebug",
+            "test": false,
+            "sourceSets": ["freeDebug"],
+            "unplaced": null,
+            "selector": ":app:compileFreeDebugJavaWithJavac",
+            "outputs": ["/work/android/app/build/intermediates/javac/freeDebug/compileFreeDebugJavaWithJavac/classes"],
+            "compiler": {
+              "source": "11",
+              "target": "11",
+              "release": null,
+              "preview": null,
+              "parameters": null,
+              "encoding": "UTF-8",
+              "includes": [],
+              "excludes": [],
+              "arguments": ["-XDstringConcat=inline"],
+              "proc": null,
+              "processorPath": [],
+              "processors": [],
+              "generated": "/work/android/app/build/generated/ap_generated_sources/freeDebug/out",
+              "origin": "effective",
+              "origins": { "arguments": "unknown" }
+            },
+            "kotlin": null,
+            "unknown": null,
+            "jdk": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Temurin", "required": null },
+            "observed": false
+          },
+          {
+            "name": "compileFreeDebugKotlin",
+            "language": "kotlin",
+            "target": "android",
+            "variant": "freeDebug",
+            "test": false,
+            "sourceSets": ["freeDebug"],
+            "unplaced": null,
+            "selector": ":app:compileFreeDebugKotlin",
+            "outputs": ["/work/android/app/build/intermediates/built_in_kotlinc/freeDebug/compileFreeDebugKotlin/classes"],
+            "compiler": null,
+            "kotlin": {
+              "pluginVersion": "2.2.10",
+              "languageVersion": null,
+              "apiVersion": null,
+              "jvmTarget": "11",
+              "moduleName": "app",
+              "jdkHome": null,
+              "jdkRelease": null,
+              "noJdk": false,
+              "noStdlib": true,
+              "noReflect": true,
+              "javaParameters": false,
+              "progressive": false,
+              "jvmDefault": null,
+              "allWarningsAsErrors": false,
+              "optIn": [],
+              "arguments": ["-Xuse-inline-scopes-numbers"],
+              "pluginClasspath": [],
+              "pluginOptions": [],
+              "friends": [],
+              "generated": ["/work/android/app/build/generated/source/buildConfig/free/debug", "/work/android/app/build/generated/kotlin/generateFreeDebugMade"],
+              "javaOutputs": ["/work/android/app/build/intermediates/javac/freeDebug/compileFreeDebugJavaWithJavac/classes"],
+              "origin": "effective",
+              "origins": { "jdkHome": "unsupported", "jdkRelease": "unsupported", "noStdlib": "inferred", "noReflect": "inferred" }
+            },
+            "unknown": null,
+            "jdk": null,
+            "observed": false
+          },
+          {
+            "name": "compileFreeDebugUnitTestJavaWithJavac",
+            "language": "java",
+            "target": "android",
+            "variant": "freeDebug",
+            "test": true,
+            "sourceSets": ["freeDebugUnitTest"],
+            "unplaced": null,
+            "selector": ":app:compileFreeDebugUnitTestJavaWithJavac",
+            "outputs": ["/work/android/app/build/intermediates/javac/freeDebugUnitTest/compileFreeDebugUnitTestJavaWithJavac/classes"],
+            "compiler": {
+              "source": "11",
+              "target": "11",
+              "release": null,
+              "preview": null,
+              "parameters": null,
+              "encoding": "UTF-8",
+              "includes": [],
+              "excludes": [],
+              "arguments": ["-XDstringConcat=inline"],
+              "proc": null,
+              "processorPath": [],
+              "processors": [],
+              "generated": "/work/android/app/build/generated/ap_generated_sources/freeDebugUnitTest/out",
+              "origin": "effective",
+              "origins": { "arguments": "unknown" }
+            },
+            "kotlin": null,
+            "unknown": null,
+            "jdk": { "javaHome": "/jdks/temurin-24", "javaVersion": 24, "vendor": "Eclipse Temurin", "required": null },
+            "observed": false
+          },
+          {
+            "name": "compileFreeDebugUnitTestKotlin",
+            "language": "kotlin",
+            "target": "android",
+            "variant": "freeDebug",
+            "test": true,
+            "sourceSets": ["freeDebugUnitTest"],
+            "unplaced": null,
+            "selector": ":app:compileFreeDebugUnitTestKotlin",
+            "outputs": ["/work/android/app/build/intermediates/built_in_kotlinc/freeDebugUnitTest/compileFreeDebugUnitTestKotlin/classes"],
+            "compiler": null,
+            "kotlin": {
+              "pluginVersion": "2.2.10",
+              "languageVersion": null,
+              "apiVersion": null,
+              "jvmTarget": "11",
+              "moduleName": "app",
+              "jdkHome": null,
+              "jdkRelease": null,
+              "noJdk": false,
+              "noStdlib": true,
+              "noReflect": true,
+              "javaParameters": false,
+              "progressive": false,
+              "jvmDefault": null,
+              "allWarningsAsErrors": false,
+              "optIn": [],
+              "arguments": [],
+              "pluginClasspath": [],
+              "pluginOptions": [],
+              "friends": [
+                {
+                  "path": "/work/android/app/build/intermediates/compile_app_classes_jar/freeDebug/bundleFreeDebugClassesToCompileJar/classes.jar",
+                  "target": {
+                    "build": ":",
+                    "module": ":app",
+                    "sourceSet": "freeDebug",
+                    "unresolved": null,
+                    "compilation": { "name": "compileFreeDebugKotlin", "target": "android", "variant": "freeDebug" },
+                    "compilationUnknown": null
+                  }
+                }
+              ],
+              "generated": [],
+              "javaOutputs": ["/work/android/app/build/intermediates/javac/freeDebugUnitTest/compileFreeDebugUnitTestJavaWithJavac/classes"],
+              "origin": "effective",
+              "origins": { "jdkHome": "unsupported", "jdkRelease": "unsupported", "noStdlib": "inferred", "noReflect": "inferred" }
+            },
+            "unknown": null,
+            "jdk": null,
+            "observed": false
+          }
+        ],
+        "android": {
+          "pluginVersion": "9.5.3",
+          "variants": ["freeDebug", "paidDebug", "freeRelease", "paidRelease"],
+          "selected": "freeDebug",
+          "selectedBy": "inferred",
+          "asked": null,
+          "unselected": null,
+          "absent": false,
+          "sdk": "/sdk",
+          "bootClasspath": ["/sdk/platforms/android-36/android.jar", "/sdk/build-tools/36.0.0/core-lambda-stubs.jar"],
+          "unknown": null,
+          "unread": null
+        },
+        "problems": []
+      }
+    }
+  }
+}

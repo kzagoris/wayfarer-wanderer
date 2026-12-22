@@ -423,14 +423,16 @@ public sealed class KotlinImportTests
     }
 
     /// <summary>A repository that has nothing, and counts how often it is asked for the one artifact a test's build lacks.</summary>
-    private sealed class Repository : IDisposable
+    internal sealed class Repository : IDisposable
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly Task serving;
+        private readonly string answer;
         private int asked;
 
-        public Repository()
+        public Repository(string answer = "404 Not Found")
         {
+            this.answer = answer;
             listener.Start();
             serving = ServeAsync();
         }
@@ -450,7 +452,7 @@ public sealed class KotlinImportTests
                     string first = await said.ReadLineAsync() ?? "";
                     while (await said.ReadLineAsync() is { Length: > 0 }) { }
                     if (first.Contains("/not-there-1.pom ", StringComparison.Ordinal)) Interlocked.Increment(ref asked);
-                    await client.GetStream().WriteAsync("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+                    await client.GetStream().WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {answer}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
                 }
             }
             catch (Exception ended) when (ended is SocketException or ObjectDisposedException or IOException)
@@ -467,7 +469,7 @@ public sealed class KotlinImportTests
     }
 
     /// <summary>A build with no Kotlin has none of this done for it: in the JVMs that evaluated one, no class of Wayfarer's that is about
-    /// Kotlin is even loaded, and those that read the rest are. The host has one, the record of its answer, whose empty field its writer knows by it.</summary>
+    /// Kotlin is even loaded, and those that read the rest are. The host has two, the records of its answer, whose empty fields its writer knows by them.</summary>
     [Fact]
     public async Task ABuildWithoutKotlinLoadsNothingOfIt()
     {
@@ -476,7 +478,8 @@ public sealed class KotlinImportTests
         foreach (string folder in new[] { "app", "library", "service" }) Directory.Delete(Path.Combine(gradle, folder), true);
         // A daemon of its own, as one that another test's build left has read Kotlin before. It ends with the test.
         Write(gradle, "gradle.properties", $"org.gradle.jvmargs=-Xmx512m -Dwayfarer.test={Guid.NewGuid():N}\n");
-        Write(gradle, "settings.gradle", "rootDir.toPath().resolve('pid.txt').toFile().text = ProcessHandle.current().pid()\n");
+        Write(gradle, "settings.gradle", "rootDir.toPath().resolve('pid.txt').toFile().text = ProcessHandle.current().pid()\n"
+            + "rootDir.toPath().resolve('given.txt').toFile().text = gradle.startParameter.initScripts.size() + ' ' + (gradle.startParameter.projectProperties.keySet() + gradle.startParameter.systemPropertiesArgs.keySet()).findAll { !(it =~ '^(file|java|user)[.]') }.sort()\n");
         File.Delete(Path.Combine(gradle, "settings.gradle.kts"));
         Write(gradle, "build.gradle", "plugins { id 'java' }\n");
         JvmFixtures.Copy("maven-layouts", maven);
@@ -488,11 +491,13 @@ public sealed class KotlinImportTests
         {
             foreach ((string root, string there) in new[] { (idea, "wayfarer.host.IdeaEvaluator"), (maven, "wayfarer.maven.Targets") })
                 await ImportedAsync(root, imported => Assert.All(imported.Snapshot.Modules, module => Assert.Null(module.Problem)), async _ =>
-                    await LoadsAsync(Assert.Single(ProjectHosts.Current).ProcessId, there, "wayfarer.host.Protocol$KotlinCompiler"));
+                    await LoadsAsync(Assert.Single(ProjectHosts.Current).ProcessId, there, "wayfarer.host.Protocol$KotlinCompiler", "wayfarer.host.Protocol$KotlinSet"));
             await ImportedAsync(gradle, imported =>
             {
                 Assert.Null(Assert.Single(imported.Snapshot.Modules).Problem);
                 daemon = int.Parse(File.ReadAllText(Path.Combine(imported.Snapshot.Root, "pid.txt")), System.Globalization.CultureInfo.InvariantCulture);
+                // Its init script is all that an import gives Gradle: no property but the JVM's own words of its machine, of Android's or of any other.
+                Assert.Equal("1 []", File.ReadAllText(Path.Combine(imported.Snapshot.Root, "given.txt")));
             }, async _ => await LoadsAsync(daemon, "wayfarer.gradle.WayfarerModelBuilder"));
         }
         finally
@@ -515,7 +520,7 @@ public sealed class KotlinImportTests
             await asked.WaitForExitAsync(cancel);
             Assert.Equal(0, asked.ExitCode);
             Assert.Contains(there, loaded);
-            Assert.Equal(kotlins, loaded.Where(name => name.Contains("Kotlin", StringComparison.Ordinal)));
+            Assert.Equal(kotlins, loaded.Where(name => name.Contains("Kotlin", StringComparison.Ordinal) || name.Contains("AndroidVariants", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         }
     }
 

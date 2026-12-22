@@ -22,7 +22,8 @@ internal sealed record KotlinWorkspace(IReadOnlyList<KotlinModule> Modules, IRea
 internal sealed record KotlinModule(string Name, IReadOnlyList<KotlinDependency> Dependencies, IReadOnlyList<KotlinContentRoot> ContentRoots);
 
 /// <summary>One of a module's dependencies, in the order they are looked through: <c>module</c>, <c>library</c>, <c>sdk</c>, or
-/// <c>moduleSource</c> for its own code. The scope is <c>compile</c>, <c>provided</c> (compiled with alone) or <c>runtime</c> (run with alone).</summary>
+/// <c>moduleSource</c> for its own code. The scope is <c>compile</c>, <c>provided</c> (compiled with alone), <c>runtime</c> (run with alone), or
+/// <c>test</c> for what a multiplatform module's tests use.</summary>
 internal sealed record KotlinDependency(string Type, string? Name = null, string? Scope = null, string? Kind = null)
 {
     public static KotlinDependency Own { get; } = new("moduleSource");
@@ -30,7 +31,8 @@ internal sealed record KotlinDependency(string Type, string? Name = null, string
 
 internal sealed record KotlinContentRoot(string Path, IReadOnlyList<KotlinSourceRoot> SourceRoots);
 
-/// <summary>A source folder: <c>java-source</c> or <c>java-test</c>, of Kotlin too, and <c>java-resource</c> or <c>java-test-resource</c>.</summary>
+/// <summary>A source folder: <c>java-source</c> or <c>java-test</c>, of Kotlin too, and <c>java-resource</c> or <c>java-test-resource</c>. Each begins with
+/// <c>kotlin</c> in a set that is not for the JVM alone.</summary>
 internal sealed record KotlinSourceRoot(string Path, string Type, bool Generated = false);
 
 internal sealed record KotlinLibrary(string Name, IReadOnlyList<KotlinLibraryRoot> Roots)
@@ -50,7 +52,8 @@ internal sealed record KotlinSdk(string Name, string Version, string HomePath)
     public string AdditionalData => "";
 }
 
-/// <summary>How a module's Kotlin is compiled. What has one value here is what the server's own import gives for the JVM.</summary>
+/// <summary>How a module's Kotlin is compiled. What has one value here is what the server's own import gives whatever it is compiled for, and what is not
+/// said is as it gives a module of the JVM alone.</summary>
 internal sealed record KotlinModuleSettings(string Module, IReadOnlyList<string> SourceRoots, bool IsTestModule,
     IReadOnlyList<string> AdditionalVisibleModuleNames, [property: JsonIgnore] KotlinCompilerArguments Compiler)
 {
@@ -59,23 +62,38 @@ internal sealed record KotlinModuleSettings(string Module, IReadOnlyList<string>
     public string ExternalProjectId => Module;
 
     /// <summary>The compiler's settings that the format has a place for, as it holds them: JSON in a string, after the letter that says so.</summary>
-    public string CompilerArguments => "J" + JsonSerializer.Serialize(Compiler, KotlinWorkspace.Json);
+    public string CompilerArguments => Letter + JsonSerializer.Serialize(Compiler, KotlinWorkspace.Json);
+
+    /// <summary>Whose arguments they are: J for the JVM's compiler, S for JavaScript's, W for Wasm's and M for what targets share.</summary>
+    [JsonIgnore]
+    public string Letter { get; init; } = "J";
+
+    /// <summary>What it is compiled for, in the server's words (<c>JS []/JVM [17]</c>), of a set of <see cref="JvmPlatforms"/>; null for any other.</summary>
+    [JsonIgnore]
+    public string? Platforms { get; init; }
 
     /// <summary>The other arguments, one after the other.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? AdditionalArguments { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
-    public string? TargetPlatform => Compiler.JvmTarget is { } target ? $"JVM [{target}]" : null;
+    public string? TargetPlatform => Platforms is not null ? Platforms : Compiler.JvmTarget is { } target ? $"JVM [{target}]" : null;
 
     public IReadOnlyList<string> ConfigFileItems => [];
     public bool UseProjectSettings => false;
     public IReadOnlyList<string> ImplementedModuleNames => [];
-    public IReadOnlyList<string> DependsOnModuleNames => [];
-    public IReadOnlyList<string> SourceSetNames => [];
+
+    /// <summary>The modules of the sets it refines, by itself or by one it refines.</summary>
+    public IReadOnlyList<string> DependsOnModuleNames { get; init; } = [];
+
+    /// <summary>The same, for a set that has a compilation of its own.</summary>
+    public IReadOnlyList<string> SourceSetNames { get; init; } = [];
+
     public bool IsHmppEnabled => true;
     public IReadOnlyList<string> PureKotlinSourceFolders => [];
-    public string Kind => "default";
+
+    /// <summary><c>default</c>, or of a multiplatform module's set <c>compilation_and_source_set_holder</c>, and <c>source_set_holder</c> where it is shared.</summary>
+    public string Kind { get; init; } = "default";
     public IReadOnlyList<string> ExternalSystemRunTasks => [];
     public int Version => 5;
     public bool FlushNeeded => false;
@@ -88,7 +106,19 @@ internal sealed record KotlinModuleSettings(string Module, IReadOnlyList<string>
 }
 
 internal sealed record KotlinCompilerArguments(string? ApiVersion, string? LanguageVersion, string? JvmTarget, IReadOnlyList<string> PluginOptions,
-    IReadOnlyList<string> PluginClasspaths, IReadOnlyList<string> OptIn);
+    IReadOnlyList<string> PluginClasspaths, IReadOnlyList<string> OptIn)
+{
+    /// <summary>True for a set of a multiplatform module, null for any other.</summary>
+    public bool? MultiPlatform { get; init; }
+
+    /// <summary>The module's name as the compiler has it, of a set of a multiplatform module; that of any other is an argument.</summary>
+    public string? ModuleName { get; init; }
+
+    /// <summary>False for a set of a multiplatform module, whose two versions above are the build's: the compiler's own word for that is true. Null for any other.</summary>
+    public bool? AutoAdvanceLanguageVersion => MultiPlatform is null ? null : false;
+
+    public bool? AutoAdvanceApiVersion => AutoAdvanceLanguageVersion;
+}
 
 internal sealed record KotlinJavaSettings(string Module, IReadOnlyList<string> CompilerOutputs, string LanguageLevelId)
 {
@@ -107,9 +137,10 @@ internal sealed record KotlinGap(JvmModuleKey Module, string? Of, string Why)
 /// <summary>What a snapshot is to the Kotlin server.</summary>
 /// <param name="Workspace">The workspace; null where the build compiles no Kotlin, and the server has nothing to be told.</param>
 /// <param name="Gaps">What it lacks or has otherwise than the build.</param>
-/// <param name="Awaited">The source folders of the build that are not on disk, which are left out of it: the server does not find a folder made after
-/// it was told of it, and does once it is told of it again. When one is there the workspace is to be made again.</param>
-internal sealed record KotlinProjection(KotlinWorkspace? Workspace, IReadOnlyList<KotlinGap> Gaps, IReadOnlyList<string> Awaited);
+/// <param name="Awaited">The source folders of the build that are not on disk, and the files of classes that a task has yet to write, each with the
+/// tasks that make it where any is known. They are left out of the workspace: the server does not find a folder made after it was told of it, and does once
+/// it is told of it again. When one is there the workspace is to be made again.</param>
+internal sealed record KotlinProjection(KotlinWorkspace? Workspace, IReadOnlyList<KotlinGap> Gaps, IReadOnlyList<JvmGenerator> Awaited);
 
 /// <summary>What the projection asks of the disk.</summary>
 internal sealed record KotlinDisk(Func<string, bool> HasFolder, Func<string, bool> HasFile, Func<string, string?> SourcesOf)
@@ -137,7 +168,8 @@ internal enum KotlinTold
 }
 
 /// <summary>Makes a <see cref="KotlinWorkspace"/> of a snapshot's answers: one module for each source set, as the server's own import has Gradle's
-/// (it has a Maven module's main code and tests in one, which leaves the tests' own settings and friends no place).
+/// (it has a Maven module's main code and tests in one, which leaves the tests' own settings and friends no place). Of a multiplatform module and an Android
+/// one the sets are those of <see cref="JvmModule.Platforms"/>.
 /// <para>The one list of dependencies is the compile classpath in its order, and after it what is only run with, in the order of the runtime
 /// classpath. Where the build runs with the entries of both in another order that is not told, and is no gap: the server compiles and runs
 /// nothing, and looks names up through what is compiled with alone.</para></summary>
@@ -147,7 +179,7 @@ internal static partial class KotlinWorkspaceModels
     public static KotlinProjection Of(WorkspaceQueries queries, KotlinDisk? disk = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(queries);
-        return new Maker(queries, disk ?? KotlinDisk.Real).Make(cancel);
+        return new Maker(WithPlatforms(queries, cancel), disk ?? KotlinDisk.Real).Make(cancel);
     }
 
     /// <summary>What becomes of every setting, and why: a new one has no place here until someone has thought of it.</summary>
@@ -176,11 +208,89 @@ internal static partial class KotlinWorkspaceModels
         [JvmKotlinOption.JavaOutputs] = (KotlinTold.Gap, "the server reads the Java of its source sets as sources, so classes that are none of a set's are missing"),
     };
 
+    /// <summary>What becomes of everything the import has of a multiplatform or an Android module beside those settings, by the record and its property.</summary>
+    internal static IReadOnlyDictionary<string, (KotlinTold How, string Why)> PlatformTellings { get; } = new Dictionary<string, (KotlinTold, string)>
+    {
+        ["JvmPlatforms.Targets"] = (KotlinTold.Told, "the platforms of each set"),
+        ["JvmPlatforms.SourceSets"] = (KotlinTold.Told, "a module for each"),
+        ["JvmPlatforms.Compilations"] = (KotlinTold.Told, "the settings of a set's own, and the sets that a module using it uses"),
+        ["JvmPlatforms.Problems"] = (KotlinTold.Gap, "each that no other gap has the reason of"),
+        ["JvmPlatforms.IsRetained"] = (KotlinTold.Gap, "that it is as an earlier import had it"),
+        ["JvmPlatforms.Android"] = (KotlinTold.Told, "the library of Android's own classes, and the scope of the others"),
+        ["JvmKotlinTarget.Name"] = (KotlinTold.NeedsNone, "a set is known by its own name, and its target by the platform"),
+        ["JvmKotlinTarget.Platform"] = (KotlinTold.Gap, "the server is not told of what is for Kotlin/Native alone, nor of a platform it has no word for"),
+        ["JvmKotlinTarget.Wasm"] = (KotlinTold.Told, "the platform"),
+        ["JvmKotlinSet.DependsOn"] = (KotlinTold.Told, "dependsOnModuleNames, sourceSetNames and dependencies"),
+        ["JvmKotlinSet.Friends"] = (KotlinTold.Told, "the modules whose internals are visible, and dependencies"),
+        ["JvmKotlinSet.Uses"] = (KotlinTold.Told, "dependencies"),
+        ["JvmKotlinSet.Owners"] = (KotlinTold.Gap, "a set that several compilations have as their own is read by its own settings, and each that compiles it otherwise is said"),
+        ["JvmKotlinSet.Compile"] = (KotlinTold.Told, "the kind, and whose settings"),
+        ["JvmKotlinSet.Unread"] = (KotlinTold.Gap, "what of the set is lacking, and why"),
+        ["JvmKotlinSet.Settings"] = (KotlinTold.Told, "the compiler's"),
+        ["JvmKotlinSet.Unknown"] = (KotlinTold.Gap, "why settings are not known"),
+        ["JvmKotlinSet.Made"] = (KotlinTold.Told, "a library once it is there, and awaited until then"),
+        ["JvmUsedSet.Target"] = (KotlinTold.Told, "the module of that set"),
+        ["JvmUsedSet.Unresolved"] = (KotlinTold.Gap, "why a set that is used is not known"),
+        ["JvmAndroid.Variants"] = (KotlinTold.NeedsNone, "one variant alone is told, and none of the others"),
+        ["JvmAndroid.PluginVersion"] = (KotlinTold.NeedsNone, "it sets nothing that the build does not say itself"),
+        ["JvmAndroid.Selected"] = (KotlinTold.Told, "the sets are its"),
+        ["JvmAndroid.Asked"] = (KotlinTold.NeedsNone, "for a person"),
+        ["JvmAndroid.IsAbsent"] = (KotlinTold.NeedsNone, "it is whether a workspace with nothing in it may take the place of another"),
+        ["JvmAndroid.Unread"] = (KotlinTold.Gap, "it is among the problems too"),
+        ["JvmAndroid.SelectedBy"] = (KotlinTold.NeedsNone, "for a person"),
+        ["JvmAndroid.Unselected"] = (KotlinTold.Gap, "why nothing of the module is told"),
+        ["JvmAndroid.Sdk"] = (KotlinTold.NeedsNone, "the boot classpath has its files"),
+        ["JvmAndroid.BootClasspath"] = (KotlinTold.Told, "a library beside the JDK"),
+        ["JvmAndroid.Unknown"] = (KotlinTold.Gap, "why Android's own classes are missing"),
+    };
+
+    /// <summary>The answers of a snapshot whose multiplatform and Android modules have the sets and compilations of their <see cref="JvmModule.Platforms"/>, each set
+    /// with the one compilation of its Java; those of <paramref name="queries"/> as they are where there is no such module.</summary>
+    private static WorkspaceQueries WithPlatforms(WorkspaceQueries queries, CancellationToken cancel)
+    {
+        WorkspaceSnapshot snapshot = queries.Snapshot;
+        if (snapshot.Modules.All(module => module.Platforms is null)) return queries;
+        WorkspaceSnapshot whole = snapshot with { Modules = [.. snapshot.Modules.Select(module => module.Platforms is { } platforms ? With(module, platforms) : module)] };
+        return new WorkspaceQueries(whole, cancel).Observing(queries.Observed with { Snapshot = whole }, cancel);
+
+        static JvmModule With(JvmModule module, JvmPlatforms platforms) => module with
+        {
+            SourceSets = [.. platforms.SourceSets.Select(set => set with { Compile = Compiling(platforms, set, "java").FirstOrDefault()?.Key }),
+                .. module.SourceSets.Where(set => platforms.SourceSet(set.Key) is null)],
+            Compilations = [.. platforms.Compilations, .. module.Compilations.Where(own => !platforms.Compilations.Any(one => one.Key == own.Key))],
+        };
+    }
+
+    /// <summary>What compiles a set of <see cref="JvmPlatforms"/> in a language, in an order that is not the import's: that of the target and variant whose own set it is first.</summary>
+    private static JvmCompilation[] Compiling(JvmPlatforms platforms, JvmSourceSet set, string language) =>
+        [.. platforms.Compilations.Where(one => one.Language == language && one.Sets.Contains(set.Key))
+            .OrderBy(one => (one.Key.Target, one.Key.Variant) != (set.Kotlin?.Compile?.Target, set.Kotlin?.Compile?.Variant))
+            .ThenBy(one => one.Key.Name, StringComparer.Ordinal).ThenBy(one => one.Key.Target, StringComparer.Ordinal)];
+
     /// <summary>A source set on its way to a module.</summary>
     private sealed record Part(JvmModule Module, JvmSourceSet Set, string Name)
     {
+        /// <summary>The compilation the server reads it by; null for a set that several share, and for one with none.</summary>
         public JvmCompilation? Kotlin { get; set; }
+
+        /// <summary>How its Kotlin is read; null for one with no Kotlin.</summary>
+        public JvmKotlinSettings? Settings { get; set; }
+
+        /// <summary>What it is compiled for, of a set of <see cref="JvmPlatforms"/>.</summary>
+        public Compiled? For { get; init; }
+
+        /// <summary>The set's own name, or of a plain module's the compilation's: what is said of its Kotlin is said of that.</summary>
+        public string Of => For is null && Kotlin is not null ? Kotlin.Key.Name : Set.Id;
+
+        public bool IsAndroid => For is not null && Module.Platforms?.Android is not null;
+
         public List<(string Path, JvmSourceKind Kind)> Roots { get; } = [];
+    }
+
+    /// <summary>What a set is compiled for: the server's words for its platforms, null for a JVM of no known Java, and the letter of the compiler whose settings it has.</summary>
+    private sealed record Compiled(string? Platforms, string Letter)
+    {
+        public bool IsJvm => Platforms is null || Platforms.Split('/').All(one => one.StartsWith("JVM", StringComparison.Ordinal));
     }
 
     /// <summary>A JDK that a compile asks for: its folder and its Java, as far as either is known.</summary>
@@ -192,7 +302,7 @@ internal static partial class KotlinWorkspaceModels
     private sealed class Maker(WorkspaceQueries queries, KotlinDisk disk)
     {
         private readonly List<KotlinGap> gaps = [];
-        private readonly SortedSet<string> awaited = new(StringComparer.Ordinal);
+        private readonly SortedDictionary<string, JvmGenerator> awaited = new(StringComparer.Ordinal);
         private readonly Dictionary<JvmSourceSetKey, Part> parts = [];
         private readonly Dictionary<string, KotlinLibrary?> libraries = new(PathNames.Comparer);
         private readonly HashSet<string> libraryNames = new(StringComparer.OrdinalIgnoreCase);
@@ -203,12 +313,16 @@ internal static partial class KotlinWorkspaceModels
         {
             WorkspaceSnapshot snapshot = queries.Snapshot;
             // A project of Java alone has nothing for the Kotlin server, and one whose Kotlin module failed says so.
-            bool any = snapshot.Modules.Any(module => module.Compilations.Any(compilation => compilation.Language == "kotlin"));
+            // One that has Kotlin and none that can be told has a workspace that is empty, so that the server answers by no other.
+            bool any = snapshot.Modules.Any(module => module.Platforms is not null || module.Compilations.Any(compilation => compilation.Language == "kotlin"));
             foreach (JvmModule module in snapshot.Modules)
             {
                 if (module.Failed) Say(module, null, "it could not be imported, so the server has none of it");
                 else if (snapshot.Retained.Contains(module.Key)) Say(module, null, "it is as an earlier import had it, as its build file is wrong now");
                 else if (module.Problem is not null) Say(module, null, "it could be imported in part only, and what is missing is not known");
+                if (module.Platforms is { IsRetained: true } && !snapshot.Retained.Contains(module.Key)) Say(module, null, "what its Kotlin is compiled for is as an earlier import had it, as not all could be read now");
+                if (module.Platforms?.Android is { Selected: null } android) Unselected(module, android);
+                else if (module.Platforms?.Android is { BootClasspath: null or { Count: 0 } } lacking) Say(module, null, $"Android's own classes are not known, so the server has none of them: {lacking.Unknown ?? NoReason}");
                 if (module.AbsentLibraries.Count > 0) Say(module, null, $"{module.AbsentLibraries.Count} of the files of its libraries are not there");
             }
             if (!any) return new(null, gaps, []);
@@ -227,11 +341,39 @@ internal static partial class KotlinWorkspaceModels
                 List<KotlinDependency> uses = Dependencies(part);
                 // As the server's own import of each has it: Gradle's classpath comes before a module's own code, Maven's after it.
                 modules.Add(new(part.Name, snapshot.BuildSystem == JvmBuildSystem.Gradle ? [.. uses, KotlinDependency.Own, .. jdk] : [.. jdk, KotlinDependency.Own, .. uses],
-                    [.. part.Roots.Select(root => new KotlinContentRoot(PathNames.Slashed(root.Path), [new(PathNames.Slashed(root.Path), RootType(root.Kind, part.Set.IsTest), root.Kind == JvmSourceKind.Generated)]))]));
+                    [.. part.Roots.Select(root => new KotlinContentRoot(PathNames.Slashed(root.Path), [new(PathNames.Slashed(root.Path), RootType(root.Kind, part.Set.IsTest, part.For?.IsJvm ?? true), root.Kind == JvmSourceKind.Generated)]))]));
                 if (Settings(part) is { } settings) kotlin.Add(settings);
-                if (level is not null) java.Add(new(part.Name, [.. Places(part.Module, part.Set.Id, part.Set.Outputs, "folders its classes go to").Select(PathNames.Slashed)], level));
+                if (level is not null) java.Add(new(part.Name, [.. Places(part.Module, part.Set.Id, Outputs(part), "folders its classes go to").Select(PathNames.Slashed)], level));
             }
-            return new(new(modules, [.. libraries.Values.OfType<KotlinLibrary>()], [.. sdks.Values], kotlin, java), gaps, [.. awaited]);
+            foreach (JvmModule module in snapshot.Modules) Problems(module);
+            return new(new(modules, [.. libraries.Values.OfType<KotlinLibrary>()], [.. sdks.Values], kotlin, java), gaps, [.. awaited.Values]);
+        }
+
+        private const string NoReason = "the import does not say why";
+
+        /// <summary>Says why an Android module has no variant, and which modules are compiled with it. What was asked for of the build whole, and is nowhere, is said once.</summary>
+        private void Unselected(JvmModule module, JvmAndroid android)
+        {
+            JvmModule[] same = android.Asked is null ? [module] : [.. queries.Snapshot.Modules.Where(one => one.Platforms?.Android is { Selected: null, Asked: not null } other && other.Unselected == android.Unselected)];
+            if (same[0].Key != module.Key) return;
+            string[] users = android.Asked is not null ? [] : [.. queries.Snapshot.Modules.Where(user => user.Key != module.Key
+                && user.SourceSets.Any(set => set.CompileClasspath.Any(entry => (entry.Module ?? entry.Target?.Module) == module.Key))).Select(user => user.Key.Path).Distinct().Order(StringComparer.Ordinal)];
+            Say(module, null, "no variant of it is selected" + (same.Length == 1 ? ", so the server has none of it" : $", nor of {string.Join(", ", same.Skip(1).Select(one => one.Key.Path))}, so the server has none of them")
+                + (users.Length == 0 ? "" : $", though {string.Join(", ", users)} {(users.Length == 1 ? "is" : "are")} compiled with it") + $": {android.Unselected ?? NoReason}");
+        }
+
+        /// <summary>Says what the import could not read of a module's platforms, but for what a gap of its own has said already.</summary>
+        private void Problems(JvmModule module)
+        {
+            if (module.Platforms is not { Problems.Count: > 0 } platforms) return;
+            HashSet<string?> said = [platforms.Android?.Unselected, $"the boot classpath of Android is not known: {platforms.Android?.Unknown}"];
+            foreach (Part part in parts.Values.Where(part => part.For is not null && part.Module.Key == module.Key))
+            {
+                said.UnionWith(part.Set.Kotlin!.Unread.Select(one => $"the source set {part.Set.Name}: its {one.Key}: {one.Value}"));
+                said.UnionWith(part.Set.Unresolved.Select(one => one.Coordinates is { } name ? $"{name}: {one.Why}" : one.Why));
+                said.UnionWith([part.Set.Kotlin.Unknown, part.Kotlin?.Unknown]);
+            }
+            foreach (string problem in platforms.Problems.Where(said.Add)) Say(module, null, "not all of what its Kotlin is compiled for could be read: " + problem);
         }
 
         /// <summary>Everything that is said of the build, whoever wrote the words: what may be a secret in it is not.</summary>
@@ -289,10 +431,172 @@ internal static partial class KotlinWorkspaceModels
             while (length < 64 && (hashes.Keys.Select(key => Told(key, sets[key].Plain, length)).ToArray() is var told
                 && (told.Distinct(StringComparer.OrdinalIgnoreCase).Count() < told.Length || told.Any(plains.ContainsKey)))) length += 8;
             foreach ((JvmSourceSetKey key, (JvmModule module, JvmSourceSet set, string plain)) in sets)
-                parts.Add(key, new(module, set, hashes.ContainsKey(key) ? Told(key, plain, length) : plain));
+            {
+                Compiled? to = null;
+                if (set.Kotlin is not null && (to = For(module, set)) is null) continue;
+                parts.Add(key, new(module, set, hashes.ContainsKey(key) ? Told(key, plain, length) : plain) { For = to });
+            }
 
             static string Hash(JvmSourceSetKey key) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',
                 key.Module.Build.Owner.System, key.Module.Build.Owner.Root, key.Module.Build.Owner.EntryFile, key.Module.Build.Root, key.Module.Path, key.Name))));
+        }
+
+        /// <summary>What a set is compiled for: null where that has no word the server knows, or none it was seen to answer by, and then the set is left out, as the
+        /// server would take one it is told nothing of for the JVM's.</summary>
+        private Compiled? For(JvmModule module, JvmSourceSet set)
+        {
+            JvmPlatforms platforms = module.Platforms!;
+            JvmCompilationKey? own = set.Kotlin!.Compile;
+            SortedSet<string> words = new(StringComparer.Ordinal);
+            IReadOnlyList<JvmKotlinTarget> targets = platforms.TargetsOf(set.Key);
+            if (targets.Count == 0) Say(module, set.Id, "no compilation that is known has it, so what it is for is not known, and the server has none of it");
+            foreach (JvmKotlinTarget target in targets)
+            {
+                string? word = (target.Platform, target.Wasm) switch
+                {
+                    ("jvm" or "androidJvm", _) => Java(target) is { } java ? $"JVM [{java}]" : null,
+                    ("js", _) => "JS []",
+                    ("wasm", "js") => "Wasm [JS]",
+                    ("wasm", "wasi") => "Wasm [WASI]",
+                    ("native", _) => Native,
+                    _ => null,
+                };
+                if (word is not null) words.Add(word);
+                else Say(module, set.Id, target.Platform is "jvm" or "androidJvm" ? $"the Java that its target {target.Name} is compiled for is not known"
+                    : $"it is for the target {target.Name}, and the server has no word for {(target.Platform == "wasm" ? "a Wasm of no known kind" : $"the platform {target.Platform}")}");
+            }
+            if (targets.Count == 0) return null;
+            bool isJvm = targets.All(target => target.Platform is "jvm" or "androidJvm");
+            if (!isJvm && words.All(word => word == Native))
+            {
+                Say(module, set.Id, words.Count == 0 ? "nothing it is for can be told, so the server has none of it" : "it is for Kotlin/Native alone, which the server is not told of, so it has none of it");
+                return null;
+            }
+            // Whose arguments the settings are: the compiler's of its own compilation, or for a set that several share the one that writes metadata.
+            string letter = own is null ? "M" : (platforms.Targets.FirstOrDefault(target => target.Name == own.Target) ?? targets[0]).Platform switch { "js" => "S", "wasm" => "W", _ => "J" };
+            return new(words.Count == 0 ? null : string.Join('/', words), letter);
+
+            // That of its own compilation, or where a target compiles a shared one more than once the oldest: what is written for it is there for the others.
+            string? Java(JvmKotlinTarget target)
+            {
+                JvmCompilation[] of = [.. Compiling(platforms, set, "kotlin").Where(one => one.Target == target.Name)];
+                return of.Where(one => one.Key == own || of.All(other => other.Key != own)).Select(one => Word(one.Kotlin?.JvmTarget)).OfType<string>().Where(java => !Secrets.IsSecret("", java))
+                    .OrderBy(java => int.TryParse(java.StartsWith("1.", StringComparison.Ordinal) ? java[2..] : java, NumberStyles.None, CultureInfo.InvariantCulture, out int feature) ? feature : int.MaxValue)
+                    .ThenBy(java => java, StringComparer.Ordinal).FirstOrDefault();
+            }
+        }
+
+        private const string Native = "Native [general]";
+
+        /// <summary>Gives a set of <see cref="JvmPlatforms"/> how it is read: by the settings of its own compilation, or those the build has of a set that several share.
+        /// What is not known is said, and the set is told all the same with what it is for.</summary>
+        private void Compiler(Part part, JvmKotlinSet of)
+        {
+            void Lacks(string? unknown, bool all) => Say(part.Module, part.Set.Id, all ? $"nothing of how it is compiled is known, and the server has its own defaults: {unknown ?? NoReason}"
+                : $"not all of how it is compiled is known, and what is not is the server's own default: {unknown}");
+            if (of.Compile is { } key)
+            {
+                part.Kotlin = part.Module.Compilations.FirstOrDefault(one => one.Key == key);
+                if (part.Kotlin?.Kotlin is null) Lacks(part.Kotlin is null ? $"its compilation {key.Name} is not in the model" : part.Kotlin.Unknown, all: true);
+                else if (part.Kotlin.Unknown is { } unknown) Lacks(unknown, all: false);
+                if (part.Kotlin?.Unplaced is not null) Say(part.Module, part.Set.Id, "some of what it compiles is in no source set");
+            }
+            else if (of.Settings is null) Lacks(of.Unknown, all: true);
+            else if (of.Unknown is { } unknown) Lacks(unknown, all: false);
+            part.Settings = part.Kotlin?.Kotlin ?? of.Settings ?? new();
+            foreach ((string what, string why) in of.Unread.OrderBy(one => one.Key, StringComparer.Ordinal))
+                Say(part.Module, part.Set.Id, $"{Unread(what)} {(what is "sources" or "generators" ? "are" : "is")} not known, or not all: {why}");
+            Contexts(part, of);
+
+            static string Unread(string what) => what switch
+            {
+                "dependsOn" => "which source sets it refines", "friends" => "whose internal declarations it sees", "uses" => "which source sets it is compiled with", "made" => "which of its files a task makes",
+                "sources" => "its source folders", "outputs" => "where its classes go", "generators" => "what generates its sources", _ => what,
+            };
+        }
+
+        /// <summary>Says each compilation that reads a set of <see cref="JvmPlatforms"/> otherwise than the server will, which has one way to read it. That a set is shared by targets is
+        /// told, and no gap: each compiles it once, and the build itself reads it by the settings the server is given.</summary>
+        private void Contexts(Part part, JvmKotlinSet of)
+        {
+            JvmPlatforms platforms = part.Module.Platforms!;
+            JvmCompilation[] all = Compiling(platforms, part.Set, "kotlin"), java = Compiling(platforms, part.Set, "java");
+            if (part.Kotlin is { } own)
+                foreach (JvmCompilation other in all.Where(one => one.Key != own.Key))
+                    Say(part.Module, other.Key.Name, $"it compiles {part.Set.Id} too{(other.Target == own.Target ? "" : $" for the target {other.Target}")}{Another(own.Kotlin, other.Kotlin)}, which the server reads as {own.Key.Name} compiles it");
+            else if (of.Owners.Count > 1)
+                foreach (JvmCompilation one in all.Where(one => of.Owners.Contains(one.Key)))
+                    Say(part.Module, one.Key.Name, $"{part.Set.Id} is its own source set for the target {one.Target} and that of {string.Join(", ", of.Owners.Where(other => other != one.Key).Select(other => other.Name))} too{Another(of.Settings, one.Kotlin)}, "
+                        + "and the server reads it by the source set's settings alone");
+            else if (of.Owners.Count == 0)
+            {
+                foreach (JvmCompilation one in all.Where(one => of.Settings is { } shared && one.Kotlin is { } its && Language(shared) != Language(its)))
+                    Say(part.Module, one.Key.Name, $"it compiles {part.Set.Id} with another language or API version than the source set has, by which the server reads it");
+                foreach (JvmCompilation[] same in all.GroupBy(one => one.Target).Select(each => each.ToArray()))
+                    foreach (JvmCompilation other in same.Skip(1).Where(other => Another(same[0].Kotlin, other.Kotlin).Length > 0))
+                        Say(part.Module, other.Key.Name, $"it compiles {part.Set.Id} for the target {other.Target}{Another(same[0].Kotlin, other.Kotlin)} than {same[0].Key.Name}, and the server has it once for each target");
+            }
+            foreach (JvmCompilation other in java.Skip(1).Where(other => Javas(other) != Javas(java[0])))
+                Say(part.Module, other.Key.Name, $"it compiles the Java of {part.Set.Id} too, for another Java or with another JDK, and the server reads it as {java[0].Key.Name} compiles it");
+
+            static (int? Level, bool? Preview, Asked Jdk) Javas(JvmCompilation one) => (one.Options?.Level, one.Options?.Preview, one.Jdk is { } jdk ? Asked.Of(jdk) : default);
+            static (string? Language, string? Api) Language(JvmKotlinSettings one) => (Word(one.LanguageVersion) ?? LanguageOf(one.PluginVersion)) is var language ? (language, Word(one.ApiVersion) ?? language) : default;
+
+            // What one has otherwise than the other, by name alone: a value may be a secret.
+            static string Another(JvmKotlinSettings? one, JvmKotlinSettings? other)
+            {
+                if (one is null || other is null) return " with settings that are not known";
+                List<string> words = [];
+                void Compare(bool isSame, string what) { if (!isSame) words.Add(what); }
+                static bool Same<T>(IReadOnlyList<T>? one, IReadOnlyList<T>? other) => (one ?? []).SequenceEqual(other ?? []);
+                Compare(Language(one) == Language(other), "language or API version");
+                Compare(one.JvmTarget == other.JvmTarget, "JVM target");
+                Compare((one.JdkRelease, one.JdkHome, one.NoJdk ?? false) == (other.JdkRelease, other.JdkHome, other.NoJdk ?? false), "JDK");
+                Compare((one.JvmDefault, one.Progressive ?? false, one.AllWarningsAsErrors ?? false) == (other.JvmDefault, other.Progressive ?? false, other.AllWarningsAsErrors ?? false), "mode");
+                Compare(new HashSet<string>(one.OptIn ?? []).SetEquals(other.OptIn ?? []), "opt-in");
+                Compare(Same(one.PluginClasspath, other.PluginClasspath) && Same(one.PluginOptions, other.PluginOptions), "compiler plugin or option of one");
+                Compare(Same(one.OtherArguments, other.OtherArguments), "argument");
+                return words.Count == 0 ? "" : " with another " + string.Join(", ", words);
+            }
+        }
+
+        /// <summary>Says what a compilation of a module's platforms compiles beside its own set and what that refines, which is all that the server has together.</summary>
+        private void Together(JvmModule module, JvmPlatforms platforms)
+        {
+            foreach (JvmCompilation one in platforms.Compilations.Where(one => one.Language == "kotlin"))
+            {
+                JvmSourceSet[] own = [.. platforms.SourceSets.Where(set => set.Kotlin!.Owners.Contains(one.Key))];
+                if (own.Length == 0) Say(module, one.Key.Name, "which of its source sets is its own is not known, so the server has each as one that is shared");
+                else if (one.Sets.Where(set => !own.Any(mine => mine.Key == set || platforms.RefinedBy(mine.Key).Contains(set))).Select(set => set.Name).ToArray() is { Length: > 0 } more)
+                    Say(module, one.Key.Name, $"it compiles {string.Join(", ", more)} with {own[0].Name}, which does not refine {(more.Length == 1 ? "it" : "them")}, and the server has each by itself");
+            }
+        }
+
+        /// <summary>The parts of the sets that a set of <see cref="JvmPlatforms"/> refines, by itself or by another; one that is not told is said.</summary>
+        private List<Part> Refined(Part part, Action<string>? said = null)
+        {
+            List<Part> refined = [];
+            foreach (JvmSourceSetKey key in part.Module.Platforms!.RefinedBy(part.Set.Key))
+            {
+                if (parts.TryGetValue(key, out Part? one)) refined.Add(one);
+                else said?.Invoke($"it refines the source set {key.Name}, which the server is not told of");
+            }
+            return refined;
+        }
+
+        /// <summary>The parts of sets that a set of <see cref="JvmPlatforms"/> is known to use, each once; one that is not is said.</summary>
+        private List<Part> Used(Part part, IReadOnlyList<JvmUsedSet> sets, string what, Action<string>? said = null)
+        {
+            List<Part> used = [];
+            foreach (JvmUsedSet one in sets)
+            {
+                if (one.Target is { } key && parts.TryGetValue(key, out Part? found))
+                {
+                    if (!ReferenceEquals(found, part) && !used.Contains(found)) used.Add(found);
+                }
+                else said?.Invoke($"a source set {what} is not known: {(one.Target is { } gone ? $"the server is not told of {gone.Name} of {gone.Module.Path}" : one.Unresolved ?? NoReason)}");
+            }
+            return used;
         }
 
         /// <summary>Judges each Kotlin compilation of a module by itself, then gives each set the one its module is read as: one that is known whole before
@@ -300,7 +604,10 @@ internal static partial class KotlinWorkspaceModels
         private void Compilers(JvmModule module)
         {
             List<JvmCompilation> told = [];
-            JvmCompilation[] all = [.. module.Compilations.Where(compilation => compilation.Language == "kotlin")];
+            foreach (JvmSourceSet set in module.SourceSets)
+                if (set.Kotlin is { } kotlin && parts.TryGetValue(set.Key, out Part? part)) Compiler(part, kotlin);
+            if (module.Platforms is { } platforms) Together(module, platforms);
+            JvmCompilation[] all = [.. module.Compilations.Where(compilation => compilation.Language == "kotlin" && module.Platforms?.Compilations.Any(one => one.Key == compilation.Key) != true)];
             foreach (JvmCompilation compilation in all)
             {
                 string of = compilation.Key.Name;
@@ -313,9 +620,10 @@ internal static partial class KotlinWorkspaceModels
             }
             foreach (JvmSourceSet set in module.SourceSets)
             {
-                if (!parts.TryGetValue(set.Key, out Part? part) || !all.Any(compilation => compilation.Sets.Contains(set.Key))) continue;
+                if (!parts.TryGetValue(set.Key, out Part? part) || part.For is not null || !all.Any(compilation => compilation.Sets.Contains(set.Key))) continue;
                 JvmCompilation[] own = [.. told.Where(compilation => compilation.Sets.Contains(set.Key)).OrderBy(compilation => compilation.Unknown is not null).ThenBy(compilation => compilation.Sets.Count)];
                 part.Kotlin = own.FirstOrDefault();
+                part.Settings = part.Kotlin?.Kotlin;
                 if (part.Kotlin is null) Say(module, set.Id, "none of what compiles its Kotlin can be told, so the server has no Kotlin settings of it");
                 foreach (JvmCompilation other in own.Skip(1)) Say(module, other.Key.Name, $"it compiles {set.Id} too, which the server reads as {part.Kotlin!.Key.Name} compiles it");
             }
@@ -328,10 +636,10 @@ internal static partial class KotlinWorkspaceModels
             {
                 if (!taken.Add(full)) return;
                 if (disk.HasFolder(full)) part.Roots.Add((full, kind));
-                else awaited.Add(full);
+                else Await(part, full);
             }
             // What a generator writes is said to be generated, though the set has the folder as its own.
-            HashSet<string> written = new(Places(part.Module, part.Kotlin?.Key.Name ?? part.Set.Id, (part.Kotlin?.Kotlin?.Generated ?? []).Concat(queries.Observed.Generated.GetValueOrDefault(part.Set.Key) ?? []),
+            HashSet<string> written = new(Places(part.Module, part.Of, (part.Settings?.Generated ?? []).Concat(queries.Observed.Generated.GetValueOrDefault(part.Set.Key) ?? []),
                 "folders its generators write to"), PathNames.Comparer);
             foreach (JvmSourceRoot own in part.Set.Roots)
                 foreach (string full in Places(part.Module, part.Set.Id, [own.Path], "folders of its sources")) Add(full, written.Contains(full) ? JvmSourceKind.Generated : own.Kind);
@@ -340,6 +648,13 @@ internal static partial class KotlinWorkspaceModels
                 foreach (string full in Places(part.Module, part.Set.Id, [processed], "folders its annotation processors write to")) Add(full, JvmSourceKind.Generated);
             if (part.Set.Compiler is { } java && java.Includes.Count + java.Excludes.Count > 0)
                 Say(part.Module, part.Set.Compile?.Name ?? part.Set.Id, "it leaves out some of its files by patterns, and the server is told of whole folders");
+        }
+
+        /// <summary>Awaits what is not there yet, with the tasks of the build that are known to make it.</summary>
+        private void Await(Part part, string full)
+        {
+            IEnumerable<string> makers = part.Set.Generators.Concat(part.Set.Kotlin?.Made ?? []).Where(made => Full(made.Path) is { } path && PathNames.Same(path, full)).SelectMany(made => made.Producers);
+            awaited[full] = new(full, [.. (awaited.GetValueOrDefault(full)?.Producers ?? []).Concat(makers.Select(Secrets.WithoutAny)).Distinct(StringComparer.Ordinal)]);
         }
 
         /// <summary>A folder in several sets is one module's, as the server opens a file in one: a production main set's, then another production set's.</summary>
@@ -361,11 +676,20 @@ internal static partial class KotlinWorkspaceModels
             HashSet<string> taken = new(StringComparer.Ordinal) { "module " + part.Name };
             IReadOnlyList<JvmReference> compile = queries.References(part.Set.Key, "compile"), runtime = queries.References(part.Set.Key, "runtime");
             // A module is run with where any of its set's classes are; a file where that very file is, whichever set it was made of.
-            HashSet<JvmSourceSetKey> runSets = [.. runtime.Select(entry => entry.Set).OfType<JvmSourceSetKey>()];
+            HashSet<JvmSourceSetKey> runSets = [.. runtime.SelectMany(SetsOf)];
             HashSet<string> runFiles = new(runtime.Select(entry => Full(entry.Entry.Path)).OfType<string>(), PathNames.Comparer);
             Classes(part, "compile");
+            // Only what they are compiled with is known of these, and it has the scope that the server's own import gives it.
+            string? only = part.For is null ? null : part.IsAndroid ? "provided" : part.Set.IsTest ? "test" : "compile";
+            if (part.For is not null)
+            {
+                Android(only!);
+                void Said(string why) => Say(part.Module, part.Set.Id, why);
+                foreach (Part used in Refined(part, Said).Concat(Used(part, part.Set.Kotlin!.Friends, "whose internal declarations it sees", Said)).Concat(Used(part, part.Set.Kotlin.Uses, "it is compiled with", Said)))
+                    if (taken.Add("module " + used.Name)) made.Add(new("module", used.Name, only));
+            }
             foreach (JvmReference entry in compile)
-                Take(entry, entry.Set is { } key && runSets.Contains(key) ? "compile" : "provided", Full(entry.Entry.Path) is { } file && runFiles.Contains(file) ? "compile" : "provided");
+                Take(entry, only ?? (SetsOf(entry).Any(runSets.Contains) ? "compile" : "provided"), only ?? (Full(entry.Entry.Path) is { } file && runFiles.Contains(file) ? "compile" : "provided"));
             foreach (JvmReference entry in runtime) Take(entry, "runtime", "runtime");
             foreach (JvmUnresolvedEntry unknown in part.Set.Unresolved)
                 Say(part.Module, part.Set.Id, $"a dependency to {unknown.Scope} it with{(unknown.Coordinates is { } name ? $" ({name})" : "")} is not known: {unknown.Why}");
@@ -375,16 +699,32 @@ internal static partial class KotlinWorkspaceModels
             {
                 JvmClasspathEntry entry = reference.Entry;
                 if (reference.Kind == JvmReferenceKind.Archive) { Library(entry.Path, entry.Coordinates, fileScope); return; }
-                if (reference.Set is not { } key || !parts.TryGetValue(key, out Part? used))
+                Part[] sets = [.. SetsOf(reference).Select(set => parts.GetValueOrDefault(set)).OfType<Part>()];
+                if (sets.Length == 0)
                 {
-                    if (taken.Add("unresolved " + entry.Path)) Say(part.Module, part.Set.Id, $"{NameOf(entry.Path)} on its classpath is not known for what it is: {reference.Unresolved ?? "no source set has it"}");
+                    if (taken.Add("unresolved " + entry.Path)) Say(part.Module, part.Set.Id, $"{NameOf(entry.Path)} on its classpath is not known for what it is: {entry.MadeByUnknown ?? reference.Unresolved ?? "no source set has it"}");
                     return;
                 }
-                if (ReferenceEquals(used, part)) return;
-                if (taken.Add("module " + used.Name)) made.Add(new("module", used.Name, moduleScope));
-                Classes(used, moduleScope);
-                // A shaded jar has more than the project's own classes, which come first to be read as sources.
-                if (reference.Packaged && key.Module.Build == part.Module.Key.Build) Library(entry.Path, null, fileScope);
+                if (entry.MadeByUnknown is { } unknown && taken.Add("unknown " + entry.Path)) Say(part.Module, part.Set.Id, $"which compilation made {NameOf(entry.Path)} on its classpath is not known: {unknown}");
+                foreach (Part used in sets)
+                {
+                    if (ReferenceEquals(used, part)) continue;
+                    if (taken.Add("module " + used.Name)) made.Add(new("module", used.Name, moduleScope));
+                    Classes(used, moduleScope);
+                    // A shaded jar has more than the project's own classes, which come first to be read as sources. One that a compilation is known to
+                    // have made has them alone.
+                    if (reference.Packaged && entry.MadeBy is null && entry.MadeByUnknown is null && used.Module.Key.Build == part.Module.Key.Build) Library(entry.Path, null, fileScope);
+                }
+            }
+
+            // Android's own classes, all its files as one library, before all else and beside the JDK.
+            void Android(string scope)
+            {
+                if (part.Module.Platforms?.Android?.BootClasspath is not { } boot) return;
+                List<string> files = Places(part.Module, part.Set.Id, boot, "files of Android's own classes");
+                if (files.Count == 0 || LibraryAt(files[0], "android:android-sdk", [.. files.Skip(1)]) is not { } library) return;
+                made.Add(new("library", library.Name, scope));
+                foreach (string file in files) if (taken.Add("file " + file) && !disk.HasFile(file)) Say(part.Module, part.Set.Id, $"{Path.GetFileName(file)} of Android's own classes is not there");
             }
 
             // What the set's Groovy or Scala was compiled to, which the server cannot read as sources.
@@ -398,6 +738,11 @@ internal static partial class KotlinWorkspaceModels
                 if (!taken.Add("file " + path)) return;
                 foreach (string full in Places(part.Module, part.Set.Id, [path], "files on its classpath"))
                 {
+                    if (!disk.HasFile(full) && part.Set.Kotlin?.Made.Any(one => PathNames.Same(Full(one.Path) ?? "", full)) == true)
+                    {
+                        Await(part, full);
+                        return;
+                    }
                     if (LibraryAt(full, coordinates) is not { } library || !taken.Add("library " + library.Name)) return;
                     made.Add(new("library", library.Name, scope));
                     if (!disk.HasFile(full) && !disk.HasFolder(full)) Say(part.Module, part.Set.Id, $"{Path.GetFileName(full)} on its classpath is not there");
@@ -405,24 +750,31 @@ internal static partial class KotlinWorkspaceModels
             }
         }
 
+        /// <summary>The sets a classpath's entry is made of: of what a compilation of another module's platforms made all those it has, its own set first.</summary>
+        private IReadOnlyList<JvmSourceSetKey> SetsOf(JvmReference reference) =>
+            reference.Entry.MadeBy is { } made && queries.Context(made) is { Compilation.Sets: { Count: > 0 } sets } ? sets : reference.Set is { } key ? [key] : [];
+
         private static string NameOf(string path) => path.Split('/', '\\')[^1];
 
-        private KotlinLibrary? LibraryAt(string full, string? coordinates)
+        private KotlinLibrary? LibraryAt(string full, string? coordinates, params ReadOnlySpan<string> more)
         {
-            if (libraries.TryGetValue(full, out KotlinLibrary? had)) return had;
+            string key = string.Join('\n', [full, .. more]);
+            if (libraries.TryGetValue(key, out KotlinLibrary? had)) return had;
             // Coordinates that may hold a secret are only a name, and the file is one too.
             string plain = Word(coordinates) is { } said && !Secrets.IsSecret("", said) ? said : PathNames.Slashed(full), name = plain;
             // Two files of one library's name: each by its own.
             for (int at = 2; !libraryNames.Add(name); at++) name = $"{plain} ({at})";
             KotlinLibraryRoot[] sources = disk.SourcesOf(full) is { } jar ? [new(PathNames.Slashed(jar), "SOURCES")] : [];
-            return libraries[full] = new(name, [new(PathNames.Slashed(full)), .. sources]);
+            List<KotlinLibraryRoot> roots = [new(PathNames.Slashed(full))];
+            foreach (string other in more) roots.Add(new(PathNames.Slashed(other)));
+            return libraries[key] = new(name, [.. roots, .. sources]);
         }
 
         /// <summary>The JDK whose classes the set is compiled against, and IntelliJ's word for the level its Java is read at; null for either that is not
         /// known. The JDK is the one its Kotlin compile asks for, else its Java's; another in its place is said, with both.</summary>
         private (KotlinSdk? Sdk, string? Level) Sdk(Part part)
         {
-            JvmKotlinSettings? kotlin = part.Kotlin?.Kotlin;
+            JvmKotlinSettings? kotlin = part.Settings;
             JvmToolchain module = part.Module.CompileToolchain;
             JvmCompilerSettings? java = part.Set.Compiler;
             Asked javas = Known(Asked.Of(part.Set.Jdk ?? module)), asked = part.Kotlin is null ? javas : Known(Word(kotlin?.JdkHome) is { } named ? new(named, null) : Asked.Of(part.Kotlin.Jdk ?? module));
@@ -465,10 +817,14 @@ internal static partial class KotlinWorkspaceModels
             return sdks[home] = new(name, "JDK_" + version, PathNames.Slashed(home));
         }
 
+        /// <summary>Where a set's classes go; of a set of <see cref="JvmPlatforms"/> those of its Java too, which its own outputs may lack.</summary>
+        private static IEnumerable<string> Outputs(Part part) => part.For is null ? part.Set.Outputs
+            : part.Module.Compilations.Where(one => one.Language == "java" && one.Sets.Contains(part.Set.Key)).SelectMany(one => one.Outputs).Concat(part.Set.Outputs).Distinct(PathNames.Comparer);
+
         private KotlinModuleSettings? Settings(Part part)
         {
-            if (part.Kotlin is not { Kotlin: { } kotlin } compilation) return null;
-            string of = compilation.Key.Name;
+            if (part.Settings is not { } kotlin) return null;
+            string of = part.Of;
             void Said(string why) => Say(part.Module, of, why);
             // A word of the build's: null for none, and for one that is withheld, which is said.
             string? Kept(string? said, string what)
@@ -480,7 +836,7 @@ internal static partial class KotlinWorkspaceModels
             // The compiler of the build's own version has its own language where nothing names one, and the server's compiler is another.
             string? language = Kept(kotlin.LanguageVersion, "language version") ?? LanguageOf(kotlin.PluginVersion), target = Kept(kotlin.JvmTarget, "JVM target");
             if (language is null) Said("neither its language version nor its compiler's is known, so it is read as the server's own newest");
-            if (Word(kotlin.JvmTarget) is null) Said("the Java it is compiled for is not known");
+            if (part.For is null && Word(kotlin.JvmTarget) is null) Said("the Java it is compiled for is not known");
             List<string> options = [], optIns = [], plugins = [];
             int secret = 0, nameless = 0;
             foreach (JvmKotlinPluginOption option in kotlin.PluginOptions ?? [])
@@ -497,17 +853,31 @@ internal static partial class KotlinWorkspaceModels
             Withheld(part.Module, of, (kotlin.PluginClasspath?.Count ?? 0) - plugins.Count, "the files of its compiler plugins");
             if (kotlin.NoStdlib == false && !Has("kotlin-stdlib")) Said("the compiler adds a standard library of its own, and the server none");
             if (kotlin.NoReflect == false && !Has("kotlin-reflect")) Said("the compiler adds Kotlin's reflection library of its own, and the server none");
+            string[] outputs = [.. Outputs(part)];
             foreach (string classes in kotlin.JavaOutputs ?? [])
-                if (Full(classes) is not { } full || !queries.OwnersOf(full).Any(parts.ContainsKey) && !part.Set.Outputs.Any(output => Full(output) is { } own && PathNames.Within(full, own)))
+                if (Full(classes) is not { } full || !queries.OwnersOf(full).Any(parts.ContainsKey) && !outputs.Any(output => Full(output) is { } own && PathNames.Within(full, own)))
                     Said($"it is compiled with the classes in {(NameOf(classes) is { Length: > 0 } name ? name : "a folder with no name")}, which are no source set's");
             // One folder may be the set's of Java and of Kotlin both.
             HashSet<string> folders = new(part.Set.Roots.Where(root => root.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin).Select(root => root.Path).Concat(kotlin.Generated ?? [])
                 .Select(Full).OfType<string>(), PathNames.Comparer);
-            return new(part.Name, [.. part.Roots.Where(root => folders.Contains(root.Path)).Select(root => PathNames.Slashed(root.Path))],
-                part.Set.IsTest, Friends(part, kotlin, Said), new(Kept(kotlin.ApiVersion, "API version") ?? language, language, target, options, plugins, optIns))
+            string? api = Kept(kotlin.ApiVersion, "API version") ?? language;
+            if (part.For is not { } to || part.IsAndroid)
+                return new(part.Name, [.. part.Roots.Where(root => folders.Contains(root.Path)).Select(root => PathNames.Slashed(root.Path))],
+                    part.Set.IsTest && !part.IsAndroid, part.IsAndroid ? Names(Used(part, part.Set.Kotlin!.Friends, "")) : Friends(part, kotlin, Said), new(api, language, target, options, plugins, optIns))
+                {
+                    Platforms = part.For?.Platforms, AdditionalArguments = Arguments(kotlin, Kept, Said, isNamed: true),
+                };
+            // All of a set's folders, as the server's own import of a multiplatform module has them.
+            string[] refined = Names(Refined(part));
+            return new(part.Name, [.. part.Roots.Select(root => PathNames.Slashed(root.Path))], part.Set.IsTest, Names(Used(part, part.Set.Kotlin!.Friends, "")),
+                new(api, language, to.Letter == "J" ? target : null, options, plugins, optIns) { MultiPlatform = true, ModuleName = Kept(kotlin.ModuleName, "module name") })
             {
-                AdditionalArguments = Arguments(kotlin, Kept, Said),
+                Letter = to.Letter, Platforms = to.Platforms, DependsOnModuleNames = refined,
+                SourceSetNames = part.Set.Kotlin.Compile is null ? [] : refined, Kind = part.Set.Kotlin.Compile is null ? "source_set_holder" : "compilation_and_source_set_holder",
+                AdditionalArguments = Arguments(kotlin, Kept, Said, isNamed: false),
             };
+
+            static string[] Names(List<Part> of) => [.. of.Select(one => one.Name)];
 
             bool Has(string library) => queries.References(part.Set.Key, "compile").Any(entry => NameOf(entry.Entry.Path).StartsWith(library, StringComparison.Ordinal));
         }
@@ -542,12 +912,13 @@ internal static partial class KotlinWorkspaceModels
             && (file[module.Length..] is var rest) && (rest == ".jar" || rest.EndsWith(".jar", StringComparison.Ordinal) && rest is ['-', >= '0' and <= '9', ..]);
 
         /// <summary>The arguments the format has no place of its own for, as one line: apart at the spaces, a word that has one in quotes.</summary>
-        private static string? Arguments(JvmKotlinSettings kotlin, Func<string?, string, string?> kept, Action<string> said)
+        /// <param name="isNamed">Whether the module's name is one of them, or is told beside them.</param>
+        private static string? Arguments(JvmKotlinSettings kotlin, Func<string?, string, string?> kept, Action<string> said, bool isNamed)
         {
             List<List<string>> groups = [];
             if (kotlin.Progressive == true) groups.Add(["-progressive"]);
             if (kotlin.AllWarningsAsErrors == true) groups.Add(["-Werror"]);
-            if (kept(kotlin.ModuleName, "module name") is { } module) groups.Add(["-module-name", module]);
+            if (isNamed && kept(kotlin.ModuleName, "module name") is { } module) groups.Add(["-module-name", module]);
             if (kept(kotlin.JdkRelease, "JDK release") is { } release) groups.Add(["-Xjdk-release=" + release]);
             if (kept(kotlin.JvmDefault, "JVM default mode") is { } bodies) groups.Add([(bodies.StartsWith("all", StringComparison.Ordinal) ? "-Xjvm-default=" : "-jvm-default=") + bodies]);
             // A word that is no option's goes with the option before it: it may be the value of one that is not known.
@@ -570,11 +941,11 @@ internal static partial class KotlinWorkspaceModels
             return words.Count == 0 ? null : string.Join(' ', words.Select(word => word.Length == 0 || word.Any(char.IsWhiteSpace) ? $"\"{word}\"" : word));
         }
 
-        private static string RootType(JvmSourceKind kind, bool isTest) => kind switch
+        private static string RootType(JvmSourceKind kind, bool isTest, bool isJvm) => (isJvm ? "java-" : "kotlin-") + kind switch
         {
-            JvmSourceKind.MainResources => "java-resource",
-            JvmSourceKind.TestResources => "java-test-resource",
-            _ => isTest ? "java-test" : "java-source",
+            JvmSourceKind.MainResources => "resource",
+            JvmSourceKind.TestResources => "test-resource",
+            _ => isTest ? "test" : "source",
         };
     }
 }

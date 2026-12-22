@@ -231,7 +231,7 @@ public sealed class LanguageClassBridge : IDisposable
         foreach (JvmBuildInput input in snapshot.BuildInputs)
         {
             cancel.ThrowIfCancellationRequested();
-            Record(input.Path);
+            if (!input.IsPlatforms) Record(input.Path);
         }
         foreach (Part part in parts)
         {

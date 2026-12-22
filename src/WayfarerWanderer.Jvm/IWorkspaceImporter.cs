@@ -22,6 +22,12 @@ public sealed record WorkspaceModelPayload(HostWorkspaceResult Result, HostJvm T
 {
     /// <summary>The places in the answer of the modules that are an earlier one's (<see cref="WorkspaceSnapshot.Retained"/>).</summary>
     public IReadOnlyList<int> Retained { get; init; } = [];
+
+    /// <summary>The places of those whose <see cref="JvmModule.Platforms"/> are an earlier one's (<see cref="JvmPlatforms.IsRetained"/>).</summary>
+    public IReadOnlyList<int> RetainedPlatforms { get; init; } = [];
+
+    /// <summary>What an import of an Android module went by beside (<see cref="ProjectJdk.AndroidSettings"/>). The model of no other is out of date for it.</summary>
+    public string? AndroidSettings { get; init; }
 }
 
 /// <summary>An importer that tells what an import is doing while it runs, so a slow one is never silent. Raised on

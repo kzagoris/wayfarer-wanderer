@@ -1,0 +1,96 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Passenger.Core;
+using WayfarerWanderer.App.Shell.Explorer;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>All that the IDE makes of an import now, in lines that name no machine: the model's own views, which file is of which set, what is run and tested, what the Explorer
+/// marks, and what both language servers are told as they start and as a build changes. It uses nothing that is newer than commit 504afb7e, whose own words of the fixtures
+/// are kept in <c>fixtures/jvm/production</c>: to have those of another commit, this file is put beside its tests and <see cref="OfAsync"/> asked there.</summary>
+internal static partial class ProductionView
+{
+    /// <summary>What says something of the machine's JDKs, is long and no more than names, or says that there is none.</summary>
+    [GeneratedRegex(@"^(workspace tooling|workspace input\[|(workspace|[.\w:-]+) task(\[|:)|.* (origin\[|JDK:|jdk:)|.*: (none|-)$)")]
+    private static partial Regex Left { get; }
+
+    [GeneratedRegex(@"^(platform |[.\w:-]+ platform )")]
+    private static partial Regex OfPlatforms { get; }
+
+    public static async Task<IReadOnlyList<string>> OfAsync(WorkspaceSnapshot snapshot, IEnumerable<string> inputs, CancellationToken cancel)
+    {
+        string root = snapshot.Root;
+        List<string> lines = [.. EffectiveContexts.Of(snapshot).Where(line => !Left.IsMatch(line) && !OfPlatforms.IsMatch(line))];
+        // The machine's own Gradle settings are none of the build's.
+        lines.AddRange(inputs.Where(input => PathNames.IsUnder(input, root)).Select(input => $"input {input}"));
+        WorkspaceQueries queries = snapshot.Queries;
+        string[] skipped = ["build", ".gradle", ".kotlin", ".state", "gradle"];
+        string[] files = [.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Where(file => Path.GetExtension(file) is ".kt" or ".java" or ".kts"
+            && !Path.GetRelativePath(root, file).Split('\\', '/').Any(skipped.Contains)).Order(StringComparer.Ordinal)];
+        foreach (string file in files)
+        {
+            JvmFileContexts of = queries.ContextsFor(file);
+            lines.Add($"file {file}: {queries.Has(file)} {queries.InSourceFolder(file)} {queries.InGeneratedFolder(file)} "
+                + $"[{string.Join(", ", of.Members.Select(member => $"{member.Module.Id} {member.Set?.Id} {member.Folder} {member.Role}"))}] "
+                + $"[{string.Join(", ", of.Contexts.Select(context => $"{context.Compilation.Key.Name} of {context.Compilation.Key.Module.Path}"))}]");
+            (JvmTarget? own, string? none) = JvmTarget.ForFile(snapshot, file);
+            lines.Add($"file {file} target: {Target(own)} {none}");
+        }
+        foreach (JvmModule module in snapshot.Modules)
+        {
+            (JvmTarget? target, string? whyNot) = JvmTarget.ForTests(snapshot, new(JvmBuildSystem.Gradle, module.Id, "example.PlatformTest"));
+            lines.Add($"test {module.Id}: {Target(target)} {whyNot}");
+            foreach (string main in module.MainClasses.Select(main => main.ClassName).DefaultIfEmpty("example.Main"))
+            {
+                (target, whyNot) = JvmTarget.ForLaunch(snapshot, new JvmLaunchConfiguration { Name = main, Module = module.Id, MainClass = main });
+                lines.Add($"launch {module.Id} {main}: {Target(target)} {whyNot}");
+            }
+        }
+        foreach ((string folder, ExplorerMark mark) in ExplorerMarks.Of(snapshot, cancel).Folders.OrderBy(mark => mark.Key, StringComparer.Ordinal)) lines.Add($"tree {folder}: {mark}");
+        await ServersAsync(lines, snapshot, cancel);
+        return [.. lines.Select(line => Clean(line, snapshot))];
+    }
+
+    private static string Target(JvmTarget? target) => target is null ? "none"
+        : $"{target.Selector} {target.SetName} {target.Task} in {target.WorkingDirectory} outputs [{string.Join(", ", target.Outputs)}] classpath [{string.Join(", ", target.Classpath)}] runtime [{string.Join(", ", target.Runtime)}]";
+
+    private static async Task ServersAsync(List<string> lines, WorkspaceSnapshot snapshot, CancellationToken cancel)
+    {
+        string state = TestFolders.Create("wayfarer-production-");
+        object[] folders = [new { uri = new Uri(snapshot.Root).AbsoluteUri, name = "project" }];
+        foreach (string language in new[] { "kotlin", "java" })
+        {
+            JsonNode start = JsonSerializer.SerializeToNode(JvmLanguageClient.InitializeParameters(snapshot.Root, folders, new JvmLanguageConfiguration(snapshot, language, state).Init(["bundle"])))!;
+            start["processId"] = 0;
+            // The formatter's file is written where the cache is, by a name of its content.
+            if (start["initializationOptions"]?["settings"]?["java"]?["format"]?["settings"] is JsonObject formatter) formatter["url"] = "formatter";
+            lines.Add($"server {language} start: {start.ToJsonString()}");
+            string own = Path.Combine(state, language);
+            Directory.CreateDirectory(own);
+            InMemoryLanguageTransport told = new();
+            await using (JvmLanguageClient client = JvmLanguageClient.Attach(told, language, snapshot.Root, snapshot, state: own)) await client.ReloadModelAsync(snapshot, cancel);
+            foreach (JsonElement said in told.Sent) lines.Add($"server {language} reload: {said.GetRawText().Replace(JsonSerializer.Serialize(own)[1..^1], "<state>", StringComparison.Ordinal)}");
+            foreach (string file in Directory.EnumerateFiles(own).Order(StringComparer.Ordinal))
+            {
+                JsonNode model = JsonNode.Parse(await File.ReadAllTextAsync(file, cancel))!;
+                foreach (JsonNode? project in model["projects"]!.AsArray())
+                {
+                    project!["jdk"] = null;
+                    lines.Add($"server {language} project: {project.ToJsonString()}");
+                }
+            }
+        }
+        TestFolders.Delete(state);
+    }
+
+    private static string Clean(string line, WorkspaceSnapshot snapshot)
+    {
+        string gradle = Environment.GetEnvironmentVariable("GRADLE_USER_HOME") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gradle");
+        foreach ((string path, string name) in new[] { (Path.GetFullPath(snapshot.Root), "<root>"), (PathNames.Canonical(snapshot.Root), "<root>"), (Path.GetFullPath(gradle), "<gradle>") })
+            foreach (string form in new[] { JsonSerializer.Serialize(path)[1..^1], new Uri(path).AbsoluteUri, path, path.Replace('\\', '/') })
+                line = line.Replace(form, name, PathNames.Comparison);
+        return line.Replace("\\\\", "/", StringComparison.Ordinal).Replace('\\', '/');
+    }
+}

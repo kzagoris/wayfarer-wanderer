@@ -45,8 +45,40 @@ internal static class EffectiveContexts
             to.List($"{of} module test", module.Classpath.Test, to.At);
             to.List($"{of} module runtime", module.Classpath.Runtime, to.At);
             foreach (JvmCompilation compilation in module.Compilations) Compilation(to, module, compilation);
+            if (module.Platforms is { } platforms) Platforms(to, module, platforms);
         }
         return to.Lines;
+    }
+
+    /// <summary>What only the Kotlin server's projection goes by, each line of which is said to be a platform's.</summary>
+    private static void Platforms(Writer to, JvmModule module, JvmPlatforms platforms)
+    {
+        string of = $"{module.Id} platform";
+        to.List($"{of} target", platforms.Targets, target => $"{target.Name} for {target.Platform} {target.Wasm ?? "-"}");
+        if (platforms.Android is { } android)
+        {
+            to.Line($"{of} android", $"plugin {android.PluginVersion ?? "-"} variant {android.Selected ?? "-"} {android.SelectedBy?.ToString() ?? "-"} {to.Text(android.Unselected ?? "-")} "
+                + $"SDK {to.At(android.Sdk)} {to.Text(android.Unknown ?? "-")}");
+            to.List($"{of} variant", android.Variants, variant => variant);
+            to.List($"{of} boot", android.BootClasspath, to.At);
+        }
+        foreach (JvmSourceSet set in platforms.SourceSets)
+        {
+            Set(to, set, "platform ");
+            string own = $"platform {set.Id}";
+            JvmKotlinSet kotlin = set.Kotlin!;
+            string Used(JvmUsedSet used) => used.Target is { } target ? to.Set(target) : $"unresolved, {to.Text(used.Unresolved!)}";
+            to.List($"{own} target", platforms.TargetsOf(set.Key), target => target.Name);
+            to.List($"{own} refines", kotlin.DependsOn, to.Set);
+            to.List($"{own} friend", kotlin.Friends, Used);
+            to.List($"{own} uses", kotlin.Uses, Used);
+            to.List($"{own} made", kotlin.Made, made => $"{to.At(made.Path)} by [{string.Join(", ", made.Producers)}]");
+            to.List($"{own} made by", set.CompileClasspath, entry => entry.MadeBy is { } made ? $"{made.Name} for {made.Target} {made.Variant ?? "-"} of {to.Module(made.Module)}" : "-");
+            to.Line($"{own} own", kotlin.Compile is { } compile ? $"{compile.Name} for {compile.Target} {compile.Variant ?? "-"}" : "shared");
+            to.Line($"{own} unknown", to.Text(kotlin.Unknown ?? "nothing"));
+            if (kotlin.Settings is { } settings) Kotlin(to, own, settings);
+        }
+        foreach (JvmCompilation compilation in platforms.Compilations) Compilation(to, module, compilation, $" platform {compilation.Target} {compilation.Variant ?? "-"}");
     }
 
     /// <summary>The Java server's projects, as they come of a snapshot and what is on disk.</summary>
@@ -89,9 +121,9 @@ internal static class EffectiveContexts
             + $"  expected: {Line(expected, at)}\n  actual:   {Line(actual, at)}\n  after:    {(at == 0 ? "(the start)" : expected[at - 1])}";
     }
 
-    private static void Set(Writer to, JvmSourceSet set)
+    private static void Set(Writer to, JvmSourceSet set, string platform = "")
     {
-        string of = set.Id;
+        string of = platform + set.Id;
         to.Line(of, $"set {set.Name} test {set.IsTest}");
         to.Line($"{of} key", to.Set(set.Key));
         to.List($"{of} root", set.Roots, root => $"{root.Kind} {to.At(root.Path)}");
@@ -111,9 +143,9 @@ internal static class EffectiveContexts
 
     /// <summary>What the build compiles, beside the sets, which read as they did before it was said. Its arguments are told by a
     /// hash each, as one may be a secret.</summary>
-    private static void Compilation(Writer to, JvmModule module, JvmCompilation compilation)
+    private static void Compilation(Writer to, JvmModule module, JvmCompilation compilation, string platform = "")
     {
-        string of = $"{module.Id} compilation {compilation.Key.Name}";
+        string of = $"{module.Id}{platform} compilation {compilation.Key.Name}";
         to.Line(of, $"{compilation.Language} for {compilation.Target} test {compilation.IsTest} by {compilation.Selector ?? "-"}");
         to.Line($"{of} key", $"{compilation.Key.Name} of {to.Module(compilation.Key.Module)}");
         to.List($"{of} set", compilation.Sets, to.Set);

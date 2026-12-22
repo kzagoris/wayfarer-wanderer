@@ -436,7 +436,7 @@
       "type": "RUNTIME",
       "roots": [
         {
-          "path": "<JAR>/commons-io-2.16.1.jar"
+          "path": "<JAR>/commons-io:commons-io:2.16.1/commons-io-2.16.1.jar"
         }
       ],
       "properties": {
@@ -453,7 +453,7 @@
       "type": "TEST",
       "roots": [
         {
-          "path": "<JAR>/commons-lang3-3.14.0.jar"
+          "path": "<JAR>/org.apache.commons:commons-lang3:3.14.0/commons-lang3-3.14.0.jar"
         }
       ],
       "properties": {
@@ -470,7 +470,7 @@
       "type": "PROVIDED",
       "roots": [
         {
-          "path": "<JAR>/commons-lang3-3.17.0.jar"
+          "path": "<JAR>/org.apache.commons:commons-lang3:3.17.0/commons-lang3-3.17.0.jar"
         }
       ],
       "properties": {
@@ -487,7 +487,7 @@
       "type": "TEST",
       "roots": [
         {
-          "path": "<JAR>/commons-text-1.12.0.jar"
+          "path": "<JAR>/org.apache.commons:commons-text:1.12.0/commons-text-1.12.0.jar"
         }
       ],
       "properties": {
@@ -504,7 +504,7 @@
       "type": "COMPILE",
       "roots": [
         {
-          "path": "<JAR>/kotlin-stdlib-2.4.20.jar"
+          "path": "<JAR>/org.jetbrains.kotlin:kotlin-stdlib:2.4.20/kotlin-stdlib-2.4.20.jar"
         }
       ],
       "properties": {
@@ -521,7 +521,7 @@
       "type": "COMPILE",
       "roots": [
         {
-          "path": "<JAR>/annotations-13.0.jar"
+          "path": "<JAR>/org.jetbrains:annotations:13.0/annotations-13.0.jar"
         }
       ],
       "properties": {
@@ -563,7 +563,7 @@
       "isHmppEnabled": true,
       "pureKotlinSourceFolders": [],
       "kind": "default",
-      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
+      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-allopen-compiler-plugin-embeddable:2.4.20/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
       "additionalArguments": "-Xcontext-parameters",
       "scriptTemplates": null,
       "scriptTemplatesClasspath": null,
@@ -594,7 +594,7 @@
       "isHmppEnabled": true,
       "pureKotlinSourceFolders": [],
       "kind": "default",
-      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
+      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-allopen-compiler-plugin-embeddable:2.4.20/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
       "additionalArguments": "-Xcontext-parameters",
       "scriptTemplates": null,
       "scriptTemplatesClasspath": null,
@@ -623,7 +623,7 @@
       "isHmppEnabled": true,
       "pureKotlinSourceFolders": [],
       "kind": "default",
-      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
+      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-allopen-compiler-plugin-embeddable:2.4.20/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
       "additionalArguments": "-Xcontext-parameters",
       "scriptTemplates": null,
       "scriptTemplatesClasspath": null,
@@ -654,7 +654,7 @@
       "isHmppEnabled": true,
       "pureKotlinSourceFolders": [],
       "kind": "default",
-      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
+      "compilerArguments": "J{\"apiVersion\":\"2.4\",\"languageVersion\":\"2.4\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:org.jetbrains.kotlin.allopen:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/org.jetbrains.kotlin:kotlin-allopen-compiler-plugin-embeddable:2.4.20/kotlin-allopen-compiler-plugin-embeddable-2.4.20.jar\"],\"optIn\":[\"app.Careful\"]}",
       "additionalArguments": "-Xcontext-parameters",
       "scriptTemplates": null,
       "scriptTemplatesClasspath": null,

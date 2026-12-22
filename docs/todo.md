@@ -50,6 +50,15 @@ compiler setting and what becomes of it); `KotlinWorkspaceExport.cs` writes it w
 folder of its own (`KotlinExportFolder.cs`); `KotlinServerModel.cs` asks the server for one model at a time and says which it answers by and what of its answers may be shown.
 `KotlinWorkspaceModelTests` compares the workspace with the server's own export (kept in `tests/fixtures/jvm/kotlin-export/`, each difference named in
 `KotlinExportDifferences`) and, with `WAYFARER_LANGUAGE_ACCEPTANCE=1`, has the server answer by it on Gradle and Maven. Timings are in [`validation/jvm-backends.md`](validation/jvm-backends.md).
+Of a multiplatform module and an Android one it tells what `JvmModule.Platforms` has (`PlatformTellings`): a module for each source set, and of Android the selected variant alone. `KotlinVariantTests`
+does the same for those two. A folder or an `R.jar` that a task has yet to make is in `Awaited` with that task: run it, then write the workspace again. An Android module with no variant
+selected is left out, with a gap that says why and names the modules that use it; all else of the project is told. The workspace is empty only where nothing else has Kotlin. An empty one takes
+the last one's place only when the model is current, every variant was read and none has the name asked for, so that the server does not go on answering by the variant before.
+Else the last file stays and `KotlinWritten.Why` says it is out of date.
+
+**Of Android's builds, in Java's view of a module since before there were platforms:** the arguments and the processor path of every variant's Java compile are asked for. So the
+processor configurations of the variants that are not read are resolved, and with an SDK that lacks the platform Android's plugin looks for it once for each compile, and would
+fetch it under a licence that was accepted. What is read for platforms adds neither (`KotlinVariantImportTests`).
 
 **What the server (271.3588.0) does, for the switch to go by:**
 
@@ -63,8 +72,8 @@ folder of its own (`KotlinExportFolder.cs`); `KotlinServerModel.cs` asks the ser
 - A source folder made after the server was told of it is never seen. The projection leaves out those that are not there (`Awaited`), and the
   workspace has to be written again once one is, as after a build that generates sources. Files in folders it knows it sees by itself.
 
-**What it cannot be told:** patterns that leave out some of a folder's files; several source sets compiled as one; one folder in two sets, which it opens in one of them;
-an argument with a quotation mark; an option of a compiler plugin given without the plugin's name; a JDK of its own for the Java beside the Kotlin; classes that are no source
+**What it cannot be told:** patterns that leave out some of a folder's files; several source sets compiled as one; a source set that several compilations read by other settings, of which it has the owning one's; one folder in two sets, which it opens in one of them;
+an argument with a quotation mark; what is for Kotlin/Native alone (untried), and what a set is for where the import does not know it, which is left out as the server would take it for the JVM's; an option of a compiler plugin given without the plugin's name; a JDK of its own for the Java beside the Kotlin; classes that are no source
 set's; a library that the compiler would add itself. Each is a gap the projection says, as is a JDK that is not there, with the one read in its place, and
 whatever may hold a secret, without it. The order of the runtime classpath is not told where it is another than the compile classpath's, and is no gap: the server runs nothing.
 
@@ -177,6 +186,14 @@ to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no 
 `McpPhase4Tests.RefactorDescribesAndAppliesActionsBehindTabAsOneUndo` failed once in a full run in seven processes ("BROKEN Calc") and passes alone. It cancels the call at the
 agent's end and at once has the language server send its edit, and nothing waits until Wayfarer was told of the cancellation, so under load the edit may come first and is applied.
 The test should wait for the tool's own token before it sends the edit; first see whether an edit that comes just before a cancellation is one that Wayfarer should take back.
+
+## Two tests that failed once under load (2026-12-23)
+
+Each failed once in a full run in seven processes and passed alone three times; phase 10 of the workspace model, which was being tested, changes neither's code.
+
+- `EditorHostTests.PasteShortcutUsesWindowClipboard`: `The calling thread cannot access this object because a different thread owns it`, from `HeadlessUnitTestSession.EnsureIsolatedApplication`
+  of Avalonia's own test runner, in 1 ms and before the test's code. See whether its dispatcher is still another thread's as a session starts, and whether a newer Avalonia has it.
+- `JvmProfilingIntegrationTests.AnAttachedJvmOutlivesItsRecordingHoweverThatEnds`: `The program did not answer jcmd in time`. The time limit is a fixed one, too short for a loaded machine.
 
 ## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
 

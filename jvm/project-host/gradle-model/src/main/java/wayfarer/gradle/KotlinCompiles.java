@@ -63,9 +63,18 @@ final class KotlinCompiles {
      * writes the set's sources is asked {@code later}, once the project's tasks have been made for the rest of the model.
      */
     static void read(Project project, Task task, SourceSet set, String path, Map<String, Object> compilation, List<String> problems, List<Runnable> later) {
+        read(project, task, read -> read.generated(project, set), () -> javaOutputs(project, set), path, compilation, problems, later);
+    }
+
+    /** What writes a compile's sources, told as the settings beside it are. */
+    interface Generated {
+        List<String> of(KotlinCompiles read) throws Exception;
+    }
+
+    static void read(Project project, Task task, Generated generated, Reading javaOutputs, String path, Map<String, Object> compilation, List<String> problems, List<Runnable> later) {
         KotlinCompiles read = new KotlinCompiles();
         try {
-            read.settings(project, task, set);
+            read.settings(project, task, javaOutputs);
         } catch (Exception | LinkageError failure) {
             compilation.put("unknown", "task " + path + ": its settings could not be read (" + why(failure) + ")");
             return;
@@ -76,7 +85,7 @@ final class KotlinCompiles {
             problems.add("task " + path + ": the plugins of its Kotlin compiler could not be resolved");
         }
         later.add(() -> {
-            read.put("generated", () -> read.generated(project, set));
+            read.put("generated", () -> generated.of(read));
             read.tell(path, compilation);
         });
     }
@@ -86,7 +95,24 @@ final class KotlinCompiles {
         compilation.put("unknown", unread.isEmpty() ? null : "task " + path + ": " + String.join("; ", unread));
     }
 
-    private void settings(Project project, Task task, SourceSet set) {
+    /** How a source set that several compilations share is read, by its {@code languageSettings}; what of it could not be is in {@code to}'s unknown. */
+    static void shared(Project project, Object settings, String of, Map<String, Object> to) {
+        KotlinCompiles read = new KotlinCompiles();
+        read.put("pluginVersion", () -> version(project));
+        read.put("languageVersion", () -> said(get(settings, "getLanguageVersion")));
+        read.put("apiVersion", () -> said(get(settings, "getApiVersion")));
+        read.put("progressive", () -> get(settings, "getProgressiveMode"));
+        read.put("optIn", () -> read.strings(get(settings, "getOptInAnnotationsInUse")));
+        read.put("arguments", () -> read.strings(value(get(settings, method(settings, "getFreeCompilerArgsProvider") == null ? "getFreeCompilerArgs" : "getFreeCompilerArgsProvider"))));
+        read.put("pluginClasspath", () -> read.files(get(settings, "getCompilerPluginClasspath")));
+        read.put("pluginOptions", () -> read.argued(get(settings, "getCompilerPluginArguments")));
+        read.result.put("origin", "effective");
+        read.result.put("origins", read.origins.isEmpty() ? null : read.origins);
+        to.put("settings", read.result);
+        to.put("unknown", read.unread.isEmpty() ? null : "the source set " + of + ": " + String.join("; ", read.unread));
+    }
+
+    private void settings(Project project, Task task, Reading javaOutputs) {
         put("pluginVersion", () -> version(project));
         Object options = null;
         boolean isNew = false;
@@ -126,7 +152,7 @@ final class KotlinCompiles {
         put("pluginOptions", () -> pluginOptions(value(get(task, "getPluginOptions"))));
         put("friends", () -> friends(files(get(task, "getFriendPaths"))));
         result.put("generated", null);
-        put("javaOutputs", () -> javaOutputs(project, set));
+        put("javaOutputs", javaOutputs);
         result.put("origin", "effective");
         jvmDefault(project);
     }
@@ -146,12 +172,12 @@ final class KotlinCompiles {
         }
     }
 
-    private interface Reading {
+    interface Reading {
         Object read() throws Exception;
     }
 
     /** A setting the plugin does not have. */
-    private static final class Absent extends Exception {
+    static final class Absent extends Exception {
         private static final long serialVersionUID = 1;
 
         Absent(String getter) {
@@ -160,7 +186,7 @@ final class KotlinCompiles {
     }
 
     /** Why something is not read, in words of this class's. */
-    private static final class Unread extends Exception {
+    static final class Unread extends Exception {
         private static final long serialVersionUID = 1;
 
         Unread(String why) {
@@ -186,7 +212,7 @@ final class KotlinCompiles {
     }
 
     /** What went wrong by the type of it alone: the build's words may have anything in them, a secret among the rest. */
-    private static String why(Throwable failure) {
+    static String why(Throwable failure) {
         Throwable cause = failure instanceof InvocationTargetException && failure.getCause() != null ? failure.getCause() : failure;
         return cause instanceof Unread ? cause.getMessage() : cause.getClass().getSimpleName();
     }
@@ -212,7 +238,7 @@ final class KotlinCompiles {
         return method.invoke(target);
     }
 
-    private static Object get(Object target, String getter) throws Exception {
+    static Object get(Object target, String getter) throws Exception {
         Method method = method(target, getter);
         if (method == null) {
             throw new Absent(getter);
@@ -221,7 +247,7 @@ final class KotlinCompiles {
     }
 
     /** A getter as a public type has it: what implements the plugin's interfaces is mostly not public. */
-    private static Method method(Object target, String getter) {
+    static Method method(Object target, String getter) {
         for (Class<?> type : types(target.getClass())) {
             if (Modifier.isPublic(type.getModifiers())) {
                 try {
@@ -234,7 +260,7 @@ final class KotlinCompiles {
         return null;
     }
 
-    private static Set<Class<?>> types(Class<?> type) {
+    static Set<Class<?>> types(Class<?> type) {
         Set<Class<?>> types = new LinkedHashSet<>();
         for (Class<?> one = type; one != null; one = one.getSuperclass()) {
             types.add(one);
@@ -380,6 +406,31 @@ final class KotlinCompiles {
         return all;
     }
 
+    /** Options of the compiler's plugins as its command line has them: {@code plugin:<id>:<key>=<value>}, each after a {@code -P}. */
+    private List<Object> argued(Object said) throws Exception {
+        if (said == null) {
+            return null;
+        }
+        List<Object> all = new ArrayList<>();
+        for (Object argument : (Iterable<?>) said) {
+            String option = String.valueOf(argument);
+            if (option.equals("-P")) {
+                continue;
+            }
+            int plugin = option.indexOf(':', "plugin:".length()), key = option.indexOf('=', plugin + 1);
+            if (!option.startsWith("plugin:") || plugin < 0 || key < 0) {
+                throw new Unread("it is of a form that is not known");
+            }
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("plugin", option.substring("plugin:".length(), plugin));
+            one.put("key", option.substring(plugin + 1, key));
+            one.put("value", option.substring(key + 1));
+            take(all, option.length());
+            all.add(one);
+        }
+        return all;
+    }
+
     /**
      * The set's Kotlin folders that a task writes, by the tasks the build names for them and wherever they are, and those of its kapt task,
      * which the compile is given by itself. A folder is not one for being below the build's. Not told where a task the build
@@ -409,7 +460,20 @@ final class KotlinCompiles {
                 }
             }
         }
-        String kapt = set.getTaskName("kapt", "kotlin");
+        folders.addAll(kapt(project, set.getTaskName("kapt", "kotlin")));
+        return strings(folders);
+    }
+
+    /** A set's folders that tasks write, as they were told already, and its kapt task's. */
+    List<String> generated(Project project, Iterable<String> known, String kapt) throws Exception {
+        Set<String> folders = new LinkedHashSet<>();
+        known.forEach(folders::add);
+        folders.addAll(kapt(project, kapt));
+        return strings(folders);
+    }
+
+    private static List<String> kapt(Project project, String kapt) throws Exception {
+        List<String> folders = new ArrayList<>();
         Task task = project.getTasks().getNames().contains(kapt) ? project.getTasks().getByName(kapt) : null;
         if (task != null && types(task.getClass()).stream().anyMatch(type -> type.getName().equals("org.jetbrains.kotlin.gradle.internal.KaptTask"))) {
             for (String getter : Arrays.asList("getDestinationDir", "getKotlinSourcesDestinationDir")) {
@@ -421,7 +485,7 @@ final class KotlinCompiles {
                 }
             }
         }
-        return strings(folders);
+        return folders;
     }
 
     /** Where the set's Java is compiled to, which the Kotlin beside it is compiled together with. */
