@@ -98,7 +98,11 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
     /// <summary>The configuration saved for a main class, as <see cref="ListAsync"/> would have it first, for what is asked
     /// again and again of the window's thread: the files are read only where one changed, and one that does not read is
     /// none.</summary>
-    public JvmLaunchConfiguration? Find(string module, string mainClass)
+    public JvmLaunchConfiguration? Find(string module, string mainClass) =>
+        Kept().FirstOrDefault(item => item.MainClass == mainClass && item.Module == module);
+
+    /// <summary>Every configuration that reads, as <see cref="ListAsync"/> would have them, by the rule of <see cref="Find"/>.</summary>
+    public IReadOnlyList<JvmLaunchConfiguration> Kept()
     {
         lock (foundGate)
         {
@@ -116,14 +120,14 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
             {
                 // Being written: asked again soon.
             }
-            return found.Saved.FirstOrDefault(item => item.MainClass == mainClass && item.Module == module);
+            return found.Saved;
         }
 
         static JvmLaunchConfiguration? Read(FileInfo file)
         {
             try
             {
-                return JsonSerializer.Deserialize<JvmLaunchConfiguration>(File.ReadAllText(file.FullName), JsonOptions);
+                return JsonSerializer.Deserialize<JvmLaunchConfiguration>(File.ReadAllText(file.FullName), JsonOptions) is { } read ? read with { IsSaved = true } : null;
             }
             catch (JsonException)
             {
@@ -164,6 +168,6 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
     private static JvmLaunchConfiguration ValidateAndReturn(JvmLaunchConfiguration configuration)
     {
         Validate(configuration);
-        return configuration;
+        return configuration with { IsSaved = true };
     }
 }

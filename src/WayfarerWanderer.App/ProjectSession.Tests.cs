@@ -136,41 +136,63 @@ public sealed partial class ProjectSession
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selector);
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
-        if (profile is not null && JvmProfilingLaunch.WhyNotTests(snapshot, selector) is { } refused)
-        {
-            throw new ProfilerFailure(refused + ".");
-        }
-        TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector,
-            [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
-        invocation.Prepare();
         CancellationTokenSource running = BeginOperation(cancellationToken);
-        ProcessResult process;
+        TestInvocation? invocation = null;
+        string? refusal = null;
+        ProcessResult process = new(-1, [], TimeSpan.Zero);
         bool cancelled = false;
         ProfiledTests? profiled = null;
         Task<ProcessResult>? buildTask = null;
         try
         {
-            if (profile is not null)
-            {
-                profiled = ProfileTests(snapshot, selector, profile.Preset);
-            }
-            JvmBuildRequest request = invocation.BuildRequest(profiling: profiled?.JvmArguments);
-            // A module's tests alone: a Gradle root project's `test --tests X` would otherwise run in every subproject, and
-            // fail in each where the filter matches nothing.
-            request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
             testRunActive = true;
             LastTestSelector = selector;
+            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            if (profile is not null && JvmProfilingLaunch.WhyNotTests(snapshot, selector) is { } refused)
+            {
+                throw new ProfilerFailure(refused + ".");
+            }
+            // A module's tests alone, by the task that has them: a Gradle root project's `test --tests X` would otherwise run in
+            // every subproject, and fail in each where the filter matches nothing.
+            (JvmTarget? target, string? whyNot) = await JvmTarget.ForTestsAsync(snapshot, selector, running.Token);
+            if (whyNot is not null)
+            {
+                throw profile is null ? (Exception)new TestsRefused(whyNot) : new ProfilerFailure(whyNot);
+            }
+            LastTestSelector = selector = OfItsSet(selector, target);
+            invocation = Invocation(selector, snapshot);
+            if (profile is not null)
+            {
+                profiled = ProfileTests(snapshot, target?.Module, selector, profile.Preset);
+            }
+            JvmBuildRequest request = invocation.BuildRequest(profiling: profiled?.JvmArguments, target: target);
+            SayOlderModel(snapshot, target?.Module);
             OnUi(() => TestWindow.Reset());
-            // A profiled run's build is ended by its recording's end, so the recording is written while its JVM runs.
+            // A profiled run's build is ended by its recording's end, so the recording is written while its JVM runs. Until its process
+            // starts there is none to write: Stop ends the build itself, and no recording is told of.
+            TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            CancellationTokenRegistration before = profiled is null ? default : running.Token.Register(profiled.Build.Cancel);
             buildTask = build.RunAsync(
                 snapshot,
                 request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
-                profiled?.Build.Token ?? running.Token);
+                profiled?.Build.Token ?? running.Token,
+                () => Snapshot,
+                () =>
+                {
+                    before.Unregister();
+                    // Pressed as this was asked, Stop is heard here or by the recording, and never by neither.
+                    running.Token.ThrowIfCancellationRequested();
+                    started.TrySetResult();
+                });
             if (profiled is not null)
             {
-                FollowProfiled(profiled, buildTask, profile!);
+                profiled.Running = buildTask;
+                await Task.WhenAny(started.Task, buildTask);
+                if (started.Task.IsCompleted)
+                {
+                    FollowProfiled(profiled, buildTask, profile!);
+                }
             }
             IReadOnlyList<JunitCase> progress = [];
             while (!buildTask.IsCompleted)
@@ -204,12 +226,18 @@ public sealed partial class ProjectSession
                 IReadOnlyList<JunitCase> shown = available;
                 OnUi(() => TestWindow.ShowProgress(shown));
             }
-            if (profiled is not null && running.IsCancellationRequested)
+            if (profiled is not null)
             {
-                await EndProfiledAsync(profiled, running.Token);
+                // Its recording is written, and its build ended after it, below.
                 running.Token.ThrowIfCancellationRequested();
             }
             process = await buildTask;
+            // A build that ended by itself as it was told to stop ran only some of the tests.
+            running.Token.ThrowIfCancellationRequested();
+        }
+        catch (TestsRefused refused)
+        {
+            refusal = refused.Message;
         }
         catch (OperationCanceledException)
         {
@@ -232,7 +260,7 @@ public sealed partial class ProjectSession
                 }
                 if (cancelled)
                 {
-                    PublishTestResult(invocation.Complete(-1, wasCancelled: true));
+                    PublishTestResult(Cancelled(invocation, selector));
                 }
             }
             finally
@@ -245,9 +273,41 @@ public sealed partial class ProjectSession
                 EndOperation(running);
             }
         }
-        TestRunResult result = invocation.Complete(process.ExitCode, cancelled);
+        if (refusal is not null)
+        {
+            return RefuseTests(selector, refusal);
+        }
+        TestRunResult result = invocation!.Complete(process.ExitCode, cancelled);
         PublishTestResult(result);
         return result;
+    }
+
+    /// <summary>A selector of classes with the source set they were found in, which a rerun of them, and of what failed, goes on with.</summary>
+    private static TestSelector OfItsSet(TestSelector selector, JvmTarget? target) =>
+        target?.Set is { } set && selector.Scope is TestSelectorScope.Class or TestSelectorScope.Method or TestSelectorScope.Multi ? selector with { SourceSet = set.Name } : selector;
+
+    /// <summary>An invocation of the snapshot's modules, its reports' folder ready.</summary>
+    private TestInvocation Invocation(TestSelector selector, WorkspaceSnapshot snapshot)
+    {
+        TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector, [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
+        invocation.Prepare();
+        return invocation;
+    }
+
+    /// <summary>The result of a run that was cancelled: of one that was still waiting for the model, with nothing run.</summary>
+    private TestRunResult Cancelled(TestInvocation? invocation, TestSelector selector) =>
+        invocation?.Complete(-1, wasCancelled: true) ?? new TestRunResult(Guid.NewGuid(), Root, selector, -1, [], WasCancelled: true);
+
+    /// <summary>Tests that cannot be run as they were asked for, and why: nothing is started for them.</summary>
+    private sealed class TestsRefused(string whyNot) : Exception(whyNot);
+
+    /// <summary>The result of tests that cannot be run as they were asked for, and why in the Build window: nothing was started.</summary>
+    private TestRunResult RefuseTests(TestSelector selector, string whyNot)
+    {
+        OnUi(() => BuildWindow.AppendError(whyNot));
+        TestRunResult refused = new(Guid.NewGuid(), Root, selector, 1, [], WasCancelled: false);
+        PublishTestResult(refused);
+        return refused;
     }
 
     /// <summary>Runs the tests <paramref name="selector"/> selects under the debugger: the test JVM starts suspended
@@ -269,20 +329,27 @@ public sealed partial class ProjectSession
         testRunActive = true;
         LastTestSelector = selector;
         TestInvocation? invocation = null;
+        string? refusal = null;
         ProcessResult process = new(-1, [], TimeSpan.Zero);
         bool cancelled = false;
+        // Why no debugger came to a JVM that waits for one, which is what the run came to, and not that its build was ended for it.
+        string? unattached = null;
         Task<ProcessResult>? buildTask = null;
         Task? attachTask = null;
         CancellationTokenSource? attachCancel = null;
         try
         {
-            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running.Token);
-            invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector,
-                [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
-            invocation.Prepare();
+            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            (JvmTarget? target, string? whyNot) = await JvmTarget.ForTestsAsync(snapshot, selector, running.Token);
+            if (whyNot is not null)
+            {
+                throw new TestsRefused(whyNot);
+            }
+            LastTestSelector = selector = OfItsSet(selector, target);
+            invocation = Invocation(selector, snapshot);
             int port = FreeLoopbackPort();
-            JvmBuildRequest request = invocation.BuildRequest(debugPort: port);
-            request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
+            JvmBuildRequest request = invocation.BuildRequest(debugPort: port, target: target);
+            SayOlderModel(snapshot, target?.Module);
             var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             OnUi(() => TestWindow.Reset());
             buildTask = build.RunAsync(
@@ -296,7 +363,8 @@ public sealed partial class ProjectSession
                         listening.TrySetResult();
                     }
                 },
-                running.Token);
+                running.Token,
+                () => Snapshot);
             bool attached = false;
             int attachAttempts = 0;
             const int maxAttachAttempts = 6;
@@ -310,7 +378,7 @@ public sealed partial class ProjectSession
                 attachAttempts++;
                 attachCancel?.Dispose();
                 attachCancel = CancellationTokenSource.CreateLinkedTokenSource(running.Token);
-                attachTask = AttachDebugForTestAsync("127.0.0.1", port, timeoutMs: 60000, startupCancel: attachCancel.Token,
+                attachTask = AttachDebugForTestAsync(snapshot, target, "127.0.0.1", port, timeoutMs: 60000, startupCancel: attachCancel.Token,
                     reservedOperation: running);
                 Task<bool> readyTask = WaitForDebugStartAsync(running.Token);
                 Task first = await Task.WhenAny(readyTask, buildTask);
@@ -345,6 +413,7 @@ public sealed partial class ProjectSession
                 {
                     // The JVM announced its socket (or the retry budget ran out) and attach still failed:
                     // cancel the build too rather than hold the workspace forever on a suspended JVM.
+                    unattached = LastDebugError ?? "No debugger could be attached to the tests.";
                     running.Cancel();
                     break;
                 }
@@ -385,11 +454,12 @@ public sealed partial class ProjectSession
             try
             {
                 process = await buildTask;
+                cancelled = running.IsCancellationRequested && unattached is null;
             }
             catch (OperationCanceledException)
             {
-                cancelled = true;
-                process = new ProcessResult(-1, [], TimeSpan.Zero);
+                cancelled = unattached is null;
+                process = new ProcessResult(cancelled ? -1 : 1, [], TimeSpan.Zero);
             }
             catch (Exception error)
             {
@@ -397,20 +467,25 @@ public sealed partial class ProjectSession
                 process = new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, error.Message)], TimeSpan.Zero);
             }
         }
+        catch (TestsRefused refused)
+        {
+            refusal = refused.Message;
+        }
         catch (OperationCanceledException)
         {
             cancelled = true;
-            if (invocation is null)
-            {
-                throw;
-            }
             running.Cancel();
             process = new ProcessResult(-1, [], TimeSpan.Zero);
         }
         finally
         {
             // Both the build and any debug session are awaited to their end before the operation is released,
-            // however this run ended — cancelled, failed to attach, or finished.
+            // however this run ended — cancelled, failed to attach, or finished. One that still runs here is told to end
+            // first: a JVM that waits for a debugger would keep its build, and this, forever.
+            if (attachTask is { IsCompleted: false } || buildTask is { IsCompleted: false })
+            {
+                running.Cancel();
+            }
             if (attachTask is not null)
             {
                 try { await attachTask; } catch (Exception) { }
@@ -425,7 +500,11 @@ public sealed partial class ProjectSession
             EndOperation(running);
             ended.TrySetResult();
         }
-        TestRunResult result = invocation!.Complete(process.ExitCode, cancelled);
+        if (refusal is not null)
+        {
+            return RefuseTests(selector, refusal);
+        }
+        TestRunResult result = invocation is null ? Cancelled(null, selector) : invocation.Complete(process.ExitCode, cancelled);
         PublishTestResult(result);
         return result;
     }

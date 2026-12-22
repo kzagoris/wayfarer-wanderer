@@ -47,9 +47,9 @@ public static class GeneratedSources
         if (set.Compiler is { Processing: not JvmProcessing.Off, ProcessorPath: { } path } compiler && path.Any(file => !File.Exists(file) && !Directory.Exists(file))
             && (GeneratedRoots.SourceOutput(module, compiler) ?? compiler.GeneratedSources) is { } written)
         {
-            string task = set.Name == "main" ? "compileJava" : $"compile{char.ToUpperInvariant(set.Name[0])}{set.Name[1..]}Java";
+            string task = set.Compile?.Name ?? (set.Name == "main" ? "compileJava" : $"compile{char.ToUpperInvariant(set.Name[0])}{set.Name[1..]}Java");
             yield return new(Path.GetFullPath(written), [snapshot.BuildSystem == JvmBuildSystem.Gradle
-                ? (module.Id is "." or ":" ? ":" : $":{module.Id.Trim(':')}:") + task : "maven-compiler-plugin:" + (set.IsTest ? "testCompile" : "compile")]);
+                ? GradleJvmBuildAdapter.TaskPath(JvmTarget.To(snapshot, module, set).Selector, task) : "maven-compiler-plugin:" + (set.IsTest ? "testCompile" : "compile")]);
         }
     }
 
@@ -87,33 +87,43 @@ public static class GeneratedSources
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(unresolved);
         if (unresolved.Count == 0) return [];
-        HashSet<string> sets = new(StringComparer.Ordinal);
+        HashSet<JvmSourceSetKey> sets = [];
         foreach (JvmSourceSet set in snapshot.Modules.SelectMany(module => module.SourceSets))
         {
             string[] folders = [.. set.Roots.Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava or JvmSourceKind.Generated)
                 .Select(root => PathNames.Canonical(root.Path))];
             if (!unresolved.Any(file => folders.Any(folder => PathNames.Within(file, folder)))) continue;
-            sets.Add(set.Id);
-            foreach (JvmClasspathEntry entry in set.CompileClasspath)
-                if (entry.ModuleRef is { } used) sets.Add(used);
+            sets.Add(set.Key);
+            sets.UnionWith(set.CompileClasspath.Select(entry => entry.Target).OfType<JvmSourceSetKey>());
         }
-        return [.. Of(snapshot).Where(root => root.State == GeneratedSourceState.Missing && sets.Contains(root.Set.Id))];
+        return [.. Of(snapshot).Where(root => root.State == GeneratedSourceState.Missing && sets.Contains(root.Set.Key))];
     }
 
     /// <summary>The run that makes <paramref name="roots"/>: Gradle's producing tasks, or Maven as far as it takes to compile
     /// their modules, since a generator may be a module of the same build and work on the classes of others. What one module
-    /// fails at does not keep the others from theirs.</summary>
+    /// fails at does not keep the others from theirs. The roots may be of an older snapshot: each is looked for by its set and folder in
+    /// this one, for what writes it now, and one that nothing here writes any more is left out.</summary>
+    /// <exception cref="InvalidDataException">The project writes none of them now.</exception>
     public static JvmBuildRequest Request(WorkspaceSnapshot snapshot, IReadOnlyList<GeneratedSourceRoot> roots)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(roots);
+        List<(JvmModule Module, JvmSourceSet Set, IReadOnlyList<string> Producers)> made = [];
+        foreach (GeneratedSourceRoot root in roots)
+        {
+            if (snapshot.Module(root.Module.Key) is { } module && module.SourceSets.FirstOrDefault(set => set.Key == root.Set.Key) is { } set
+                && Generators(snapshot, module, set).FirstOrDefault(generator => PathNames.Same(generator.Path, root.Path)) is { } generator)
+                made.Add((module, set, generator.Producers));
+        }
+        if (made.Count == 0) throw new InvalidDataException($"Nothing in this project writes the sources of '{string.Join("', '", roots.Select(root => root.Module.Name).Distinct())}' any more: the project changed since they were missed.");
+        JvmTarget[] targets = [.. made.Select(root => JvmTarget.To(snapshot, root.Module, root.Set)).DistinctBy(target => target.Set)];
         if (snapshot.BuildSystem == JvmBuildSystem.Gradle)
         {
-            string[] tasks = [.. roots.SelectMany(root => root.Producers).Distinct(StringComparer.Ordinal)];
-            return new(snapshot.Root, ".", tasks[0], [.. tasks[1..], "--continue"]);
+            string[] tasks = [.. made.SelectMany(root => root.Producers).Distinct(StringComparer.Ordinal)];
+            return new(snapshot.Root, ".", tasks[0], [.. tasks[1..], "--continue"]) { Targets = targets };
         }
-        string[] modules = [.. roots.Select(root => root.Module.Id).Distinct(StringComparer.Ordinal)];
-        MavenBuildPlan plan = MavenBuildPlan.For(snapshot, modules, tests: roots.Any(root => root.Set.IsTest));
-        return new(snapshot.Root, modules.Contains(".") ? "." : string.Join(',', modules), plan.Phase, [.. plan.Arguments, "--fail-at-end"]);
+        JvmModule[] modules = [.. made.Select(root => root.Module).DistinctBy(module => module.Key)];
+        MavenBuildPlan plan = MavenBuildPlan.For(snapshot, modules, tests: made.Any(root => root.Set.IsTest));
+        return new(snapshot.Root, modules.Any(module => module.Id == ".") ? "." : string.Join(',', modules.Select(module => module.Id)), plan.Phase, [.. plan.Arguments, "--fail-at-end"]) { Targets = targets };
     }
 }

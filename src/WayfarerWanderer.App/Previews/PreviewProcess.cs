@@ -21,11 +21,24 @@ public interface IPreviewTransport<in TRequest> : IDisposable where TRequest : P
 }
 
 /// <summary>What a preview is drawn for: the file, the open folder and the module holding the file, null where the
-/// project has not been read.</summary>
-public record PreviewTarget(string Path, string Root, JvmModule? Module)
+/// project has not been read, and the module's source set that does, null for its main one.</summary>
+public record PreviewTarget(string Path, string Root, JvmModule? Module, JvmSourceSet? Set = null)
 {
-    /// <summary>What one previewer serves: a file of the same module, as its project was read, draws in the same process.</summary>
-    public string Key => Module is { } module ? $"{Root}|{module.Id}" : Root;
+    /// <summary>Whether a previewer may start for it, asked just before it does: what it throws keeps it from starting.</summary>
+    public Action? Ready { get; init; }
+
+    /// <summary>Whether a previewer started for this target draws another's file as well: one of the same module and set, which have
+    /// the same JDK and classpath now.</summary>
+    public bool Serves(PreviewTarget other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return Root == other.Root && (Module, other.Module) switch
+        {
+            (null, null) => true,
+            ({ } module, { } now) => JvmPreviewers.Serves(module, Set, now, other.Set),
+            _ => false,
+        };
+    }
 }
 
 /// <summary>A previewer of <c>jvm/</c> (the FXML previewer, the Compose previewer) as a child process on its module's
@@ -90,7 +103,19 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
         {
             return (null, $"The {previewer.Name} is missing from this copy of Wayfarer");
         }
-        (ProcessStartInfo? start, string? whyNot) = previewer.Command(module, jar);
+        (ProcessStartInfo? start, string? whyNot) = previewer.Command(module, target.Set, jar);
+        try
+        {
+            target.Ready?.Invoke();
+        }
+        catch (UntrustedFolderException untrusted)
+        {
+            return (null, untrusted.Message);
+        }
+        catch (TargetChangedException)
+        {
+            return (null, "The project was read again: the preview draws with the next change or build");
+        }
         (Process? process, string? failed) = Start(start, whyNot);
         return process is null ? (null, failed) : (new PreviewProcess<TRequest>(process, previewer.Name), null);
     }

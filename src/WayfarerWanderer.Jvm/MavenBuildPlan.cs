@@ -19,20 +19,31 @@ public sealed record MavenBuildPlan(string Phase, IReadOnlyList<string> Argument
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(modules);
-        bool all = modules.Count == 0 || modules.Any(module => module is "" or "." or ":");
+        return For(snapshot, modules.Count == 0 || modules.Any(module => module is "" or "." or ":") ? snapshot.Modules
+            : [.. modules.Select(snapshot.Module).OfType<JvmModule>()], tests);
+    }
+
+    /// <summary>The plan for <paramref name="modules"/> of the snapshot and what they use, each followed to the module it is
+    /// (<see cref="JvmSibling.Target"/>) and none where that is not known, whatever it is called.</summary>
+    public static MavenBuildPlan For(WorkspaceSnapshot snapshot, IReadOnlyCollection<JvmModule> modules, bool tests = false)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(modules);
+        Dictionary<JvmModuleKey, JvmModule> known = [];
+        foreach (JvmModule module in snapshot.Modules) known.TryAdd(module.Key, module);
         int phase = tests ? 1 : 0;
         for (int before = -1; before != phase;)
         {
             before = phase;
-            HashSet<string> seen = new(StringComparer.Ordinal);
-            Queue<string> rest = new(all ? snapshot.Modules.Select(module => module.Id) : modules);
-            while (rest.TryDequeue(out string? id))
+            HashSet<JvmModuleKey> seen = [];
+            Queue<JvmModule> rest = new(modules);
+            while (rest.TryDequeue(out JvmModule? module))
             {
-                if (!seen.Add(id) || snapshot.Module(id) is not { } module) continue;
+                if (!seen.Add(module.Key)) continue;
                 foreach (JvmSibling sibling in module.Siblings)
                 {
                     // --also-make builds what tests use too; their own needs count only where the run compiles tests.
-                    rest.Enqueue(sibling.Module);
+                    if (sibling.Target is { } used && known.TryGetValue(used, out JvmModule? next)) rest.Enqueue(next);
                     if (sibling.Scope != "test" || phase > 0) phase = Math.Max(phase, Needs(sibling));
                 }
             }

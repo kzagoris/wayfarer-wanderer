@@ -3,8 +3,9 @@ def reportsRoot = new File(System.getProperty('wayfarer.testReports'))
 // When the caller runs tests under the debugger it supplies the loopback JDWP port it chose:
 // the test worker starts suspended there, in one fork, waiting for it to attach.
 def testDebugPort = System.getProperty('wayfarer.testDebugPort')
-// When the caller profiles tests it supplies the JVM options that record them, URL-safe Base64 of a JSON list, and the
-// path in the build tree of the one test task they are for: another the build runs first would write the same recording.
+// When the caller profiles tests it supplies the JVM options that record them, URL-safe Base64 of a JSON list. For both, the
+// path in the build tree of the one test task they are for: another the build runs first would write the same recording, or
+// wait for a debugger that is on its way to the one asked for.
 def encodedJvmArgs = System.getProperty('wayfarer.testJvmArgs')
 def testJvmArgs = encodedJvmArgs ? new groovy.json.JsonSlurper().parseText(new String(Base64.urlDecoder.decode(encodedJvmArgs), 'UTF-8')) : null
 def testTask = System.getProperty('wayfarer.testTask')
@@ -17,13 +18,15 @@ def treePath = { project ->
 }
 gradle.beforeProject { project ->
     project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { task ->
-        def taskDirectory = task.path.substring(1).replace(':', '/')
+        // By the task's path in the tree of builds, as a project of an included build may be called as one of this build's.
+        def taskPath = (treePath(project) == ':' ? '' : treePath(project)) + ':' + task.name
+        def taskDirectory = taskPath.substring(1).replace(':', '/')
         task.reports.junitXml.required.set(true)
         task.reports.junitXml.outputLocation.set(new File(reportsRoot, taskDirectory))
         // Each invocation reads a fresh report folder, so a test task must never be skipped
         // as UP-TO-DATE (above all a single test, run or debugged, whose results are the point).
         task.outputs.upToDateWhen { false }
-        if (testDebugPort) {
+        if (testDebugPort && (!testTask || taskPath == testTask)) {
             task.debugOptions {
                 enabled = true
                 host = '127.0.0.1'
@@ -33,7 +36,7 @@ gradle.beforeProject { project ->
             }
             task.maxParallelForks = 1
         }
-        if (testJvmArgs && (treePath(project) == ':' ? '' : treePath(project)) + ':' + task.name == testTask) {
+        if (testJvmArgs && taskPath == testTask) {
             // As the task starts, after the build script has set its own options and forks: one JVM writes the recording.
             task.doFirst { org.gradle.api.tasks.testing.Test t ->
                 t.jvmArgs(testJvmArgs)

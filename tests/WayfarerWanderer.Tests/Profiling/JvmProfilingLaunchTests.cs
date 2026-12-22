@@ -154,7 +154,7 @@ public sealed class JvmProfilingLaunchTests : IDisposable
             Directory.CreateDirectory(Path.Combine(folder, "src", "test", "java", "example"));
             JvmToolchain toolchain = new(null, 21, null);
             return new JvmModule(name, name, folder, [new JvmSourceRoot(Path.Combine(folder, "src", "test", "java"), JvmSourceKind.TestJava)],
-                new JvmClasspath([], [], []), toolchain, toolchain, toolchain, [], []) { Key = TestKeys.Module(name), Siblings = siblings };
+                new JvmClasspath([], [], []), toolchain, toolchain, toolchain, [], []) { Key = TestKeys.Module(name), Siblings = [.. siblings.Select(sibling => sibling with { Target = TestKeys.Module(sibling.Module) })] };
         }
         JvmModule core = Module("core"), middle = Module("middle", new JvmSibling("core", "jar", "", "compile"));
         JvmModule app = Module("app", new JvmSibling("middle", "jar", "", "compile")), later = Module("later", new JvmSibling("app", "jar", "", "compile"));
@@ -233,7 +233,7 @@ public sealed class JvmProfilingLaunchTests : IDisposable
         Assert.Equal(options, JsonSerializer.Deserialize<string[]>(System.Buffers.Text.Base64Url.DecodeFromChars(encoded)));
         string script = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Gradle", "test-reports.gradle"));
         Assert.Contains("-Dwayfarer.testTask=:app:test", arguments);
-        Assert.Contains("task.name == testTask", script, StringComparison.Ordinal);
+        Assert.Contains("taskPath == testTask", script, StringComparison.Ordinal);
         Assert.Contains("t.jvmArgs(testJvmArgs)", script, StringComparison.Ordinal);
         Assert.Contains("t.maxParallelForks = 1", script, StringComparison.Ordinal);
         Assert.Throws<ArgumentException>(() => invocation.BuildRequest(debugPort: 5005, profiling: options));

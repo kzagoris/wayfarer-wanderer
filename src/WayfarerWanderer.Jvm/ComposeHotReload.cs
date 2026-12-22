@@ -58,11 +58,10 @@ public static class ComposeHotReload
 
     /// <summary>The program started with Hot Reload: the wrapper's <c>:module:hotRun --mainClass=…</c> on the module's
     /// runtime JDK (or <paramref name="javaHome"/>), with the program's arguments as the task's <c>--args</c>.</summary>
-    public static ProcessStartInfo RunCommand(WorkspaceSnapshot snapshot, JvmModule module, string mainClass,
-        IReadOnlyList<string> arguments, string? javaHome = null)
+    /// <exception cref="InvalidDataException">The target is of another set than the main one, which the task runs.</exception>
+    public static ProcessStartInfo RunCommand(JvmTarget target, string mainClass, IReadOnlyList<string> arguments, string? javaHome = null)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(target);
         ArgumentException.ThrowIfNullOrWhiteSpace(mainClass);
         ArgumentNullException.ThrowIfNull(arguments);
         List<string> taskArguments = ["--mainClass=" + mainClass];
@@ -70,21 +69,26 @@ public static class ComposeHotReload
         {
             taskArguments.Add("--args=" + string.Join(" ", arguments.Select(Quote)));
         }
-        return Command(snapshot, module, RunTaskOf(module), taskArguments, javaHome);
+        if (WhyNot(target, mainClass) is { } whyNot) throw new InvalidDataException(whyNot + ".");
+        return Command(target, RunTaskOf(target.Of), taskArguments, javaHome);
+    }
+
+    /// <summary>Why a main class of a module that uses Compose cannot be run with Hot Reload, or null.</summary>
+    public static string? WhyNot(JvmTarget target, string mainClass)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return target.Set is { Name: not "main" } set ? $"Compose Hot Reload runs the main source set, and {mainClass} is in '{set.Name}' of module '{target.Of.Name}'"
+            : null;
     }
 
     /// <summary>The reload of what changed in the module's running programs: the wrapper's <c>:module:reload</c>.</summary>
-    public static ProcessStartInfo ReloadCommand(WorkspaceSnapshot snapshot, JvmModule module, string? javaHome = null) =>
-        Command(snapshot, module, ReloadTask, [], javaHome);
+    public static ProcessStartInfo ReloadCommand(JvmTarget target, string? javaHome = null) => Command(target, ReloadTask, [], javaHome);
 
-    private static ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmModule module, string task,
-        IReadOnlyList<string> arguments, string? javaHome)
+    private static ProcessStartInfo Command(JvmTarget target, string task, IReadOnlyList<string> arguments, string? javaHome)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(module);
-        ProcessStartInfo start = new GradleJvmBuildAdapter().Command(
-            new JvmBuildRequest(snapshot.Root, JvmBuild.ModuleOnly(snapshot, module.Id), task, arguments));
-        ProjectJdk.Apply(start, string.IsNullOrWhiteSpace(javaHome) ? ProjectJdk.WrapperHome(module) : javaHome);
+        ArgumentNullException.ThrowIfNull(target);
+        ProcessStartInfo start = new GradleJvmBuildAdapter().Command(JvmBuildRequest.Of(target, task, arguments));
+        ProjectJdk.Apply(start, string.IsNullOrWhiteSpace(javaHome) ? target.WrapperJdk : javaHome);
         return start;
     }
 

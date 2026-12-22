@@ -19,7 +19,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     internal WorkspaceImportSession Imports => importer;
 
     private readonly JvmBuild build;
-    private readonly JvmLaunch launch = new();
+    private readonly JvmLaunch launch;
     private readonly LaunchConfigurationStore launches;
 
     private readonly Func<BuildToolWindow> buildWindow;
@@ -37,6 +37,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         Func<RunToolWindow>? runWindow = null, IWorkspaceImporter? evaluates = null, JvmBuild? builds = null, string? cache = null)
     {
         build = builds ?? new JvmBuild();
+        launch = new JvmLaunch(build);
         Root = Path.GetFullPath(root);
         this.runWindow = runWindow;
         this.buildWindow = buildWindow;
@@ -134,11 +135,35 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>The model a build, test or run uses: once any import of this folder has ended, so the two never run side
     /// by side, and once the login shell's environment stands, which the commands made from it copy; the window's Cancel
     /// ends the wait.</summary>
-    private async Task<WorkspaceSnapshot> SnapshotForWorkAsync(CancellationToken cancellationToken)
+    /// <param name="running">The operation the model is for: a Stop that ended the import it waited for ends it too, whichever of the two
+    /// is heard of first.</param>
+    /// <param name="starting">What else ends the wait, linked to the operation's token; that alone where there is none.</param>
+    private async Task<WorkspaceSnapshot> SnapshotForWorkAsync(CancellationTokenSource running, CancellationToken? starting = null)
     {
-        await ShellReady.Landed.WaitAsync(cancellationToken);
-        await WaitForImportAsync(cancellationToken);
-        return Snapshot ?? await ImportAsync(cancellationToken);
+        CancellationToken cancel = starting ?? running.Token;
+        int before = Volatile.Read(ref stops);
+        await ShellReady.Landed.WaitAsync(cancel);
+        await WaitForImportAsync(cancel);
+        if (Volatile.Read(ref stops) != before) await running.CancelAsync();
+        cancel.ThrowIfCancellationRequested();
+        return Snapshot ?? await ImportAsync(cancel);
+    }
+
+    /// <summary>How many times Stop was pressed, or the folder closed.</summary>
+    private int stops;
+
+    /// <summary>What to say where the model that is worked from is an older one than the build files (the last import failed, or the module's
+    /// own build file is wrong now); null where it is not. Work goes on from it all the same.</summary>
+    private string? OlderModel(WorkspaceSnapshot snapshot, JvmModuleKey? module) =>
+        IsStale ? "The project's last import failed: this uses the model of the last import that read the build files."
+        : module is null ? snapshot.IsPartlyOld ? "Some modules could not be read: this uses the model of the last import that read the build files." : null
+        : snapshot.Retained.Contains(module) ? $"The build file of '{snapshot.Module(module)?.Name}' could not be read: this uses the model of the last import that read the build files."
+        : null;
+
+    /// <summary>Says <see cref="OlderModel"/> in the Build window, on its thread.</summary>
+    private void SayOlderModel(WorkspaceSnapshot snapshot, JvmModuleKey? module)
+    {
+        if (OlderModel(snapshot, module) is { } said) OnUi(() => BuildWindow.Append(said));
     }
 
     public string Root { get; }
@@ -156,8 +181,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     public ILaunchConfigurationStore Launches => launches;
 
-    /// <summary>The configuration saved for a main class, for what is asked again and again (a button's state).</summary>
-    internal JvmLaunchConfiguration? SavedLaunch(string module, string mainClass) => launches.Find(module, mainClass);
+    /// <summary>The configuration saved for what is about to run (<see cref="JvmTarget.Saved"/>), for what is asked again and again (a
+    /// button's state).</summary>
+    internal JvmLaunchConfiguration? SavedLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted) => JvmTarget.Saved(launches.Kept(), snapshot, wanted);
 
     public bool IsRunning => operation is not null;
 
@@ -179,13 +205,15 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     /// <summary>Runs a build task on one module alone (a Gradle root project without its subprojects), with the modules
     /// it needs, its output in the Build tool window.</summary>
-    public async Task<ProcessResult> BuildModuleAsync(string module, string task = "classes", CancellationToken cancellationToken = default)
-    {
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
-        string target = snapshot.Module(module)?.Name ?? module;
-        return await BuildAsync(JvmBuild.ModuleOnly(snapshot, module), task, cancellationToken: cancellationToken,
-            heading: task is "classes" or "compile" ? $"Building {target}…" : null);
-    }
+    public async Task<ProcessResult> BuildModuleAsync(string module, string task = "classes", IReadOnlyList<string>? arguments = null,
+        CancellationToken cancellationToken = default) =>
+        // "." is the root module here; the whole project is BuildAsync's.
+        await BuildAsync(snapshot => JvmBuildRequest.Of(JvmTarget.To(snapshot, module), task, arguments), null, cancellationToken);
+
+    /// <summary>Builds what a file is of, for what is drawn of it: the module, set and task there are once any import has ended.</summary>
+    public async Task<ProcessResult> BuildFileAsync(string path, CancellationToken cancellationToken = default) =>
+        await BuildAsync(snapshot => JvmBuildRequest.Of(JvmTarget.OfFile(snapshot, path)
+            ?? throw new InvalidDataException($"{Path.GetFileName(path)} is in no module of this project.")), null, cancellationToken);
 
     internal GradleRunConfigurations GradleRuns { get; }
 
@@ -202,26 +230,20 @@ public sealed partial class ProjectSession : IAsyncDisposable
     internal async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(CancellationToken cancellationToken)
     {
         using CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(combined.Token);
+        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(combined);
         return await build.DiscoverGradleTasksAsync(snapshot, combined.Token);
     }
 
     /// <summary>Runs a saved Gradle task configuration (see <see cref="JvmBuild.SavedTaskRequest"/>) at the project's root,
     /// its output in the Build tool window under <paramref name="heading"/>.</summary>
     public async Task<ProcessResult> RunSavedGradleTaskAsync(string task, IReadOnlyList<string> arguments, string heading,
-        CancellationToken cancellationToken = default)
-    {
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
-        return await BuildAsync(snapshot, JvmBuild.SavedTaskRequest(Root, task, arguments), heading, cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        await BuildAsync(_ => JvmBuild.SavedTaskRequest(Root, task, arguments), heading, cancellationToken);
 
     /// <summary>Has the build write the generated sources that are missing (<see cref="GeneratedSources"/>), its output in the
     /// Build tool window.</summary>
-    public async Task<ProcessResult> GenerateSourcesAsync(IReadOnlyList<GeneratedSourceRoot> roots, CancellationToken cancellationToken = default)
-    {
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
-        return await BuildAsync(snapshot, GeneratedSources.Request(snapshot, roots), "Generating sources…", cancellationToken);
-    }
+    public async Task<ProcessResult> GenerateSourcesAsync(IReadOnlyList<GeneratedSourceRoot> roots, CancellationToken cancellationToken = default) =>
+        await BuildAsync(snapshot => GeneratedSources.Request(snapshot, roots), "Generating sources…", cancellationToken);
 
     /// <summary>Runs a build task on a module, or on the whole project for <c>"."</c>, its output in the Build tool window
     /// under <paramref name="heading"/> (Building core…, by default).</summary>
@@ -230,34 +252,36 @@ public sealed partial class ProjectSession : IAsyncDisposable
         string task = "classes",
         IReadOnlyList<string>? arguments = null,
         CancellationToken cancellationToken = default,
-        string? heading = null)
-    {
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
-        return await BuildAsync(snapshot, new JvmBuildRequest(Root, module, task, arguments ?? []), heading, cancellationToken);
-    }
+        string? heading = null) =>
+        await BuildAsync(snapshot => module is "." or "" ? new JvmBuildRequest(Root, ".", task, arguments ?? [])
+            : JvmBuildRequest.Of(JvmTarget.To(snapshot, module), task, arguments), heading, cancellationToken);
 
-    /// <summary>Runs <paramref name="request"/> on <paramref name="snapshot"/>, its output in the Build tool window under
-    /// <paramref name="heading"/> (by default one made from its module and task).</summary>
-    private async Task<ProcessResult> BuildAsync(WorkspaceSnapshot snapshot, JvmBuildRequest request, string? heading, CancellationToken cancellationToken)
+    /// <summary>Runs what <paramref name="asked"/> makes of the model there is once any import has ended, its output in the Build tool window
+    /// under <paramref name="heading"/> (by default one made from its module and task). The operation is this one's from before the wait, so
+    /// Stop ends it there too.</summary>
+    private async Task<ProcessResult> BuildAsync(Func<WorkspaceSnapshot, JvmBuildRequest> asked, string? heading, CancellationToken cancellationToken)
     {
         CancellationTokenSource running = BeginOperation(cancellationToken);
-        string target = request.Module == "." ? Name : snapshot.Module(request.Module)?.Name ?? request.Module;
-        heading ??= request.Task is "classes" or "compile"
-            ? $"Building {target}…"
-            : $"Building {target} ({request.Task})…";
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            OnUi(() =>
-            {
-                BuildWindow.Reset();
-                BuildWindow.Append(heading);
-            });
+            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            OnUi(BuildWindow.Reset);
+            JvmBuildRequest request = asked(snapshot);
+            JvmTarget? only = request.Targets.Count == 1 ? request.Targets[0] : null;
+            string target = only is null ? Name : only.Of.Name;
+            heading ??= request.Task is "classes" or "compile"
+                ? $"Building {target}…"
+                : $"Building {target} ({request.Task})…";
+            OnUi(() => BuildWindow.Append(heading));
+            SayOlderModel(snapshot, only?.Module);
+            elapsed.Restart();
             ProcessResult built = await build.RunAsync(
                 snapshot,
                 request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
-                running.Token);
+                running.Token,
+                () => Snapshot);
             elapsed.Stop();
             OnUi(() =>
             {
@@ -326,35 +350,42 @@ public sealed partial class ProjectSession : IAsyncDisposable
         ProfilerReservation? profile,
         CancellationToken cancellationToken)
     {
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
-        if (profile is not null && JvmProfilingLaunch.WhyNot(snapshot, configuration) is { } refused)
-        {
-            throw new ProfilerFailure(refused + ".");
-        }
         CancellationTokenSource running = BeginOperation(cancellationToken);
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         JvmUiInspector? inspector = null;
-        bool buildsFirst = JvmLaunch.BuildsBeforeLaunch(snapshot, configuration);
-        bool usesBuildWindow = RunWindow is null || buildsFirst;
+        // Until it is known what is started, what ends it is said in the Build window.
+        bool usesBuildWindow = true, headed = false;
         bool buildFinished = false;
         try
         {
+            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            (JvmTarget? resolved, string? whyNot) = await JvmTarget.ForLaunchAsync(snapshot, configuration, running.Token);
+            if (profile is not null && (resolved is null ? whyNot : JvmProfilingLaunch.WhyNot(resolved, configuration)) is { } refused)
+            {
+                throw new ProfilerFailure(refused.TrimEnd('.') + ".");
+            }
+            JvmTarget launched = resolved ?? throw new InvalidDataException(whyNot);
+            bool buildsFirst = JvmLaunch.IsDirect(launched, configuration);
+            usesBuildWindow = RunWindow is null || buildsFirst;
             if (usesBuildWindow)
             {
-                string target = configuration.Module == "."
-                    ? Name
-                    : snapshot.Module(configuration.Module)?.Name ?? configuration.Module;
+                string target = configuration.Module == "." ? Name : launched.Of.Name;
                 string heading = buildsFirst ? $"Building {target}…" : $"Running {target}…";
                 OnUi(() =>
                 {
                     BuildWindow.Reset();
                     BuildWindow.Append(heading);
                 });
+                headed = true;
             }
+            SayOlderModel(snapshot, launched.Module);
+            elapsed.Restart();
+            // Asked wherever something of it starts: the inspector's compiler, and the program.
+            Action ready = JvmLaunch.Ready(launched, configuration, buildsFirst, () => Snapshot, running.Token);
             JvmLaunchConfiguration effective = configuration;
             string? agent = null;
             if (configuration.BuildTask.Length == 0
-                && await PrepareUiInspectorAsync(snapshot, configuration, running.Token) is { } preparedInspector)
+                && await PrepareUiInspectorAsync(launched, configuration, ready, running.Token) is { } preparedInspector)
             {
                 inspector = preparedInspector.Inspector;
                 agent = preparedInspector.AgentArg;
@@ -366,17 +397,17 @@ public sealed partial class ProjectSession : IAsyncDisposable
             }
             if (profile is not null)
             {
-                JcmdClient jcmd = ProfilerTool(snapshot, configuration.Module);
+                JcmdClient jcmd = ProfilerTool(snapshot, launched.Module);
                 JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, SimpleName(configuration.MainClass), profile.Preset);
                 JvmProfilingPlan plan = await WaitWithStopLimitAsync(
-                    JvmProfilingLaunch.PrepareAsync(snapshot, configuration, recording, agent,
-                        output => OnUi(() => BuildWindow.Append(output.Line)), build, running.Token),
+                    JvmProfilingLaunch.PrepareAsync(launched, configuration, recording, agent,
+                        output => OnUi(() => BuildWindow.Append(output.Line)), build, () => Snapshot, running.Token),
                     running.Token,
                     ProfileStopLimit,
                     "The profiled program did not stop in time, and may still be running.");
-                running.Token.ThrowIfCancellationRequested();
                 try
                 {
+                    ready();
                     buildFinished = true;
                     if (buildsFirst)
                     {
@@ -387,7 +418,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
                             BuildEnded?.Invoke(true);
                         });
                     }
-                    return await FollowProfiledAsync(plan, jcmd, recording, configuration, profile, running.Token);
+                    return await FollowProfiledAsync(plan, jcmd, recording, configuration, profile, ready, running.Token);
                 }
                 finally
                 {
@@ -397,15 +428,17 @@ public sealed partial class ProjectSession : IAsyncDisposable
             if (RunWindow is null)
             {
                 return await launch.RunAsync(
-                    snapshot,
+                    launched,
                     effective,
                     output => OnUi(() => BuildWindow.Append(output.Line)),
+                    () => Snapshot,
                     running.Token);
             }
             JvmPreparedLaunch prepared = await launch.PrepareAsync(
-                snapshot,
+                launched,
                 effective,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
+                () => Snapshot,
                 running.Token);
             if (prepared.Start is not { } start)
             {
@@ -418,6 +451,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 });
                 return failed;
             }
+            // This thread may have had other work since the command was made: a build whose program is not to run says no success.
+            ready();
             buildFinished = true;
             if (buildsFirst)
             {
@@ -429,8 +464,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 });
             }
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
-            await using IJvmProgram program = await RunWindow.Console.StartAsync(start, running.Token);
-            TrackProgram(configuration.MainClass, program, JvmProfilingLaunch.Direct(snapshot, configuration));
+            await using IJvmProgram program = await RunWindow.Console.StartAsync(start, ready, running.Token);
+            TrackProgram(configuration.MainClass, program, buildsFirst);
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
@@ -451,6 +486,12 @@ public sealed partial class ProjectSession : IAsyncDisposable
             // The program was not started: the profiler's window says why.
             throw;
         }
+        catch (TargetChangedException changed) when (buildFinished)
+        {
+            // Who heard of the build's end, or what came as the console got ready, changed the project: the build stands.
+            OnUi(() => BuildWindow.AppendError(changed.Message));
+            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, changed.Message)], elapsed.Elapsed);
+        }
         catch (TimeoutException stuck) when (buildFinished)
         {
             // The program, and not its build, did not end.
@@ -462,7 +503,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             elapsed.Stop();
             OnUi(() =>
             {
-                if (!usesBuildWindow)
+                if (!headed)
                 {
                     BuildWindow.Reset();
                 }
@@ -493,17 +534,20 @@ public sealed partial class ProjectSession : IAsyncDisposable
     }
 
     internal static async Task<(JvmUiInspector Inspector, string AgentArg)?> PrepareUiInspectorAsync(
-        WorkspaceSnapshot snapshot,
+        JvmTarget target,
         JvmLaunchConfiguration configuration,
+        Action ready,
         CancellationToken cancel)
     {
-        if (!JvmUiInspector.SupportsTarget(snapshot, configuration))
+        if (!JvmUiInspector.SupportsTarget(target.Of, configuration))
         {
             return null;
         }
         try
         {
-            string jar = await JvmUiInspector.EnsureAgentJarAsync(snapshot.ToolingToolchain.Home, cancel);
+            string jar = await JvmUiInspector.EnsureAgentJarAsync(target.Snapshot.ToolingToolchain.Home, cancel, ready);
+            // Another build of the jar may have been waited for.
+            ready();
             JvmUiInspector inspector = JvmUiInspector.Create(Shell.State.StateStore.DefaultRoot);
             return (inspector, inspector.AgentArgument(jar));
         }
@@ -511,9 +555,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception error) when (error is not (UntrustedFolderException or TargetChangedException))
         {
-            // Never prevent an ordinary Run or Debug if the optional UI inspector cannot be built.
+            // Never prevent an ordinary Run or Debug if the optional UI inspector cannot be built. What ends the run ends it here too.
             return null;
         }
     }
@@ -525,6 +569,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     private async Task CancelAsync(string why)
     {
+        Interlocked.Increment(ref stops);
         await importer.CancelAsync(why);
         CancellationTokenSource? current = operation;
         if (current is not null)

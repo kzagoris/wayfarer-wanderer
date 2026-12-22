@@ -19,7 +19,14 @@ namespace WayfarerWanderer.App;
 /// <summary>What Run Tests and Debug Tests will run from where the caret, the Explorer selection or a gutter run mark
 /// stands: one test method, one test class, a package (or the active module's tests), or a <c>main</c> class run as a
 /// launch configuration.</summary>
-internal sealed record TestCaretTarget(TestSelector? Selector, string? MainClass, string ModuleId, string? Label);
+internal sealed record TestCaretTarget(TestSelector? Selector, string? MainClass, string ModuleId, string? Label)
+{
+    /// <summary>The source set of the file a main class is in; empty where it was not begun from one.</summary>
+    public string SourceSet { get; init; } = string.Empty;
+
+    /// <summary>Why it cannot be run, where the file it was begun from is of more than one set or module alike; null where it can.</summary>
+    public string? WhyNot { get; init; }
+}
 
 public sealed partial class EditorWindow
 {
@@ -297,17 +304,26 @@ public sealed partial class EditorWindow
     }
 
     private TestCaretTarget? TargetForMark(WorkspaceSnapshot snapshot, RunMark mark) => TargetForMark(snapshot,
-        mark.Kind, mark.ClassName, mark.MethodName, ModuleContaining(snapshot, mark.Path)?.Id ?? mark.ModuleId);
+        mark.Kind, mark.ClassName, mark.MethodName, mark.ModuleId, mark.Path);
 
-    private TestCaretTarget? TargetForMark(WorkspaceSnapshot snapshot, RunMarkKind kind, string className, string? methodName, string moduleId) => kind switch
+    /// <param name="path">The file the class is in, whose module and source set it is run of.</param>
+    /// <param name="moduleId">The module where no folder of one holds the file.</param>
+    private static TestCaretTarget TargetForMark(WorkspaceSnapshot snapshot, RunMarkKind kind, string className, string? methodName, string moduleId, string path)
     {
-        RunMarkKind.TestMethod => new TestCaretTarget(
-            new TestSelector(snapshot.BuildSystem, moduleId, className, methodName), null, moduleId,
-            $"{TestSimpleName(className)}.{methodName}()"),
-        RunMarkKind.Main => new TestCaretTarget(null, className, moduleId, $"{TestSimpleName(className)}.main()"),
-        _ => new TestCaretTarget(
-            new TestSelector(snapshot.BuildSystem, moduleId, className), null, moduleId, TestSimpleName(className)),
-    };
+        JvmTarget? held = JvmTarget.OfFile(snapshot, path);
+        string id = held?.Of.Id ?? moduleId, set = held?.Set?.Name ?? string.Empty;
+        return Target() with { WhyNot = held is null ? null : JvmTarget.ForFile(snapshot, path).WhyNot };
+
+        TestCaretTarget Target() => kind switch
+        {
+            RunMarkKind.TestMethod => new TestCaretTarget(
+                new TestSelector(snapshot.BuildSystem, id, className, methodName) { SourceSet = set }, null, id,
+                $"{TestSimpleName(className)}.{methodName}()"),
+            RunMarkKind.Main => new TestCaretTarget(null, className, id, $"{TestSimpleName(className)}.main()") { SourceSet = set },
+            _ => new TestCaretTarget(
+                new TestSelector(snapshot.BuildSystem, id, className) { SourceSet = set }, null, id, TestSimpleName(className)),
+        };
+    }
 
     private static string TestSimpleName(string className)
     {
@@ -371,7 +387,7 @@ public sealed partial class EditorWindow
                 bool kotlin = file.EndsWith(".kt", StringComparison.OrdinalIgnoreCase);
                 if (JunitTestDiscovery.ScanMains(moduleId, file, text, kotlin).FirstOrDefault() is { } main)
                 {
-                    return TargetForMark(snapshot, RunMarkKind.Main, main.ClassName, null, moduleId);
+                    return TargetForMark(snapshot, RunMarkKind.Main, main.ClassName, null, moduleId, file);
                 }
             }
             return new TestCaretTarget(new TestSelector(snapshot.BuildSystem, moduleId, string.Empty), null, moduleId, null);
@@ -384,11 +400,11 @@ public sealed partial class EditorWindow
             bool kotlin = Path.GetExtension(path).ToLowerInvariant() is ".kt" or ".kts";
             if (JunitTestDiscovery.ScanClasses(moduleId, path, text, kotlin).FirstOrDefault() is { } cls)
             {
-                return TargetForMark(snapshot, RunMarkKind.TestClass, cls.ClassName, null, moduleId);
+                return TargetForMark(snapshot, RunMarkKind.TestClass, cls.ClassName, null, moduleId, path);
             }
             if (JunitTestDiscovery.ScanMains(moduleId, path, text, kotlin).FirstOrDefault() is { } main)
             {
-                return TargetForMark(snapshot, RunMarkKind.Main, main.ClassName, null, moduleId);
+                return TargetForMark(snapshot, RunMarkKind.Main, main.ClassName, null, moduleId, path);
             }
         }
         return new TestCaretTarget(new TestSelector(snapshot.BuildSystem, moduleId, string.Empty), null, moduleId, null);
@@ -506,18 +522,22 @@ public sealed partial class EditorWindow
             return;
         }
         string FallbackModule() => ActiveTestModule(snapshot)?.Id ?? snapshot.Modules.FirstOrDefault()?.Id ?? string.Empty;
-        List<IGrouping<string, JunitCase>> groups =
+        // One task runs the tests of one source set: each failed test is run of the one it ran of, where the module still has it.
+        string SetOf(string module, JunitCase test) =>
+            (test.SourceSet ?? session.LastTestSelector?.SourceSet) is { Length: > 0 } ran && JvmTarget.Named(snapshot, module).Module?.SourceSets.Any(set => set.Key.Name == ran) == true ? ran : string.Empty;
+        List<IGrouping<(string Module, string Set), JunitCase>> groups =
         [
-            .. failed.GroupBy(test => test.Module ?? session.LastTestSelector?.Module ?? FallbackModule(), StringComparer.Ordinal),
+            .. failed.Select(test => (Case: test, Module: test.Module ?? session.LastTestSelector?.Module ?? FallbackModule()))
+                .GroupBy(test => (test.Module, SetOf(test.Module, test.Case)), test => test.Case),
         ];
         if (groups.Count == 1)
         {
-            IGrouping<string, JunitCase> only = groups[0];
+            IGrouping<(string Module, string Set), JunitCase> only = groups[0];
             TestTarget[] targets = [.. only
                 .GroupBy(test => (test.ClassName, MethodName: test.BaseMethodName))
                 .Select(each => new TestTarget(each.Key.ClassName, each.Key.MethodName))];
-            TestSelector selector = TestSelector.ForTargets(snapshot.BuildSystem, only.Key, targets);
-            await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, only.Key, null));
+            TestSelector selector = TestSelector.ForTargets(snapshot.BuildSystem, only.Key.Module, targets) with { SourceSet = only.Key.Set };
+            await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, only.Key.Module, null));
             return;
         }
         List<JunitCase> combined = [];
@@ -525,16 +545,16 @@ public sealed partial class EditorWindow
         int exitCode = 0;
         bool wasCancelled = false;
         TestSelector? lastSelector = null;
-        foreach (IGrouping<string, JunitCase> group in groups)
+        foreach (IGrouping<(string Module, string Set), JunitCase> group in groups)
         {
             TestTarget[] targets = [.. group
                 .GroupBy(test => (test.ClassName, MethodName: test.BaseMethodName))
                 .Select(each => new TestTarget(each.Key.ClassName, each.Key.MethodName))];
-            TestSelector selector = TestSelector.ForTargets(snapshot.BuildSystem, group.Key, targets);
+            TestSelector selector = TestSelector.ForTargets(snapshot.BuildSystem, group.Key.Module, targets) with { SourceSet = group.Key.Set };
             lastSelector = selector;
             try
             {
-                await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, group.Key, null));
+                await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, group.Key.Module, null));
             }
             catch (OperationCanceledException)
             {
@@ -732,6 +752,13 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(unsaved);
             return;
         }
+        if (target.WhyNot is { } alike)
+        {
+            ToolDock.ShowBehind(ToolWindowIds.Build);
+            BuildTool.Reset();
+            BuildTool.AppendError(alike);
+            return;
+        }
         if (target.MainClass is { } mainClass)
         {
             await RunMainTargetAsync(session, snapshot, target, mainClass, mode);
@@ -757,20 +784,23 @@ public sealed partial class EditorWindow
         }
     }
 
+    /// <summary>The module a target was chosen in, as the project has it now, or why it has not: never another that has a class of the name.</summary>
+    internal static (JvmModule? Module, string? WhyNot) ModuleOf(WorkspaceSnapshot snapshot, TestCaretTarget target) =>
+        target.ModuleId.Length > 0 ? JvmTarget.Named(snapshot, target.ModuleId) : (null, $"No module holds {target.MainClass}.");
+
     /// <summary>Runs (or debugs, or profiles) a <c>main</c> target: the saved configuration for its class, else one made for it
     /// named as IntelliJ names it (the class's own name) and saved.</summary>
     private async Task RunMainTargetAsync(ProjectSession session, WorkspaceSnapshot snapshot, TestCaretTarget target, string mainClass, LaunchMode mode)
     {
-        JvmModule? module = snapshot.Module(target.ModuleId)
-            ?? snapshot.Modules.FirstOrDefault(candidate => candidate.MainClasses.Any(main => main.ClassName == mainClass));
+        (JvmModule? module, string? whyNot) = ModuleOf(snapshot, target);
         if (module is null)
         {
             ToolDock.ShowBehind(ToolWindowIds.Build);
             BuildTool.Reset();
-            BuildTool.AppendError($"No module holds {mainClass}.");
+            BuildTool.AppendError(whyNot!);
             return;
         }
-        JvmLaunchConfiguration configuration = await MainConfigurationAsync(session, module, mainClass);
+        JvmLaunchConfiguration configuration = await MainConfigurationAsync(session, snapshot, module, mainClass, target.SourceSet);
         await ShellReady.Landed;
         if (Session != session)
         {
@@ -799,20 +829,20 @@ public sealed partial class EditorWindow
         }
     }
 
-    private static async Task<JvmLaunchConfiguration> MainConfigurationAsync(ProjectSession session, JvmModule module, string mainClass)
+    private static async Task<JvmLaunchConfiguration> MainConfigurationAsync(ProjectSession session, WorkspaceSnapshot snapshot, JvmModule module, string mainClass, string sourceSet)
     {
-        IReadOnlyList<JvmLaunchConfiguration> saved = await session.Launches.ListAsync();
-        if (saved.FirstOrDefault(item => item.MainClass == mainClass && item.Module == module.Id) is { } found)
-        {
-            return found;
-        }
         JvmLaunchConfiguration created = new()
         {
             Name = TestSimpleName(mainClass),
             Module = module.Id,
             MainClass = mainClass,
+            SourceSet = sourceSet,
             WorkingDirectory = module.Root,
         };
+        if (JvmTarget.Saved(await session.Launches.ListAsync(), snapshot, created) is { } found)
+        {
+            return found;
+        }
         await session.Launches.SaveAsync(created);
         return created;
     }

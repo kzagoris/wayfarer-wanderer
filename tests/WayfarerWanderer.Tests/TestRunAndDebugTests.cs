@@ -363,6 +363,69 @@ public sealed class TestRunAndDebugTests
         }
     }
 
+    /// <summary>A debugger is waited for by the one test task it is for, and by none that task depends on; and each task's reports are where its path in
+    /// the tree of builds puts them, so an included build's module is not taken for this build's of the same name.</summary>
+    [Fact]
+    public async Task OnlyTheTestTaskAskedForWaitsForADebugger()
+    {
+        string root = WorkspaceImportTests.Copy("gradle");
+        foreach (string module in new[] { "library", "app", "service" }) Directory.Delete(Path.Combine(root, module), recursive: true);
+        void Write(string path, string text)
+        {
+            string full = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+        const string Core = """
+            plugins { id 'java' }
+            def integration = tasks.register('integration', Test) { dependsOn 'test' }
+            tasks.register('say') {
+                doLast { [tasks.test, tasks.integration].each { println "SAID ${rootProject.name} ${it.name} debug ${it.debugOptions.enabled.get()} in ${it.reports.junitXml.outputLocation.get().asFile}" } }
+            }
+            """;
+        Write("settings.gradle.kts", "rootProject.name = \"outer\"\ninclude(\"core\")\nincludeBuild(\"lib\")\n");
+        Write("core/build.gradle", Core);
+        Write("lib/settings.gradle", "rootProject.name = 'lib'\ninclude 'core'\n");
+        Write("lib/core/build.gradle", Core);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            JvmToolchain jdk = new(JdkEnvironment.Current.FindTooling().Home, null, null);
+            JvmModule Module(string id, string path) => new(id, "core", Path.Combine(root, path), [], new JvmClasspath([], [], []), jdk, jdk, jdk, ["test", "integration"], [])
+            {
+                Key = TestKeys.Module(id),
+                SourceSets = [new($"{id}:integration", "integration", true, [], [], [], []) { Key = new(TestKeys.Module(id), "integration") }],
+            };
+            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", jdk, [Module("core", "core"), Module("lib:core", "lib/core")]);
+            TestSelector selector = TestSelector.ForClass(JvmBuildSystem.Gradle, "lib:core", "demo.FlowTest") with { SourceSet = "integration" };
+            TestInvocation invocation = new(Path.Combine(root, "results"), root, selector, [("core", Path.Combine(root, "core")), ("lib:core", Path.Combine(root, "lib", "core"))]);
+            JvmBuildRequest request = invocation.BuildRequest(debugPort: 5005, target: JvmTarget.ForTests(snapshot, selector).Target);
+            Assert.Equal(("lib:core", "integration"), (request.Module, request.Task));
+            Assert.Contains("-Dwayfarer.testTask=:lib:core:integration", request.AdditionalArguments);
+            // The same options, asked of the tasks instead of the tests run.
+            string[] options = [.. request.AdditionalArguments.Where(argument => argument == "-I" || argument.EndsWith(".gradle", StringComparison.Ordinal) || argument.StartsWith("-Dwayfarer", StringComparison.Ordinal))];
+            ProcessResult said = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", ":core:say", [":lib:core:say", .. options]), cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(said.ExitCode == 0, string.Join("\n", said.Output.Select(line => line.Line)));
+            string At(params string[] parts) => Path.Combine([invocation.ReportDirectory, .. parts]);
+            Assert.Equal(
+                [$"SAID lib integration debug true in {At("lib", "core", "integration")}", $"SAID lib test debug false in {At("lib", "core", "test")}",
+                    $"SAID outer integration debug false in {At("core", "integration")}", $"SAID outer test debug false in {At("core", "test")}"],
+                said.Output.Select(line => line.Line).Where(line => line.StartsWith("SAID", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+
+            foreach (string folder in new[] { At("lib", "core", "integration"), At("core", "test") })
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "TEST-demo.FlowTest.xml"), ReportXml("demo.FlowTest", "works"));
+            }
+            Assert.Equal([("core", "test"), ("lib:core", "integration")], invocation.Complete(0).Cases.Select(test => (test.Module!, test.SourceSet!)).Order());
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+            TestFolders.Delete(root);
+        }
+    }
+
     [Fact]
     public void CaretResolvesToTheInnermostContainingDeclaration()
     {
@@ -737,7 +800,7 @@ public sealed class TestRunAndDebugTests
             // already stands while the build compiles, and a second command is refused.
             await Until(() => session.IsRunning, cancel);
             await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await session.BuildModuleAsync("app", "classes", cancel));
+                await session.BuildModuleAsync("app", "classes", cancellationToken: cancel));
             stop.Cancel();
             (TestRunResult? result, bool cancelled) = await AwaitDebugRunAsync(debugRun, cancel);
             Assert.True(cancelled || result is null);

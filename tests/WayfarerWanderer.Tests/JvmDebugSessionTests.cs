@@ -139,6 +139,70 @@ public sealed class JvmDebugSessionTests
         }
     }
 
+    /// <summary>The adapter is told to look for sources in the set that runs before any other that has the class, so a stop shows the source that
+    /// runs; and the program it debugs is started once, with that set's classes.</summary>
+    [Fact]
+    public async Task TheAdapterLooksInTheSourcesThatRunFirst()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer dap sources ");
+        foreach (string wrapper in new[] { "gradlew", "gradlew.bat" }) File.WriteAllText(Path.Combine(root, wrapper), "");
+        TestFolders.MakeExecutable(Path.Combine(root, "gradlew"));
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            JvmSourceSet Set(string name) => new($"app:{name}", name, false, [new(Path.Combine(root, "src", name), JvmSourceKind.MainJava)], [Path.Combine(root, "out", name)], [],
+                [new(Path.Combine(root, "out", name), null, null)]) { Key = TestKeys.Set($"app:{name}") };
+            JvmToolchain jdk = new(Path.Combine(root, "jdk"), 21, null);
+            JvmModule app = new("app", "app", root, [], new JvmClasspath([], [], []), jdk, jdk, jdk, [], [new JvmMainClass("demo.App", "")]) { Key = TestKeys.Module("app"), SourceSets = [Set("main"), Set("jmh")] };
+            await using InMemoryDap dap = new(Path.Combine(root, "App.java"));
+            RecordedPrograms programs = new();
+            await using var session = new JvmDebugSession(programs, dap, new JvmBuild(new RecordedRuns()));
+            Task starting = session.StartAsync(new WorkspaceSnapshot(1, root, JvmBuildSystem.Gradle, "settings.gradle", jdk, [app]),
+                new JvmLaunchConfiguration { Module = "app", MainClass = "demo.App", SourceSet = "jmh" }, new Dictionary<string, int[]>(), cancel);
+            await dap.AttachAsked.Task.WaitAsync(cancel);
+            dap.ReleaseAttach();
+            await starting.WaitAsync(cancel);
+            Assert.Equal([Path.Combine(root, "src", "jmh"), Path.Combine(root, "src", "main")], dap.SourcePaths);
+            System.Diagnostics.ProcessStartInfo java = Assert.Single(programs.Starts);
+            Assert.Equal(Path.Combine(root, "out", "jmh"), java.ArgumentList[java.ArgumentList.IndexOf("-cp") + 1]);
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>Programs that are only written down, and run until they are let go of.</summary>
+    private sealed class RecordedPrograms : IJvmProgramHost
+    {
+        public List<System.Diagnostics.ProcessStartInfo> Starts { get; } = [];
+
+        public Task<IJvmProgram> StartAsync(System.Diagnostics.ProcessStartInfo start, CancellationToken cancellationToken = default)
+        {
+            Starts.Add(start);
+            return Task.FromResult<IJvmProgram>(new Program());
+        }
+
+        private sealed class Program : IJvmProgram
+        {
+            private readonly TaskCompletionSource<int> exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task<int> Exited => exited.Task;
+
+            public int? ProcessId => null;
+
+            public void Stop() => exited.TrySetResult(0);
+
+            public ValueTask DisposeAsync()
+            {
+                Stop();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
     private static WorkspaceSnapshot Snapshot(string root)
     {
         JvmToolchain toolchain = new(null, null, null);
@@ -164,9 +228,11 @@ public sealed class JvmDebugSessionTests
             Connection = new DapConnection(toClient.Reader.AsStream(), toAdapter.Writer.AsStream());
             Adapter = new DapConnection(toAdapter.Reader.AsStream(), toClient.Writer.AsStream());
             Adapter.Handle<JsonElement>("initialize", _ => { Note("initialize"); return Task.CompletedTask; });
-            Adapter.Handle<JsonElement>("attach", _ =>
+            Adapter.Handle<JsonElement, object>("listen", _ => Task.FromResult<object>(new { port = 5006 }));
+            Adapter.Handle<JsonElement>("attach", arguments =>
             {
                 Note("attach");
+                SourcePaths = [.. arguments.GetProperty("sourcePaths").EnumerateArray().Select(item => item.GetString()!)];
                 AttachAsked.TrySetResult();
                 return attachGate.Task;
             });
@@ -220,6 +286,9 @@ public sealed class JvmDebugSessionTests
         public DapConnection Adapter { get; }
 
         public Task Completion => completion.Task;
+
+        /// <summary>The folders the adapter was told to find sources in, in order.</summary>
+        public string[] SourcePaths { get; private set; } = [];
 
         public TaskCompletionSource AttachAsked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

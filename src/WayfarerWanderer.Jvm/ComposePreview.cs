@@ -39,8 +39,8 @@ public static class ComposePreviewer
 
     /// <summary>The previewer's command for a module (<see cref="JvmPreviewers.Command"/>), headless: it never opens a
     /// window. Null, with why, for a module without a JDK or a classpath.</summary>
-    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar) =>
-        JvmPreviewers.Command(module, jar, MainClass, ["-Djava.awt.headless=true"]);
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, JvmSourceSet? set = null) =>
+        JvmPreviewers.Command(module, jar, MainClass, ["-Djava.awt.headless=true"], set);
 
     /// <summary>The previewer's jar beside the app (<c>compose-previewer/compose-previewer.jar</c>), else under the
     /// repository's <c>artifacts/compose-previewer</c> above the app; null when none is found.</summary>

@@ -43,7 +43,7 @@ public sealed class JcmdClient(string executable, IChildProcessRunner? runner = 
     }
 
     /// <summary>The <c>jcmd</c> to use for a project: its module's JDKs' first, then the tooling JDK's and any other's.</summary>
-    public static JcmdClient Locate(WorkspaceSnapshot? snapshot, string? module = null, JdkEnvironment? environment = null)
+    public static JcmdClient Locate(WorkspaceSnapshot? snapshot, JvmModuleKey? module = null, JdkEnvironment? environment = null)
     {
         IEnumerable<JvmModule> modules = snapshot is null ? []
             : module is not null && snapshot.Module(module) is { } named ? snapshot.Modules.Prepend(named) : snapshot.Modules;

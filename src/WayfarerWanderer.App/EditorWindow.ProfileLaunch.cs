@@ -217,15 +217,16 @@ public sealed partial class EditorWindow
         ?? (SelectedGradleRun() is not null ? "A Gradle task configuration runs its own programs: choose a main class, or use Attach Profiler"
             : Session!.Snapshot is not { } snapshot ? null
             : CurrentLaunch() is not { } launch ? "No main class was found in this workspace"
-            : WhyNotProfileLaunch(snapshot, launch));
+            : WhyNotCurrentFile()?.TrimEnd('.') ?? WhyNotProfileLaunch(snapshot, launch));
 
     /// <summary>Why a main class cannot be profiled as it is launched: by the configuration saved for it, where one is.</summary>
     private string? WhyNotProfileLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration launch) =>
-        JvmProfilingLaunch.WhyNot(snapshot, Session!.SavedLaunch(launch.Module, launch.MainClass) ?? launch);
+        JvmProfilingLaunch.WhyNot(snapshot, Session!.SavedLaunch(snapshot, launch) ?? launch);
 
     /// <summary>Why a <c>main</c>, a test class or a test method cannot be profiled, whatever else the window does.</summary>
     private string? WhyNotProfileTarget(WorkspaceSnapshot snapshot, TestCaretTarget? target) =>
-        target?.MainClass is { } main ? WhyNotProfileLaunch(snapshot, new JvmLaunchConfiguration { Module = target.ModuleId, MainClass = main })
+        target?.WhyNot is { } whyNot ? whyNot.TrimEnd('.')
+        : target?.MainClass is { } main ? WhyNotProfileLaunch(snapshot, new JvmLaunchConfiguration { Module = target.ModuleId, MainClass = main, SourceSet = target.SourceSet })
         : target?.Selector is { } selector ? JvmProfilingLaunch.WhyNotTests(snapshot, selector)
         : null;
 

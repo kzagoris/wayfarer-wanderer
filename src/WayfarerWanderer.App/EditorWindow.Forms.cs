@@ -175,6 +175,11 @@ public sealed partial class EditorWindow
     {
         FormPreviews.Restart();
         FxmlPreviews.Restart();
+        EndComposePreviews();
+        if (ComposePreviewModel.Path is not null)
+        {
+            ComposePreviewModel.Show(ComposePreviewRestricted);
+        }
         if (FormPreviewModel.Path is not null)
         {
             FormPreviewModel.Show(FormPreviewRestricted);
@@ -254,33 +259,17 @@ public sealed partial class EditorWindow
             return $"{Path.GetFileName(request.Path)} is outside the open folder";
         }
         WorkspaceSnapshot? snapshot = session.Snapshot;
-        JvmModule? module = FormModuleOf(snapshot, request.Path);
-        PreviewTarget target = new(request.Path, session.Root, module);
-        return FormPreviews.Send(target, snapshot is null || module is null
+        JvmTarget? held = snapshot is null ? null : JvmTarget.OfFile(snapshot, request.Path);
+        PreviewTarget target = DrawnOf(session, request.Path, held);
+        return FormPreviews.Send(target, snapshot is null || held is null
             ? request
-            : request with { ResourceRoots = FormPreviewer.ResourceRoots(snapshot, module) });
+            : request with { ResourceRoots = FormPreviewer.ResourceRoots(snapshot, held.Of, held.In) });
     }
 
     /// <summary>The module owning a form: prefers the module with the most specific matching declared source root (since
     /// IntelliJ <c>.iml</c> files can sit in a different folder from their source roots), falling back to longest module
     /// directory containment.</summary>
-    internal static JvmModule? FormModuleOf(WorkspaceSnapshot? snapshot, string formPath)
-    {
-        if (snapshot is null)
-        {
-            return null;
-        }
-        JvmModule? byRoot = snapshot.Modules
-            .SelectMany(m => m.SourceRoots.Select(r => (Module: m, Root: r.Path)))
-            .Where(pair => PathNames.Within(formPath, pair.Root))
-            .OrderByDescending(pair => pair.Root.Length)
-            .Select(pair => pair.Module)
-            .FirstOrDefault();
-        return byRoot ?? snapshot.Modules
-            .Where(m => PathNames.Within(formPath, m.Root))
-            .OrderByDescending(m => m.Root.Length)
-            .FirstOrDefault();
-    }
+    internal static JvmModule? FormModuleOf(WorkspaceSnapshot? snapshot, string formPath) => snapshot is null ? null : JvmTarget.OfFile(snapshot, formPath)?.Of;
 
     /// <summary>A click on the form's preview: the caret to the component's element, the keys to the editor (to the
     /// Component Tree in Design, where the component is chosen).</summary>

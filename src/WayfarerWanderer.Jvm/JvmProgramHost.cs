@@ -29,6 +29,14 @@ public interface IJvmProgram : IAsyncDisposable
 public interface IJvmProgramHost
 {
     Task<IJvmProgram> StartAsync(ProcessStartInfo start, CancellationToken cancellationToken = default);
+
+    /// <summary>As the other, asking <paramref name="ready"/> where the program starts, with nothing left to do but that: what it throws keeps
+    /// it from starting.</summary>
+    Task<IJvmProgram> StartAsync(ProcessStartInfo start, Action? ready, CancellationToken cancellationToken)
+    {
+        ready?.Invoke();
+        return StartAsync(start, cancellationToken);
+    }
 }
 
 /// <summary>Runs a program with its output read line by line and its input closed: for headless runs and tests.</summary>
@@ -37,11 +45,13 @@ public sealed class PipedProgramHost(Action<string> output) : IJvmProgramHost
     /// <summary>How long letting go of a program waits (<see cref="IJvmProgram.EndLimit"/>); a test sets its own.</summary>
     internal TimeSpan EndLimit { get; init; } = IJvmProgram.EndLimit;
 
-    public async Task<IJvmProgram> StartAsync(ProcessStartInfo start, CancellationToken cancellationToken = default)
+    public Task<IJvmProgram> StartAsync(ProcessStartInfo start, CancellationToken cancellationToken = default) => StartAsync(start, null, cancellationToken);
+
+    public async Task<IJvmProgram> StartAsync(ProcessStartInfo start, Action? ready, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         start.RedirectStandardOutput = start.RedirectStandardError = true;
-        Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
+        Process process = await CheckedStart.Async(start, ready).ConfigureAwait(false);
         ChildProcesses.HoldFamily(process);
         Task heard = ChildProcesses.Hear(process, output, output);
         return new Piped(process, heard, EndLimit);

@@ -7,6 +7,10 @@ namespace WayfarerWanderer.App;
 public sealed partial class ProjectSession
 {
     private JvmDebugSession? debugger;
+
+    /// <summary>The conversation with the debug adapter; its process, unless a test gives its own.</summary>
+    internal IDapTransportFactory? DebugTransports { get; init; }
+
     private Task? debugWork;
     private TaskCompletionSource<bool>? debugStart;
 
@@ -118,7 +122,10 @@ public sealed partial class ProjectSession
     /// build-and-debug lifecycle (see <c>DebugTestAsync</c>): the loop runs inside that reservation instead of
     /// taking its own, so <see cref="IsRunning"/> stands from the build's first moment until both the build and
     /// this session have cleaned up, and Stop (which cancels the operation) ends both at once.</summary>
-    internal Task AttachDebugForTestAsync(string host, int port, int timeoutMs, CancellationToken startupCancel,
+    /// <param name="snapshot">The snapshot the test was resolved in: an import that began since is not waited for, as the test's JVM
+    /// stands suspended.</param>
+    /// <param name="target">What runs in the JVM, whose own sources are looked in first; null for the whole project's tests.</param>
+    internal Task AttachDebugForTestAsync(WorkspaceSnapshot snapshot, JvmTarget? target, string host, int port, int timeoutMs, CancellationToken startupCancel,
         CancellationTokenSource reservedOperation)
     {
         WorkspaceTrust.Check(Root);
@@ -129,7 +136,7 @@ public sealed partial class ProjectSession
         LastAttachTarget = (host.Trim(), port);
         debugStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
         return debugWork = DebugLoopAsync(new DebugStart(true, Host: host, Port: port,
-            TimeoutMs: timeoutMs, StartupCancel: startupCancel), reservedOperation);
+            TimeoutMs: timeoutMs, StartupCancel: startupCancel, Of: snapshot, Target: target), reservedOperation);
     }
 
     /// <summary>Waits until the debug session being started is ready (true) or has failed or ended (false).</summary>
@@ -145,7 +152,9 @@ public sealed partial class ProjectSession
         string Host = "",
         int Port = 0,
         int TimeoutMs = 15000,
-        CancellationToken StartupCancel = default)
+        CancellationToken StartupCancel = default,
+        WorkspaceSnapshot? Of = null,
+        JvmTarget? Target = null)
     {
         public string Starting => Attached ? $"Attaching to {Host}:{Port}…" : "Starting debugger…";
 
@@ -162,7 +171,7 @@ public sealed partial class ProjectSession
     {
         CancellationTokenSource running = reservedOperation ?? BeginOperation(default);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var active = new JvmDebugSession(DebugWindow.Console);
+        var active = new JvmDebugSession(DebugWindow.Console, DebugTransports, build);
         if (DebuggerSettingsProvider is { } settingsNow)
         {
             AppSettings settings = settingsNow();
@@ -207,8 +216,7 @@ public sealed partial class ProjectSession
         try
         {
             using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(running.Token, start.StartupCancel);
-            await ShellReady.Landed.WaitAsync(startup.Token);
-            WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(running.Token);
+            WorkspaceSnapshot snapshot = start.Of ?? await SnapshotForWorkAsync(running, startup.Token);
             var initial = start.Breakpoints;
             if (initial == null)
             {
@@ -217,24 +225,24 @@ public sealed partial class ProjectSession
             }
             if (start.Attached)
             {
-                await active.AttachAsync(snapshot, start.Host, start.Port, initial, start.TimeoutMs, startup.Token);
+                await active.AttachAsync(snapshot, start.Host, start.Port, initial, start.TimeoutMs, startup.Token, start.Target);
             }
             else
             {
                 JvmLaunchConfiguration configuration = start.Configuration!;
                 JvmLaunchConfiguration effective = start.UseGiven
                     ? configuration
-                    : (await launches.ListAsync(running.Token)).FirstOrDefault(item =>
-                        item.MainClass == configuration.MainClass && snapshot.Module(item.Module) == snapshot.Module(configuration.Module))
-                        ?? configuration;
+                    : JvmTarget.Saved(await launches.ListAsync(running.Token), snapshot, configuration) ?? configuration;
+                JvmTarget target = await JvmDebugSession.DebugTargetAsync(snapshot, effective, startup.Token);
+                SayOlderModel(snapshot, target.Module);
                 string? inspectorArg = null;
-                if (await PrepareUiInspectorAsync(snapshot, effective, running.Token) is { } preparedInspector)
+                if (await PrepareUiInspectorAsync(target, effective, JvmLaunch.Ready(target, effective, direct: true, () => Snapshot, startup.Token), startup.Token) is { } preparedInspector)
                 {
                     inspector = preparedInspector.Inspector;
                     inspectorArg = preparedInspector.AgentArg;
                     ActiveDebugInspector = inspector;
                 }
-                await active.StartAsync(snapshot, effective, initial, startup.Token, inspectorArg);
+                await active.StartAsync(target, effective, initial, inspectorArg, () => Snapshot, startup.Token);
             }
             start.StartupCancel.ThrowIfCancellationRequested();
             ready = true;

@@ -8,11 +8,11 @@ namespace WayfarerWanderer.App.Previews;
 public sealed record Previewer(
     string Name,
     Func<string?> Locate,
-    Func<JvmModule, string, (ProcessStartInfo? Start, string? WhyNot)> Command)
+    Func<JvmModule, JvmSourceSet?, string, (ProcessStartInfo? Start, string? WhyNot)> Command)
 {
-    public static Previewer Fxml { get; } = new("FXML previewer", FxmlPreviewer.Locate, FxmlPreviewer.Command);
+    public static Previewer Fxml { get; } = new("FXML previewer", FxmlPreviewer.Locate, (module, set, jar) => FxmlPreviewer.Command(module, jar, set));
 
-    public static Previewer Form { get; } = new("form previewer", FormPreviewer.Locate, (module, jar) => FormPreviewer.Command(module, jar));
+    public static Previewer Form { get; } = new("form previewer", FormPreviewer.Locate, (module, set, jar) => FormPreviewer.Command(module, jar, set));
 
-    public static Previewer Compose { get; } = new("Compose previewer", ComposePreviewer.Locate, ComposePreviewer.Command);
+    public static Previewer Compose { get; } = new("Compose previewer", ComposePreviewer.Locate, (module, set, jar) => ComposePreviewer.Command(module, jar, set));
 }

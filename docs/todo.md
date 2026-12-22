@@ -89,6 +89,14 @@ says `Observed`. Phase 4's index of files is the place to settle it: keep the ta
 they come and go. Phase 4 left it, as the model has the sets the task was seen to compile and not its folders and patterns, which the
 host would have to send (a new protocol). `CompilationModelTests.GradlesCompileTasksAreEachACompilation`.
 
+## Previewers: started and written to on the window's thread (2026-12-22)
+
+`PreviewProcess.Start` forks the FXML, form or Compose previewer on the window's thread, and `PreviewProcess.Send` writes a request to its
+standard input there, and flushes it. A previewer that reads nothing more, with its pipe full, holds the window's thread, and with it the
+timer (`PreviewHost.HungAfter`) that should end such a previewer. It was so before the workspace model plan. It needs the start on a pool
+thread, the drawing sent once it stands and dropped where the file or model changed meanwhile, and requests written by a loop of the
+process's own from a bounded queue that keeps the newest, so what waits is never the window.
+
 ## Profiling tests of a Maven project on Windows (2026-12-21)
 
 A profiled test run of a Maven project does not start on Windows, nor did it at `0577b18e`. The JVM options go to Surefire on

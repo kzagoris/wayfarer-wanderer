@@ -151,14 +151,14 @@ public sealed class ComposePreviewScanTests
             Assert.Equal(ComposeHotReload.RunTask, ComposeHotReload.RunTaskOf(gui));
             Assert.Equal(ComposeHotReload.MultiplatformRunTask, ComposeHotReload.RunTaskOf(kmp));
 
-            List<string> run = [.. ComposeHotReload.RunCommand(snapshot, gui, "app.MainKt", ["--fast", "two words"]).ArgumentList];
+            List<string> run = [.. ComposeHotReload.RunCommand(JvmTarget.To(snapshot, gui), "app.MainKt", ["--fast", "two words"]).ArgumentList];
             int task = run.IndexOf(":gui:hotRun");
             Assert.True(task >= 0, string.Join(' ', run));
             // Gradle reads its own options (--console=plain) wherever they are, and the task's after the task.
             Assert.True(run.IndexOf("--mainClass=app.MainKt") > task, string.Join(' ', run));
             Assert.True(run.IndexOf("--args=--fast \"two words\"") > task, string.Join(' ', run));
 
-            List<string> reload = [.. ComposeHotReload.ReloadCommand(snapshot, gui).ArgumentList];
+            List<string> reload = [.. ComposeHotReload.ReloadCommand(JvmTarget.To(snapshot, gui)).ArgumentList];
             Assert.Contains(":gui:reload", reload);
             Assert.DoesNotContain(reload, argument => argument.StartsWith("--mainClass", StringComparison.Ordinal));
         }

@@ -19,13 +19,24 @@ public interface IDapTransport : IAsyncDisposable
 public interface IDapTransportFactory
 {
     Task<IDapTransport> StartAsync(WorkspaceSnapshot snapshot, Action<string> output, CancellationToken cancellationToken);
+
+    /// <summary>As the other, asking <paramref name="ready"/> where the adapter starts, with nothing left to do but that: what it throws keeps it
+    /// from starting.</summary>
+    Task<IDapTransport> StartAsync(WorkspaceSnapshot snapshot, Action? ready, Action<string> output, CancellationToken cancellationToken)
+    {
+        ready?.Invoke();
+        return StartAsync(snapshot, output, cancellationToken);
+    }
 }
 
 /// <summary>Starts the JDK's JDI adapter (<c>WayfarerDebugAdapter.java</c>) on the tooling JVM and speaks DAP to it over
 /// its standard streams.</summary>
 public sealed class DebugAdapterTransportFactory(JdkEnvironment? environment = null) : IDapTransportFactory
 {
-    public async Task<IDapTransport> StartAsync(WorkspaceSnapshot snapshot, Action<string> output, CancellationToken cancellationToken)
+    public Task<IDapTransport> StartAsync(WorkspaceSnapshot snapshot, Action<string> output, CancellationToken cancellationToken) =>
+        StartAsync(snapshot, null, output, cancellationToken);
+
+    public async Task<IDapTransport> StartAsync(WorkspaceSnapshot snapshot, Action? ready, Action<string> output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string source = Path.Combine(AppContext.BaseDirectory, "Debug", "WayfarerDebugAdapter.java");
@@ -35,7 +46,7 @@ public sealed class DebugAdapterTransportFactory(JdkEnvironment? environment = n
         string toolingJava = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         ProcessStartInfo start = ChildProcesses.Command(toolingJava, ["--add-modules", "jdk.jdi", source], AppContext.BaseDirectory);
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
-        Process adapter = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
+        Process adapter = await CheckedStart.Async(start, ready).ConfigureAwait(false);
         ChildProcesses.HoldFamily(adapter);
         Task errors = ReadErrorsAsync(adapter.StandardError, output);
         DapConnection connection = new(adapter.StandardOutput.BaseStream, adapter.StandardInput.BaseStream, output);

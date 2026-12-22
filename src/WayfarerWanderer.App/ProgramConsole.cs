@@ -114,10 +114,14 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         session.Say(text.TrimEnd('\r', '\n') + "\r\n");
     }
 
-    public Task<IJvmProgram> StartAsync(ProcessStartInfo start, CancellationToken cancellationToken = default) =>
-        UiThread.InvokeAsync(() => StartHereAsync(start, cancellationToken));
+    public Task<IJvmProgram> StartAsync(ProcessStartInfo start, CancellationToken cancellationToken = default) => StartAsync(start, null, cancellationToken);
 
-    private async Task<IJvmProgram> StartHereAsync(ProcessStartInfo start, CancellationToken cancellationToken)
+    /// <summary>As the other. <paramref name="ready"/> is asked on the window's thread once the console stands for the program, just before the
+    /// terminal is told to start it; what is left between the two is the terminal's own start (Passenger's <c>TerminalSession.StartAsync</c>).</summary>
+    public Task<IJvmProgram> StartAsync(ProcessStartInfo start, Action? ready, CancellationToken cancellationToken) =>
+        UiThread.InvokeAsync(() => StartHereAsync(start, ready, cancellationToken));
+
+    private async Task<IJvmProgram> StartHereAsync(ProcessStartInfo start, Action? ready, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         int columns = view.Session?.Screen.Columns ?? 120, rows = view.Session?.Screen.Rows ?? 30;
@@ -128,9 +132,11 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         ConsoleProgram program = new(next, start);
         next.Exited += (_, code) => program.End(code);
         string folder = string.IsNullOrEmpty(start.WorkingDirectory) ? Environment.CurrentDirectory : start.WorkingDirectory;
+        Dictionary<string, string> variables = Variables(start);
+        ready?.Invoke();
         try
         {
-            await next.StartAsync(folder, start.FileName, [.. start.ArgumentList], Variables(start));
+            await next.StartAsync(folder, start.FileName, [.. start.ArgumentList], variables);
         }
         catch (Exception failed) when (failed is IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
         {

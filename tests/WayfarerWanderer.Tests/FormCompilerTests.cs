@@ -153,7 +153,7 @@ public sealed class FormCompilerTests
             JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 17, null);
             JvmModule core = new("core", "core", Path.Combine(root, "core"), [new JvmSourceRoot(coreSource, JvmSourceKind.MainJava)],
                 new JvmClasspath([], [], [coreOutput]), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("core") };
-            JvmClasspathEntry usesCore = new(coreOutput, null, "core:main");
+            JvmClasspathEntry usesCore = new(coreOutput, null, "core:main") { Target = TestKeys.Set("core:main") };
             JvmModule app = new("app", "app", Path.Combine(root, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes"], [])
             {
                 Key = TestKeys.Module("app"),

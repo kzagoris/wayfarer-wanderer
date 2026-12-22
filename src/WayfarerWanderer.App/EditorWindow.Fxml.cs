@@ -388,6 +388,11 @@ public sealed partial class EditorWindow
         {
             FormPreviews.Restart();
         }
+        if ((ComposePreviewer.IsRunning || composeBuildPath is not null)
+            && !documents.Any(file => IsKotlin(file.Key) && ComposePreviews.MayHavePreviews(file.Value.Document.Snapshot.ToString())))
+        {
+            EndComposePreviews();
+        }
     }
 
     /// <summary>A split's Controller ↗ follows its file's <c>fx:controller</c>: as the file is shown, and as its editing pauses.</summary>
@@ -464,12 +469,9 @@ public sealed partial class EditorWindow
         {
             return $"{Path.GetFileName(request.Path)} is outside the open folder";
         }
-        JvmModule? module = session.Snapshot?.Modules
-            .Where(m => PathNames.IsUnder(request.Path, m.Root))
-            .OrderByDescending(m => m.Root.Length)
-            .FirstOrDefault();
-        PreviewTarget target = new(request.Path, session.Root, module);
-        return FxmlPreviews.Send(target, module is null ? request : request with { ResourceRoots = FxmlPreviewer.ResourceRoots(module) });
+        JvmTarget? held = OfFile(session, request.Path);
+        PreviewTarget target = DrawnOf(session, request.Path, held);
+        return FxmlPreviews.Send(target, held is null ? request : request with { ResourceRoots = FxmlPreviewer.ResourceRoots(held.Of, held.In) });
     }
 
     /// <summary>A click on the preview: the caret to the element's name in its start tag, the keys to the editor (to the

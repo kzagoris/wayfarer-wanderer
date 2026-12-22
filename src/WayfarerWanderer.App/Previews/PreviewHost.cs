@@ -22,7 +22,7 @@ public class PreviewHost<TRequest> : IDisposable
 
     private readonly string hungWords;
     private IPreviewTransport<TRequest>? live;
-    private string? liveKey;
+    private PreviewTarget? drawing;
     private DispatcherTimer? hung;
     private int newest;
     private bool disposed;
@@ -64,7 +64,7 @@ public class PreviewHost<TRequest> : IDisposable
         {
             return "The window is closing";
         }
-        if (live is null || liveKey != target.Key)
+        if (live is null || drawing?.Serves(target) != true)
         {
             Restart();
             (IPreviewTransport<TRequest>? transport, string? whyNot) = Connect(target);
@@ -74,7 +74,7 @@ public class PreviewHost<TRequest> : IDisposable
             }
             Started++;
             live = transport;
-            liveKey = target.Key;
+            drawing = target;
             transport.Replied += OnReplied;
             transport.Ended += OnEnded;
         }
@@ -94,7 +94,7 @@ public class PreviewHost<TRequest> : IDisposable
             return;
         }
         live = null;
-        liveKey = null;
+        drawing = null;
         stopping.Replied -= OnReplied;
         stopping.Ended -= OnEnded;
         stopping.Dispose();

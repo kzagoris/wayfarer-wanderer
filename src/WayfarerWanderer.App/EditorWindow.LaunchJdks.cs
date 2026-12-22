@@ -115,7 +115,7 @@ public sealed partial class EditorWindow
     {
         refused = null;
         launchMissing = null;
-        if (configuration.Jdk.Length == 0 || session.Snapshot?.Module(configuration.Module) is not { } module)
+        if (configuration.Jdk.Length == 0 || session.Snapshot is not { } snapshot || JvmTarget.Named(snapshot, configuration.Module).Module is not { } module)
         {
             ShowMissingJdks();
             return true;

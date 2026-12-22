@@ -49,12 +49,12 @@ public sealed partial class WayfarerTools
             {
                 if (trimmedTask.Length == 0 || trimmedTask.Equals("build", StringComparison.OrdinalIgnoreCase))
                 {
-                    built = await session.BuildModuleAsync(targetModule.Id, "classes", cancel);
+                    built = await session.BuildModuleAsync(targetModule.Id, "classes", cancellationToken: cancel);
                 }
                 else
                 {
                     IReadOnlyList<string> words = VmOptionsLine.Split(trimmedTask);
-                    built = await session.BuildAsync(JvmBuild.ModuleOnly(snapshot, targetModule.Id), words[0], [.. words.Skip(1)], cancel);
+                    built = await session.BuildModuleAsync(targetModule.Id, words[0], [.. words.Skip(1)], cancel);
                 }
             }
             else if (trimmedTask.Length == 0 || trimmedTask.Equals("build", StringComparison.OrdinalIgnoreCase))
@@ -469,7 +469,13 @@ public sealed partial class WayfarerTools
         _ => null,
     };
 
-    private TestSelector BuildTestSelector(WorkspaceSnapshot snapshot, JvmModule? targetModule, string? filter)
+    private TestSelector BuildTestSelector(WorkspaceSnapshot snapshot, JvmModule? targetModule, string? filter) =>
+        TestsCalled(snapshot, targetModule, filter, string.IsNullOrWhiteSpace(filter) ? [] : window.DiscoverTestsForAgent(snapshot));
+
+    /// <summary>The tests a filter names among those found: a class, a method of one, or whatever holds the text. One class is run of the module and
+    /// source set its file is in.</summary>
+    /// <exception cref="ArgumentException">The class or method is in several modules or sets, which are named.</exception>
+    internal static TestSelector TestsCalled(WorkspaceSnapshot snapshot, JvmModule? targetModule, string? filter, IReadOnlyList<JunitTestSource> discovered)
     {
         string moduleId = targetModule?.Id ?? string.Empty;
         if (string.IsNullOrWhiteSpace(filter))
@@ -477,7 +483,6 @@ public sealed partial class WayfarerTools
             return new TestSelector(snapshot.BuildSystem, moduleId, string.Empty);
         }
         string query = filter.Trim();
-        IReadOnlyList<JunitTestSource> discovered = window.DiscoverTestsForAgent(snapshot);
         if (targetModule is not null)
         {
             discovered = [.. discovered.Where(d => string.Equals(d.ModuleId, targetModule.Id, StringComparison.OrdinalIgnoreCase))];
@@ -488,31 +493,34 @@ public sealed partial class WayfarerTools
         {
             string cls = query[..hash].Trim();
             string method = query[(hash + 1)..].Trim();
-            JunitTestSource? match = discovered.FirstOrDefault(d =>
-                (d.ClassName.Equals(cls, StringComparison.OrdinalIgnoreCase) || d.ClassName.EndsWith("." + cls, StringComparison.OrdinalIgnoreCase))
-                && d.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase));
-            return new TestSelector(snapshot.BuildSystem, match?.ModuleId ?? DefaultTestModule(snapshot, targetModule), match?.ClassName ?? cls, match?.MethodName ?? method);
+            JunitTestSource[] named = [.. OfClass(cls).Where(d => d.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase))];
+            return named.Length == 0 ? new TestSelector(snapshot.BuildSystem, DefaultTestModule(snapshot, targetModule), cls, method) : Of(named, named[0].MethodName);
         }
 
-        List<JunitTestSource> matchingMethods = [.. discovered.Where(d =>
+        if (OfClass(query) is { Length: > 0 } ofClass)
+        {
+            return Of(ofClass, null);
+        }
+        JunitTestSource[] matching = [.. discovered.Where(d =>
             d.FullName.Contains(query, StringComparison.OrdinalIgnoreCase)
             || d.MethodName.Equals(query, StringComparison.OrdinalIgnoreCase))];
-        if (matchingMethods.Count == 1)
+        if (matching.DistinctBy(d => d.ClassName).Count() == 1)
         {
-            JunitTestSource only = matchingMethods[0];
-            bool classMatched = only.ClassName.Equals(query, StringComparison.OrdinalIgnoreCase)
-                || only.ClassName.EndsWith("." + query, StringComparison.OrdinalIgnoreCase);
-            return new TestSelector(snapshot.BuildSystem, only.ModuleId, only.ClassName, classMatched ? null : only.MethodName);
-        }
-        if (matchingMethods.Count > 1)
-        {
-            string[] distinctClasses = [.. matchingMethods.Select(m => m.ClassName).Distinct(StringComparer.Ordinal)];
-            if (distinctClasses.Length == 1)
-            {
-                return new TestSelector(snapshot.BuildSystem, matchingMethods[0].ModuleId, distinctClasses[0]);
-            }
+            return Of(matching, matching.DistinctBy(d => d.MethodName).Count() == 1 ? matching[0].MethodName : null);
         }
         return new TestSelector(snapshot.BuildSystem, DefaultTestModule(snapshot, targetModule), query);
+
+        // The tests of the class of a name, whole before simple.
+        JunitTestSource[] OfClass(string name) =>
+            discovered.Where(d => d.ClassName.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray() is { Length: > 0 } whole ? whole
+                : [.. discovered.Where(d => d.ClassName.EndsWith("." + name, StringComparison.OrdinalIgnoreCase))];
+
+        TestSelector Of(JunitTestSource[] found, string? method)
+        {
+            (string Module, string Set, string Class)[] places = [.. found.Select(d => (d.ModuleId, JvmTarget.ForFile(snapshot, d.Path).Target?.Set?.Name ?? string.Empty, d.ClassName)).Distinct()];
+            return places.Length == 1 ? new TestSelector(snapshot.BuildSystem, places[0].Module, places[0].Class, method) { SourceSet = places[0].Set }
+                : throw new ArgumentException($"More than one test class matches '{query}': {string.Join(", ", places.Select(place => $"{place.Module}{(place.Set.Length > 0 ? ":" + place.Set : "")}: {place.Class}"))}");
+        }
     }
 
     private static string DefaultTestModule(WorkspaceSnapshot snapshot, JvmModule? targetModule)

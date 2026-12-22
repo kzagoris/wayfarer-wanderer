@@ -36,6 +36,10 @@ public sealed partial class EditorWindow
                 GradleRunConfiguration adjusted = parsedArgs is null ? selectedGradle : selectedGradle with { Arguments = [.. parsedArgs] };
                 return (adjusted, null, selectedGradle.Name);
             }
+            if (WhyNotCurrentFile() is { } alike)
+            {
+                throw new InvalidOperationException(alike);
+            }
             JvmLaunchConfiguration current = await CurrentLaunchAsync(cancel)
                 ?? throw new InvalidOperationException("No main class was found in this workspace");
             JvmLaunchConfiguration adjustedMain = parsedArgs is null ? current : current with { Arguments = parsedArgs };
@@ -53,62 +57,68 @@ public sealed partial class EditorWindow
             return (adjusted, null, namedGradle.Name);
         }
 
-        List<(JvmModule Module, JvmMainClass Main)> candidates = [.. snapshot.Modules.SelectMany(m => m.MainClasses.Select(main => (m, main)))];
-        if (candidates.Count == 0)
+        if (snapshot.MainClasses.Count == 0)
         {
             throw new InvalidOperationException("No main class was found in this workspace");
         }
-
-        (JvmModule Module, JvmMainClass Main)? matched = null;
-        int colon = wanted.IndexOf(':');
-        if (colon > 0)
-        {
-            string modPart = wanted[..colon].Trim();
-            string classPart = wanted[(colon + 1)..].Trim();
-            List<(JvmModule Module, JvmMainClass Main)> scoped = [.. candidates.Where(c =>
-                (string.Equals(c.Module.Name, modPart, StringComparison.OrdinalIgnoreCase) || string.Equals(c.Module.Id, modPart, StringComparison.OrdinalIgnoreCase))
-                && (string.Equals(c.Main.ClassName, classPart, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(SimpleName(c.Main.ClassName), classPart, StringComparison.OrdinalIgnoreCase)))];
-            if (scoped.Count == 1)
-            {
-                matched = scoped[0];
-            }
-            else if (scoped.Count > 1)
-            {
-                throw new ArgumentException($"More than one main class matches '{wanted}': {string.Join(", ", scoped.Select(s => $"{(scoped.Exists(other => other.Module != s.Module) ? s.Module.Id : s.Module.Name)}: {s.Main.ClassName}"))}");
-            }
-        }
-        if (matched is null)
-        {
-            List<(JvmModule Module, JvmMainClass Main)> exact = [.. candidates.Where(c =>
-                string.Equals(c.Main.ClassName, wanted, StringComparison.OrdinalIgnoreCase))];
-            if (exact.Count == 0)
-            {
-                exact = [.. candidates.Where(c => string.Equals(SimpleName(c.Main.ClassName), wanted, StringComparison.OrdinalIgnoreCase))];
-            }
-            if (exact.Count == 1)
-            {
-                matched = exact[0];
-            }
-            else if (exact.Count > 1)
-            {
-                throw new ArgumentException($"More than one main class matches '{wanted}': {string.Join(", ", exact.Select(s => $"{s.Module.Name}: {s.Main.ClassName}"))}");
-            }
-        }
-        if (matched is not { } chosen)
+        if (MainCalled(snapshot, wanted) is not { } unsaved)
         {
             IReadOnlyList<string> known = AgentRunConfigurations();
             throw new ArgumentException(known.Count == 0
                 ? $"No run configuration '{wanted}' was found"
                 : $"No run configuration '{wanted}' was found; workspace lists: {string.Join(", ", known)}");
         }
-
-        IReadOnlyList<JvmLaunchConfiguration> saved = await session.Launches.ListAsync(cancel);
-        JvmLaunchConfiguration baseConfig = saved.FirstOrDefault(item =>
-            item.MainClass == chosen.Main.ClassName && snapshot.Module(item.Module) == chosen.Module)
-            ?? LaunchFor(chosen.Module, chosen.Main);
+        JvmLaunchConfiguration baseConfig = JvmTarget.Saved(await session.Launches.ListAsync(cancel), snapshot, unsaved) ?? unsaved;
         JvmLaunchConfiguration finalConfig = parsedArgs is null ? baseConfig : baseConfig with { Arguments = parsedArgs };
-        return (null, finalConfig, $"{chosen.Module.Name}: {chosen.Main.ClassName}");
+        return (null, finalConfig, $"{snapshot.Module(unsaved.Module)!.Name}: {unsaved.MainClass}");
+    }
+
+    /// <summary>The run of a main class said as <c>module: class</c>, <c>module:set: class</c> for one of several source sets that have it, or by
+    /// the class's name alone; of the set the import lists it in where none is said, and null where none is called so. A module is meant
+    /// as it is everywhere (<see cref="JvmTarget.Named"/>), by its exact id first.</summary>
+    /// <exception cref="ArgumentException">Several are, or the module cannot be told.</exception>
+    internal static JvmLaunchConfiguration? MainCalled(WorkspaceSnapshot snapshot, string wanted)
+    {
+        // A class has no colon, and a module's id may ("lib:core").
+        int colon = wanted.LastIndexOf(':');
+        if (colon > 0)
+        {
+            string modPart = wanted[..colon].Trim(), classPart = wanted[(colon + 1)..].Trim();
+            (JvmModule? module, string? whyNot) = JvmTarget.Named(snapshot, modPart);
+            JvmSourceSet? set = null;
+            if (module is null && snapshot.Called(modPart).Count == 0)
+            {
+                (JvmModule Module, JvmSourceSet Set)[] named = [.. snapshot.Modules.SelectMany(one => one.SourceSets
+                    .Where(of => $"{one.Id}:{of.Key.Name}" == modPart).Select(of => (one, of)))];
+                if (named.Length > 1) throw new ArgumentException($"Which source set '{modPart}' is cannot be told: {named.Length} modules have it");
+                if (named.Length == 0) return null;
+                (module, set) = named[0];
+            }
+            if (module is null) throw new ArgumentException(whyNot);
+            // Of a set that is named, what the import lists in it; a class it has beside another is listed there alone.
+            JvmMainClass[] mains = [.. module.MainClasses.Where(main => set is not null && JvmTarget.SetOf(module, main)?.Key == set.Key)];
+            JvmLaunchConfiguration? its = (mains.Length > 0 ? Only([.. mains.Select(main => (module, main))], classPart, wanted) : null)
+                ?? Only([.. module.MainClasses.Select(main => (module, main))], classPart, wanted);
+            return its is not null && set is not null ? its with { SourceSet = set.Key.Name } : its;
+        }
+        return Only([.. snapshot.Modules.SelectMany(module => module.MainClasses.Select(main => (module, main)))], wanted, wanted);
+    }
+
+    /// <summary>The run of the one class of a name, whole or simple, among those listed; null for none.</summary>
+    private static JvmLaunchConfiguration? Only(IReadOnlyList<(JvmModule Module, JvmMainClass Main)> listed, string name, string wanted)
+    {
+        (JvmModule Module, JvmMainClass Main)[] called = [.. listed.Where(one => string.Equals(one.Main.ClassName, name, StringComparison.Ordinal))];
+        if (called.Length == 0) called = [.. listed.Where(one => string.Equals(one.Main.ClassName, name, StringComparison.OrdinalIgnoreCase))];
+        if (called.Length == 0) called = [.. listed.Where(one => string.Equals(SimpleName(one.Main.ClassName), name, StringComparison.OrdinalIgnoreCase))];
+        // With the set where one module has the class in two.
+        string Said((JvmModule Module, JvmMainClass Main) one) => called.Count(other => other.Module == one.Module && other.Main.ClassName == one.Main.ClassName) > 1
+            ? $"{one.Module.Id}:{JvmTarget.SetOf(one.Module, one.Main)?.Key.Name ?? one.Main.SourceSet}: {one.Main.ClassName}" : $"{one.Module.Id}: {one.Main.ClassName}";
+        return called.Length switch
+        {
+            0 => null,
+            1 => LaunchFor(called[0].Module, called[0].Main),
+            _ => throw new ArgumentException($"More than one main class matches '{wanted}': {string.Join(", ", called.Select(Said))}"),
+        };
     }
 
     private static string SimpleName(string className) =>

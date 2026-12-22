@@ -34,7 +34,7 @@ public static class FormPreviewer
 
     /// <summary>The previewer's command for a module (<see cref="JvmPreviewers.Command"/>), headless: it needs no display.
     /// Null, with why, for a module without a JDK 17+ or a classpath.</summary>
-    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, JdkEnvironment? environment = null)
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, JvmSourceSet? set = null, JdkEnvironment? environment = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         string? home = new[] { module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }
@@ -43,19 +43,20 @@ public static class FormPreviewer
         {
             return (null, $"{module.Name} uses Java {feature}; the form previewer needs JDK {MinimumJdkFeature} or later");
         }
-        return JvmPreviewers.Command(module, jar, MainClass, ["-Djava.awt.headless=true"]);
+        return JvmPreviewers.Command(module, jar, MainClass, ["-Djava.awt.headless=true"], set);
     }
 
     /// <summary>The folders a module's forms find what they name in: the main source and resource roots of the module and
     /// of the modules it needs (where IntelliJ looks for nested forms, as the form compiler's <c>--source-root</c>s),
-    /// then the module's main outputs.</summary>
-    public static IReadOnlyList<string> ResourceRoots(WorkspaceSnapshot snapshot, JvmModule module)
+    /// then the module's main outputs; ahead of them all, those of the form's own set where it is not the main one.</summary>
+    public static IReadOnlyList<string> ResourceRoots(WorkspaceSnapshot snapshot, JvmModule module, JvmSourceSet? set = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(module);
         IEnumerable<JvmModule> modules = IdeaJvmBuildAdapter.CompileOrder(snapshot, module).Reverse();
         return
         [
+            .. JvmPreviewers.OwnRoots(set),
             .. modules.SelectMany(each => each.SourceRoots)
                 .Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin or JvmSourceKind.MainResources)
                 .Select(root => root.Path)

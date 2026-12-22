@@ -317,6 +317,9 @@ public sealed class JvmRuntimeFoundationTests
                 new JvmBuild(new RecordingRunner()).RunAsync(ready, new JvmBuildRequest(root, "Course", "test", []), cancellationToken: TestContext.Current.CancellationToken));
             Assert.Contains("no JUnit", tests.Message, StringComparison.Ordinal);
 
+            // Asking for the command makes no folder: the compile that runs it does.
+            Assert.False(Directory.Exists(output));
+            Directory.CreateDirectory(output);
             ExplorerTree tree = new();
             tree.Load(root, snapshot);
             ExplorerNode source = tree.Rows.Single(row => row.Name == "src");
@@ -375,7 +378,7 @@ public sealed class JvmRuntimeFoundationTests
 
             RecordingRunner debug = new();
             ProcessStartInfo direct = await DirectJvmLaunchAdapter.ResolvedCommandAsync(
-                snapshot, configuration, TestContext.Current.CancellationToken, new JvmBuild(debug));
+                JvmTarget.Resolve(snapshot, configuration), configuration, TestContext.Current.CancellationToken, new JvmBuild(debug));
             string classpath = direct.ArgumentList[direct.ArgumentList.IndexOf("-cp") + 1];
             Assert.StartsWith(output, classpath, StringComparison.Ordinal);
             ProcessStartInfo debugCompile = Assert.Single(debug.Starts);

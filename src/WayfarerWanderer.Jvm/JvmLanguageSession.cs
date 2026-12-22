@@ -522,6 +522,10 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         {
             await ready.ConfigureAwait(false);
             try { await previous.ConfigureAwait(false); } catch (Exception) { /* reported by the earlier refresh */ }
+            WorkspaceSnapshot? Latest()
+            {
+                lock (bridgeGate) return bridgeSnapshot;
+            }
             bool compile;
             WorkspaceSnapshot latest;
             JvmLanguageClient server;
@@ -533,7 +537,9 @@ public sealed class JvmLanguageSession : IAsyncDisposable
                 bridgeForceCompile = false;
                 (latest, server) = (bridgeSnapshot!, bridgeJava!);
             }
-            try { await refreshing.RefreshAsync(server, latest, cancel: token, forceCompile: compile).ConfigureAwait(false); }
+            try { await refreshing.RefreshAsync(server, latest, cancel: token, forceCompile: compile, now: Latest).ConfigureAwait(false); }
+            // Another model came as this one waited: the refresh asked for with it is of that.
+            catch (TargetChangedException) { }
             catch (OperationCanceledException) { }
             catch (Exception error) when (!token.IsCancellationRequested) { report?.Invoke(error); }
         }

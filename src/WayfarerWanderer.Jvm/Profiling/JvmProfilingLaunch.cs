@@ -226,11 +226,16 @@ public static class JvmProfilingLaunch
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(configuration);
-        if (snapshot.Module(configuration.Module) is null)
-        {
-            return $"Module '{configuration.Module}' is not in this project";
-        }
-        if (Direct(snapshot, configuration))
+        (JvmTarget? target, string? whyNot) = JvmTarget.ForLaunch(snapshot, configuration);
+        return target is null ? whyNot!.TrimEnd('.') : WhyNot(target, configuration);
+    }
+
+    /// <summary>Why what a configuration was resolved to cannot be profiled, or null.</summary>
+    public static string? WhyNot(JvmTarget target, JvmLaunchConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(configuration);
+        if (JvmLaunch.IsDirect(target, configuration))
         {
             return null;
         }
@@ -238,7 +243,7 @@ public static class JvmProfilingLaunch
         {
             return $"The build task '{configuration.BuildTask}' starts the program itself, so it cannot be profiled. Clear the task, or run it and use Attach Profiler";
         }
-        return snapshot.BuildSystem == JvmBuildSystem.Gradle ? null : $"{snapshot.BuildSystem} cannot run '{configuration.MainClass}' with the profiler";
+        return target.Snapshot.BuildSystem == JvmBuildSystem.Gradle ? null : $"{target.Snapshot.BuildSystem} cannot run '{configuration.MainClass}' with the profiler";
     }
 
     /// <summary>Why the tests a selector names cannot be profiled, or null. One class or method runs in one JVM, whose
@@ -257,7 +262,7 @@ public static class JvmProfilingLaunch
     public static string? WhyNotTests(WorkspaceSnapshot snapshot, TestSelector selector)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        string? refused = WhyNotTests(selector);
+        string? refused = WhyNotTests(selector) ?? JvmTarget.ForTests(snapshot, selector).WhyNot?.TrimEnd('.');
         if (refused is not null || selector.BuildSystem != JvmBuildSystem.Maven)
         {
             return refused;
@@ -265,7 +270,7 @@ public static class JvmProfilingLaunch
         // Maven runs the tests of the modules it makes the chosen one from too, with the same filter and options.
         return AlsoTested(snapshot, selector) is { } twice
                 ? $"Maven would run {selector.ClassName} of module '{twice.Name}' too, whose JVM would write to the same recording"
-            : snapshot.Module(selector.Module) is { } module && TestsInMaven(snapshot.Root, module)
+            : JvmTarget.Named(snapshot, selector.Module).Module is { } module && TestsInMaven(snapshot.Root, module)
                 ? $"The tests of '{module.Name}' run inside Maven's own JVM (Surefire's forkCount is 0 in its POM), which is not profiled. Set forkCount to 1"
             : null;
     }
@@ -273,12 +278,12 @@ public static class JvmProfilingLaunch
     /// <summary>A module that Maven makes for the chosen one and that has a test class of the same name.</summary>
     private static JvmModule? AlsoTested(WorkspaceSnapshot snapshot, TestSelector selector)
     {
-        JvmModule? chosen = snapshot.Module(selector.Module);
-        HashSet<string> made = new(StringComparer.Ordinal);
+        JvmModule? chosen = JvmTarget.Named(snapshot, selector.Module).Module;
+        HashSet<JvmModuleKey> made = [];
         if (chosen is null || PathNames.Same(chosen.Root, snapshot.Root))
         {
             // The root's own run takes in every module.
-            made.UnionWith(snapshot.Modules.Select(module => module.Id));
+            made.UnionWith(snapshot.Modules.Select(module => module.Key));
         }
         else
         {
@@ -287,7 +292,7 @@ public static class JvmProfilingLaunch
             {
                 foreach (JvmSibling sibling in module.Siblings)
                 {
-                    if (made.Add(sibling.Module) && snapshot.Module(sibling.Module) is { } next)
+                    if (sibling.Target is { } used && made.Add(used) && snapshot.Module(used) is { } next)
                     {
                         rest.Enqueue(next);
                     }
@@ -295,7 +300,7 @@ public static class JvmProfilingLaunch
             }
         }
         string path = Path.Combine(selector.ClassName.Split('$')[0].Split('.'));
-        return snapshot.Modules.FirstOrDefault(module => module.Id != chosen?.Id && made.Contains(module.Id)
+        return snapshot.Modules.FirstOrDefault(module => module.Key != chosen?.Key && made.Contains(module.Key)
             && module.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin
                 && (File.Exists(Path.Combine(root.Path, path + ".java")) || File.Exists(Path.Combine(root.Path, path + ".kt")))));
     }
@@ -346,20 +351,27 @@ public static class JvmProfilingLaunch
         JvmProfilingRecording recording, string? uiInspectorAgent = null, Action<ProcessOutput>? output = null,
         JvmBuild? build = null, CancellationToken cancel = default)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
+        (JvmTarget? target, string? whyNot) = await JvmTarget.ForLaunchAsync(snapshot, configuration, cancel).ConfigureAwait(false);
+        return target is null ? throw new ProfilerFailure(whyNot!)
+            : await PrepareAsync(target, configuration, recording, uiInspectorAgent, output, build, null, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>As the other, of what the configuration was resolved to. Who starts it asks once more whether it may (<see cref="JvmLaunch.Ready"/>).</summary>
+    public static async Task<JvmProfilingPlan> PrepareAsync(JvmTarget target, JvmLaunchConfiguration configuration, JvmProfilingRecording recording,
+        string? uiInspectorAgent, Action<ProcessOutput>? output, JvmBuild? build, Func<WorkspaceSnapshot?>? now, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(recording);
-        WorkspaceTrust.Check(snapshot.Root);
-        if (WhyNot(snapshot, configuration) is { } why)
+        if (WhyNot(target, configuration) is { } why)
         {
             throw new ProfilerFailure(why + ".");
         }
-        if (Direct(snapshot, configuration))
+        if (JvmLaunch.IsDirect(target, configuration))
         {
-            ProcessStartInfo java = await DirectJvmLaunchAdapter.ResolvedCommandAsync(snapshot, configuration, cancel, build, output).ConfigureAwait(false);
+            ProcessStartInfo java = await DirectJvmLaunchAdapter.ResolvedCommandAsync(target, configuration, cancel, build, output, now).ConfigureAwait(false);
             return new JvmProfilingPlan(WithRecording(java, recording, uiInspectorAgent), null);
         }
-        JvmModule module = snapshot.Module(configuration.Module)!;
-        if (WhyNoRecorder(module.RuntimeToolchain.Home) is { } lacking)
+        if (WhyNoRecorder(target.Of.RuntimeToolchain.Home) is { } lacking)
         {
             throw new ProfilerFailure(lacking);
         }
@@ -371,7 +383,7 @@ public static class JvmProfilingLaunch
             {
                 options.Add(uiInspectorAgent);
             }
-            return new JvmProfilingPlan(WrapperJvmLaunchAdapter.GradleRun(snapshot, module, configuration, options), handoff);
+            return new JvmProfilingPlan(WrapperJvmLaunchAdapter.GradleRun(target, configuration, options), handoff);
         }
         catch
         {
@@ -395,11 +407,6 @@ public static class JvmProfilingLaunch
         }
         return java;
     }
-
-    /// <summary>Whether Run starts the program's <c>java</c> itself, by the choice Run makes: the process started is then
-    /// the program's JVM.</summary>
-    public static bool Direct(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration) =>
-        snapshot.BuildSystem == JvmBuildSystem.Idea || WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration);
 
     /// <summary>Why a Java home cannot record, or null where it can or does not say.</summary>
     internal static string? WhyNoRecorder(string? home)

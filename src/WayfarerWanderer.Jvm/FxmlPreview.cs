@@ -33,13 +33,15 @@ public static class FxmlPreviewer
     /// <summary>The previewer's command for a module (<see cref="JvmPreviewers.Command"/>). JavaFX stays on the plain
     /// classpath, as the previewer is tested with (it says on standard error that this is unsupported, and draws). Null,
     /// with why, for a module without a JDK or a classpath.</summary>
-    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar) =>
-        JvmPreviewers.Command(module, jar, MainClass, []);
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, JvmSourceSet? set = null) =>
+        JvmPreviewers.Command(module, jar, MainClass, [], set);
 
     /// <summary>The folders a module's resources are found in besides the classpath: its main outputs, then its main
-    /// resource roots, where the previewer reads what a file names (<c>@styles.css</c>) when it is not beside it.</summary>
-    public static IReadOnlyList<string> ResourceRoots(JvmModule module) =>
+    /// resource roots, where the previewer reads what a file names (<c>@styles.css</c>) when it is not beside it; ahead of them those
+    /// of the file's own set where it is not the main one.</summary>
+    public static IReadOnlyList<string> ResourceRoots(JvmModule module, JvmSourceSet? set = null) =>
     [
+        .. JvmPreviewers.OwnRoots(set),
         .. (module.SourceSet("main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
         .. module.SourceRoots.Where(root => root.Kind == JvmSourceKind.MainResources).Select(root => root.Path),
     ];
@@ -55,8 +57,9 @@ public static class JvmPreviewers
 {
     /// <summary>A previewer's command for a module: <c>java</c> of its runtime JDK (else its compile or import JDK) with
     /// <paramref name="options"/>, then the jar, the module's runtime classpath (else its compile classpath) and its main
-    /// outputs on disk, in the module's folder. Null, with why, for a module without a JDK or a classpath.</summary>
-    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, string mainClass, IReadOnlyList<string> options)
+    /// outputs on disk, in the module's folder; for a file of another set of the module's, that <paramref name="set"/>'s runtime
+    /// classpath and outputs. Null, with why, for a module without a JDK or a classpath.</summary>
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, string mainClass, IReadOnlyList<string> options, JvmSourceSet? set = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(options);
@@ -66,15 +69,38 @@ public static class JvmPreviewers
         {
             return (null, $"{module.Name} has no JDK to draw the preview with");
         }
-        IReadOnlyList<string> classpath = module.Classpath.Runtime.Count > 0 ? module.Classpath.Runtime : module.Classpath.Compile;
+        (IReadOnlyList<string> outputs, IReadOnlyList<string> classpath) = Classpath(module, set);
         if (classpath.Count == 0)
         {
             return (null, $"{module.Name} has no classpath yet: build it or reload the project");
         }
         string java = Path.Combine(home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
-        string path = string.Join(Path.PathSeparator, [jar, .. DirectJvmLaunchAdapter.WithMainOutputs(module, classpath)]);
+        string path = string.Join(Path.PathSeparator, [jar, .. DirectJvmLaunchAdapter.WithOutputs(outputs, classpath)]);
         return (ChildProcesses.Command(java, [.. HelperFolders.JvmOptions(), .. options, "-cp", path, mainClass], module.Root), null);
     }
+
+    /// <summary>A set's outputs and what it runs on, those of the module's main set for none.</summary>
+    private static (IReadOnlyList<string> Outputs, IReadOnlyList<string> Classpath) Classpath(JvmModule module, JvmSourceSet? set) => set is { Key.Name: not "main" }
+        ? (set.Outputs, [.. set.RuntimeClasspath.Select(entry => entry.Path)])
+        : (module.SourceSet("main")?.Outputs ?? [], module.Classpath.Runtime.Count > 0 ? module.Classpath.Runtime : module.Classpath.Compile);
+
+    /// <summary>Whether a previewer running for a module's set draws as one started for them as they are now would: on the same JDK, classes and
+    /// libraries.</summary>
+    public static bool Serves(JvmModule module, JvmSourceSet? set, JvmModule now, JvmSourceSet? of)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(now);
+        if (ReferenceEquals(module, now) && ReferenceEquals(set, of)) return true;
+        (IReadOnlyList<string> outputs, IReadOnlyList<string> classpath) = Classpath(module, set);
+        (IReadOnlyList<string> outputsNow, IReadOnlyList<string> classpathNow) = Classpath(now, of);
+        return module.Key == now.Key && (module.Root, module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home)
+                == (now.Root, now.RuntimeToolchain.Home, now.CompileToolchain.Home, now.ImportToolchain.Home)
+            && outputs.SequenceEqual(outputsNow) && classpath.SequenceEqual(classpathNow);
+    }
+
+    /// <summary>The outputs and resource folders of a set that is not the main one; none for that and for no set.</summary>
+    internal static IEnumerable<string> OwnRoots(JvmSourceSet? set) => set is { Key.Name: not "main" }
+        ? [.. set.Outputs.Where(Path.IsPathFullyQualified), .. set.Roots.Select(root => root.Path)] : [];
 
     /// <summary>A previewer's jar beside the app (<c>name/name.jar</c>), else under the repository's
     /// <c>artifacts/name</c> above the app; null when none is found.</summary>

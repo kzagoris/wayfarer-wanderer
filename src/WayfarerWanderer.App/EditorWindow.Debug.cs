@@ -642,14 +642,9 @@ public sealed partial class EditorWindow
 
         if (!string.IsNullOrEmpty(sourcePath))
         {
-            foreach (JvmModule module in modules)
+            if (LaunchOfFile(snapshot, sourcePath) is { } own)
             {
-                JvmMainClass? exact = module.MainClasses.FirstOrDefault(main =>
-                    main.SourcePath.Length > 0 && PathNames.Same(sourcePath, main.SourcePath));
-                if (exact is not null)
-                {
-                    return LaunchFor(module, exact);
-                }
+                return own;
             }
             JvmModule? containing = modules
                 .Where(module => PathNames.IsUnder(sourcePath, module.Root))
@@ -669,11 +664,48 @@ public sealed partial class EditorWindow
     private static JvmMainClass PreferredMain(JvmModule module) =>
         module.MainClasses.FirstOrDefault(main => main.Configured) ?? module.MainClasses[0];
 
-    private static JvmLaunchConfiguration LaunchFor(JvmModule module, JvmMainClass main) => new()
+    /// <summary>The run of the main class a file declares, as the import lists it: of the set the file is in, though the class may be listed in
+    /// another that has it too; null for a file of none.</summary>
+    private static JvmLaunchConfiguration? LaunchOfFile(WorkspaceSnapshot snapshot, string path)
+    {
+        if (JvmTarget.OfFile(snapshot, path) is { } held
+            && held.Of.MainClasses.FirstOrDefault(main => main.SourcePath.Length > 0 && (PathNames.Same(path, main.SourcePath) || IsShadowOf(held, main, path))) is { } its)
+        {
+            return LaunchFor(held.Of, its, held.Set);
+        }
+        // One in no folder of a set's that is known, as in a model made by hand.
+        foreach (JvmModule module in snapshot.Modules)
+        {
+            if (module.MainClasses.FirstOrDefault(main => main.SourcePath.Length > 0 && PathNames.Same(path, main.SourcePath)) is { } listed)
+            {
+                return LaunchFor(module, listed);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Why the file worked in cannot be run, though it has a main class: two modules or sets have it alike. Null where it can, and where
+    /// what runs is not chosen by the file.</summary>
+    private string? WhyNotCurrentFile() =>
+        Session?.Snapshot is { } snapshot && SourcePath is { Length: > 0 } path && LaunchOfFile(snapshot, path) is not null && JvmTarget.OfFile(snapshot, path) is { Set: not null }
+            ? JvmTarget.ForFile(snapshot, path).WhyNot : null;
+
+    /// <summary>Whether a file is at the place in its set that a main class's file has in the set the class is listed in.</summary>
+    private static bool IsShadowOf(JvmTarget held, JvmMainClass main, string path)
+    {
+        static string? Place(JvmSourceSet? of, string file) =>
+            of?.Roots.FirstOrDefault(root => PathNames.IsUnder(file, root.Path)) is { } root ? Path.GetRelativePath(root.Path, file) : null;
+        return main.SourcePath.Length > 0 && JvmTarget.SetOf(held.Of, main) is { } listed && listed.Key != held.Set
+            && Place(held.In, path) is { } place && Place(listed, main.SourcePath) is { } its && PathNames.Same(place, its);
+    }
+
+    /// <param name="set">The set the run is of; null for the one the import lists the class in.</param>
+    private static JvmLaunchConfiguration LaunchFor(JvmModule module, JvmMainClass main, JvmSourceSetKey? set = null) => new()
     {
         Name = "Current",
         Module = module.Id,
         MainClass = main.ClassName,
+        SourceSet = (set ?? JvmTarget.SetOf(module, main)?.Key)?.Name ?? string.Empty,
         WorkingDirectory = module.Root,
     };
 
@@ -686,10 +718,17 @@ public sealed partial class EditorWindow
         {
             return null;
         }
+        if (WhyNotCurrentFile() is { } refused)
+        {
+            StatusText = refused;
+            ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
+            BuildTool.AppendError(refused);
+            return null;
+        }
         IReadOnlyList<JvmLaunchConfiguration> saved = await session.Launches.ListAsync(cancel);
         await ShellReady.Landed.WaitAsync(cancel);
         return Session != session ? null
-            : saved.FirstOrDefault(item => item.MainClass == current.MainClass && item.Module == current.Module) ?? current;
+            : session.Snapshot is { } snapshot ? JvmTarget.Saved(saved, snapshot, current) ?? current : current;
     }
 
     /// <summary>Asks the person for a JDWP host and port to attach to; a test may replace this.</summary>
@@ -739,6 +778,11 @@ public sealed partial class EditorWindow
         if (CurrentLaunch() is not { } configuration)
         {
             DebugTool.Status = "No main class was found in this workspace.";
+            return;
+        }
+        if (WhyNotCurrentFile() is { } refused)
+        {
+            DebugTool.Status = refused;
             return;
         }
         if (SaveAllModified() is { } unsaved)

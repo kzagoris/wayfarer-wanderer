@@ -34,7 +34,7 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>The jcmd to use, by the project and the module; a test gives its own.</summary>
-    internal Func<WorkspaceSnapshot?, string?, JcmdClient> ProfilerTool { get; set; } = (snapshot, module) => JcmdClient.Locate(snapshot, module);
+    internal Func<WorkspaceSnapshot?, JvmModuleKey?, JcmdClient> ProfilerTool { get; set; } = (snapshot, module) => JcmdClient.Locate(snapshot, module);
 
     /// <summary>The program Run started while it runs: its main class, and its JVM's process id where Run started the JVM
     /// itself. A build tool's process id is never taken for it.</summary>
@@ -470,11 +470,11 @@ public sealed partial class ProjectSession
     /// <summary>Starts a prepared program in Run's console and follows its recording until the program ends. Ended before
     /// that (Stop, or its folder closed), the recording is written first.</summary>
     private async Task<ProcessResult> FollowProfiledAsync(JvmProfilingPlan plan, JcmdClient jcmd, JvmProfilingRecording recording,
-        JvmLaunchConfiguration configuration, ProfilerReservation mine, CancellationToken cancel)
+        JvmLaunchConfiguration configuration, ProfilerReservation mine, Action ready, CancellationToken cancel)
     {
         IJvmProgramHost host = RunWindow?.Console ?? (IJvmProgramHost)new PipedProgramHost(line => OnUi(() => BuildWindow.Append(line)));
         System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
-        await using IJvmProgram program = await host.StartAsync(plan.Start, cancel);
+        await using IJvmProgram program = await host.StartAsync(plan.Start, ready, cancel);
         TrackProgram(configuration.MainClass, program, plan.Handoff is null);
         JvmProfilingSession recorded = JvmProfilingSession.Launched(jcmd, recording, plan.Handoff is { } handoff
             ? JvmProfiledProgram.ThroughBuild(program.Exited, program.Stop, handoff) : JvmProfiledProgram.Direct(program));
@@ -509,17 +509,17 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>Makes what a test run is recorded with; the handoff's folder is <see cref="EndProfiledAsync"/>'s to remove.</summary>
-    private ProfiledTests ProfileTests(WorkspaceSnapshot snapshot, TestSelector selector, JvmProfilingPreset preset)
+    private ProfiledTests ProfileTests(WorkspaceSnapshot snapshot, JvmModuleKey? module, TestSelector selector, JvmProfilingPreset preset)
     {
-        JcmdClient jcmd = ProfilerTool(snapshot, selector.Module);
+        JcmdClient jcmd = ProfilerTool(snapshot, module);
         string target = SimpleName(selector.ClassName) + (selector.MethodName is { Length: > 0 } method ? "." + method : "");
         JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, target, preset);
         return new ProfiledTests(jcmd, recording, JvmPidHandoff.New(recording), new CancellationTokenSource());
     }
 
+    /// <summary>Makes a test run's recording the session's, once the build that runs the tests has started.</summary>
     private void FollowProfiled(ProfiledTests tests, Task build, ProfilerReservation mine)
     {
-        tests.Running = build;
         tests.Session = JvmProfilingSession.Launched(tests.Jcmd, tests.Recording,
             JvmProfiledProgram.ThroughBuild(build, tests.Build.Cancel, tests.Handoff) with
             {

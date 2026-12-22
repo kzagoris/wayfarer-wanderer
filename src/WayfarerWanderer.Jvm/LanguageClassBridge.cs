@@ -83,14 +83,15 @@ public sealed class LanguageClassBridge : IDisposable
     {
         Part[] main = [.. parts.Where(part => part.Set.Name == "main")];
         if (main.Length == 0) return null;
+        // What compiles a set is of it as it is now: a set or module that is gone as the build is about to start keeps it from starting.
+        JvmTarget[] targets = [.. main.Select(part => JvmTarget.To(snapshot, part.Module, part.Set))];
         if (snapshot.BuildSystem != JvmBuildSystem.Gradle)
-            return new(snapshot.Root, string.Join(',', main.Select(part => part.Module.Id)), "compile", ["--fail-at-end"]);
+            return new(snapshot.Root, string.Join(',', main.Select(part => part.Module.Id)), "compile", ["--fail-at-end"]) { Targets = targets };
         List<string> tasks = [];
         foreach (Part part in main)
         {
-            string id = part.Module.Id is "." or ":" ? ":" : $":{part.Module.Id.Trim(':')}:";
             if (part.Set.Roots.Any(root => root.Kind == JvmSourceKind.MainKotlin) && part.Holds(file => file.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)))
-                tasks.Add(id + "compileKotlin");
+                tasks.Add(GradleJvmBuildAdapter.TaskPath(JvmTarget.To(snapshot, part.Module, part.Set).Selector, "compileKotlin"));
             foreach (JvmLanguageSources language in part.Set.Languages)
             {
                 string extension = language.Language == "aspectj" ? ".aj" : "." + language.Language;
@@ -98,7 +99,7 @@ public sealed class LanguageClassBridge : IDisposable
                     tasks.Add(task);
             }
         }
-        return tasks.Count == 0 ? null : new(snapshot.Root, ".", tasks[0], [.. tasks[1..], "--continue"]);
+        return tasks.Count == 0 ? null : new(snapshot.Root, ".", tasks[0], [.. tasks[1..], "--continue"]) { Targets = targets };
     }
 
     /// <summary>The folders the build writes a set's classes to, as the import read them; where it read none, Maven's.</summary>
@@ -109,8 +110,10 @@ public sealed class LanguageClassBridge : IDisposable
     /// that have some, none where the server could not take them: it then goes on with those it had
     /// (<see cref="JvmLanguageClient.JavaImportProblems"/>). Where part of the build failed, what it did compile is given all
     /// the same before that is thrown.</summary>
+    /// <param name="now">The project's snapshot as it is when asked, for who keeps one: the build does not start for one that was replaced
+    /// by another without its sets.</param>
     public async Task<IReadOnlyList<string>> RefreshAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot,
-        Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false)
+        Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false, Func<WorkspaceSnapshot?>? now = null)
     {
         if (!Applies(snapshot)) return [];
         if (java.BundleProblem is { } problem) throw new InvalidOperationException("Java cannot see other languages' classes: " + problem);
@@ -137,7 +140,7 @@ public sealed class LanguageClassBridge : IDisposable
                     && await AreTargetClassesFreshAsync(parts, newestInputUtc, cancel).ConfigureAwait(false);
                 if (!alreadyFresh && CompileRequest(snapshot, parts) is { } request)
                 {
-                    ProcessResult result = await build.RunAsync(snapshot, request, output, cancel).ConfigureAwait(false);
+                    ProcessResult result = await build.RunAsync(snapshot, request, output, cancel, now).ConfigureAwait(false);
                     if (result.ExitCode != 0)
                         failed = new InvalidOperationException("Some classes of Kotlin, AspectJ, Groovy or Scala that Java uses may be missing or old; the wrapper build failed." + Environment.NewLine +
                             string.Join(Environment.NewLine, result.Output.TakeLast(12).Select(line => line.Line)));
@@ -178,7 +181,7 @@ public sealed class LanguageClassBridge : IDisposable
             // The folders go with the projects (JdtWorkspaceModel), which the server has once it is ready. Of a snapshot the server
             // has since left for a newer one they are not given: the refresh asked for with that one gives its own.
             await java.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
-            if (java.Snapshot is { } now && JvmLanguageClient.IsOlder(snapshot, now)) return [];
+            if (java.Snapshot is { } served && JvmLanguageClient.IsOlder(snapshot, served)) return [];
             bool taken = await java.TakeLanguageClassesAsync(given, cancel).ConfigureAwait(false);
             if (taken)
                 foreach (string old in Directory.EnumerateDirectories(state).Where(path => !PathNames.Same(path, folder)))

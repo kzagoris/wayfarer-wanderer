@@ -194,6 +194,53 @@ public sealed class ComposePreviewPaneTests : IDisposable
         }
     }
 
+    /// <summary>The previewer runs the project's code: it ends with the last file that has previews, shown or not, with the folder's trust and with
+    /// the window, and nothing waiting starts it again.</summary>
+    [AvaloniaTheory]
+    [InlineData("file")]
+    [InlineData("trust")]
+    [InlineData("window")]
+    public async Task ThePreviewerEndsWithItsLastFileItsTrustAndItsWindow(string with)
+    {
+        EditorWindow window = await OpenAsync(trust: true);
+        bool closed = false;
+        try
+        {
+            Assert.True(window.ComposePreviewer.IsRunning);
+            window.OpenSource(plain);
+            Settle(window);
+            // Hidden behind another tab it is kept, for its file may be shown again.
+            Assert.True(window.ComposePreviewer.IsRunning);
+            int before = connects;
+            window.BuildComposeSoon(previews);
+            Assert.True(window.ComposeBuildWaits);
+            if (with == "file")
+            {
+                Assert.True(window.CloseTab(window.EditorTabs.Tabs.First(tab => PathNames.Same(tab.Document.Path, previews)).Document));
+            }
+            else if (with == "trust")
+            {
+                WorkspaceTrust.TakeBack(trusted!);
+                await Wait.UntilAsync(() => !window.ComposePreviewer.IsRunning);
+            }
+            else
+            {
+                window.Close();
+                closed = true;
+                await Wait.UntilAsync(() => !window.ComposePreviewer.IsRunning);
+            }
+            Settle(window);
+            Assert.False(window.ComposePreviewer.IsRunning);
+            Assert.True(stub.Disposed);
+            Assert.False(window.ComposeBuildWaits);
+            Assert.Equal(before, connects);
+        }
+        finally
+        {
+            if (!closed) window.Close();
+        }
+    }
+
     [AvaloniaFact]
     public async Task APreviewThatThrowsSaysWhatItThrewOnItsCard()
     {
@@ -280,7 +327,13 @@ public sealed class ComposePreviewPaneTests : IDisposable
             Replied?.Invoke(this, reply);
         }
 
-        public void Dispose() => Ended?.Invoke(this, "disposed");
+        public bool Disposed { get; private set; }
+
+        public void Dispose()
+        {
+            Disposed = true;
+            Ended?.Invoke(this, "disposed");
+        }
 
         private static byte[] Png(int width, int height)
         {

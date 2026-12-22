@@ -7,14 +7,43 @@ using Passenger.Core;
 namespace WayfarerWanderer.Jvm;
 
 /// <summary>A build tool run. <see cref="Module"/> is a module's id, or <c>"."</c> for the whole project; a Gradle build's
-/// root project alone is <c>":"</c> (<see cref="JvmBuild.ModuleOnly"/>), since Gradle runs an unqualified task in every
+/// root project alone is <c>":"</c> (<see cref="JvmTarget.Selector"/>), since Gradle runs an unqualified task in every
 /// project of the build.</summary>
-public sealed record JvmBuildRequest(string WorkspaceRoot, string Module, string Task, IReadOnlyList<string> AdditionalArguments);
+public sealed record JvmBuildRequest(string WorkspaceRoot, string Module, string Task, IReadOnlyList<string> AdditionalArguments)
+{
+    /// <summary>What the request is of, as it was resolved: what <see cref="Module"/> names, or, of a request for tasks all over the build, all
+    /// whose tasks they are. Each is looked for again as the build is about to start. Empty for the whole project, and for a request made
+    /// of a name, which <see cref="JvmBuild.RunAsync"/> resolves.</summary>
+    public IReadOnlyList<JvmTarget> Targets { get; init; } = [];
+
+    /// <summary>The request that runs a target's own task, or <paramref name="task"/>, of its module alone.</summary>
+    public static JvmBuildRequest Of(JvmTarget target, string? task = null, IReadOnlyList<string>? arguments = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return new(target.Snapshot.Root, target.Selector, task ?? target.Task, arguments ?? []) { Targets = [target] };
+    }
+}
 
 /// <summary>One build run: the snapshot, the request (its module already normalized, a module whose root is the project's
 /// asked for as <c>"."</c>), and whether the request asked for the whole project (<see cref="JvmBuildRequest.Module"/>
 /// was <c>"."</c> before that normalization).</summary>
-public sealed record JvmBuildInvocation(WorkspaceSnapshot Snapshot, JvmBuildRequest Request, bool WholeProject);
+public sealed record JvmBuildInvocation(WorkspaceSnapshot Snapshot, JvmBuildRequest Request, bool WholeProject)
+{
+    /// <summary>The project's snapshot as it is when asked; null where no one keeps one.</summary>
+    public Func<WorkspaceSnapshot?>? Now { get; init; }
+
+    /// <summary>Told as a process is about to start, everything having been asked; what it throws keeps it from starting.</summary>
+    public Action? Starting { get; init; }
+
+    /// <summary>Whether the build tool may start now (<see cref="JvmTarget.Check"/>): it evaluates its own files, so of what the request is of it
+    /// needs only that it is there.</summary>
+    internal void Check(CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        WorkspaceTrust.Check(Request.WorkspaceRoot);
+        foreach (JvmTarget target in Request.Targets) target.Check(Now, made: null, cancel);
+    }
+}
 
 public interface IJvmBuildAdapter
 {
@@ -53,9 +82,13 @@ public abstract class JvmBuildAdapter : IJvmBuildAdapter
         ArgumentNullException.ThrowIfNull(invocation);
         ProcessStartInfo start = Command(invocation.Snapshot, invocation.Request);
         // The wrapper runs on the JDK the import ran it on, never on the tooling JVM that runs the host.
-        JvmModule? module = invocation.Snapshot.Module(invocation.Request.Module) ?? invocation.Snapshot.Modules.FirstOrDefault();
-        ProjectJdk.Apply(start, module?.ImportToolchain.Home);
-        return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
+        // That is one JVM for the whole import, whichever module is asked for it.
+        ProjectJdk.Apply(start, invocation.Snapshot.Modules.Select(module => module.ImportToolchain.Home).FirstOrDefault(home => !string.IsNullOrWhiteSpace(home)));
+        return await runner.RunAsync(start, () =>
+        {
+            invocation.Check(cancellationToken);
+            invocation.Starting?.Invoke();
+        }, output, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The JDK table the build is told about (<see cref="BuildJdks"/>); the app's by default.</summary>
@@ -122,12 +155,17 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
 
     internal const string Classes = MavenBuildPlan.Classes;
 
+    /// <summary>What asks for a module's test classes, as far as Maven has to go for them: no phase of Maven's own.</summary>
+    internal const string TestClasses = "test-classes";
+
     /// <summary>A request for classes goes as far as the modules it takes in need of each other.</summary>
     protected override JvmBuildRequest Planned(WorkspaceSnapshot snapshot, JvmBuildRequest request)
     {
-        bool task = request.Task is "classes" or Classes;
+        bool tests = request.Task == TestClasses, task = tests || request.Task is "classes" or Classes;
         if (!task && !request.AdditionalArguments.Contains(Classes)) return request;
-        MavenBuildPlan plan = MavenBuildPlan.For(snapshot, request.Module.Split(','));
+        MavenBuildPlan plan = request.Targets.Count > 0 && request.Module is not ("." or ":" or "")
+            ? MavenBuildPlan.For(snapshot, [.. request.Targets.Select(target => target.Of)], tests)
+            : MavenBuildPlan.For(snapshot, request.Module.Split(','), tests);
         return request with
         {
             Task = task ? plan.Phase : request.Task,
@@ -213,120 +251,152 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Task == "test")
+        CheckTask(request.Task);
+        JvmTarget target = request.Targets.Count == 1 ? request.Targets[0] : JvmTarget.To(snapshot, request.Module);
+        return Command(target, JavaSources(target.Of, default));
+    }
+
+    /// <summary>Refuses what Wayfarer's own compile does not do.</summary>
+    private static void CheckTask(string task)
+    {
+        if (task == "test")
         {
             throw new InvalidDataException("IntelliJ course projects have no JUnit build.");
         }
-        if (request.Task is not ("classes" or "compile"))
+        if (task is not ("classes" or "compile"))
         {
-            throw new InvalidDataException($"IntelliJ course projects have no '{request.Task}' task.");
+            throw new InvalidDataException($"IntelliJ course projects have no '{task}' task.");
         }
-        JvmModule module = snapshot.Module(request.Module)
-            ?? throw new InvalidDataException($"The module '{request.Module}' is not in snapshot {snapshot.Generation}.{snapshot.Meant(request.Module)}");
-        JvmToolchain toolchain = module.CompileToolchain;
-        if (string.IsNullOrWhiteSpace(toolchain.Home) || !Directory.Exists(toolchain.Home))
+    }
+
+    /// <summary>The javac of a module's main set.</summary>
+    private static ProcessStartInfo Command(JvmTarget target, IReadOnlyList<string> sources)
+    {
+        JvmModule module = target.Of;
+        if (string.IsNullOrWhiteSpace(target.CompileJdk) || !Directory.Exists(target.CompileJdk))
         {
-            throw new InvalidDataException(MissingJdk(toolchain.Vendor));
+            throw new InvalidDataException(MissingJdk(module.CompileToolchain.Vendor));
         }
-        string output = module.Classpath.Runtime.FirstOrDefault()
-            ?? throw new InvalidDataException($"Module '{module.Name}' has no output directory.");
-        List<string> sources = JavaSources(module);
+        string output = OutputOf(target);
         if (sources.Count == 0)
         {
             throw new InvalidDataException($"Module '{module.Name}' has no Java sources to compile.");
         }
-        Directory.CreateDirectory(output);
-        CopyResources(module, output);
-        List<string> arguments = [];
-        if (toolchain.LanguageVersion is int level)
-        {
-            if (level <= 8 && !File.Exists(Path.Combine(toolchain.Home, "lib", "modules")))
-            {
-                string version = level.ToString(CultureInfo.InvariantCulture);
-                arguments.Add("-source");
-                arguments.Add(version);
-                arguments.Add("-target");
-                arguments.Add(version);
-            }
-            else
-            {
-                arguments.Add("--release");
-                arguments.Add(level.ToString(CultureInfo.InvariantCulture));
-            }
-        }
-        // Line numbers, source names and local variables, so the debugger shows a frame's variables as IntelliJ's build does.
-        arguments.Add("-encoding");
-        arguments.Add("UTF-8");
-        arguments.Add("-g");
-        arguments.Add("-d");
-        arguments.Add(output);
+        List<string> arguments = [.. Options(target), "-d", output];
         if (module.Classpath.Compile.Count > 0)
         {
             arguments.Add("-cp");
             arguments.Add(string.Join(Path.PathSeparator, module.Classpath.Compile));
         }
         arguments.AddRange(sources);
-        string javac = Path.Combine(toolchain.Home, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac");
+        string javac = Path.Combine(target.CompileJdk, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac");
         return ChildProcesses.Command(javac, arguments, module.Root);
     }
 
-    public async Task<ProcessResult> RunAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
-        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    /// <summary>What javac compiles a set with, as the model says it of the set's compilation; of a module by hand, which has none, for its
+    /// level, in UTF-8 and with line numbers, source names and local variables, so the debugger shows a frame's as IntelliJ's build does.</summary>
+    internal static IReadOnlyList<string> Options(JvmTarget target)
+    {
+        JvmCompilerSettings? options = target.In?.Compiler;
+        string[] level = [];
+        if ((options?.Level ?? target.Of.CompileToolchain.LanguageVersion) is int feature)
+        {
+            string version = feature.ToString(CultureInfo.InvariantCulture);
+            // A JDK 8 has no --release.
+            level = feature <= 8 && !File.Exists(Path.Combine(target.CompileJdk ?? "", "lib", "modules")) ? ["-source", version, "-target", version] : ["--release", version];
+        }
+        return [.. level, "-encoding", options?.Encoding ?? "UTF-8", .. options?.Arguments ?? ["-g"]];
+    }
+
+    private static string OutputOf(JvmTarget target) => target.Output is { Length: > 0 } output ? output : throw new InvalidDataException($"Module '{target.Of.Name}' has no output directory.");
+
+    /// <summary>What Wayfarer's compile of a target is made of, word by word (<see cref="JvmTarget.Check"/>), but for the source files, which come and
+    /// go without the project being another.</summary>
+    internal static IEnumerable<string> Made(JvmTarget target) =>
+        [target.Compilation?.Name ?? "-", target.CompileJdk ?? "-", target.Output ?? "-", .. Options(target), .. target.Of.Classpath.Compile, .. target.Of.SourceRoots.Select(root => $"{root.Kind} {root.Path}")];
+
+    /// <summary>The folder a target's classes are written to, and whether the classes there may be cleaned away first. Whatever way it is spelled,
+    /// it is no folder another module writes to; one that has the project, a module or sources in it is written to and never cleaned.</summary>
+    /// <exception cref="InvalidDataException">The target has none, or another module writes there.</exception>
+    private static (string Folder, bool Cleaned) SafeOutput(JvmTarget target, Func<string, string> canonicalOf)
+    {
+        string output = OutputOf(target), canonical = canonicalOf(output);
+        bool Holds(string path) => PathNames.Within(canonicalOf(path), canonical);
+        if (target.Snapshot.Modules.FirstOrDefault(module => module.Key != target.Module && module.SourceSets.Any(set => set.Outputs.Any(Holds))) is { } other)
+        {
+            throw new InvalidDataException($"Module '{target.Of.Name}' is not compiled, as its output folder '{output}' is where module '{other.Name}' writes to. Choose another in the module's settings.");
+        }
+        return (output, !Holds(target.Snapshot.Root) && !target.Snapshot.Modules.Any(module => Holds(module.Root) || module.SourceRoots.Any(root => Holds(root.Path))));
+    }
+
+    /// <summary>It looks through, cleans and fills folders between its processes, so all of it is on a pool thread.</summary>
+    public Task<ProcessResult> RunAsync(IChildProcessRunner runner, JvmBuildInvocation invocation, Action<ProcessOutput>? output, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(runner);
         ArgumentNullException.ThrowIfNull(invocation);
+        return Task.Run(() => RunHereAsync(runner, invocation, output, cancellationToken), cancellationToken);
+    }
+
+    private async Task<ProcessResult> RunHereAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
         WorkspaceSnapshot snapshot = invocation.Snapshot;
         JvmBuildRequest request = invocation.Request;
-        if (invocation.WholeProject && request.Task is "classes" or "compile")
+        CheckTask(request.Task);
+        if (invocation.WholeProject)
         {
-            return await CompileEveryModuleAsync(runner, snapshot, request, output, cancellationToken).ConfigureAwait(false);
+            return await CompileEveryModuleAsync(runner, invocation, output, cancellationToken).ConfigureAwait(false);
         }
-        if (snapshot.Module(request.Module) is { } target)
+        JvmModule target = (request.Targets.Count == 1 ? request.Targets[0] : JvmTarget.To(snapshot, request.Module)).Of;
+        // An IntelliJ module's dependency modules compile first, each with javac and then its forms, as IntelliJ's build does.
+        return await CompileAsync(runner, invocation, [.. CompileOrder(snapshot, target).Where(module => module.Key == target.Key || HasCompilableContent(module, cancellationToken))], output, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Compiles modules one after the other, stopping at the first that fails. Each is looked at again as it is about to start: the project
+    /// may have been read again as the one before was compiled.</summary>
+    private async Task<ProcessResult> CompileAsync(IChildProcessRunner runner, JvmBuildInvocation invocation, IReadOnlyList<JvmModule> modules,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        ProcessResult compiled = null!;
+        // Each folder's own spelling is asked of the disk once for all the modules.
+        Dictionary<string, string> spelled = new(StringComparer.Ordinal);
+        string Canonical(string path) => spelled.TryGetValue(path, out string? known) ? known : spelled[path] = PathNames.Canonical(path);
+        foreach (JvmModule module in modules)
         {
-            // An IntelliJ module's dependency modules compile first, each with javac and then its forms, as IntelliJ's
-            // build does.
-            foreach (JvmModule dependency in CompileOrder(snapshot, target).Where(m => m.Id != target.Id && HasCompilableContent(m)))
-            {
-                ProcessResult compiled = await CompileModuleAsync(runner, snapshot, request with { Module = dependency.Id }, output, cancellationToken).ConfigureAwait(false);
-                if (compiled.ExitCode != 0)
-                {
-                    return compiled;
-                }
-            }
-            return await CompileModuleAsync(runner, snapshot, request, output, cancellationToken).ConfigureAwait(false);
+            compiled = await CompileModuleAsync(runner, invocation, module, Canonical, output, cancellationToken).ConfigureAwait(false);
+            if (compiled.ExitCode != 0) break;
         }
-        ProcessStartInfo start = Command(snapshot, request);
-        JvmModule? module = snapshot.Module(request.Module) ?? snapshot.Modules.FirstOrDefault();
-        ProjectJdk.Apply(start, module?.ImportToolchain.Home);
-        return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
+        return compiled;
     }
 
     /// <summary>One module compiled as IntelliJ's build compiles it: javac, then, when the module has GUI Designer forms,
     /// the form compiler over the classes javac wrote (<see cref="FormCompiler"/>). A form's error fails the build as a
     /// javac error does; the result carries both runs' output.</summary>
-    private async Task<ProcessResult> CompileModuleAsync(IChildProcessRunner runner, WorkspaceSnapshot snapshot,
-        JvmBuildRequest request, Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    private async Task<ProcessResult> CompileModuleAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
+        JvmModule module, Func<string, string> canonicalOf, Action<ProcessOutput>? output, CancellationToken cancellationToken)
     {
-        JvmModule? module = snapshot.Module(request.Module);
-        if (module?.Classpath.Runtime.FirstOrDefault() is { Length: > 0 } outputDir)
+        WorkspaceSnapshot snapshot = invocation.Snapshot;
+        JvmTarget target = JvmTarget.To(snapshot, module);
+        void Ready()
         {
-            CleanOutputClasses(snapshot, module, outputDir);
+            target.Check(invocation.Now, Made, cancellationToken);
+            invocation.Starting?.Invoke();
         }
-        ProcessResult compiled;
-        if (module is not null && !HasSources(module) && FormCompiler.HasForms(module))
+        // Before anything of the module's is cleaned away, and again where each process starts.
+        target.Check(invocation.Now, Made, cancellationToken);
+        List<string> sources = JavaSources(module, cancellationToken);
+        // What cannot be compiled is refused with its classes as they were.
+        ProcessStartInfo? javac = sources.Count == 0 && FormCompiler.HasForms(module) ? null : Command(target, sources);
+        (string outputDir, bool cleaned) = SafeOutput(target, canonicalOf);
+        if (cleaned) CleanOutputClasses(outputDir, cancellationToken);
+        PrepareOutput(module, outputDir, cancellationToken);
+        ProcessResult compiled = new(0, [], TimeSpan.Zero);
+        if (javac is not null)
         {
-            string moduleOutput = module.Classpath.Runtime.FirstOrDefault()
-                ?? throw new InvalidDataException($"Module '{module.Name}' has no output directory.");
-            PrepareOutput(module, moduleOutput);
-            compiled = new ProcessResult(0, [], TimeSpan.Zero);
+            ProjectJdk.Apply(javac, module.ImportToolchain.Home);
+            compiled = await runner.RunAsync(javac, Ready, output, cancellationToken).ConfigureAwait(false);
         }
-        else
-        {
-            ProcessStartInfo javac = Command(snapshot, request);
-            ProjectJdk.Apply(javac, module?.ImportToolchain.Home);
-            compiled = await runner.RunAsync(javac, output, cancellationToken).ConfigureAwait(false);
-        }
-        if (compiled.ExitCode != 0 || module is null || FormCompiler.Forms(module) is not { Count: > 0 } forms)
+        if (compiled.ExitCode != 0 || FormCompiler.Forms(module) is not { Count: > 0 } forms)
         {
             return compiled;
         }
@@ -335,7 +405,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
         try
         {
             FormCompiler.WriteArguments(arguments, FormCompiler.Arguments(snapshot, module, forms));
-            ProcessResult formed = await runner.RunAsync(FormCompiler.Command(module, jar, arguments), output, cancellationToken).ConfigureAwait(false);
+            ProcessResult formed = await runner.RunAsync(FormCompiler.Command(module, jar, arguments), Ready, output, cancellationToken).ConfigureAwait(false);
             return new ProcessResult(formed.ExitCode, [.. compiled.Output, .. formed.Output], compiled.Elapsed + formed.Elapsed);
         }
         finally
@@ -346,47 +416,37 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
 
     /// <summary>An IntelliJ project built whole, as its Build Project does: each module with Java sources compiled with
     /// javac and its forms compiled after, the modules it needs first, stopping at the first that fails.</summary>
-    private async Task<ProcessResult> CompileEveryModuleAsync(IChildProcessRunner runner, WorkspaceSnapshot snapshot,
-        JvmBuildRequest request, Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    private async Task<ProcessResult> CompileEveryModuleAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken)
     {
-        List<JvmModule> order = [.. snapshot.Modules
-            .SelectMany(module => CompileOrder(snapshot, module))
-            .DistinctBy(module => module.Id, StringComparer.Ordinal)
-            .Where(HasCompilableContent)];
+        List<JvmModule> order = [.. invocation.Snapshot.Modules
+            .SelectMany(module => CompileOrder(invocation.Snapshot, module))
+            .DistinctBy(module => module.Key)
+            .Where(module => HasCompilableContent(module, cancellationToken))];
         if (order.Count == 0)
         {
             throw new InvalidDataException("The project has no Java sources to compile.");
         }
-        ProcessResult compiled = null!;
-        foreach (JvmModule module in order)
-        {
-            compiled = await CompileModuleAsync(runner, snapshot, request with { Module = module.Id }, output, cancellationToken).ConfigureAwait(false);
-            if (compiled.ExitCode != 0)
-            {
-                return compiled;
-            }
-        }
-        return compiled;
+        return await CompileAsync(runner, invocation, order, output, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The modules a module's classes need compiled first, the deepest first: those whose classes its main
-    /// compile classpath names (another module's <c>name:main</c>), theirs in turn.</summary>
+    /// compile classpath is made of (<see cref="JvmClasspathEntry.Target"/>, another module's main set), theirs in turn.</summary>
     public static IReadOnlyList<JvmModule> CompileOrder(WorkspaceSnapshot snapshot, JvmModule module)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(module);
         List<JvmModule> order = [];
-        HashSet<string> seen = new(StringComparer.Ordinal);
+        HashSet<JvmModuleKey> seen = [];
         void Visit(JvmModule current)
         {
-            if (!seen.Add(current.Id))
+            if (!seen.Add(current.Key))
             {
                 return;
             }
             foreach (JvmClasspathEntry entry in current.SourceSet("main")?.CompileClasspath ?? [])
             {
-                if (entry.ModuleRef is { } reference && reference.EndsWith(":main", StringComparison.Ordinal)
-                    && snapshot.Module(reference[..^":main".Length]) is { } dependency && dependency.Id != current.Id)
+                if (entry.Target is { Name: "main" } used && snapshot.Module(used.Module) is { } dependency)
                 {
                     Visit(dependency);
                 }
@@ -398,32 +458,32 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
     }
 
     /// <summary>Whether a module has Java sources to compile.</summary>
-    public static bool HasSources(JvmModule module) => JavaSources(module).Count > 0;
+    public static bool HasSources(JvmModule module, CancellationToken cancel = default) => JavaSources(module, cancel).Count > 0;
 
     /// <summary>Whether a module has Java sources or GUI Designer forms to compile.</summary>
-    public static bool HasCompilableContent(JvmModule module) => HasSources(module) || FormCompiler.HasForms(module);
+    public static bool HasCompilableContent(JvmModule module, CancellationToken cancel = default) => HasSources(module, cancel) || FormCompiler.HasForms(module);
 
     /// <summary>Removes stale <c>.class</c> files from a module's output folder before a fresh compile, so renaming or
     /// deleting a bound class does not leave an old instrumented <c>.class</c> behind.</summary>
-    internal static void CleanOutputClasses(WorkspaceSnapshot snapshot, JvmModule module, string output)
+    /// <param name="output">The folder, known to be the module's alone (<see cref="SafeOutput"/>).</param>
+    /// <param name="cancel">Asked between files.</param>
+    private static void CleanOutputClasses(string output, CancellationToken cancel)
     {
-        if (!Directory.Exists(output)
-            || Passenger.Core.PathNames.Within(snapshot.Root, output)
-            || Passenger.Core.PathNames.Within(module.Root, output)
-            || module.SourceRoots.Any(root => Passenger.Core.PathNames.Within(root.Path, output)))
+        if (!Directory.Exists(output))
         {
             return;
         }
         foreach (string file in Directory.EnumerateFiles(output, "*.class", SearchOption.AllDirectories))
         {
+            cancel.ThrowIfCancellationRequested();
             File.Delete(file);
         }
     }
 
-    internal static void PrepareOutput(JvmModule module, string output)
+    private static void PrepareOutput(JvmModule module, string output, CancellationToken cancel)
     {
         Directory.CreateDirectory(output);
-        CopyResources(module, output);
+        CopyResources(module, output, cancel);
     }
 
     /// <summary>Enumerates files under <paramref name="root"/> matching <paramref name="pattern"/> without descending
@@ -462,7 +522,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
         return $"The IntelliJ JDK '{named}' was not found. JAVA_HOME is '{fallback}'.";
     }
 
-    private static List<string> JavaSources(JvmModule module)
+    private static List<string> JavaSources(JvmModule module, CancellationToken cancel)
     {
         List<string> files = [];
         foreach (JvmSourceRoot root in module.SourceRoots)
@@ -471,13 +531,17 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             {
                 continue;
             }
-            files.AddRange(EnumerateRootFiles(module, root, "*.java"));
+            foreach (string file in EnumerateRootFiles(module, root, "*.java"))
+            {
+                cancel.ThrowIfCancellationRequested();
+                files.Add(file);
+            }
         }
         files.Sort(StringComparer.Ordinal);
         return files;
     }
 
-    private static void CopyResources(JvmModule module, string output)
+    private static void CopyResources(JvmModule module, string output, CancellationToken cancel)
     {
         foreach (JvmSourceRoot root in module.SourceRoots)
         {
@@ -489,6 +553,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             bool sourceRoot = root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin;
             foreach (string file in EnumerateRootFiles(module, root, "*"))
             {
+                cancel.ThrowIfCancellationRequested();
                 if (sourceRoot && IsCompiledSourceFile(file))
                 {
                     continue;
@@ -510,6 +575,9 @@ public sealed partial class JvmBuild
     private readonly IChildProcessRunner runner;
     private readonly IReadOnlyList<IJvmBuildAdapter> adapters;
 
+    /// <summary>What runs its processes, and those of what it compiled for (<see cref="JvmLaunch"/>).</summary>
+    public IChildProcessRunner Runner => runner;
+
     public JvmBuild(IChildProcessRunner? runner = null)
         : this(runner ?? new ChildProcessRunner(), [new MavenJvmBuildAdapter(), new GradleJvmBuildAdapter(), new IdeaJvmBuildAdapter()])
     {
@@ -525,21 +593,24 @@ public sealed partial class JvmBuild
         WorkspaceSnapshot snapshot,
         JvmBuildRequest request,
         Action<ProcessOutput>? output = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<WorkspaceSnapshot?>? now = null,
+        Action? starting = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(request);
         WorkspaceTrust.Check(request.WorkspaceRoot);
         // "." asks for the whole project; a module whose root is the project's is asked for as "." too, below, except a
         // Gradle root project asked for alone (":").
         bool wholeProject = request.Module == ".";
-        if (request.Module != ":" && snapshot.Module(request.Module) is { } requestedModule &&
-            Passenger.Core.PathNames.Same(requestedModule.Root, request.WorkspaceRoot))
+        request = Resolved(snapshot, request);
+        if (request.Targets.Count == 1 && request.Module != ":" && PathNames.Same(request.Targets[0].Of.Root, request.WorkspaceRoot))
         {
             request = request with { Module = "." };
         }
         IJvmBuildAdapter adapter = adapters.FirstOrDefault(candidate => candidate.BuildSystem == snapshot.BuildSystem && candidate.CanBuild(request.WorkspaceRoot))
             ?? throw new FileNotFoundException($"No {snapshot.BuildSystem} wrapper was found in '{request.WorkspaceRoot}'.");
-        JvmBuildInvocation invocation = new(snapshot, request, wholeProject);
+        JvmBuildInvocation invocation = new(snapshot, request, wholeProject) { Now = now, Starting = starting };
         if (adapter.BuildSystem != JvmBuildSystem.Maven)
         {
             return await adapter.RunAsync(runner, invocation, output, cancellationToken).ConfigureAwait(false);
@@ -552,14 +623,23 @@ public sealed partial class JvmBuild
         }
         try
         {
-            // Trust may have been taken back while it waited.
-            WorkspaceTrust.Check(request.WorkspaceRoot);
+            // Trust may have been taken back while it waited, or the project read again.
+            invocation.Check(cancellationToken);
             return await adapter.RunAsync(runner, invocation, output, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             turn.Release();
         }
+    }
+
+    /// <summary>A request with what it is of: as it was made, else by its names, of which each has to mean one module.</summary>
+    private static JvmBuildRequest Resolved(WorkspaceSnapshot snapshot, JvmBuildRequest request)
+    {
+        if (request.Targets.Count > 0 || request.Module is "" or "." || request.Module == ":" && snapshot.BuildSystem == JvmBuildSystem.Maven) return request;
+        JvmTarget[] named = [.. (snapshot.BuildSystem == JvmBuildSystem.Maven ? request.Module.Split(',') : [request.Module]).Select(name => JvmTarget.To(snapshot, name))];
+        // The tool is given its own name of each, whatever an older configuration calls it.
+        return request with { Module = string.Join(',', named.Select(target => target.Selector)), Targets = named };
     }
 
     /// <summary>Each Maven project's turn, by its folder, for every <see cref="JvmBuild"/> of the process: its runs write the
@@ -624,18 +704,6 @@ public sealed partial class JvmBuild
 
     [GeneratedRegex(@"^(?<path>:?[^\s:]+(?::[^\s:]+)*)(?: - .*)?$", RegexOptions.CultureInvariant)]
     private static partial Regex TaskLine();
-
-    /// <summary>The module a request names to build <paramref name="moduleId"/> alone: its id, but <c>":"</c> for a
-    /// Gradle build's root project, whose id <c>"."</c> would ask for the whole build (Gradle runs an unqualified
-    /// <c>classes</c> or <c>test</c> in every subproject, and a test filter that matches nothing in one fails it).</summary>
-    public static string ModuleOnly(WorkspaceSnapshot snapshot, string moduleId)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        return snapshot.BuildSystem == JvmBuildSystem.Gradle && moduleId is not ":" &&
-            snapshot.Module(moduleId) is { } module && Passenger.Core.PathNames.Same(module.Root, snapshot.Root)
-            ? ":"
-            : moduleId;
-    }
 
     /// <summary>The task that compiles <paramref name="sourceSet"/>'s classes (and processes its resources): Gradle's
     /// <c>classes</c> for main and <c>&lt;name&gt;Classes</c> for any other; <c>classes</c> elsewhere, where only main

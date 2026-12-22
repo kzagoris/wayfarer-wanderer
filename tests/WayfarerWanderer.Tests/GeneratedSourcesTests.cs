@@ -29,7 +29,7 @@ public sealed class GeneratedSourcesTests : IDisposable
     }
 
     private static JvmModule Uses(string id, params JvmSibling[] siblings) =>
-        new(id, id, id, [], new JvmClasspath([], [], []), None, None, None, [], []) { Key = TestKeys.Module(id), Siblings = siblings };
+        new(id, id, id, [], new JvmClasspath([], [], []), None, None, None, [], []) { Key = TestKeys.Module(id), Siblings = [.. siblings.Select(sibling => sibling with { Target = TestKeys.Module(sibling.Module) })] };
 
     [Fact]
     public void MavenGoesAsFarAsItsModulesNeedOfEachOther()

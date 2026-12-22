@@ -140,6 +140,17 @@ public sealed partial class EditorWindow
         OutlineCaretPreview();
     }
 
+    /// <summary>Whether a build for the Compose previews waits for saving to pause: for tests.</summary>
+    internal bool ComposeBuildWaits => composeBuild.IsWaiting;
+
+    /// <summary>The Compose previewer ended, and no build waiting to be made for it: its last file closed, or trust taken back.</summary>
+    private void EndComposePreviews()
+    {
+        composeBuild.Stop();
+        composeBuildPath = null;
+        ComposePreviewer.Restart();
+    }
+
     /// <summary>Draws the previews again where they show: the folder trusted or read since, a build done.</summary>
     private void RedrawComposePreview()
     {
@@ -169,12 +180,18 @@ public sealed partial class EditorWindow
     private void ComposeFileSaved(string path)
     {
         if (ComposePreview is not { IsVisible: true } || ComposePreviewModel.Path is not { } previewed
-            || Session is not { IsTrusted: true } session || ModuleOf(session, previewed) is not { } module
+            || Session is not { IsTrusted: true } session || OfFile(session, previewed)?.Of is not { } module
             || !PathNames.IsUnder(path, module.Root) || session.HotReloading is not null)
         {
             return;
         }
-        composeBuildPath = previewed;
+        BuildComposeSoon(previewed);
+    }
+
+    /// <summary>Has a file's previews built for after a pause, one build for the saves till then.</summary>
+    internal void BuildComposeSoon(string path)
+    {
+        composeBuildPath = path;
         composeBuild.Restart();
     }
 
@@ -182,7 +199,8 @@ public sealed partial class EditorWindow
     /// else runs (a build, a program): its end draws them instead, or the next save builds.</summary>
     private void BuildComposePreviews(string? path)
     {
-        if (path is null || Session is not { } session)
+        // A file closed since it was saved has no previews to build for.
+        if (path is null || Session is not { } session || !documents.ContainsKey(Path.GetFullPath(path)))
         {
             return;
         }
@@ -191,7 +209,7 @@ public sealed partial class EditorWindow
             ComposePreviewModel.Show(ComposePreviewRestricted);
             return;
         }
-        if (ModuleOf(session, path) is not { } module)
+        if (OfFile(session, path) is null)
         {
             ComposePreviewModel.Show("The preview draws once the project is read");
             return;
@@ -212,14 +230,14 @@ public sealed partial class EditorWindow
         // The files saved just now are built here, not again after a pause.
         composeBuild.Stop();
         ComposePreviewModel.Building();
-        UnawaitedWork.Observe(BuildForComposeAsync(session, module));
+        UnawaitedWork.Observe(BuildForComposeAsync(session, path));
     }
 
-    private static async Task BuildForComposeAsync(ProjectSession session, JvmModule module)
+    private static async Task BuildForComposeAsync(ProjectSession session, string path)
     {
         try
         {
-            await session.BuildModuleAsync(module.Id);
+            await session.BuildFileAsync(path);
         }
         catch (OperationCanceledException)
         {
@@ -227,12 +245,14 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The module holding a file: the deepest whose folder holds it.</summary>
-    private static JvmModule? ModuleOf(ProjectSession session, string path) =>
-        session.Snapshot?.Modules
-            .Where(m => PathNames.IsUnder(path, m.Root))
-            .OrderByDescending(m => m.Root.Length)
-            .FirstOrDefault();
+    /// <summary>What a file is drawn with, which is looked at once more as its previewer starts.</summary>
+    private static PreviewTarget DrawnOf(ProjectSession session, string path, JvmTarget? held) => new(path, session.Root, held?.Of, held?.In)
+    {
+        Ready = held is null ? null : () => held.Check(() => session.Snapshot, of => [of.RuntimeJdk ?? "-", .. of.Outputs, .. of.Classpath], CancellationToken.None),
+    };
+
+    /// <summary>The module and source set of a file (<see cref="JvmTarget.OfFile"/>); null where the project has not been read, or has not the file.</summary>
+    private static JvmTarget? OfFile(ProjectSession session, string path) => session.Snapshot is { } snapshot ? JvmTarget.OfFile(snapshot, path) : null;
 
     /// <summary>Sends a file's previews to the previewer of its module; why not where the folder is not trusted (no
     /// previewer is started), not open, or does not hold the file.</summary>
@@ -255,7 +275,7 @@ public sealed partial class EditorWindow
         {
             return $"{Path.GetFileName(path)} is outside the open folder";
         }
-        PreviewTarget target = new(path, session.Root, ModuleOf(session, path));
+        PreviewTarget target = DrawnOf(session, path, OfFile(session, path));
         foreach (ComposePreviewRequest request in requests)
         {
             if (ComposePreviewer.Send(target, request) is { } whyNot)

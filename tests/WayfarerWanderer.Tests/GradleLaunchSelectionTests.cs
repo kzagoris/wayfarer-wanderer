@@ -140,8 +140,8 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         JvmModule core = new("core", "core", Path.Combine(root, "core"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("core") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [rootModule, core]);
 
-        Assert.Equal(":", JvmBuild.ModuleOnly(snapshot, "."));
-        Assert.Equal("core", JvmBuild.ModuleOnly(snapshot, "core"));
+        Assert.Equal(":", JvmTarget.To(snapshot, ".").Selector);
+        Assert.Equal("core", JvmTarget.To(snapshot, "core").Selector);
         Assert.Same(rootModule, snapshot.Module(":"));
 
         RecordingRunner runner = new();
@@ -157,7 +157,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         Assert.Contains(":core:classes", runner.Starts[2].ArgumentList);
 
         WorkspaceSnapshot maven = snapshot with { BuildSystem = JvmBuildSystem.Maven };
-        Assert.Equal(".", JvmBuild.ModuleOnly(maven, "."));
+        Assert.Equal(".", JvmTarget.To(maven, ".").Selector);
     }
 
     [Fact]
@@ -181,10 +181,11 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         { Key = TestKeys.Module("app"), SourceSets = [main, jmh] };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [app]);
 
-        Assert.Equal("jmh", DirectJvmLaunchAdapter.LaunchSourceSet(app, "demo.Bench"));
-        Assert.Equal("main", DirectJvmLaunchAdapter.LaunchSourceSet(app, "demo.Gone"));
-        Assert.Equal([mainOut, jmhLibrary, jmhOut], DirectJvmLaunchAdapter.LaunchClasspath(app, "demo.Bench"));
-        Assert.Equal([mainOut], DirectJvmLaunchAdapter.LaunchClasspath(app, "demo.App"));
+        JvmTarget Launched(string main) => JvmTarget.Resolve(snapshot, new JvmLaunchConfiguration { Module = "app", MainClass = main });
+        Assert.Equal("jmh", Launched("demo.Bench").SetName);
+        Assert.Equal("main", Launched("demo.Gone").SetName);
+        Assert.Equal([mainOut, jmhLibrary, jmhOut], DirectJvmLaunchAdapter.LaunchClasspath(Launched("demo.Bench")));
+        Assert.Equal([mainOut], DirectJvmLaunchAdapter.LaunchClasspath(Launched("demo.App")));
         Assert.Equal("jmhClasses", JvmBuild.ClassesTask(JvmBuildSystem.Gradle, "jmh"));
         Assert.Equal("classes", JvmBuild.ClassesTask(JvmBuildSystem.Gradle, "main"));
         Assert.Equal("classes", JvmBuild.ClassesTask(JvmBuildSystem.Maven, "jmh"));

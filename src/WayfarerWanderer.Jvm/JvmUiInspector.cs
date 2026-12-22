@@ -40,8 +40,14 @@ public sealed class JvmUiInspector : IDisposable
     /// inspector agent can never break an otherwise valid launch.</summary>
     public static bool SupportsTarget(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration, JdkEnvironment? environment = null)
     {
-        JvmModule? module = snapshot.Module(configuration.Module);
-        if (module is null) return false;
+        return JvmTarget.Named(snapshot, configuration.Module).Module is { } module && SupportsTarget(module, configuration, environment);
+    }
+
+    /// <summary>As <see cref="SupportsTarget(WorkspaceSnapshot, JvmLaunchConfiguration, JdkEnvironment)"/>, of the module it was resolved to.</summary>
+    public static bool SupportsTarget(JvmModule module, JvmLaunchConfiguration configuration, JdkEnvironment? environment = null)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(configuration);
         string? javaHome = null;
         if (configuration.Jdk.Length > 0)
         {
@@ -99,8 +105,13 @@ public sealed class JvmUiInspector : IDisposable
     }
 
     /// <summary>Compiles and caches <c>wayfarer-ui-inspector.jar</c> from the shipped <c>Inspector/WayfarerUiInspector.java</c>
-    /// source using the tooling JDK's <c>javac</c> (target Java 17).</summary>
-    public static async Task<string> EnsureAgentJarAsync(string? toolingHome, CancellationToken cancel)
+    /// source using the tooling JDK's <c>javac</c> (target Java 17). That is asked for with <paramref name="ready"/> as it is about to start, once
+    /// any other build of the jar has ended.</summary>
+    /// <param name="toolingHome">The JDK to compile with.</param>
+    /// <param name="cancel">Stops it.</param>
+    /// <param name="ready">What it throws keeps the compiler from starting.</param>
+    /// <param name="cache">Where the jar is kept; the person's own cache unless a test gives another.</param>
+    public static async Task<string> EnsureAgentJarAsync(string? toolingHome, CancellationToken cancel, Action? ready = null, string? cache = null)
     {
         string source = Path.Combine(AppContext.BaseDirectory, "Inspector", "WayfarerUiInspector.java");
         if (!File.Exists(source))
@@ -109,7 +120,7 @@ public sealed class JvmUiInspector : IDisposable
         }
         string content = await File.ReadAllTextAsync(source, cancel).ConfigureAwait(false);
         string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)))[..16];
-        string cacheRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wayfarer", "ui-inspector");
+        string cacheRoot = cache ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wayfarer", "ui-inspector");
         string jar = Path.Combine(cacheRoot, hash, "wayfarer-ui-inspector.jar");
         if (File.Exists(jar))
         {
@@ -129,7 +140,7 @@ public sealed class JvmUiInspector : IDisposable
             string javac = ResolveJavac(toolingHome);
             ProcessResult compiled = await new ChildProcessRunner().RunAsync(
                 ChildProcesses.Command(javac, ["--release", "17", "-nowarn", "-d", classes, source], work),
-                cancellationToken: cancel).ConfigureAwait(false);
+                ready, null, cancel).ConfigureAwait(false);
             if (compiled.ExitCode != 0)
             {
                 throw new InvalidOperationException("Could not compile WayfarerUiInspector agent: "

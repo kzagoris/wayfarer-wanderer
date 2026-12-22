@@ -43,7 +43,7 @@ public static class FormCompiler
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(forms);
-        string output = module.Classpath.Runtime.FirstOrDefault()
+        string output = JvmTarget.To(snapshot, module).Output
             ?? throw new InvalidDataException($"Module '{module.Name}' has no output directory.");
         List<string> arguments = ["--output", output];
         foreach (string entry in module.Classpath.Compile)

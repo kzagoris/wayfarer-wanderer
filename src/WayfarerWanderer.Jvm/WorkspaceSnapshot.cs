@@ -523,14 +523,25 @@ public sealed record WorkspaceSnapshot(
         return this with { IsPartlyOld = true, Modules = [.. modules, .. unlisted], Retained = retained };
     }
 
-    /// <summary>The modules a person or a saved configuration may mean by a name: the one of that id, else every one called so.</summary>
-    public IReadOnlyList<JvmModule> Called(string name) =>
-        Modules.FirstOrDefault(module => string.Equals(module.Id, name, StringComparison.OrdinalIgnoreCase)) is { } one ? [one]
-            : [.. Modules.Where(module => string.Equals(module.Name, name, StringComparison.OrdinalIgnoreCase))];
+    /// <summary>The modules a person or a saved configuration may mean by a name: every one of that id, else of that id in another case, else
+    /// called so. Two of one id are both meant, as nothing here tells which.</summary>
+    public IReadOnlyList<JvmModule> Called(string name)
+    {
+        JvmModule[] exact = [.. Modules.Where(module => string.Equals(module.Id, name, StringComparison.Ordinal))];
+        if (exact.Length > 0) return exact;
+        JvmModule[] alike = [.. Modules.Where(module => string.Equals(module.Id, name, StringComparison.OrdinalIgnoreCase))];
+        return alike.Length > 0 ? alike : [.. Modules.Where(module => string.Equals(module.Name, name, StringComparison.OrdinalIgnoreCase))];
+    }
 
     /// <summary>What to add to the words that no module has an id: those called by it, whose ids are to choose from; empty for fewer than two.</summary>
-    public string Meant(string name) => Called(name) is { Count: > 1 } several
-        ? $" {several.Count} modules have that name: {string.Join(", ", several.Select(module => module.Id))}." : string.Empty;
+    public string Meant(string name) => Called(name) is { Count: > 1 } several ? Several(several) : string.Empty;
+
+    /// <summary>The words for several modules of one name: their ids, each with its folder where two have one.</summary>
+    internal static string Several(IReadOnlyList<JvmModule> modules) => $" {modules.Count} modules have that name: {string.Join(", ",
+        modules.Select(module => modules.Count(other => other.Id == module.Id) > 1 ? $"{module.Id} ({module.Root})" : module.Id))}.";
+
+    /// <summary>The module of a key; null for one the snapshot has not.</summary>
+    public JvmModule? Module(JvmModuleKey key) => Modules.FirstOrDefault(module => module.Key == key);
 
     public JvmModule? Module(string id) =>
         Modules.FirstOrDefault(module => string.Equals(module.Id, id, StringComparison.Ordinal)) ??

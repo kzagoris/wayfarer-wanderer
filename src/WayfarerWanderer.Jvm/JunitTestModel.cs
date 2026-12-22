@@ -30,6 +30,10 @@ public sealed record TestSelector(
     string? Package = null,
     IReadOnlyList<TestTarget>? Targets = null)
 {
+    /// <summary>The source set the class or classes are run of, by the build tool's name of it, where that is known: a file's own. Empty for
+    /// the one that has the class.</summary>
+    public string SourceSet { get; init; } = string.Empty;
+
     public TestSelectorScope Scope => Targets is { Count: > 0 }
         ? TestSelectorScope.Multi
         : !string.IsNullOrWhiteSpace(Package)
@@ -216,6 +220,17 @@ public sealed class TestInvocation
         return cases;
     }
 
+    /// <summary>The source set whose tests a report is of: in Gradle the task that wrote it, whose folder it lies in, as the task that runs a
+    /// set's tests is called what the set is (<see cref="JvmTarget.ForTests(WorkspaceSnapshot, TestSelector)"/>); null for Maven, which runs those of <c>test</c>.</summary>
+    private string? SetForReportPath(string path) => Selector.BuildSystem == JvmBuildSystem.Gradle && PathNames.IsUnder(path, ReportDirectory)
+        && Path.GetDirectoryName(path) is { } folder && !PathNames.Same(folder, ReportDirectory) ? Path.GetFileName(folder) : null;
+
+    private IReadOnlyList<JunitCase> ReadReport(TextReader report, string path)
+    {
+        IReadOnlyList<JunitCase> read = JunitResults.Read(report, ModuleForReportPath(path));
+        return SetForReportPath(path) is { } set ? [.. read.Select(test => test with { SourceSet = set })] : read;
+    }
+
     private IReadOnlyList<JunitCase> ReadReportCached(string path, string? module)
     {
         (long ticks, long length) stamps;
@@ -240,7 +255,7 @@ public sealed class TestInvocation
         {
             using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using TextReader report = new StreamReader(stream);
-            IReadOnlyList<JunitCase> read = JunitResults.Read(report, module);
+            IReadOnlyList<JunitCase> read = ReadReport(report, path);
             lock (cacheGate)
             {
                 // The file may have been rewritten while it was read; only a report whose stamps still stand is cached.
@@ -286,7 +301,7 @@ public sealed class TestInvocation
             int bestLength = -1;
             foreach ((string moduleId, string moduleRoot) in modules)
             {
-                // test-reports.gradle writes reports under task.path.substring(1).replace(':', '/'),
+                // test-reports.gradle writes reports by the task's path in the tree of builds,
                 // i.e. the logical Gradle project path (:app -> app/..., :services:billing -> services/billing/...),
                 // even when settings.gradle maps that project to a different folder on disk.
                 string logical = moduleId.Trim().TrimStart(':');
@@ -393,7 +408,7 @@ public sealed class TestInvocation
             try
             {
                 using TextReader report = File.OpenText(readPath);
-                cases.AddRange(JunitResults.Read(report, ModuleForReportPath(modulePath)));
+                cases.AddRange(ReadReport(report, modulePath));
             }
             catch (Exception error) when (IsUnreadable(error))
             {
@@ -425,9 +440,11 @@ public sealed class TestInvocation
     /// port is sure), or Gradle's test task debug options through <c>test-reports.gradle</c>. With
     /// <paramref name="profiling"/>, the selected module's test task runs in one fork started with those JVM options too, beside the
     /// build's own: Surefire adds <c>maven.surefire.debug</c> to the <c>argLine</c> it has, where setting
-    /// <c>argLine</c> here would replace the project's or be ignored for it.</summary>
-    public JvmBuildRequest BuildRequest(string task = "test", int? debugPort = null, IReadOnlyList<string>? profiling = null)
+    /// <c>argLine</c> here would replace the project's or be ignored for it. The module and the task are those of
+    /// <paramref name="target"/> (<see cref="JvmTarget.ForTests"/>); of none, the selector's module as it is called, and <c>test</c>.</summary>
+    public JvmBuildRequest BuildRequest(int? debugPort = null, IReadOnlyList<string>? profiling = null, JvmTarget? target = null)
     {
+        string task = target?.Task ?? "test", module = target?.Selector ?? Selector.Module;
         if (debugPort is not null && profiling is not null)
         {
             throw new ArgumentException("Tests are debugged or profiled, not both at once.", nameof(profiling));
@@ -440,13 +457,16 @@ public sealed class TestInvocation
             if (debugPort is int gradlePort)
             {
                 arguments.Add("-Dwayfarer.testDebugPort=" + gradlePort);
+                // Never another test task that this one depends on, whose JVM would wait for a debugger too. All of the project's
+                // tests are of no one task.
+                if (module is not "") arguments.Add("-Dwayfarer.testTask=" + GradleJvmBuildAdapter.TaskPath(module is "." ? ":" : module, task));
             }
             if (profiling is not null)
             {
                 arguments.Add("-Dwayfarer.testJvmArgs=" + System.Buffers.Text.Base64Url.EncodeToString(
                     System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(profiling)));
                 // Never another test task that this one depends on.
-                arguments.Add("-Dwayfarer.testTask=" + GradleJvmBuildAdapter.TaskPath(Selector.Module is "" or "." ? ":" : Selector.Module, task));
+                arguments.Add("-Dwayfarer.testTask=" + GradleJvmBuildAdapter.TaskPath(module is "" or "." ? ":" : module, task));
             }
         }
         else
@@ -471,11 +491,7 @@ public sealed class TestInvocation
                 arguments.Add("-DreuseForks=true");
             }
         }
-        return new JvmBuildRequest(
-            WorkspaceRoot,
-            Selector.Module,
-            task,
-            arguments);
+        return new JvmBuildRequest(WorkspaceRoot, module, task, arguments) { Targets = target is null ? [] : [target] };
     }
 
     /// <summary>A JVM option as Surefire splits a line of them: whole in the quotes it does not hold.</summary>

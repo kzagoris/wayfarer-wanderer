@@ -20,6 +20,9 @@ public sealed record JunitCase(
     string? Actual = null,
     string? Module = null)
 {
+    /// <summary>The source set it was run of, where that is known: a rerun is of the same.</summary>
+    public string? SourceSet { get; init; }
+
     /// <summary>The base method name when <see cref="MethodName"/> was not recorded: the display name without any
     /// parameterized or repeated suffix (<c>method(String)[1]</c> and <c>method[1]</c> both give <c>method</c>).</summary>
     public string BaseMethodName => MethodName ?? JunitResults.BaseMethodNameOf(DisplayName);

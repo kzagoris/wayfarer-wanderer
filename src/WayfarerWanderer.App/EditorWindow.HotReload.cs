@@ -65,11 +65,13 @@ public sealed partial class EditorWindow
         {
             return "Something is running: stop it first";
         }
-        if (CurrentLaunch() is not { } launch || session.Snapshot?.Module(launch.Module) is not { } module)
+        if (CurrentLaunch() is not { } launch || session.Snapshot is not { } snapshot || JvmTarget.Named(snapshot, launch.Module).Module is not { } module)
         {
             return "Open a file with a main function to run it";
         }
-        return ComposeHotReload.UsesCompose(module) ? null : $"{module.Name} does not use Compose";
+        return WhyNotCurrentFile() is { } alike ? alike.TrimEnd('.')
+            : !ComposeHotReload.UsesCompose(module) ? $"{module.Name} does not use Compose"
+            : JvmTarget.ForLaunch(snapshot, launch with { BuildTask = string.Empty }) is ({ } target, _) ? ComposeHotReload.WhyNot(target, launch.MainClass) : null;
     }
 
     private void RunWithHotReload()
@@ -85,8 +87,7 @@ public sealed partial class EditorWindow
     /// <summary>Saves modified files, then runs the current main class with Compose Hot Reload until it ends.</summary>
     public async Task RunWithHotReloadAsync()
     {
-        if (Session is not { } session || await CurrentLaunchAsync() is not { } configuration
-            || session.Snapshot?.Module(configuration.Module) is not { } module)
+        if (Session is not { } session || await CurrentLaunchAsync() is not { } configuration)
         {
             return;
         }
@@ -97,28 +98,27 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(unsaved);
             return;
         }
-        string? javaHome = null;
-        if (configuration.Jdk.Length > 0)
+        if (!LaunchJdkReady(session, configuration, out string? refused))
         {
-            if (!LaunchJdkReady(session, configuration, out string? refused))
+            if (refused is not null)
             {
-                if (refused is not null)
-                {
-                    BuildTool.AppendError(refused);
-                }
-                return;
+                BuildTool.AppendError(refused);
             }
-            javaHome = JdkEnvironment.Current.ResolveLaunchHome(module, configuration);
+            return;
         }
         lastLaunch = LaunchMode.Run;
         ShowHotReload("⚡ Starting…");
         try
         {
-            await session.HotRunAsync(module, configuration.MainClass, configuration.Arguments, javaHome);
+            await session.HotRunAsync(configuration);
         }
         catch (OperationCanceledException)
         {
             // Stopped.
+        }
+        catch (Exception notRun) when (notRun is InvalidDataException or LaunchJdkMissingException or TargetChangedException)
+        {
+            BuildTool.AppendError(notRun.Message);
         }
         finally
         {

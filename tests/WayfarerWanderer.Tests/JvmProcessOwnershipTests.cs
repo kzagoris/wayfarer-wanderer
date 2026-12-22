@@ -42,7 +42,8 @@ public sealed class JvmProcessOwnershipTests
             var before = await JvmsAsync(jps, cancel);
             var config = new JvmLaunchConfiguration { Module = "service", MainClass = "example.Service", Arguments = ["--server.port=0"] };
             Task debugging = session.DebugAsync(config, new Dictionary<string, int[]>());
-            int port = await Until(() => BoundPort(window.DebugTool.Console.Text.Split('\n')), () => session.IsRunning, "the service to bind its port");
+            // The console breaks a line at its width, which a log line of Boot's is longer than.
+            int port = await Until(() => BoundPort([window.DebugTool.Console.Text.ReplaceLineEndings("")]), () => session.IsRunning, "the service to bind its port");
             using var http = new HttpClient();
             string endpoint = $"http://127.0.0.1:{port}/hello?name=Wayfarer";
             Assert.Equal("Hello, Wayfarer", await http.GetStringAsync(endpoint, cancel));
@@ -138,7 +139,7 @@ public sealed class JvmProcessOwnershipTests
                 Assert.Single(wrapper.Output, line => line.Line == "Hello, Wayfarer");
             }
 
-            ProcessStartInfo direct = await DirectJvmLaunchAdapter.ResolvedCommandAsync(snapshot, config, cancel);
+            ProcessStartInfo direct = await DirectJvmLaunchAdapter.ResolvedCommandAsync(JvmTarget.Resolve(snapshot, config), config, cancel);
             string classpath = direct.ArgumentList[direct.ArgumentList.IndexOf("-cp") + 1];
             Assert.Contains("library", classpath, StringComparison.Ordinal);
             Assert.Contains("kotlin-stdlib", classpath, StringComparison.Ordinal);
@@ -164,7 +165,7 @@ public sealed class JvmProcessOwnershipTests
     {
         foreach (string line in lines)
         {
-            var match = Regex.Match(line, @"Tomcat started on port (\d+)");
+            var match = Regex.Match(line, @"Tomcat started on port (\d+) \(");
             if (match.Success) return int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
         }
         return null;
