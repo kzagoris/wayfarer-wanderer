@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batch A (phases 0–2) implemented on 2026-12-21. Batch B, phase 3, is next: see the [handoff](#handoff-from-batch-a-to-batch-b).
+**Status:** Batches A and B (phases 0–5) implemented on 2026-12-21 and 22. Batch C, phase 6, is next: see the [handoff](#handoff-from-batch-b-to-batch-c).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -85,23 +85,23 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ### Phase 3 — Represent compilations and option provenance
 
-- [ ] Extend `Jvm/WorkspaceSnapshot.cs`, `JvmCompilerSettings.cs`, `HostProtocol.cs` and the Java producers. Introduce compilation records and explicit source membership. Initially adapt existing Java sets with evidence of a compile. Preserve source-only sets and mark missing Kotlin information unknown.
-- [ ] Read Gradle's effective JavaCompile inputs, Maven's effective compiler executions in `Compiles.java` and IDEA levels and scopes in `IdeaEvaluator.java`. Preserve distinct executions over identical roots where the current importer drops them. Retain ordered arguments safely. Resolve release precedence, preview, encoding, processors, JPMS flags and pattern filters once.
-- [ ] Keep module root and main/test classpath properties as derived compatibility views with characterization tests. Preserve Maven siblings, profiles, native task names and configured entry points for execution.
+- [x] Extend `Jvm/WorkspaceSnapshot.cs`, `JvmCompilerSettings.cs`, `HostProtocol.cs` and the Java producers. Introduce compilation records and explicit source membership. Initially adapt existing Java sets with evidence of a compile. Preserve source-only sets and mark missing Kotlin information unknown.
+- [x] Read Gradle's effective JavaCompile inputs, Maven's effective compiler executions in `Compiles.java` and IDEA levels and scopes in `IdeaEvaluator.java`. Preserve distinct executions over identical roots where the current importer drops them. Retain ordered arguments safely. Resolve release precedence, preview, encoding, processors, JPMS flags and pattern filters once.
+- [x] Keep module root and main/test classpath properties as derived compatibility views with characterization tests. Preserve Maven siblings, profiles, native task names and configured entry points for execution.
 - **Exit** — `CompilerSettingsTests`, `BuildJdksTests`, `WorkspaceImportTests` and new `CompilationModelTests` distinguish JDK 21 with release 17, test overrides, multiple releases over one root, disabled versus unspecified processing and an unknown option. No new build calls.
 
 ### Phase 4 — Index files and dependency scopes
 
-- [ ] Add a revision-bound query module in `Jvm`. Index canonical roots, IDs, output owners and reverse references once. Store ordered entries separately from reverse indexes. Respect case rules, nested exclusions, missing directories, shared sources, resource folders and symlink aliases.
-- [ ] Move generic source-output resolution out of `JdtWorkspaceModels.SourceOutput` into shared handling with `GeneratedRoots.cs` and `GeneratedSources.cs`. Replace `WorkspaceSnapshot.Has` internals. Preserve failed-module membership. Refresh observed generated files and bridge outputs without changing imported declarations.
-- [ ] Resolve explicit references first. Use output matching only when unambiguous. Preserve packaged/shaded JARs, cycles, test JAR classifiers and dependency order. Do not expand transitive dependencies beyond what the build exposes.
+- [x] Add a revision-bound query module in `Jvm`. Index canonical roots, IDs, output owners and reverse references once. Store ordered entries separately from reverse indexes. Respect case rules, nested exclusions, missing directories, shared sources, resource folders and symlink aliases.
+- [x] Move generic source-output resolution out of `JdtWorkspaceModels.SourceOutput` into shared handling with `GeneratedRoots.cs` and `GeneratedSources.cs`. Replace `WorkspaceSnapshot.Has` internals. Preserve failed-module membership. Refresh observed generated files and bridge outputs without changing imported declarations.
+- [x] Resolve explicit references first. Use output matching only when unambiguous. Preserve packaged/shaded JARs, cycles, test JAR classifiers and dependency order. Do not expand transitive dependencies beyond what the build exposes.
 - **Exit** — New `WorkspaceQueryTests` plus `GeneratedSourcesTests` compare indexed results with a simple fixture oracle, including overlapping roots and cyclic references. Repeated queries do no directory walks. Verify prior captured views are unchanged after refresh.
 
 ### Phase 5 — Switch Java to the shared contexts
 
-- [ ] Compare old and candidate projections in tests from identical captured inputs. In `Jvm/JdtWorkspaceModel.cs` replace ID parsing, output ownership guesses and shared JDK decisions. Select a deterministic Java context when Eclipse needs one project for a shared file. Report unsupported alternatives.
-- [ ] Keep Eclipse-specific behavior local, including restricted runtime entries, module-path translation, Lombok, processor versus generated-folder selection and Kotlin class bridging. Exercise `JvmLanguageClient.Model.cs`, `LanguageClassBridge.cs` and `Jdtls/WorkspaceModel.java`. Preserve ServiceReady ordering, session guards and apply-before-open.
-- [ ] Compare effective server projects, ordered classpaths, navigation and diagnostics before and after add/remove, build and reload. Delete the old projection once parity passes. Keep a test oracle for intentional differences.
+- [x] Compare old and candidate projections in tests from identical captured inputs. In `Jvm/JdtWorkspaceModel.cs` replace ID parsing, output ownership guesses and shared JDK decisions. Select a deterministic Java context when Eclipse needs one project for a shared file. Report unsupported alternatives.
+- [x] Keep Eclipse-specific behavior local, including restricted runtime entries, module-path translation, Lombok, processor versus generated-folder selection and Kotlin class bridging. Exercise `JvmLanguageClient.Model.cs`, `LanguageClassBridge.cs` and `Jdtls/WorkspaceModel.java`. Preserve ServiceReady ordering, session guards and apply-before-open.
+- [x] Compare effective server projects, ordered classpaths, navigation and diagnostics before and after add/remove, build and reload. Delete the old projection once parity passes. Keep a test oracle for intentional differences.
 - **Exit** — `JavaModelTests`, `KotlinClassBridgeTests`, `LanguageServerModelTests` and real-repository probes pass. No stock import, duplicate generated types, test leakage, repository metadata writes or unexplained diagnostic regressions. Revert this consumer commit if parity fails after integration.
 
 ### Phase 6 — Route builds and launches through explicit targets
@@ -278,8 +278,8 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | Batch | State | Evidence and next step |
 | --- | --- | --- |
 | A | Done | Phases 0–2, reviewed once each. Full suite passes. See the handoff below. |
-| B | Next | Unblocked: accepted snapshots and cache are covered by `WorkspacePublicationTests`. Start at phase 3. |
-| C | Pending | Requires Java projection parity. |
+| B | Done | Phases 3–5, reviewed once each. Full suite passes. See the handoff below. |
+| C | Next | Unblocked: Java's projects come from compilations and queries, with listed differences. Start at phase 6. |
 | D | Pending | Requires compilation context contract. |
 | E | Pending | Requires successful JVM export experiments. |
 | F | Pending | See mixed Kotlin release condition above. |
@@ -334,3 +334,75 @@ miss. Extra Maven executions have set keys `execution:<id>`. Phases are undone i
 
 Findings, not reading, cost the second pass: ambiguous names (1) and interleavings (2) were in the brief, and still found by the reviewer.
 For phase 3 list the ambiguous and the missing cases of each producer in the brief, with a failing test for each before the code.
+
+### Handoff from batch B to batch C
+
+**Batch / phases / base / last implementation commit** — B, 3–5, base `30312f15`. Before phase 3, `9c824846` turned on the Maven profiles chosen
+for a project in its import, which settles the first of batch A's skipped reproducers. Phase 3 is `e7739a39`, phase 4 `82400323`, phase 5 the commit
+"Make the Java server's projects of the compilations and queries".
+
+**What works, and what remains authoritative**
+
+- `JvmModule.Compilations` holds each compile the build runs, over the sets it takes, with options, ordered arguments, provenance (declared,
+  effective, inferred, unknown) and JDK. Its sources are Gradle's JavaCompile tasks, every effective Maven compiler execution, and IntelliJ's main and
+  test. Kotlin compilations have unknown options. `JvmSourceSet.Compile` names a set's own compilation. A set's compiler and JDK, and a module's roots
+  and classpaths, are derived from them and are compatibility views.
+- `WorkspaceQueries` (`snapshot.ReadyQueries`, `PrepareQueriesAsync`) answers `ContextsFor`, `Context` and `DependentsOf` without the disk. It is built
+  once per snapshot on a pool thread the session owns. A path is taken as given, and made canonical only on a miss through `ContextsThroughLinks`. An
+  output has one identity whatever path names it, and an entry is taken for a set's classes only where one set owns it. What was observed on disk
+  (`JvmObserved`) is kept apart from the import.
+- The Java server's projects are made of those (`JdtWorkspaceModel.cs`). Its compile JDK is `JvmModule.CompileHome`. The old projection lives on only as
+  `LegacyJdtProjection` in the tests, and `JavaProjectionParityTests` compares the two over the fixtures. Listed differences, each tested:
+  1. A reference's set is the one its key names.
+  2. A module's build is its key's: another build's jar links to that project, a shaded jar of the same build is the jar.
+  3. An output two sets declare is a plain folder.
+  4. Names stay unique when ids repeat.
+  5. Other languages' classes go to the set of their key.
+  6. Among sets of one rank, the first by key owns a shared folder.
+  7. An entry with coordinates at one set's output is that set.
+  8. The order of nested exclusions.
+  9. An output named through a link.
+- Still by string id, the build and launch paths: `JvmBuild`, `JvmLaunch`, `GeneratedSources.Missed`. Phase 6 owns them, phase 7 the IDE and MCP reads.
+
+**Tests** — The full suite on the combined revision, after one build, in six processes: 2,456 passed, 98 skipped and none failed, zero warnings. The skips are other platforms', pictures', installed servers', acceptance tests left off and the tracked reproducers. Each phase passed the fast suite plus its classes. The JVM host's own tests passed after phase 3 (54), with the Compose
+previewer left out (`docs/todo.md`). The language servers' acceptance tests passed in phase 5 (102 of 102, `WAYFARER_LANGUAGE_ACCEPTANCE=1`).
+`RealRepositoryTests` on fresh clones: jadx 0 errors before and after its build, and dubbo 538 before and 0 after. The other eight were not run.
+Dumps of the eight fixtures are equal to the old projection. jadx and dubbo give identical projects. Elasticsearch differs in 8 of 952 projects: 5 by
+difference 2, and 3 that lose a duplicate the old projection had. Logs and dumps are in `artifacts/workspace-model/phase{3,4,5}-*` and
+`artifacts/workspace-model/batch-b/` (briefs, reviews, fix lists).
+
+**Contract, migration, rollback** — Host protocol 4 and cache 10 (phase 3). Phases 4 and 5 change neither. Undo in reverse order, 5 before 4 before 3,
+and the cache rebuilds itself. Reverting phase 5 alone restores the old projection; its oracle in the tests is the same code.
+
+**Open, none blocking phase 6**
+
+- Left from reviews, predating batch B:
+  - Gradle's `tasks()` realizes every task to read its group.
+  - There are no compilations where a project has no `SourceSetContainer`.
+  - A conventional task whose sources `setSource` replaced keeps its set.
+  - Toolchain provisioning is possible through the own-task code paths.
+  - IntelliJ's adapter passes `-source/-target` for Java 8 and earlier, while the compilation says release, Inferred.
+  - Project names that collide take the hash in import order.
+  - A cross-build jar links to its project even if it differs from it (Gradle's substitution).
+- Phase 5's queued Kotlin class refresh takes the latest snapshot and drops a stale result. That is not tested, and obsolete class folders are not cleared.
+- `docs/todo.md`:
+  - "Maven import: generated folders…" needs Maven's evaluated build directory on the wire, and changes Java's projects.
+  - "Gradle compile tasks of no source set" needs each task's folders and patterns on the wire.
+- Warm reopen of jadx: 25–29 ms at the base, 34–49 ms after phase 3, 28 ms (27–31) after phase 4. The Elasticsearch index takes 1.07 s, and its reverse index
+  0.88 s, both off the window's thread. 0 of Elasticsearch's 1,104 unresolved references are settled by an unambiguous output: phase 4 chose not to guess.
+
+**Next** — Phase 6. Read first `JvmBuild.cs`, `JvmLaunch.cs`, `MavenBuildPlan.cs`, `JunitTestDiscovery.cs`, `App/ProjectSession*.cs`, then
+`WorkspaceQueries.cs` (`Context`, `ContextsFor`) and `JvmCompilation.Selector`. A Gradle compilation's selector is its build-tree path, null where two
+would be alike. IntelliJ's test compilation has none.
+
+**Calibration** — One implementer (Opus), one Codex review (`gpt-6.3-astra`, high) and one fix pass by the same implementer a phase. Tests ran in
+groups at once: Gradle's importers in one process, the rest in five.
+
+| Phase | Implementer's tokens, fix included | Implementing / fixing | Review findings: blocking, fixed / declined |
+| --- | --- | --- | --- |
+| 3 | 594,000 | 55 / 35 min | 15: 11 / 4 |
+| 4 | 524,000 | 78 / 34 min | 9: 7 / 2 (one moved to phase 5, then left) |
+| 5 | 459,000 | 80 / 32 min | 7: 5 / 2 |
+
+Reviews found what the briefs had not listed: interleavings and the window's thread in phase 4, cancellation and late snapshots in phase 5. For phase 6,
+list for each request (run, test, debug, profile) the stale, cancelled and untrusted cases in the brief, with a failing test for each.
