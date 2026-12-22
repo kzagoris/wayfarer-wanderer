@@ -121,13 +121,42 @@ internal static class EffectiveContexts
         to.List($"{of} output", compilation.Outputs, to.At);
         to.Line($"{of} JDK", to.Jdk(compilation.Jdk));
         to.Line($"{of} unknown", compilation.Unknown is { } unknown ? to.Text(unknown) : "nothing");
-        Compiler(to, of, compilation.Options);
+        if (compilation.Kotlin is { } kotlin) Kotlin(to, of, kotlin);
+        else Compiler(to, of, compilation.Options);
         if (compilation.Options is not { } options) return;
         to.List($"{of} argument", options.Arguments, to.Hash);
         to.List($"{of} other argument", options.OtherArguments, to.Hash);
         foreach (JvmOption option in Enum.GetValues<JvmOption>())
             if (options.OriginOf(option) is { Origin: not JvmOptionOrigin.Unknown } source) to.Line($"{of} origin", $"{option} {source.Origin} over {to.Text(source.Overrides ?? "nothing")}");
     }
+
+    /// <summary>What is null has no line of its own but in the origins: nothing said for one that nothing sets, else why it is. What an
+    /// argument says is told by a hash, as the argument is.</summary>
+    private static void Kotlin(Writer to, string of, JvmKotlinSettings kotlin)
+    {
+        // An argument's words are read out of it as they are, so what is in none is no argument's.
+        bool IsArgued(string word) => word.Length > 0 && kotlin.Arguments?.Any(argument => argument.Contains(word, StringComparison.Ordinal)) == true;
+        string Word(string? word) => word is null ? "-" : IsArgued(word) ? to.Hash(word) : word;
+        string At(string path) => IsArgued(path) ? to.Hash(path) : to.At(path);
+        to.Line($"{of} kotlin", $"plugin {kotlin.PluginVersion ?? "-"} language {Word(kotlin.LanguageVersion)} api {Word(kotlin.ApiVersion)} target {Word(kotlin.JvmTarget)} "
+            + $"module {Word(kotlin.ModuleName)} JDK home {(kotlin.JdkHome is { } home ? At(home) : "-")} release {Word(kotlin.JdkRelease)} no JDK {Flag(kotlin.NoJdk)} no stdlib {Flag(kotlin.NoStdlib)} "
+            + $"no reflect {Flag(kotlin.NoReflect)} parameters {Flag(kotlin.JavaParameters)} progressive {Flag(kotlin.Progressive)} JVM default {Word(kotlin.JvmDefault)} "
+            + $"warnings as errors {Flag(kotlin.AllWarningsAsErrors)}");
+        to.List($"{of} opt-in", kotlin.OptIn, Word);
+        to.List($"{of} argument", kotlin.Arguments, to.Hash);
+        to.List($"{of} other argument", kotlin.OtherArguments, to.Hash);
+        to.List($"{of} plugin classpath", kotlin.PluginClasspath, At);
+        to.List($"{of} plugin option", kotlin.PluginOptions, option => $"{Word(option.Plugin)} {Word(option.Key)} {to.Hash(option.Value)}");
+        to.List($"{of} friend", kotlin.Friends, friend => $"{At(friend.Path)} of {(friend.Sets.Count == 0 ? "no set" : string.Join(", ", friend.Sets.Select(to.Set)))}");
+        to.List($"{of} generated", kotlin.Generated, to.At);
+        to.List($"{of} Java output", kotlin.JavaOutputs, to.At);
+        foreach (JvmKotlinOption option in Enum.GetValues<JvmKotlinOption>())
+            if (kotlin.SourceOf(option) is { } source)
+                // It names the setting that an argument wins over, or the argument that another does.
+                to.Line($"{of} origin", $"{option} {source.Origin} over {(source.Overrides is not { } over ? "nothing" : over.StartsWith('-') || over.Split(' ', 2) is [_, var word] && IsArgued(word) ? to.Hash(over) : to.Text(over))}");
+    }
+
+    private static string Flag(bool? flag) => flag?.ToString() ?? "-";
 
     private static void Compiler(Writer to, string of, JvmCompilerSettings? compiler)
     {

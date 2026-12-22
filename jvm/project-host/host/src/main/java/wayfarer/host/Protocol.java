@@ -1,8 +1,11 @@
 package wayfarer.host;
 
 import com.google.gson.JsonElement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The host's protocol, one UTF-8 JSON object per line on stdio, shaped like Passenger's project host. A request is
@@ -16,7 +19,7 @@ import java.util.Map;
  * {@code path} there are its own alone, and are what a {@link Reference} names.
  */
 public final class Protocol {
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     public static final String IMPORT = "import";
     public static final String CANCEL = "cancel";
@@ -28,6 +31,15 @@ public final class Protocol {
      * 512 MB has room for beside the model it writes.
      */
     static final int LONGEST_ANSWER = 128 * 1024 * 1024;
+
+    /**
+     * The most entries of one list of a Kotlin compilation, the longest value of one, and the most characters of its lists
+     * together that are written (JvmKotlinSettings has the same numbers): many times what a compile of the largest builds has.
+     * One over is told as not read and why, and never cut short.
+     */
+    static final int MOST_ENTRIES = 2_000;
+    static final int LONGEST_VALUE = 32 * 1024;
+    static final int LONGEST_LISTS = 1024 * 1024;
 
     private Protocol() {
     }
@@ -178,7 +190,8 @@ public final class Protocol {
      *
      * <p>{@code sourceSets} are the {@link SourceSet#key}s whose sources it takes, and {@code unplaced} says what of them is in no
      * set and why. {@code selector} runs it alone on the build tool's command line, null where nothing is known to.
-     * {@code compiler} is what it compiles with, null where {@code unknown} says why that is not known. {@code jdk} is what it runs
+     * {@code compiler} is what a Java one compiles with and {@code kotlin} what a Kotlin one does, null where {@code unknown} says
+     * why that is not known; beside a {@code kotlin} it says what of it could not be read, and why. {@code jdk} is what it runs
      * on, null for the module's; one with neither a home nor a requirement is not known. {@code observed} says its sets were told
      * by the files there at import, as of a Gradle task that is no set's own: a file added since may be in another.
      */
@@ -192,16 +205,29 @@ public final class Protocol {
             String selector,
             List<String> outputs,
             Compiler compiler,
+            KotlinCompiler kotlin,
             String unknown,
             JvmEnvironment jdk,
             boolean observed) {
+        /** Whoever makes one, or reads it of a build tool's answer, it holds nothing of Kotlin's over the limits, nor what says two things. */
+        public Compilation {
+            if (kotlin != null) {
+                List<String> over = new ArrayList<>();
+                kotlin = kotlin.bounded(over);
+                if (!over.isEmpty()) {
+                    unknown = (unknown == null ? "" : unknown + "; ") + String.join("; ", over);
+                }
+                kotlin.check("compilation " + name, unknown);
+            }
+        }
+
         Compilation with(JvmEnvironment other) {
-            return new Compilation(name, language, target, test, sourceSets, unplaced, selector, outputs, compiler, unknown, other, observed);
+            return new Compilation(name, language, target, test, sourceSets, unplaced, selector, outputs, compiler, kotlin, unknown, other, observed);
         }
 
         /** This one with no selector, as another would have the same. */
         Compilation withoutSelector() {
-            return new Compilation(name, language, target, test, sourceSets, unplaced, null, outputs, compiler, unknown, jdk, observed);
+            return new Compilation(name, language, target, test, sourceSets, unplaced, null, outputs, compiler, kotlin, unknown, jdk, observed);
         }
     }
 
@@ -296,6 +322,175 @@ public final class Protocol {
         public String toString() {
             return "Compiler[source=" + source + ", target=" + target + ", release=" + release + ", arguments="
                     + (arguments == null ? "null" : arguments.size() + " withheld") + ", proc=" + proc + ", origin=" + origin + "]";
+        }
+    }
+
+    /**
+     * How the build compiles Kotlin for the JVM, as it has it: strings as the build writes them, lists in its order with what it
+     * repeats. Each is one of four things, by its name in {@code origins}: null and not there for one that nothing sets;
+     * a value, an empty one too, from where {@code origins} or else {@code origin} says (declared, effective or inferred, as {@link Compiler}'s); null and
+     * {@code unsupported} for a setting this version of the build's Kotlin plugin does not have; or null and {@code unknown} for
+     * one it has that could not be read, and {@link Compilation#unknown} says why.
+     *
+     * <p>{@code arguments} are the free ones, which may say more of what the other fields do. {@code friends} are the files whose
+     * internal declarations it sees, as the build passes them ({@link Friend}). {@code generated} are the source folders a generator writes for it,
+     * and {@code javaOutputs} the class folders of the Java compiled beside it.
+     */
+    public record KotlinCompiler(
+            String pluginVersion,
+            String languageVersion,
+            String apiVersion,
+            String jvmTarget,
+            String moduleName,
+            String jdkHome,
+            String jdkRelease,
+            Boolean noJdk,
+            Boolean noStdlib,
+            Boolean noReflect,
+            Boolean javaParameters,
+            Boolean progressive,
+            String jvmDefault,
+            Boolean allWarningsAsErrors,
+            List<String> optIn,
+            List<String> arguments,
+            List<String> pluginClasspath,
+            List<PluginOption> pluginOptions,
+            List<Friend> friends,
+            List<String> generated,
+            List<String> javaOutputs,
+            String origin,
+            Map<String, String> origins) {
+        /** This one without what is over the limits, each told as not read, and why added to {@code over}. */
+        KotlinCompiler bounded(List<String> over) {
+            Bounds bounds = new Bounds(over, origins);
+            KotlinCompiler kept = new KotlinCompiler(bounds.value("pluginVersion", pluginVersion), bounds.value("languageVersion", languageVersion),
+                    bounds.value("apiVersion", apiVersion), bounds.value("jvmTarget", jvmTarget), bounds.value("moduleName", moduleName),
+                    bounds.value("jdkHome", jdkHome), bounds.value("jdkRelease", jdkRelease), noJdk, noStdlib, noReflect, javaParameters, progressive,
+                    bounds.value("jvmDefault", jvmDefault), allWarningsAsErrors, bounds.list("optIn", optIn), bounds.list("arguments", arguments),
+                    bounds.list("pluginClasspath", pluginClasspath), bounds.list("pluginOptions", pluginOptions), bounds.list("friends", friends),
+                    bounds.list("generated", generated), bounds.list("javaOutputs", javaOutputs), origin, bounds.origins);
+            return over.isEmpty() ? this : kept;
+        }
+
+        private static final Set<String> SET = Set.of("declared", "effective", "inferred");
+        private static final Set<String> NONE = Set.of("unsupported", "unknown");
+
+        /** Refuses one that says two things of an option, or a value and not where it is from; HostModel in the app asks the same. */
+        void check(String of, String unknown) {
+            if (origin != null && !SET.contains(origin)) {
+                throw new IllegalArgumentException(of + " has its settings from what is no origin");
+            }
+            Map<String, Object> values = new LinkedHashMap<>();
+            values.put("pluginVersion", pluginVersion);
+            values.put("languageVersion", languageVersion);
+            values.put("apiVersion", apiVersion);
+            values.put("jvmTarget", jvmTarget);
+            values.put("moduleName", moduleName);
+            values.put("jdkHome", jdkHome);
+            values.put("jdkRelease", jdkRelease);
+            values.put("noJdk", noJdk);
+            values.put("noStdlib", noStdlib);
+            values.put("noReflect", noReflect);
+            values.put("javaParameters", javaParameters);
+            values.put("progressive", progressive);
+            values.put("jvmDefault", jvmDefault);
+            values.put("allWarningsAsErrors", allWarningsAsErrors);
+            values.put("optIn", optIn);
+            values.put("arguments", arguments);
+            values.put("pluginClasspath", pluginClasspath);
+            values.put("pluginOptions", pluginOptions);
+            values.put("friends", friends);
+            values.put("generated", generated);
+            values.put("javaOutputs", javaOutputs);
+            Map<String, String> from = origins == null ? Map.of() : origins;
+            if (!values.keySet().containsAll(from.keySet())) {
+                throw new IllegalArgumentException(of + " says where an option is from that is none of Kotlin's");
+            }
+            values.forEach((name, value) -> {
+                String own = from.containsKey(name) ? String.valueOf(from.get(name)) : value == null ? null : origin;
+                if (value == null ? own != null && !NONE.contains(own) : own == null || !SET.contains(own)) {
+                    throw new IllegalArgumentException(of + (value == null ? " has no " : " has its ") + name + (own == null ? ", and does not say from where" : ", and says otherwise of where it is from"));
+                }
+                if ("unknown".equals(own) && (unknown == null || unknown.isBlank())) {
+                    throw new IllegalArgumentException(of + " could not have its " + name + " read, and does not say why");
+                }
+            });
+        }
+
+        /** Its words without what may be a secret: its arguments, and its plugins' options. */
+        @Override
+        public String toString() {
+            return "KotlinCompiler[pluginVersion=" + pluginVersion + ", languageVersion=" + languageVersion + ", apiVersion=" + apiVersion + ", jvmTarget="
+                    + jvmTarget + ", arguments=" + withheld(arguments) + ", pluginOptions=" + withheld(pluginOptions) + ", origin=" + origin + "]";
+        }
+
+        private static String withheld(List<?> list) {
+            return list == null ? "null" : list.size() + " withheld";
+        }
+    }
+
+    /** An option of a Kotlin compiler plugin, by the plugin's id. */
+    public record PluginOption(String plugin, String key, String value) {
+        /** Without any of it: where it is taken out of words that say something else, any part may be a secret. */
+        @Override
+        public String toString() {
+            return "PluginOption[withheld]";
+        }
+
+        int length() {
+            return String.valueOf(plugin).length() + String.valueOf(key).length() + String.valueOf(value).length();
+        }
+    }
+
+    /**
+     * A file or folder whose internal declarations a Kotlin compile sees. {@code target} is the source set whose classes it is, where
+     * the build says which: another module may write to the same folder. Null where only the file is known.
+     */
+    public record Friend(String path, Reference target) {
+    }
+
+    /** What of a Kotlin compilation's settings is within the limits. */
+    private static final class Bounds {
+        private final List<String> over;
+        Map<String, String> origins;
+        private int length;
+
+        Bounds(List<String> over, Map<String, String> origins) {
+            this.over = over;
+            this.origins = origins;
+        }
+
+        String value(String name, String value) {
+            return value == null || value.length() <= LONGEST_VALUE ? value : unread(name, "is longer than " + LONGEST_VALUE + " characters");
+        }
+
+        <T> List<T> list(String name, List<T> list) {
+            if (list == null) {
+                return null;
+            }
+            if (list.size() > MOST_ENTRIES) {
+                return unread(name, "has more than " + MOST_ENTRIES + " entries");
+            }
+            long own = 0;
+            for (T entry : list) {
+                int size = entry instanceof PluginOption option ? option.length() : String.valueOf(entry instanceof Friend friend ? friend.path() : entry).length();
+                if (size > LONGEST_VALUE) {
+                    return unread(name, "has an entry longer than " + LONGEST_VALUE + " characters");
+                }
+                own += size;
+            }
+            if (length + own > LONGEST_LISTS) {
+                return unread(name, "would make its lists longer than " + LONGEST_LISTS + " characters");
+            }
+            length += (int) own;
+            return list;
+        }
+
+        private <T> T unread(String name, String why) {
+            origins = new LinkedHashMap<>(origins == null ? Map.of() : origins);
+            origins.put(name, "unknown");
+            over.add("its " + name + " " + why + ", which is not read");
+            return null;
         }
     }
 

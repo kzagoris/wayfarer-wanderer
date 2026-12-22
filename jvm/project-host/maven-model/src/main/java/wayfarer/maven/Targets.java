@@ -45,7 +45,8 @@ final class Targets {
     private final MavenModel.Request request;
     private final Reactor reactor;
     private final List<File> failed = new ArrayList<>();
-    private final Map<String, List<String>> processorPaths = new LinkedHashMap<>();
+    private final Map<String, Compiles.Processors.Resolved> processorPaths = new LinkedHashMap<>();
+    private final Map<String, KotlinCompiles.Descriptor> kotlinParameters = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> generatorPhases = new LinkedHashMap<>();
 
     Targets(Path root, List<MavenProject> projects, Reactor reactor, MavenModel.Request request) {
@@ -135,8 +136,9 @@ final class Targets {
                 target.compilations.add(compilation(project, run, target.sourceSets, compiles, processors));
             }
             if (kotlin) {
-                kotlinCompilations(project, main, compiles, target.compilations);
-                kotlinCompilations(project, test, compiles, target.compilations);
+                KotlinCompiles kotlins = new KotlinCompiles(project, plugin(project, KOTLIN), request.userProperties, processors, session, kotlinParameters);
+                kotlinCompilations(project, main, compiles, kotlins, target.compilations);
+                kotlinCompilations(project, test, compiles, kotlins, target.compilations);
             }
         }
         target.problem = problems.isEmpty() ? null : String.join("; ", new LinkedHashSet<>(problems));
@@ -172,7 +174,10 @@ final class Targets {
     }
 
     /** The Kotlin plugin's compiles of a set: its executions, or, where the plugin binds them as Maven runs, that there is one. */
-    private static void kotlinCompilations(MavenProject project, SourceSet set, Compiles compiles, List<Compilation> found) {
+    private static void kotlinCompilations(MavenProject project, SourceSet set, Compiles compiles, KotlinCompiles kotlins, List<Compilation> found) {
+        // Of each execution that compiles the set's Java, for a newer Java too.
+        List<Compilation> runs = found.stream().filter(one -> "java".equals(one.language()) && one.test() == set.test && one.sourceSets().contains(set.key)).toList();
+        List<String> java = runs.isEmpty() ? null : runs.stream().flatMap(one -> one.outputs().stream()).distinct().toList();
         String goal = set.test ? "test-compile" : "compile";
         boolean named = false;
         for (PluginExecution execution : plugin(project, KOTLIN).getExecutions()) {
@@ -182,16 +187,16 @@ final class Targets {
             named = true;
             if (!"none".equals(execution.getPhase()) && !(set.test && compiles.skips(execution, true))) {
                 String name = "kotlin:" + goal + "@" + execution.getId();
-                found.add(new Compilation(name, "kotlin", set.test, List.of(set.key), null, name, set.outputs, null, UNREAD_KOTLIN, null));
+                KotlinCompiles.Read read = kotlins.of(execution, set.test, java);
+                found.add(new Compilation(name, "kotlin", "jvm", set.test, List.of(set.key), null, name, set.outputs, null, read.kotlin(), read.unknown(),
+                        environment(read.jdk()), false));
             }
         }
         if (!named && set.sources.stream().anyMatch(source -> "kotlin".equals(source.kind()) && Files.isDirectory(Path.of(source.uri())))) {
             found.add(new Compilation("kotlin:" + set.key, "kotlin", set.test, List.of(set.key), null, null, set.outputs, null,
-                    UNREAD_KOTLIN + ", and the execution that compiles it is not known", null));
+                    "the execution that compiles its Kotlin is not known", null));
         }
     }
-
-    private static final String UNREAD_KOTLIN = "Kotlin's options are not imported yet";
 
     /** The folders the Groovy, Scala and AspectJ plugins look in, where the module has them; AspectJ's also among the Java. */
     private static List<LanguageSources> languages(MavenProject project, boolean test) {
@@ -594,11 +599,12 @@ final class Targets {
         final List<Compilation> compilations = new ArrayList<>();
     }
 
+    /** {@code kotlin} is a {@link KotlinCompiles.Kotlin}, and written as one: by its type here, the writer of a module without any would load it. */
     record Compilation(String name, String language, String target, boolean test, List<String> sourceSets, String unplaced, String selector, List<String> outputs,
-            Compiles.Compiler compiler, String unknown, Environment jdk, boolean observed) {
+            Compiles.Compiler compiler, Object kotlin, String unknown, Environment jdk, boolean observed) {
         Compilation(String name, String language, boolean test, List<String> sourceSets, String unplaced, String selector, List<String> outputs,
                 Compiles.Compiler compiler, String unknown, Environment jdk) {
-            this(name, language, "jvm", test, sourceSets, unplaced, selector, outputs, compiler, unknown, jdk, false);
+            this(name, language, "jvm", test, sourceSets, unplaced, selector, outputs, compiler, null, unknown, jdk, false);
         }
     }
 

@@ -30,6 +30,9 @@ public enum JvmOptionOrigin
 
     /// <summary>Wayfarer worked it out, as the build names none: a plugin's default, or IntelliJ's language level.</summary>
     Inferred,
+
+    /// <summary>Nowhere: the version of the build's plugin has no such setting. Of a Kotlin compile's alone (<see cref="JvmKotlinSettings"/>).</summary>
+    Unsupported,
 }
 
 /// <summary>The settings whose origin is kept (<see cref="JvmCompilerSettings.OriginOf"/>).</summary>
@@ -56,7 +59,11 @@ public enum JvmOption
 
 /// <summary>Where a setting is from, and what the build says beside it that it wins over, in words (<c>source 21, target 21</c>);
 /// null for nothing.</summary>
-public sealed record JvmOptionSource(JvmOptionOrigin Origin, string? Overrides = null);
+public sealed record JvmOptionSource(JvmOptionOrigin Origin, string? Overrides = null)
+{
+    /// <summary>Without what it wins over, which may be an argument.</summary>
+    public override string ToString() => $"{nameof(JvmOptionSource)} {{ Origin = {Origin}, Overrides = {(Overrides is null ? "nothing" : "withheld")} }}";
+}
 
 /// <summary>How the build compiles Java, its raw arguments read into what they say. Levels are feature releases (8 for
 /// <c>1.8</c>). The JDK that compiles is not among them (<see cref="JvmCompilation.Jdk"/>).</summary>

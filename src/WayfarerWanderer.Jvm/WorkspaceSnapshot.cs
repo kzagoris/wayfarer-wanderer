@@ -152,8 +152,11 @@ public sealed record JvmCompilation(JvmCompilationKey Key, string Language, stri
     /// <summary>The folders it writes classes to; none where that is not known, and for one that only runs annotation processors.</summary>
     public IReadOnlyList<string> Outputs { get; init; } = [];
 
-    /// <summary>What it compiles with; null where that is not known (<see cref="Unknown"/>).</summary>
+    /// <summary>What a Java one compiles with; null for Kotlin's, and where that is not known (<see cref="Unknown"/>).</summary>
     public JvmCompilerSettings? Options { get; init; }
+
+    /// <summary>What a Kotlin one compiles with; null for Java's, and where none of it is known (<see cref="Unknown"/>).</summary>
+    public JvmKotlinSettings? Kotlin { get; init; }
 
     /// <summary>The JDK it runs on; null for its module's, or where nothing tells it from that. One with neither a home nor a
     /// requirement is not known: the build tool would have to look for it, and may download one.</summary>

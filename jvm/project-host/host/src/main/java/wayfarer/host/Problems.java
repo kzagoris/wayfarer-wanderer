@@ -30,7 +30,7 @@ public final class Problems {
     }
 
     /** A failure whose message is already what the window should show. */
-    public static final class Problem extends RuntimeException {
+    public static class Problem extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
         private final transient Protocol.Failure failure;

@@ -98,6 +98,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         SourceSetContainer sets = project.getExtensions().findByType(SourceSetContainer.class);
         List<Object> sourceSets = new ArrayList<>();
         List<Object> compilations = new ArrayList<>();
+        List<Runnable> later = new ArrayList<>();
         if (sets != null) {
             Set<File> testClasses = testClasses(project, problems);
             Set<String> tests = new HashSet<>();
@@ -112,7 +113,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
                     made.put("compile", own);
                     compilations.add(javaCompilation(project, own, compiles.remove(own), set, sets, test, problems));
                 }
-                Object kotlinCompilation = kotlinCompilation(project, set, kotlin, test, problems);
+                Object kotlinCompilation = kotlinCompilation(project, set, kotlin, test, problems, later);
                 if (kotlinCompilation != null) {
                     compilations.add(kotlinCompilation);
                 }
@@ -127,6 +128,8 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         target.put("sourceSets", sourceSets);
         target.put("compilations", compilations);
         target.put("tasks", tasks(project, problems));
+        // Every task has been made for that, and what these ask of one makes none.
+        later.forEach(Runnable::run);
         target.put("mainClasses", mains(project));
         target.put("activeProfiles", Collections.emptyList());
         target.put("absentLibraries", Collections.emptyList());
@@ -178,7 +181,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
     private static Object call(Object target, String getter) {
         try {
             return target.getClass().getMethod(getter).invoke(target);
-        } catch (ReflectiveOperationException | RuntimeException absent) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError absent) {
             return null;
         }
     }
@@ -644,19 +647,25 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
 
     /**
      * The Kotlin plugin's compile of a set, by its task; where the set has Kotlin and no task of the name the plugin gives one, that
-     * there is one. Null where there is no Kotlin. How it compiles is not read.
+     * there is one. Null where there is no Kotlin, by the plugin and its sources of the set, and nothing of Kotlin's is then touched.
      */
-    private static Map<String, Object> kotlinCompilation(Project project, SourceSet set, boolean plugin, boolean test, List<String> problems) {
+    private static Map<String, Object> kotlinCompilation(Project project, SourceSet set, boolean plugin, boolean test, List<String> problems, List<Runnable> later) {
         Object sources = set.getExtensions().findByName("kotlin");
         if (!(sources instanceof SourceDirectorySet) && !plugin) {
             return null;
         }
-        String unread = "Kotlin's options are not imported yet";
         String name = set.getCompileTaskName("kotlin");
         Map<String, Object> result;
         if (project.getTasks().getNames().contains(name)) {
             result = compilation(name, "kotlin", test, selector(project, name));
-            Task task = task(project, name, problems);
+            Task task = null;
+            try {
+                task = project.getTasks().getByName(name);
+                KotlinCompiles.read(project, task, set, taskPath(project, name), result, problems, later);
+            } catch (RuntimeException | LinkageError wrong) {
+                result.put("unknown", failed(project, name, UNCONFIGURED, wrong));
+                problems.add(failed(project, name, UNCONFIGURED, wrong));
+            }
             Object written = task == null ? null : call(task, "getDestinationDirectory");
             Object folder = written instanceof Provider ? call(written, "getOrNull") : null;
             if (folder instanceof Directory) {
@@ -664,12 +673,11 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
             }
         } else if (sources instanceof SourceDirectorySet && ((SourceDirectorySet) sources).getSrcDirs().stream().anyMatch(File::isDirectory)) {
             result = compilation("kotlin:" + set.getName(), "kotlin", test, null);
-            unread += ", and the task that compiles it is not known";
+            result.put("unknown", "the task that compiles its Kotlin is not known");
         } else {
             return null;
         }
         result.put("sourceSets", Collections.singletonList(set.getName()));
-        result.put("unknown", unread);
         return result;
     }
 
@@ -685,6 +693,7 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         result.put("selector", selector);
         result.put("outputs", Collections.emptyList());
         result.put("compiler", null);
+        result.put("kotlin", null);
         result.put("unknown", null);
         result.put("jdk", null);
         result.put("observed", false);

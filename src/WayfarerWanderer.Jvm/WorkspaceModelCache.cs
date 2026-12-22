@@ -15,7 +15,7 @@ public sealed record CachedWorkspaceModel(WorkspaceSnapshot Snapshot, bool Curre
 /// </summary>
 public static class WorkspaceModelCache
 {
-    public const int Version = 10;
+    public const int Version = 11;
 
     public const string FileName = "workspace-model.json";
 
@@ -201,9 +201,27 @@ public static class WorkspaceModelCache
         bool withheld = false;
         HostCompiler? Compiler(HostCompiler? compiler)
         {
-            if (compiler is not { Arguments: { } arguments } || Secrets.Without(arguments) is var left && left.Count == arguments.Count) return compiler;
+            if (compiler is not { Arguments: { } arguments } || Secrets.WithoutJavacs(arguments) is var left && left.Count == arguments.Count) return compiler;
             withheld = true;
             return compiler with { Arguments = left };
+        }
+        // A Kotlin compile's option that has one is not kept at all, and said to be so: what is left of it would be taken for the whole.
+        HostCompilation Kotlin(HostCompilation one)
+        {
+            if (one.Kotlin is not { } kotlin) return one;
+            HashSet<JvmKotlinOption> lost = [.. Enum.GetValues<JvmKotlinOption>().Where(option => kotlin.ValueOf(option) switch
+            {
+                IReadOnlyList<string> arguments when option == JvmKotlinOption.Arguments => Secrets.HoldsKotlincs(arguments),
+                IReadOnlyList<HostPluginOption> options => options.Any(each => Secrets.IsSecret(each.Key, each.Value)),
+                IReadOnlyList<HostKotlinFriend> friends => friends.Any(friend => Secrets.HasUser(friend.Path)),
+                IReadOnlyList<string> list => list.Any(Secrets.HasUser),
+                string word => Secrets.HasUser(word),
+                _ => false,
+            })];
+            if (lost.Count == 0) return one;
+            withheld = true;
+            string why = string.Join("; ", lost.Select(option => $"its {JvmKotlinSettings.Name(option)} withheld from the saved model"));
+            return one with { Kotlin = kotlin.Without(lost), Unknown = string.IsNullOrWhiteSpace(one.Unknown) ? why : $"{one.Unknown}; {why}" };
         }
         string? Words(string? said) => said is null ? null : Secrets.WithoutUsers(said);
         IReadOnlyList<HostBuildTarget> targets = [.. result.Targets.Select(target => target with
@@ -211,7 +229,7 @@ public static class WorkspaceModelCache
             // Every place a compiler's arguments travel in: a set has them where no compilation of it is known.
             SourceSets = target.SourceSets is { } sets ? [.. sets.Select(set => set with { Compiler = Compiler(set.Compiler) })] : null,
             Compilations = target.Compilations is { } compilations
-                ? [.. compilations.Select(one => one with { Compiler = Compiler(one.Compiler), Unknown = Words(one.Unknown), Unplaced = Words(one.Unplaced) })] : null,
+                ? [.. compilations.Select(Kotlin).Select(one => one with { Compiler = Compiler(one.Compiler), Unknown = Words(one.Unknown), Unplaced = Words(one.Unplaced) })] : null,
             Problem = Words(target.Problem),
         })];
         return (result with { Targets = targets }, withheld);
@@ -241,7 +259,7 @@ public static class WorkspaceModelCache
                 if (!HasPaths(set.Compiler)) return false;
             }
             foreach (JvmCompilation one in module.Compilations)
-                if (!ArePaths(one.Outputs) || !HasPaths(one.Options)) return false;
+                if (!ArePaths(one.Outputs) || !HasPaths(one.Options) || !HasPaths(one.Kotlin)) return false;
         }
         return true;
     }
@@ -249,6 +267,22 @@ public static class WorkspaceModelCache
     private static bool HasPaths(JvmCompilerSettings? compiler) => compiler is null
         || (compiler.GeneratedSources is not { } generated || IsPath(generated)) && (compiler.SourceOutput is not { } written || IsPath(written))
         && ArePaths(compiler.ProcessorPath) && ArePaths(compiler.ModulePath);
+
+    /// <summary>One that is set to nothing (<c>-jdk-home=</c>) is a setting of the compiler's and no path, and stands.</summary>
+    private static bool HasPaths(JvmKotlinSettings? kotlin)
+    {
+        if (kotlin is null) return true;
+        foreach (JvmKotlinFriend friend in kotlin.Friends ?? [])
+            if (friend.Path.Length > 0 && !IsPath(friend.Path)) return false;
+        return Are(kotlin.PluginClasspath) && Are(kotlin.Generated) && Are(kotlin.JavaOutputs) && (kotlin.JdkHome is not { Length: > 0 } home || IsPath(home));
+
+        static bool Are(IReadOnlyList<string>? paths)
+        {
+            foreach (string path in paths ?? [])
+                if (path.Length > 0 && !IsPath(path)) return false;
+            return true;
+        }
+    }
 
     private static bool ArePaths(IReadOnlyList<string>? paths)
     {

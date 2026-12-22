@@ -78,7 +78,7 @@ class ReleaseJdkTest {
 
     private static Protocol.BuildTarget target(String id, Protocol.JvmEnvironment compile, Protocol.SourceSet set) {
         return new Protocol.BuildTarget(id, ":", id + "/pom.xml", id, "/work/" + id, List.of("java"), compile, compile, set == null ? List.of() : List.of(set),
-                List.of(), List.of(), List.of(), List.of(), null, List.of(), List.of(new Protocol.Compilation("compileJava", "java", "jvm", false, List.of(), null, null, List.of(), null, null, compile, false)));
+                List.of(), List.of(), List.of(), List.of(), null, List.of(), List.of(new Protocol.Compilation("compileJava", "java", "jvm", false, List.of(), null, null, List.of(), null, null, null, compile, false)));
     }
 
     private Protocol.WorkspaceResult result(Protocol.BuildTarget... targets) {

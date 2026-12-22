@@ -12,7 +12,7 @@ namespace WayfarerWanderer.Jvm;
 /// </summary>
 public static class HostProtocol
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>The longest answer the host writes and the app reads, in characters (Protocol.LONGEST_ANSWER, the same number, of
     /// bytes). An import's is by far the longest: 62 million for Elasticsearch's 543 modules, 47 for Spring Boot's 467 and 0.7 for
@@ -163,6 +163,7 @@ public sealed record HostCompilation(
     string? Selector = null,
     IReadOnlyList<string>? Outputs = null,
     HostCompiler? Compiler = null,
+    HostKotlinCompiler? Kotlin = null,
     string? Unknown = null,
     HostJvmEnvironment? Jdk = null,
     bool Observed = false);
@@ -195,6 +196,93 @@ public sealed record HostCompiler(
     string? Generated = null,
     string? Origin = null,
     IReadOnlyDictionary<string, string>? Origins = null);
+
+/// <summary>How Kotlin is compiled, as the build has it; <see cref="JvmKotlinSettings.From"/> reads it. What the build does not set is
+/// null and has no origin; <see cref="Origins"/> says <c>unsupported</c> of what its plugin has no setting for, and <c>unknown</c> of
+/// what could not be read, both null too. What it does set has an origin, its own or else <see cref="Origin"/>.</summary>
+public sealed record HostKotlinCompiler(
+    string? PluginVersion = null,
+    string? LanguageVersion = null,
+    string? ApiVersion = null,
+    string? JvmTarget = null,
+    string? ModuleName = null,
+    string? JdkHome = null,
+    string? JdkRelease = null,
+    bool? NoJdk = null,
+    bool? NoStdlib = null,
+    bool? NoReflect = null,
+    bool? JavaParameters = null,
+    bool? Progressive = null,
+    string? JvmDefault = null,
+    bool? AllWarningsAsErrors = null,
+    IReadOnlyList<string>? OptIn = null,
+    IReadOnlyList<string>? Arguments = null,
+    IReadOnlyList<string>? PluginClasspath = null,
+    IReadOnlyList<HostPluginOption>? PluginOptions = null,
+    IReadOnlyList<HostKotlinFriend>? Friends = null,
+    IReadOnlyList<string>? Generated = null,
+    IReadOnlyList<string>? JavaOutputs = null,
+    string? Origin = null,
+    IReadOnlyDictionary<string, string>? Origins = null)
+{
+    /// <summary>What it has of an option: a word, a flag or a list; null for nothing.</summary>
+    internal object? ValueOf(JvmKotlinOption option) => option switch
+    {
+        JvmKotlinOption.PluginVersion => PluginVersion,
+        JvmKotlinOption.LanguageVersion => LanguageVersion,
+        JvmKotlinOption.ApiVersion => ApiVersion,
+        JvmKotlinOption.JvmTarget => JvmTarget,
+        JvmKotlinOption.ModuleName => ModuleName,
+        JvmKotlinOption.JdkHome => JdkHome,
+        JvmKotlinOption.JdkRelease => JdkRelease,
+        JvmKotlinOption.NoJdk => NoJdk,
+        JvmKotlinOption.NoStdlib => NoStdlib,
+        JvmKotlinOption.NoReflect => NoReflect,
+        JvmKotlinOption.JavaParameters => JavaParameters,
+        JvmKotlinOption.Progressive => Progressive,
+        JvmKotlinOption.JvmDefault => JvmDefault,
+        JvmKotlinOption.AllWarningsAsErrors => AllWarningsAsErrors,
+        JvmKotlinOption.OptIn => OptIn,
+        JvmKotlinOption.Arguments => Arguments,
+        JvmKotlinOption.PluginClasspath => PluginClasspath,
+        JvmKotlinOption.PluginOptions => PluginOptions,
+        JvmKotlinOption.Friends => Friends,
+        JvmKotlinOption.Generated => Generated,
+        _ => JavaOutputs,
+    };
+
+    /// <summary>This one with some of its options not read. Whoever asks says why beside it (<see cref="HostCompilation.Unknown"/>).</summary>
+    internal HostKotlinCompiler Without(IReadOnlySet<JvmKotlinOption> unread)
+    {
+        T? Kept<T>(JvmKotlinOption option, T? value) => unread.Contains(option) ? default : value;
+        Dictionary<string, string> origins = new(Origins ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+        foreach (JvmKotlinOption option in unread) origins[JvmKotlinSettings.Name(option)] = "unknown";
+        return this with
+        {
+            PluginVersion = Kept(JvmKotlinOption.PluginVersion, PluginVersion), LanguageVersion = Kept(JvmKotlinOption.LanguageVersion, LanguageVersion),
+            ApiVersion = Kept(JvmKotlinOption.ApiVersion, ApiVersion), JvmTarget = Kept(JvmKotlinOption.JvmTarget, JvmTarget), ModuleName = Kept(JvmKotlinOption.ModuleName, ModuleName),
+            JdkHome = Kept(JvmKotlinOption.JdkHome, JdkHome), JdkRelease = Kept(JvmKotlinOption.JdkRelease, JdkRelease), JvmDefault = Kept(JvmKotlinOption.JvmDefault, JvmDefault),
+            OptIn = Kept(JvmKotlinOption.OptIn, OptIn), Arguments = Kept(JvmKotlinOption.Arguments, Arguments), PluginClasspath = Kept(JvmKotlinOption.PluginClasspath, PluginClasspath),
+            PluginOptions = Kept(JvmKotlinOption.PluginOptions, PluginOptions), Friends = Kept(JvmKotlinOption.Friends, Friends), Generated = Kept(JvmKotlinOption.Generated, Generated),
+            JavaOutputs = Kept(JvmKotlinOption.JavaOutputs, JavaOutputs), Origins = origins,
+        };
+    }
+
+    /// <summary>Without its settings, any of which may be a secret where the build has one in it: which plugin it is by, and how many
+    /// arguments and options there are.</summary>
+    public override string ToString() => $"{nameof(HostKotlinCompiler)} {{ PluginVersion = {PluginVersion}, Arguments = {Arguments?.Count ?? 0} withheld, PluginOptions = {PluginOptions?.Count ?? 0} withheld }}";
+}
+
+/// <summary>A file or folder whose <c>internal</c> declarations a Kotlin compile sees. <see cref="Target"/> is the source set whose
+/// classes it is, where the build says which; null where only the file is known.</summary>
+public sealed record HostKotlinFriend(string Path, HostReference? Target = null);
+
+/// <summary>An option of a Kotlin compiler plugin, by the plugin's id. Its value may be a secret.</summary>
+public sealed record HostPluginOption(string Plugin, string Key, string Value)
+{
+    /// <summary>Without any of it, as <see cref="JvmKotlinPluginOption"/>.</summary>
+    public override string ToString() => $"{nameof(HostPluginOption)} {{ withheld }}";
+}
 
 public sealed record HostSourceItem(string Uri, string Kind, bool Generated);
 
@@ -244,10 +332,12 @@ public static class HostModel
 
         private readonly Dictionary<string, JvmBuildKey> builds = new(StringComparer.Ordinal);
         private readonly Dictionary<JvmModuleKey, Known> modules = [];
+        private readonly string root;
 
         public Identities(HostWorkspaceResult result, JvmBuildSystem system)
         {
             string root = Said(result.Root, "the workspace's folder");
+            this.root = Path.GetFullPath(root);
             JvmOwnerKey owner = new(system, Folder(root), PathNames.Slashed(Path.GetRelativePath(root, Said(result.BuildFile, "the workspace's build file"))));
             foreach (HostBuild build in Said(result.Builds, "its builds"))
             {
@@ -297,9 +387,12 @@ public static class HostModel
                 }
                 if (members.Count == 0 && string.IsNullOrWhiteSpace(one.Unplaced))
                     throw new InvalidDataException($"compilation {name} of module {target.Id} is of no source set, and does not say why");
-                if (one.Compiler is null && string.IsNullOrWhiteSpace(one.Unknown))
+                if (one.Language == "kotlin" ? one.Compiler is not null : one.Kotlin is not null)
+                    throw new InvalidDataException($"compilation {name} of module {target.Id} compiles {one.Language}, and has the options of {(one.Language == "kotlin" ? "Java" : "Kotlin")}");
+                if (one.Compiler is null && one.Kotlin is null && string.IsNullOrWhiteSpace(one.Unknown))
                     throw new InvalidDataException($"compilation {name} of module {target.Id} has no options, and does not say why");
                 Arguments(one.Compiler, $"compilation {name} of module {target.Id}");
+                if (one.Kotlin is { } kotlin) Kotlin(kotlin, one.Unknown, $"compilation {name} of module {target.Id}");
             }
             foreach (HostSourceSet set in target.SourceSets ?? [])
             {
@@ -319,6 +412,69 @@ public static class HostModel
             if (compiler?.Includes is { } includes && includes.Contains(null!) || compiler?.Excludes is { } excludes && excludes.Contains(null!))
                 throw new InvalidDataException($"a source pattern of the compiler of {of} is null");
         }
+
+        /// <summary>Kotlin's settings say one thing each: a value and where it is from, or none and why there is none, and no more than
+        /// the host writes. The same as the host asks of its own (<c>Protocol.KotlinCompiler.check</c>).</summary>
+        private static void Kotlin(HostKotlinCompiler kotlin, string? unknown, string of)
+        {
+            if (kotlin.Origin is not (null or "declared" or "effective" or "inferred")) throw new InvalidDataException($"{of} has its settings from {kotlin.Origin}, which is unknown here");
+            Dictionary<string, object?> values = Enum.GetValues<JvmKotlinOption>().ToDictionary(JvmKotlinSettings.Name, kotlin.ValueOf, StringComparer.Ordinal);
+            foreach (string name in kotlin.Origins?.Keys ?? [])
+                if (!values.ContainsKey(name)) throw new InvalidDataException($"{of} says where {name} is from, which is no option of Kotlin's");
+            long length = 0;
+            foreach ((string name, object? value) in values)
+            {
+                string? own = null;
+                if (kotlin.Origins?.TryGetValue(name, out own) == true && own is not ("declared" or "effective" or "inferred" or "unsupported" or "unknown"))
+                    throw new InvalidDataException($"{of} has its {name} from {own}, which is unknown here");
+                if (value is null)
+                {
+                    if (own is "declared" or "effective" or "inferred") throw new InvalidDataException($"{of} has no {name}, and says it is {own}");
+                    if (own is "unknown" && string.IsNullOrWhiteSpace(unknown)) throw new InvalidDataException($"{of} could not have its {name} read, and does not say why");
+                    continue;
+                }
+                if (own is "unsupported" or "unknown") throw new InvalidDataException($"{of} has its {name}, and says it is {own}");
+                if ((own ?? kotlin.Origin) is null) throw new InvalidDataException($"{of} has its {name}, and does not say from where");
+                InvalidDataException Lacks() => new($"an entry of the {name} of {of} is null");
+                int[]? lengths = value switch
+                {
+                    string text => [text.Length],
+                    IReadOnlyList<string> list => [.. list.Select(entry => entry?.Length ?? throw Lacks())],
+                    IReadOnlyList<HostKotlinFriend> friends => [.. friends.Select(friend => friend?.Path?.Length ?? throw Lacks())],
+                    IReadOnlyList<HostPluginOption> options => [.. options.Select(option => option is { Plugin: { } plugin, Key: { } key, Value: { } told } ? plugin.Length + key.Length + told.Length : throw Lacks())],
+                    _ => null,
+                };
+                if (lengths is null) continue;
+                if (value is not string) length += lengths.Sum(entry => (long)entry);
+                if (lengths.Length > JvmKotlinSettings.MostEntries || lengths.Any(entry => entry > JvmKotlinSettings.LongestValue) || length > JvmKotlinSettings.LongestLists)
+                    throw new InvalidDataException($"the {name} of {of} is longer than the project host writes");
+            }
+        }
+
+        /// <summary>The sets whose classes a friend is: the one the build names, else those that a compile writes classes of there, and never
+        /// by where the folder is nor by what else is written there, as resources are. Where more than one module writes there it is none
+        /// known. A path from a folder is from the workspace's, where the build tool that has the compiler read it runs.</summary>
+        public IReadOnlyList<JvmSourceSetKey> SetsOf(HostKotlinFriend friend)
+        {
+            if (friend.Target is { } target) return Set(target).Target is { } named ? [named] : [];
+            if (writers is null)
+            {
+                writers = new(PathNames.Comparer);
+                foreach (Known known in modules.Values)
+                    foreach (HostCompilation one in known.Target.Compilations ?? [])
+                        foreach (string output in one.Outputs ?? [])
+                        {
+                            if (Whole(output) is not { } whole) continue;
+                            if (!writers.TryGetValue(whole, out List<JvmSourceSetKey>? sets)) writers[whole] = sets = [];
+                            sets.AddRange(one.SourceSets.Select(set => known.Sets[set]).Where(set => !sets.Contains(set)));
+                        }
+            }
+            return Whole(friend.Path) is { } path && writers.GetValueOrDefault(path) is { } found && found.All(set => set.Module == found[0].Module) ? found : [];
+
+            string? Whole(string path) => path.Length == 0 || path.Contains('\0') ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, root));
+        }
+
+        private Dictionary<string, List<JvmSourceSetKey>>? writers;
 
         public (JvmModuleKey Key, Dictionary<string, JvmSourceSetKey> Sets, Dictionary<string, JvmCompilationKey> Compilations) Of(HostBuildTarget target)
         {
@@ -373,21 +529,30 @@ public static class HostModel
             })])
         {
             Key = key,
-            Compilations = [.. (target.Compilations ?? []).Select(one => new JvmCompilation(compilations[one.Name], one.Language, one.Target, one.Test, [.. one.SourceSets.Select(set => keys[set])])
-            {
-                Selector = one.Selector,
-                Outputs = one.Outputs ?? [],
-                Options = one.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
-                Jdk = one.Jdk is { } jdk ? Toolchain(jdk) : null,
-                Unknown = one.Unknown is { } unknown ? Secrets.WithoutUsers(unknown) : null,
-                Unplaced = one.Unplaced is { } unplaced ? Secrets.WithoutUsers(unplaced) : null,
-                Observed = one.Observed,
-            })],
+            Compilations = [.. (target.Compilations ?? []).Select(one => ToCompilation(one, compilations[one.Name], keys, known))],
             SourceSets = [.. (target.SourceSets ?? []).Select(set => ToSourceSet(set, keys[set.Key], set.Compile is { } own ? compilations[own] : null, known))],
             Problem = target.Problem is { } problem ? Secrets.WithoutUsers(problem) : null,
             ActiveProfiles = target.ActiveProfiles ?? [],
             AbsentLibraries = target.AbsentLibraries ?? [],
             Siblings = [.. (target.Siblings ?? []).Select(sibling => Sibling(sibling, known))],
+        };
+    }
+
+    private static JvmCompilation ToCompilation(HostCompilation one, JvmCompilationKey key, Dictionary<string, JvmSourceSetKey> sets, Identities known)
+    {
+        string? unread = null;
+        JvmKotlinSettings? kotlin = one.Kotlin is { } said ? JvmKotlinSettings.From(said, key.Module.Build.Owner.System, known.SetsOf, out unread) : null;
+        string? unknown = one.Unknown is null ? unread : unread is null ? one.Unknown : $"{one.Unknown}; {unread}";
+        return new(key, one.Language, one.Target, one.Test, [.. one.SourceSets.Select(set => sets[set])])
+        {
+            Selector = one.Selector,
+            Outputs = one.Outputs ?? [],
+            Options = one.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
+            Kotlin = kotlin,
+            Jdk = one.Jdk is { } jdk ? Toolchain(jdk) : null,
+            Unknown = unknown is null ? null : Secrets.WithoutUsers(unknown),
+            Unplaced = one.Unplaced is { } unplaced ? Secrets.WithoutUsers(unplaced) : null,
+            Observed = one.Observed,
         };
     }
 

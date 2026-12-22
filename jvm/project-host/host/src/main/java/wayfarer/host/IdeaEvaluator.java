@@ -1,6 +1,8 @@
 package wayfarer.host;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -61,7 +63,9 @@ final class IdeaEvaluator {
             imls = List.of(single);
         }
         Macros macros = new Macros(root, params.pathVariables());
-        Element project = projectRoot(root);
+        // What of the project's own files is too long to be read, which each module then has among its problems.
+        List<String> unread = new ArrayList<>();
+        Element project = projectRoot(root, unread);
         List<Path> inputs = new ArrayList<>(List.of(root.resolve(".idea").resolve("misc.xml"), root.resolve(".idea").resolve("modules.xml"),
                 root.resolve(".idea").resolve("kotlinc.xml")));
         inputs.addAll(imls);
@@ -69,7 +73,7 @@ final class IdeaEvaluator {
         if (Files.isDirectory(librariesFolder)) {
             inputs.add(librariesFolder);
         }
-        Map<String, Protocol.Library> projectLibraries = projectLibraries(librariesFolder);
+        Map<String, Protocol.Library> projectLibraries = projectLibraries(librariesFolder, unread);
         Map<String, Protocol.Library> globalLibraries = new LinkedHashMap<>();
         if (params.globalLibraries() != null) {
             for (Protocol.Library library : params.globalLibraries()) {
@@ -78,14 +82,25 @@ final class IdeaEvaluator {
                 }
             }
         }
-        String kotlinVersion = kotlinVersion(root);
+        Settings kotlin = new Settings(root, macros);
 
         // Order entries name a module by its name alone, which two files may share: what names both names neither, and each is
         // then chosen by where its file lies, whichever is listed first.
         List<Module> modules = new ArrayList<>();
         Map<String, List<Module>> named = new LinkedHashMap<>();
         for (Path iml : imls) {
-            Module module = readModule(iml, root, project, params, macros);
+            Module module;
+            try {
+                module = readModule(iml, root, project, params, macros);
+            } catch (TooLong refused) {
+                module = new Module();
+                module.name = stem(iml.getFileName().toString());
+                module.path = descriptor(root, iml);
+                module.dir = iml.getParent().toAbsolutePath().normalize();
+                module.unread = true;
+                module.problems.add(refused.getMessage());
+            }
+            module.problems.addAll(unread);
             modules.add(module);
             named.computeIfAbsent(module.name, name -> new ArrayList<>()).add(module);
         }
@@ -96,7 +111,7 @@ final class IdeaEvaluator {
             for (Entry entry : module.entries) {
                 if (entry.library != null) {
                     entry.coordinates = entry.library.mavenId();
-                    entry.jars = libraryJars(entry.library, module, root, macros, kotlinVersion);
+                    entry.jars = libraryJars(entry.library, module, root, macros, kotlin);
                 } else if (entry.libraryName != null) {
                     Protocol.Library library = "application".equals(entry.level) ? globalLibraries.get(entry.libraryName)
                             : projectLibraries.get(entry.libraryName);
@@ -105,7 +120,7 @@ final class IdeaEvaluator {
                         entry.jars = List.of();
                     } else {
                         entry.coordinates = library.mavenId();
-                        entry.jars = libraryJars(library, module, root, macros, kotlinVersion);
+                        entry.jars = libraryJars(library, module, root, macros, kotlin);
                     }
                 } else if (entry.moduleName != null && !named.containsKey(entry.moduleName)) {
                     module.problems.add("module " + module.name + " depends on module " + entry.moduleName + ", which the project does not list");
@@ -119,6 +134,11 @@ final class IdeaEvaluator {
         String outputRoot = null;
         Protocol.Jvm importJvm = null;
         for (Module module : modules) {
+            if (module.unread) {
+                targets.add(new Protocol.BuildTarget(module.id, Protocol.ROOT_BUILD, module.path, module.name, module.dir.toString(), List.of("java"), null, null, List.of(),
+                        List.of(), List.of(), List.of(), List.of(), String.join("; ", module.problems), List.of(), List.of()));
+                continue;
+            }
             outputRoot = outputRoot == null ? module.outputRoot : outputRoot;
             List<Protocol.DependencyModule> mainCompile = new ArrayList<>();
             List<Protocol.DependencyModule> mainRuntime = new ArrayList<>();
@@ -161,8 +181,8 @@ final class IdeaEvaluator {
             Protocol.Compiler compiler = new Protocol.Compiler(null, null, level, null, null, "UTF-8", List.of(), List.of(), List.of("-g"), null, null, List.of(), null,
                     "inferred", null);
             List<Protocol.Compilation> compilations = new ArrayList<>();
-            boolean mainJava = compilations(module, "main", module.main, module.classes, compiler, compilations);
-            boolean testJava = compilations(module, "test", module.test, module.testClasses, compiler, compilations);
+            boolean mainJava = compilations(module, "main", module.main, module.classes, compiler, kotlin, compilations);
+            boolean testJava = compilations(module, "test", module.test, module.testClasses, compiler, kotlin, compilations);
             List<Protocol.SourceSet> sets = new ArrayList<>();
             Map<String, List<Protocol.DependencyModule>> mainModules = new LinkedHashMap<>();
             mainModules.put("compile", mainCompile);
@@ -211,6 +231,8 @@ final class IdeaEvaluator {
         String path;
         Path dir;
         String outputRoot;
+        /** Whether its file is too long to be read, so that nothing below is known of it. */
+        boolean unread;
         String classes;
         String testClasses;
         final List<Protocol.SourceItem> main = new ArrayList<>();
@@ -225,6 +247,8 @@ final class IdeaEvaluator {
         boolean kotlin;
         /** Whether the module has Kotlin's facet, which IntelliJ compiles its Kotlin by. */
         boolean kotlinFacet;
+        /** That facet's configuration; null for none. */
+        Element kotlinSettings;
     }
 
     /** An order entry: a library (named at a level, or inline) or another module, with its scope and export. */
@@ -291,6 +315,7 @@ final class IdeaEvaluator {
                 if (facet.getAttribute("type").startsWith("kotlin")) {
                     module.kotlin = true;
                     module.kotlinFacet = true;
+                    module.kotlinSettings = child(facet, "configuration");
                 }
             }
         }
@@ -359,7 +384,7 @@ final class IdeaEvaluator {
 
     /** The jars of a library for a module: its class roots expanded (a jar directory's jars listed), downloaded for a
      * repository library whose jars are missing, and Kotlin's bundled runtime resolved from Maven Central. */
-    private List<String> libraryJars(Protocol.Library library, Module module, Path root, Macros macros, String kotlinVersion) {
+    private List<String> libraryJars(Protocol.Library library, Module module, Path root, Macros macros, Settings kotlin) {
         String label = library.name() == null || library.name().isBlank() ? "(unnamed library)" : library.name();
         List<String> jars = new ArrayList<>();
         List<String> kotlinArtifacts = new ArrayList<>();
@@ -411,6 +436,7 @@ final class IdeaEvaluator {
             module.problems.add(problem + " (used by library " + label + ")");
         }
         if (!kotlinArtifacts.isEmpty()) {
+            String kotlinVersion = kotlin.get().version();
             if (kotlinVersion == null) {
                 module.problems.add("library " + label + " points into IntelliJ's Kotlin plugin, and .idea/kotlinc.xml names no Kotlin version to download it at");
                 module.absent.add(label);
@@ -469,6 +495,10 @@ final class IdeaEvaluator {
             found.add(Protocol.DependencyModule.unresolved(null, modules == null ? "the project lists no module " + name : several(modules)));
             return null;
         }
+        if (modules.get(0).unread) {
+            found.add(Protocol.DependencyModule.unresolved(null, "module " + name + " could not be read"));
+            return null;
+        }
         return modules.get(0);
     }
 
@@ -498,16 +528,19 @@ final class IdeaEvaluator {
      * compiled as Java, and as Kotlin too where it is a Kotlin folder or the module has Kotlin's facet. IdeaJvmBuildAdapter
      * compiles no tests, which IntelliJ does, so nothing is named to run them.
      */
-    private static boolean compilations(Module module, String set, List<Protocol.SourceItem> sources, String output, Protocol.Compiler compiler, List<Protocol.Compilation> found) {
+    private static boolean compilations(Module module, String set, List<Protocol.SourceItem> sources, String output, Protocol.Compiler compiler, Settings kotlin,
+            List<Protocol.Compilation> found) {
         boolean test = set.equals("test");
         List<Protocol.SourceItem> code = sources.stream().filter(source -> !"resources".equals(source.kind()) && !source.generated()).toList();
         boolean java = !code.isEmpty();
         if (java) {
-            found.add(new Protocol.Compilation(set, "java", "jvm", test, List.of(set), null, test ? null : "classes", List.of(output), compiler, null, null, false));
+            found.add(new Protocol.Compilation(set, "java", "jvm", test, List.of(set), null, test ? null : "classes", List.of(output), compiler, null, null, null, false));
         }
         if (code.stream().anyMatch(source -> "kotlin".equals(source.kind())) || java && module.kotlinFacet) {
-            found.add(new Protocol.Compilation("kotlin:" + set, "kotlin", "jvm", test, List.of(set), null, null, List.of(output), null,
-                    "Kotlin's options are not imported yet, and what compiles it is not known", null, false));
+            // Its own module's main, by which module that is: another may write its classes to the same folder.
+            IdeaKotlin.Read read = kotlin.get().read(module.kotlinSettings, module.dir, test ? new Protocol.Friend(module.classes, Protocol.Reference.to(module.path, "main")) : null,
+                    sources, java ? output : null);
+            found.add(new Protocol.Compilation("kotlin:" + set, "kotlin", "jvm", test, List.of(set), null, null, List.of(output), null, read.kotlin(), read.unknown(), null, false));
         }
         return java;
     }
@@ -588,7 +621,7 @@ final class IdeaEvaluator {
         return found;
     }
 
-    private static Map<String, Protocol.Library> projectLibraries(Path folder) {
+    private static Map<String, Protocol.Library> projectLibraries(Path folder, List<String> unread) {
         Map<String, Protocol.Library> found = new LinkedHashMap<>();
         if (!Files.isDirectory(folder)) {
             return found;
@@ -598,7 +631,13 @@ final class IdeaEvaluator {
             files.forEach(sorted::add);
             sorted.sort(Comparator.naturalOrder());
             for (Path file : sorted) {
-                NodeList libraries = load(file).getElementsByTagName("library");
+                NodeList libraries;
+                try {
+                    libraries = load(file).getElementsByTagName("library");
+                } catch (TooLong refused) {
+                    unread.add(refused.getMessage());
+                    continue;
+                }
                 for (int i = 0; i < libraries.getLength(); i++) {
                     Protocol.Library library = library((Element) libraries.item(i));
                     if (library.name() != null && !library.name().isEmpty()) {
@@ -639,22 +678,6 @@ final class IdeaEvaluator {
         return new Protocol.Library(element.getAttribute("name"), classes, mavenId, transitive);
     }
 
-    /** The Kotlin version IntelliJ's JPS plugin settings name for the project; null for none. */
-    static String kotlinVersion(Path root) {
-        Path file = root.resolve(".idea").resolve("kotlinc.xml");
-        if (!Files.isRegularFile(file)) {
-            return null;
-        }
-        NodeList options = load(file).getElementsByTagName("option");
-        for (int i = 0; i < options.getLength(); i++) {
-            Element option = (Element) options.item(i);
-            if ("version".equals(option.getAttribute("name")) && !option.getAttribute("value").isBlank()) {
-                return option.getAttribute("value").strip();
-            }
-        }
-        return null;
-    }
-
     /**
      * IntelliJ's macros: {@code $PROJECT_DIR$}, {@code $MODULE_DIR$}, {@code $USER_HOME$}, {@code $MAVEN_REPOSITORY$}
      * and the path variables the import was sent. A macro none answers is reported, never left as an empty root.
@@ -687,6 +710,22 @@ final class IdeaEvaluator {
             };
         }
 
+        /** Words with the macros in them filled in, and nothing else of them changed; the names of those nobody set are added to {@code unset}. */
+        String text(String said, Path moduleDir, List<String> unset) {
+            Matcher macro = MACRO.matcher(said.replace("$MODULE_DIR$", moduleDir.toString()).replace("$PROJECT_DIR$", project.toString()));
+            StringBuilder expanded = new StringBuilder();
+            while (macro.find()) {
+                String value = value(macro.group(1));
+                if (value == null) {
+                    unset.add(macro.group(1));
+                    value = macro.group();
+                }
+                macro.appendReplacement(expanded, Matcher.quoteReplacement(value));
+            }
+            macro.appendTail(expanded);
+            return expanded.toString();
+        }
+
         String expand(String url, Path moduleDir, List<String> problems) {
             String path = url.strip();
             if (path.regionMatches(true, 0, "jar://", 0, 6)) {
@@ -698,19 +737,10 @@ final class IdeaEvaluator {
             if (bang >= 0) {
                 path = path.substring(0, bang);
             }
-            path = path.replace("$MODULE_DIR$", moduleDir.toString()).replace("$PROJECT_DIR$", project.toString());
-            Matcher macro = MACRO.matcher(path);
-            StringBuilder expanded = new StringBuilder();
-            while (macro.find()) {
-                String value = value(macro.group(1));
-                if (value == null) {
-                    problems.add("path variable " + macro.group(1) + " is not set");
-                    value = macro.group();
-                }
-                macro.appendReplacement(expanded, Matcher.quoteReplacement(value));
-            }
-            macro.appendTail(expanded);
-            path = URLDecoder.decode(expanded.toString().replace("+", "%2B"), StandardCharsets.UTF_8);
+            List<String> unset = new ArrayList<>();
+            path = text(path, moduleDir, unset);
+            unset.forEach(name -> problems.add("path variable " + name + " is not set"));
+            path = URLDecoder.decode(path.replace("+", "%2B"), StandardCharsets.UTF_8);
             if (MavenEvaluator.isWindows() && path.length() >= 3 && path.charAt(0) == '/' && path.charAt(2) == ':') {
                 path = path.substring(1);
             }
@@ -762,12 +792,18 @@ final class IdeaEvaluator {
         return new Macros(projectDir, null).expand(url, moduleDir, new ArrayList<>());
     }
 
-    private static Element projectRoot(Path root) {
+    private static Element projectRoot(Path root, List<String> unread) {
         Path misc = root.resolve(".idea").resolve("misc.xml");
         if (!Files.isRegularFile(misc)) {
             return null;
         }
-        NodeList components = load(misc).getElementsByTagName("component");
+        NodeList components;
+        try {
+            components = load(misc).getElementsByTagName("component");
+        } catch (TooLong refused) {
+            unread.add(refused.getMessage());
+            return null;
+        }
         for (int i = 0; i < components.getLength(); i++) {
             Element component = (Element) components.item(i);
             if ("ProjectRootManager".equals(component.getAttribute("name"))) {
@@ -858,9 +894,28 @@ final class IdeaEvaluator {
         return dot < 0 ? fileName : fileName.substring(0, dot);
     }
 
-    /** An IntelliJ XML file, read with DTDs and external entities refused. */
+    /** The longest XML file of a project that is read, in bytes: many times what IntelliJ writes, and what is made of it takes some times that. */
+    static final int LONGEST_XML = 8 * 1024 * 1024;
+
+    /** A file of the project longer than {@link #LONGEST_XML}, which is not read. */
+    static final class TooLong extends Problems.Problem {
+        private static final long serialVersionUID = 1L;
+
+        TooLong(Path file) {
+            super(file + " is longer than " + LONGEST_XML / (1024 * 1024) + " MB, and is not read");
+        }
+    }
+
+    /** An IntelliJ XML file, read with DTDs and external entities refused, and no further than {@link #LONGEST_XML}. */
     static Document load(Path file) {
         try {
+            byte[] read;
+            try (InputStream in = Files.newInputStream(file)) {
+                read = in.readNBytes(LONGEST_XML + 1);
+            }
+            if (read.length > LONGEST_XML) {
+                throw new TooLong(file);
+            }
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
@@ -868,9 +923,31 @@ final class IdeaEvaluator {
             factory.setExpandEntityReferences(false);
             DocumentBuilder builder = factory.newDocumentBuilder();
             builder.setErrorHandler(null);
-            return builder.parse(file.toFile());
+            return builder.parse(new ByteArrayInputStream(read), file.toUri().toString());
         } catch (ParserConfigurationException | SAXException | IOException failure) {
             throw new Problems.Problem(file + " is not an IntelliJ project file: " + failure.getMessage(), failure);
+        }
+    }
+
+    /**
+     * The project's settings for Kotlin, read as the first module with Kotlin asks for them, and once. A project without any reads no file for
+     * them and does not load what does, as a lambda in this one's place would, whose type names it.
+     */
+    private static final class Settings {
+        private final Path root;
+        private final Macros macros;
+        private IdeaKotlin read;
+
+        Settings(Path root, Macros macros) {
+            this.root = root;
+            this.macros = macros;
+        }
+
+        IdeaKotlin get() {
+            if (read == null) {
+                read = IdeaKotlin.of(root, macros);
+            }
+            return read;
         }
     }
 }

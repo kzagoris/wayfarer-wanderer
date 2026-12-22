@@ -1336,7 +1336,7 @@ public sealed class WorkspaceImportTests
         return true;
     }
 
-    private static async Task EndAllHostsAsync()
+    internal static async Task EndAllHostsAsync()
     {
         foreach (JvmProjectHost host in ProjectHosts.Current)
         {

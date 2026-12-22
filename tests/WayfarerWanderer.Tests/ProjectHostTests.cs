@@ -175,7 +175,7 @@ public sealed class ProjectHostTests
         Assert.Null(app.CompileToolchain.Requirement);
         Assert.Null(app.SourceSet("main")!.Jdk);
         JvmModule core = snapshot.Modules[0];
-        Assert.Equal(["compileJava", "compileJava21Java", "compileKotlin"], core.Compilations.Select(one => one.Key.Name));
+        Assert.Equal(["compileJava", "compileJava21Java", "compileKotlin", "compileProbeKotlin", "kotlin:shared"], core.Compilations.Select(one => one.Key.Name));
         Assert.Equal(core.Compilations[0].Key, core.SourceSet("main")!.Compile);
         Assert.Same(core.Compilations[0].Options, core.SourceSet("main")!.Compiler);
         Assert.Equal([core.SourceSet("main")!.Key], core.Compilations[1].Sets);
@@ -184,9 +184,26 @@ public sealed class ProjectHostTests
         Assert.Equal(new JvmOptionSource(JvmOptionOrigin.Unknown), core.Compilations[1].Options!.OriginOf(JvmOption.Arguments));
         Assert.Equal(new JvmToolchain(null, null, null), core.Compilations[1].Jdk);
         Assert.Equal((false, true), (core.Compilations[0].Observed, core.Compilations[1].Observed));
-        Assert.Equal(("kotlin", null, "Kotlin's options are not imported yet"), (core.Compilations[2].Language, core.Compilations[2].Options, core.Compilations[2].Unknown));
-        Assert.Empty(core.Compilations[2].Sets);
-        Assert.Contains("in no source set", core.Compilations[2].Unplaced, StringComparison.Ordinal);
+        JvmKotlinSettings full = core.Compilations[2].Kotlin!, probe = core.Compilations[3].Kotlin!;
+        Assert.Equal(("kotlin", null, null), (core.Compilations[2].Language, core.Compilations[2].Options, core.Compilations[2].Unknown));
+        Assert.Equal(("2.4.21", "2.3", "2.2", "17", "core", "/jdks/corretto-8", "8", "no-compatibility"),
+            (full.PluginVersion, full.LanguageVersion, full.ApiVersion, full.JvmTarget, full.ModuleName, full.JdkHome, full.JdkRelease, full.JvmDefault));
+        Assert.Equal((false, true, true, true, false, true), (full.NoJdk, full.NoStdlib, full.NoReflect, full.JavaParameters, full.Progressive, full.AllWarningsAsErrors));
+        Assert.Equal(new JvmOptionSource(JvmOptionOrigin.Effective, "jvmTarget 1.8"), full.SourceOf(JvmKotlinOption.JvmTarget));
+        Assert.Equal(["example.Risky", "example.Risky"], full.OptIn!);
+        Assert.Equal(["-Xcontext-parameters"], full.OtherArguments);
+        Assert.Equal([new("org.jetbrains.kotlin.allopen", "annotation", "example.Open"), new("org.jetbrains.kotlin.allopen", "annotation", "example.Free")], full.PluginOptions!);
+        Assert.Equal([1, 0], full.Friends!.Select(friend => friend.Sets.Count));
+        Assert.Equal(core.SourceSet("main")!.Key, full.Friends![0].Sets[0]);
+        Assert.Single(full.PluginClasspath!);
+        Assert.Single(full.Generated!);
+        Assert.Single(full.JavaOutputs!);
+        Assert.Equal(("", 0, 0, 0), (probe.ApiVersion, probe.OptIn!.Count, probe.Arguments!.Count, probe.PluginOptions!.Count));
+        Assert.Equal((null, JvmOptionOrigin.Unsupported, JvmOptionOrigin.Unknown), (probe.SourceOf(JvmKotlinOption.JvmTarget), probe.SourceOf(JvmKotlinOption.JdkRelease)!.Origin,
+            probe.SourceOf(JvmKotlinOption.PluginClasspath)!.Origin));
+        Assert.Equal((null, null, "the task that compiles its Kotlin is not known"), (core.Compilations[4].Kotlin, core.Compilations[4].Options, core.Compilations[4].Unknown));
+        Assert.Empty(core.Compilations[4].Sets);
+        Assert.Contains("in no source set", core.Compilations[4].Unplaced, StringComparison.Ordinal);
         Assert.Empty(app.SourceSet("main")!.Languages);
         Assert.Equal([":core:generateVersion"], Assert.Single(snapshot.Modules[0].SourceSet("main")!.Generators).Producers);
         Assert.Equal([new JvmSibling("app", "test-jar", "tests", "test") { Unresolved = "the build : has no module :app" }], snapshot.Modules[0].Siblings);
@@ -244,11 +261,12 @@ public sealed class ProjectHostTests
 
     /// <summary>A host staged by another version is told by its first line, whatever else that says.</summary>
     [Theory]
-    [InlineData("""{"id":0,"result":{"protocol":3,"java":{"home":"/jdk","version":"24","feature":24,"vendor":null},"pid":1}}""", "speaks protocol 3, and Wayfarer speaks 4")]
-    [InlineData("""{"id":0,"result":{"protocol":5,"runtime":"/jdk"}}""", "speaks protocol 5, and Wayfarer speaks 4")]
+    [InlineData("""{"id":0,"result":{"protocol":3,"java":{"home":"/jdk","version":"24","feature":24,"vendor":null},"pid":1}}""", "speaks protocol 3, and Wayfarer speaks 5")]
+    [InlineData("""{"id":0,"result":{"protocol":4,"runtime":"/jdk"}}""", "speaks protocol 4, and Wayfarer speaks 5")]
+    [InlineData("""{"id":0,"result":{"protocol":6,"runtime":"/jdk"}}""", "speaks protocol 6, and Wayfarer speaks 5")]
     [InlineData("""{"id":0,"result":{"java":null}}""", "did not say which protocol it speaks")]
-    [InlineData("""{"id":0,"result":{"protocol":4}}""", "did not say which JVM it runs on")]
-    [InlineData("""{"id":0,"result":{"protocol":4,"java":7}}""", "first line does not read")]
+    [InlineData("""{"id":0,"result":{"protocol":5}}""", "did not say which JVM it runs on")]
+    [InlineData("""{"id":0,"result":{"protocol":5,"java":7}}""", "first line does not read")]
     [InlineData("""{"id":0,"result":{"proto""", "first line does not read")]
     public void AFirstLineThatIsNotThisVersionsSaysSo(string line, string said) =>
         Assert.Contains(said, Assert.Throws<ProjectHostFailed>(() => JvmProjectHost.ReadReady(line)).Reason, StringComparison.Ordinal);

@@ -118,9 +118,9 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ### Phase 8 — Capture Kotlin JVM settings during the existing import
 
-- [ ] Add internal Kotlin contributors beside Gradle `WayfarerModelBuilder.java` and Maven `Targets.java`. Inspect configured compile tasks and effective Kotlin plugin executions. Isolate plugin-version differences and absent plugins. Reuse shared project and dependency inputs. Do not execute compile tasks merely to inspect them.
-- [ ] Carry language/API versions, JVM target, opt-ins, plugin classpaths and options, ordered free arguments, friend visibility, generated roots and associated Java outputs through both protocol ends. Model missing, unsupported and explicitly empty values distinctly. Never grant friend visibility just because a set is a test.
-- [ ] Characterize IDEA-only Kotlin projects and existing server support. Read supported project settings or record the gap as a cutover blocker. Keep the production Kotlin server unchanged.
+- [x] Add internal Kotlin contributors beside Gradle `WayfarerModelBuilder.java` and Maven `Targets.java`. Inspect configured compile tasks and effective Kotlin plugin executions. Isolate plugin-version differences and absent plugins. Reuse shared project and dependency inputs. Do not execute compile tasks merely to inspect them.
+- [x] Carry language/API versions, JVM target, opt-ins, plugin classpaths and options, ordered free arguments, friend visibility, generated roots and associated Java outputs through both protocol ends. Model missing, unsupported and explicitly empty values distinctly. Never grant friend visibility just because a set is a test.
+- [x] Characterize IDEA-only Kotlin projects and existing server support. Read supported project settings or record the gap as a cutover blocker. Keep the production Kotlin server unchanged.
 - **Exit** — New `KotlinImportTests` and `ProjectHostTests` cover Maven profiles, Gradle custom sets, plugins absent/present, conflicting Java/Kotlin targets and test access to internal declarations. Assert one owner evaluation for the new contributors and no Kotlin work for Java-only projects.
 
 ### Phase 9 — Prove the Kotlin export before enabling it

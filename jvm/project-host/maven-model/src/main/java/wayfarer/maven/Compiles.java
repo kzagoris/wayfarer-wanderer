@@ -315,7 +315,7 @@ final class Compiles {
         return values;
     }
 
-    private static Xpp3Dom child(PluginExecution execution, String name) {
+    static Xpp3Dom child(PluginExecution execution, String name) {
         return execution != null && execution.getConfiguration() instanceof Xpp3Dom configuration ? configuration.getChild(name) : null;
     }
 
@@ -328,7 +328,7 @@ final class Compiles {
         return value == null || value.isBlank() || value.contains("${") ? null : value.strip();
     }
 
-    private static String first(String... values) {
+    static String first(String... values) {
         for (String value : values) {
             if (value != null) {
                 return value;
@@ -341,16 +341,16 @@ final class Compiles {
     static final class Processors {
         private final RepositorySystem repositories;
         private final RepositorySystemSession session;
-        private final Map<String, List<String>> known;
+        private final Map<String, Resolved> known;
         private final Consumer<String> problem;
         private final boolean asks;
 
         /** {@code known} keeps what was resolved, as the modules of a build mostly share one processor path. */
-        Processors(RepositorySystem repositories, RepositorySystemSession session, Map<String, List<String>> known, Consumer<String> problem) {
+        Processors(RepositorySystem repositories, RepositorySystemSession session, Map<String, Resolved> known, Consumer<String> problem) {
             this(repositories, session, known, problem, true);
         }
 
-        private Processors(RepositorySystem repositories, RepositorySystemSession session, Map<String, List<String>> known, Consumer<String> problem, boolean asks) {
+        private Processors(RepositorySystem repositories, RepositorySystemSession session, Map<String, Resolved> known, Consumer<String> problem, boolean asks) {
             this.repositories = repositories;
             this.session = session;
             this.known = known;
@@ -396,6 +396,32 @@ final class Compiles {
                 project.getDependencyManagement().getDependencies()
                         .forEach(managed -> collect.addManagedDependency(RepositoryUtils.toDependency(managed, session.getArtifactTypeRegistry())));
             }
+            Resolved resolved = resolve(collect, "annotation processors");
+            return resolved == null ? null : resolved.files();
+        }
+
+        /** What a plugin's own dependencies are, each with what it needs, as the Kotlin plugin asks for them; null where one is not to be had. */
+        List<String> resolve(MavenProject project, Plugin plugin) {
+            List<String> files = new ArrayList<>();
+            for (Dependency dependency : plugin.getDependencies()) {
+                CollectRequest collect = new CollectRequest();
+                collect.setRepositories(project.getRemotePluginRepositories());
+                collect.addDependency(RepositoryUtils.toDependency(dependency, session.getArtifactTypeRegistry()));
+                Resolved resolved = resolve(collect, "the Kotlin compiler's plugins");
+                if (resolved == null || !resolved.whole()) {
+                    return null;
+                }
+                files.addAll(resolved.files());
+            }
+            return files;
+        }
+
+        /** The files a request comes to, and whether they are all it asks for. */
+        record Resolved(List<String> files, boolean whole) {
+        }
+
+        /** Null where it is not known already and nothing is to be asked. What fails is told the first time. */
+        private Resolved resolve(CollectRequest collect, String what) {
             StringBuilder named = new StringBuilder();
             for (org.eclipse.aether.graph.Dependency dependency : collect.getDependencies()) {
                 named.append(dependency).append(' ');
@@ -408,23 +434,26 @@ final class Compiles {
             if (!asks) {
                 return null;
             }
-            DependencyResult resolved;
+            DependencyResult result;
+            boolean whole = true;
             try {
-                resolved = repositories.resolveDependencies(session, new DependencyRequest(collect, null));
+                result = repositories.resolveDependencies(session, new DependencyRequest(collect, null));
             } catch (DependencyResolutionException failure) {
-                problem.accept("annotation processors: " + failure.getMessage());
-                resolved = failure.getResult();
+                problem.accept(what + ": " + failure.getMessage());
+                whole = false;
+                result = failure.getResult();
             }
             List<String> files = new ArrayList<>();
-            if (resolved != null) {
-                for (ArtifactResult one : resolved.getArtifactResults()) {
+            if (result != null) {
+                for (ArtifactResult one : result.getArtifactResults()) {
                     if (one.isResolved() && one.getArtifact().getFile() != null) {
                         files.add(one.getArtifact().getFile().getPath());
                     }
                 }
             }
-            known.put(key, files);
-            return files;
+            Resolved resolved = new Resolved(files, whole);
+            known.put(key, resolved);
+            return resolved;
         }
 
         /** The version dependencyManagement, or a dependency, gives a processor named without one. */

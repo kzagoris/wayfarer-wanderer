@@ -133,6 +133,8 @@ public sealed class CompilationModelTests
         { "no reason", "compilation compileJava of module app is of no source set, and does not say why" },
         { "no options", "compilation compileJava of module app has no options, and does not say why" },
         { "kotlin own", "the source set main of module app names compileKotlin, which compiles kotlin and not its Java" },
+        { "kotlin of java", "compilation compileJava of module app compiles java, and has the options of Kotlin" },
+        { "java of kotlin", "compilation compileJava of module app compiles kotlin, and has the options of Java" },
         { "null argument", "an argument of the compiler of compilation compileJava of module app is null" },
         { "null set argument", "an argument of the compiler of the source set main of module app is null" },
     };
@@ -155,7 +157,9 @@ public sealed class CompilationModelTests
             "target" => Module("app", [compile with { Target = "js" }]),
             "no reason" => Module("app", [Compile("compileJava")]),
             "no options" => Module("app", [compile with { Compiler = null }]),
-            "kotlin own" => Module("app", [Compile("compileKotlin", "main") with { Language = "kotlin" }], "compileKotlin"),
+            "kotlin own" => Module("app", [Compile("compileKotlin", "main") with { Language = "kotlin", Compiler = null, Kotlin = new() }], "compileKotlin"),
+            "kotlin of java" => Module("app", [compile with { Kotlin = new() }]),
+            "java of kotlin" => Module("app", [compile with { Language = "kotlin" }]),
             "null argument" => Module("app", [compile with { Compiler = new(Arguments: ["-parameters", null!]) }]),
             "null set argument" => Module("app", null) with { SourceSets = [new("app:main", "main", "main", false, null, null, null, new(Arguments: [null!]))] },
             "no name" => Module("app", [compile with { Name = null! }]),
@@ -219,7 +223,7 @@ public sealed class CompilationModelTests
 
             // One the version before kept has no compilations to miss: it is no cache.
             JsonNode old = JsonNode.Parse(File.ReadAllText(cache))!;
-            old["version"] = 9;
+            old["version"] = 10;
             File.WriteAllText(cache, old.ToJsonString());
             Assert.Null(WorkspaceModelCache.Read(cache, root));
         }
@@ -465,9 +469,9 @@ public sealed class CompilationModelTests
         }, cancel);
     }
 
-    /// <summary>A Kotlin compile is there where its plugin has a task for it, with nothing said of its options.</summary>
+    /// <summary>A Kotlin compile is there where its plugin has a task for it, with its own settings and none of Java's.</summary>
     [Fact]
-    public async Task KotlinsCompileIsKnownAndItsOptionsAreNot()
+    public async Task KotlinsCompileIsKnownWithItsOwnSettings()
     {
         string root = WorkspaceImportTests.Copy("gradle");
         await ImportedAsync(root, (snapshot, _) =>
@@ -475,8 +479,7 @@ public sealed class CompilationModelTests
             JvmModule app = snapshot.Module("app")!, library = snapshot.Module("library")!;
             JvmCompilation kotlin = Named(app, "compileKotlin");
             Assert.Equal((":app:compileKotlin", "kotlin", "jvm", "main"), (kotlin.Selector, kotlin.Language, kotlin.Target, SetsOf(app, "compileKotlin")));
-            Assert.Null(kotlin.Options);
-            Assert.Contains("not imported", kotlin.Unknown, StringComparison.Ordinal);
+            Assert.Equal((null, null, "2.4.20"), (kotlin.Options, kotlin.Unknown, kotlin.Kotlin!.PluginVersion));
             Assert.EndsWith(Path.Combine("classes", "kotlin", "main"), Assert.Single(kotlin.Outputs), StringComparison.Ordinal);
             // The set's own is its Java's.
             Assert.Equal("compileJava", app.SourceSet("main")!.Compile!.Name);
@@ -592,8 +595,7 @@ public sealed class CompilationModelTests
 
             // The Java one and the Kotlin one are both called compile.
             JvmCompilation kotlin = Named(Of("mixed"), "kotlin:compile@compile");
-            Assert.Equal(("kotlin", null, "main"), (kotlin.Language, kotlin.Options, SetsOf(Of("mixed"), "kotlin:compile@compile")));
-            Assert.Contains("not imported", kotlin.Unknown, StringComparison.Ordinal);
+            Assert.Equal(("kotlin", null, "main", "2.2.20", null), (kotlin.Language, kotlin.Options, SetsOf(Of("mixed"), "kotlin:compile@compile"), kotlin.Kotlin!.PluginVersion, kotlin.Unknown));
             Assert.DoesNotContain(Of("mixed").Compilations, one => one.Key.Name.EndsWith("@off", StringComparison.Ordinal));
         }, TestContext.Current.CancellationToken);
     }
@@ -655,8 +657,8 @@ public sealed class CompilationModelTests
             Assert.Equal(projects, none.Compiler!.Release);
             Assert.Equal(17, Assert.Single(snapshot.Module("resources")!.SourceSets).Compiler!.Release);
             JvmCompilation kotlin = Named(snapshot.Module("mixed")!, "kotlin:main");
-            Assert.Equal((null, null), (kotlin.Selector, kotlin.Options));
-            Assert.Contains("not known", kotlin.Unknown, StringComparison.Ordinal);
+            Assert.Equal((null, null, null), (kotlin.Selector, kotlin.Options, kotlin.Unknown));
+            Assert.Null(kotlin.Kotlin!.SourceOf(JvmKotlinOption.JvmTarget));
         }, cancel);
     }
 

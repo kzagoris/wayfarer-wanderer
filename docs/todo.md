@@ -52,9 +52,22 @@ Seconds until Go to Declaration answered, the server's own import / `workspace.j
 - **No fallback to the server's own import.** JetBrains calls the format temporary but likely to stay for a while, and to
   support multiplatform as Gradle import does (Kotlin/kotlin-lsp issue 153). A model the server refuses is said as a problem.
   An expired server is replaced by JetBrains' latest (`LatestKotlinAsync`), so each new release is to be tried with the format.
-- **Kotlin compiler settings in the model:** language and API version, JVM target, opt-ins, other arguments, compiler plugins
-  and their options, and whose `internal` a set sees. IntelliJ's `KotlinGradleModelBuilder` reads them in its one Gradle sync.
-  Maven's come from the Kotlin plugin's configuration.
+- **Kotlin compiler settings in the model:** there since phase 8 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md)
+  (`JvmCompilation.Kotlin`), read in the one import: versions, JVM target, opt-ins, arguments, compiler plugins and their options, and whose
+  `internal` a compile sees, each with where it is from or why it is not known. Only the tests and their dump read them yet.
+- **What of them is not known, and is not guessed:**
+  - *Gradle:* a JDK given to one Kotlin task apart from the project's toolchain (`kotlinJavaToolchain`), as only the plugin's internals tell its
+    home: the compilation says it runs on its module's. Of the generated folders, one that the build gives a set with no task that writes it
+    (the compile only depends on that), and KSP's where its plugin gives them to the compile alone. A setting that a task makes. The JVM
+    default mode where `kotlin-dsl` rewrites an `-Xjvm-default` argument, which it does by its version.
+  - *Maven:* the options that a compiler plugin adds of itself, for those but `all-open`, `spring`, `no-arg`, `sam-with-receiver`,
+    `kotlinx-serialization`, `power-assert` and `jpa` (not between Kotlin 2.2.20 and 2.4.20): `pluginOptions` is then unread. The JDK that
+    maven-toolchains-plugin chooses is the module's. The standard library that the plugin adds as a Maven extension (2.4.20) is not on the classpath.
+- **Cutover blocker: projects IntelliJ builds itself.** Their files hold what a person changed and no default, and these are needed before the Kotlin
+  server is given such a project: the language and API version and the JVM target of a project that names none (the bundled compiler's of
+  whichever IntelliJ opens it); the module name the compiler is given; the compiler plugins that IntelliJ's own plugins add (all-open, no-arg,
+  serialization are options in a facet, and their jars are IntelliJ's); a facet of the form written before version 2; modules made friends by an
+  imported Gradle or Maven project (`additionalVisibleModuleNames`, whose friends are unread). What is read: `.idea/kotlinc.xml` and a facet's own settings, in both forms.
 - **Multiplatform and Android modules.** Wayfarer's import knows `org.jetbrains.kotlin.jvm` alone, so these have to be in its model
   before the switch: with no fallback they would lose the Kotlin support they have from the server's import.
 - **Check:** the server's exported `workspace.json` against Wayfarer's for the same project, then errors and navigation in both.

@@ -58,6 +58,7 @@ Every use in `src` of `JvmModule.SourceRoots`, `JvmModule.Classpath`, `SourceSet
 | `JdtlsLombok` | `Classpath.Compile`, every set's | one agent for the whole server, taken as it starts: the newest of the project on purpose | stays |
 | `Profiling/JvmMethodSourceResolver` | all `SourceRoots` | a recording names a class, not a module; the target's folders come first | 13 |
 | `Profiling/JvmProfilingLaunch`, `Profiling/JcmdClient`, `GeneratedSources` | by key | by key; tools of any module's JDK | stays |
+| `JvmCompilation.Kotlin` (`JvmKotlinSettings`, phase 8) | the Kotlin compilations' settings | nothing in the app: the tests and the `EffectiveContexts` dump alone | 9 projects it for the Kotlin server, 11 gives it |
 
 ## Looked at and changed
 
