@@ -6,6 +6,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
@@ -131,11 +132,14 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     });
 
     [McpServerTool(Name = McpTools.Workspace, Title = "The workspace", ReadOnly = true), Description(
-        "The open folder, its build system (Maven, Gradle or IntelliJ) and modules (each with its folder and source roots), the " +
+        "The open folder, its build system (Maven, Gradle or IntelliJ) and modules (each with its folder and source roots, and older where they are an earlier import's), the " +
         "run configurations as the toolbar lists them (Gradle's saved ones with their task, then each module's main classes; " +
         "the one Run starts marked chosen), whether the folder is trusted, the import's and the language servers' " +
         "state, and the open files (unsaved marked) with the active one and its caret.")]
     public Task<Workspace> GetWorkspace(CancellationToken cancel = default) => OnUi(cancel, async () => Held(await WorkspaceNowAsync(cancel)));
+
+    /// <summary>Called once the disk was asked which source folders are there: a seam for tests.</summary>
+    internal static Func<Task>? WorkspaceLooked { get; set; }
 
     /// <summary>The workspace as the window has it, once the folder it opens is open.</summary>
     private async Task<Workspace> WorkspaceNowAsync(CancellationToken cancel)
@@ -143,12 +147,36 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         await OpenedAsync(cancel);
         ProjectSession? session = window.Session;
         WorkspaceSnapshot? snapshot = session?.Snapshot;
+        IReadOnlyList<ModuleInfo> Modules(Func<string, bool> there)
+        {
+            string? open = window.Folder;
+            return snapshot is null ? [] : [.. snapshot.Modules.Select(m => new ModuleInfo(m.Name, Relative(m.Root, open),
+                [.. m.SourceRoots.Where(r => there(r.Path)).Select(r => $"{Relative(r.Path, open)} ({SourceKind(r.Kind)})").Distinct(StringComparer.Ordinal)])
+            {
+                Older = snapshot.Retained.Contains(m.Key) ? "of an earlier import: the module could not be read now" : null,
+            })];
+        }
+        IReadOnlyList<ModuleInfo> modules;
+        for (int tries = 0; ; tries++)
+        {
+            // Which of the folders are there is asked of the disk, off the window's thread.
+            HashSet<string> there = await Task.Run(() => (snapshot?.Modules ?? []).SelectMany(m => m.SourceRoots).Select(r => r.Path).Distinct(StringComparer.Ordinal).Where(Directory.Exists).ToHashSet(StringComparer.Ordinal), cancel);
+            await (WorkspaceLooked?.Invoke() ?? Task.CompletedTask);
+            // All that is told is of one model, the one there is: where it was read again meanwhile, or another folder opened, it is asked again.
+            bool same = window.Session == session && ReferenceEquals(session?.Snapshot, snapshot);
+            (session, snapshot) = (window.Session, window.Session?.Snapshot);
+            if (same || tries == 2)
+            {
+                // Of a model that is another each time every folder is listed, there or not.
+                modules = Modules(same ? there.Contains : _ => true);
+                break;
+            }
+        }
         IReadOnlyList<string> runs = window.AgentRunConfigurations();
         return new Workspace(
             window.Folder,
             snapshot?.BuildSystem.ToString(),
-            snapshot is null ? [] : [.. snapshot.Modules.Select(m => new ModuleInfo(m.Name, Relative(m.Root),
-                [.. m.SourceRoots.Where(r => Directory.Exists(r.Path)).Select(r => $"{Relative(r.Path)} ({SourceKind(r.Kind)})")]))],
+            modules,
             runs,
             [.. window.OpenFiles().Select(f => f.Modified ? $"{Relative(f.Path)} (unsaved)" : Relative(f.Path))],
             window.SourcePath is { } shown ? Relative(shown) : null)
@@ -572,7 +600,9 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
             : throw new InvalidOperationException($"{given} is not a path {Product.Name} reads: it would reach another machine or a device");
     }
 
-    private string Relative(string path) => window.Folder is { } folder && PathNames.IsUnder(path, folder)
+    private string Relative(string path) => Relative(path, window.Folder);
+
+    private static string Relative(string path, string? open) => open is { } folder && PathNames.IsUnder(path, folder)
         ? Path.GetRelativePath(folder, path)
         : path;
 }
@@ -604,7 +634,12 @@ public sealed record Workspace(
 }
 
 /// <summary>A module as workspace lists it: its name, folder and source roots that exist, each with its kind.</summary>
-public sealed record ModuleInfo(string Name, string Path, IReadOnlyList<string> SourceRoots);
+public sealed record ModuleInfo(string Name, string Path, IReadOnlyList<string> SourceRoots)
+{
+    /// <summary>Why what is said of the module is older than its build file; null where it is not.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Older { get; init; }
+}
 
 public sealed record Finding(string Severity, string? Code, string Message, string? Path, int Line, int Column);
 

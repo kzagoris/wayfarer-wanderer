@@ -328,6 +328,7 @@ public sealed partial class EditorWindow : Window
         ResetSemanticSession();
         ResetBreakpoints();
         jdkExceptions = null;
+        ForgetOwners();
         ForgetPlaces();
         ResetOpenDocuments(keepReleaseNotes: previous is null);
         FxmlPreviews.Restart();
@@ -373,11 +374,15 @@ public sealed partial class EditorWindow : Window
         BindSoundCues(opened);
         FollowFxmlBuilds(opened);
         // A build file changed and the folder was imported again: the tree shows the new model, or the kept one stale.
+        opened.AnswersReady += _ =>
+        {
+            if (Session == opened && !closing) AskOwnersAgain();
+        };
         opened.SnapshotChanged += () =>
         {
             if (Session != opened) return;
             ForgetConsoleLinks();
-            Explorer.Update(opened.Snapshot);
+            IdeErrors.Observe(Explorer.UpdateAsync(opened.Snapshot));
             ShowMissingJdks();
             // The running language servers learn the new model; a failed import leaves them on the last good one.
             if (!opened.IsStale && opened.Snapshot is { } snapshot) ReloadLanguageModels(snapshot);
@@ -423,7 +428,8 @@ public sealed partial class EditorWindow : Window
         }
         await git;
         if (request != workspaceRequest || closing) return;
-        Explorer.Update(opened.Snapshot);
+        await Explorer.UpdateAsync(opened.Snapshot);
+        if (request != workspaceRequest || closing) return;
         ShowMissingJdks();
         // A first start shows Build as the folder opens, unless a bottom window already is; after that the layout kept says
         // what is open.
@@ -577,16 +583,9 @@ public sealed partial class EditorWindow : Window
         tool.ActionRequested += (_, action) => Actions.TryExecute(action);
         tool.CaseChosen += (_, chosen) =>
         {
-            if (chosen.SourcePath is { Length: > 0 } path && File.Exists(path))
-            {
-                NavigateTo(path, new TextPosition(Math.Max(0, (chosen.Line ?? 1) - 1), 0));
-            }
-            else if (ResolveTestCaseSource(chosen) is { } resolved)
-            {
-                // Real reports omit the source path for passing tests (and carry only a file name in a failure's
-                // stack): the test's own source is found by scanning the module's test roots for its method.
-                NavigateTo(resolved.Path, new TextPosition(Math.Max(0, resolved.Line - 1), 0));
-            }
+            // Real reports omit the source path for passing tests (and carry only a file name in a failure's
+            // stack): the test's own source is found by scanning the module's test roots for its method.
+            IdeErrors.Observe(GoToTestCaseAsync(chosen));
         };
         tool.LinkChosen += (_, target) => OpenConsoleLink(target);
         tool.DiffRequested += (_, chosen) => IdeErrors.Observe(ShowTestDiffAsync(chosen));
@@ -689,7 +688,7 @@ public sealed partial class EditorWindow : Window
             WhyNot = WhyNotTests,
             TitleNow = () => RunTestsTitleNow(debug: false),
         });
-        Actions.Add(new EditorAction(EditorActions.DebugTests, "Debug Tests", () => Session is { IsRunning: false }, () => StartTarget(LaunchMode.Debug, ResolveCaretTarget()))
+        Actions.Add(new EditorAction(EditorActions.DebugTests, "Debug Tests", () => Session is { IsRunning: false }, () => StartCaretTarget(LaunchMode.Debug))
         {
             WhyNot = WhyNotTests,
             TitleNow = () => RunTestsTitleNow(debug: true),
@@ -726,20 +725,9 @@ public sealed partial class EditorWindow : Window
         AddHotReloadActions();
     }
 
-    /// <summary>The module the open file is in, else the project's first.</summary>
-    private JvmModule? CurrentModule() => OpenFileModule() ?? Session?.Snapshot?.Modules.FirstOrDefault();
-
-    /// <summary>The module the open file is in, the innermost where modules nest; null with no file open or outside them.</summary>
-    private JvmModule? OpenFileModule() => SourcePath is { } path ? ModuleOfFile(path) : null;
-
-    private JvmModule? ModuleOfFile(string path) => Session?.Snapshot?.Modules
-        .Where(module => PathNames.IsUnder(path, module.Root))
-        .OrderByDescending(module => module.Root.Length)
-        .FirstOrDefault();
-
     /// <summary>Run Tests: the test method or class at the caret, the Explorer's chosen file, package or module, a
     /// file's <c>main</c>, else the active module's tests (see <see cref="ResolveCaretTarget"/>).</summary>
-    private void TestCurrent() => StartTarget(LaunchMode.Run, ResolveCaretTarget());
+    private void TestCurrent() => StartCaretTarget(LaunchMode.Run);
 
     private void RunCurrent()
     {

@@ -306,7 +306,7 @@ public sealed class WorkspaceQueries
             foreach (Compiler compiler in folder.Compiles)
             {
                 if (compiler.Compilation.Language != language) continue;
-                if (folder.Patterns && !AntPatterns.Takes(match.Relative.Length > 0 ? match.Relative : System.IO.Path.GetFileName(match.File), compiler.Includes, compiler.Excludes))
+                if (!Takes(match, compiler))
                 {
                     excluded = true;
                     continue;
@@ -333,6 +333,31 @@ public sealed class WorkspaceQueries
             : JvmUncompiled.FailedModule;
         return new(path, members, contexts) { Uncompiled = uncompiled };
     }
+
+    /// <summary>The sets a folder of which holds a file by its full path, for <see cref="JvmFileOwners"/>, which orders them: a set is there once for each
+    /// folder of it. <paramref name="leftOut"/> is set where a pattern leaves the file out of a compilation.</summary>
+    internal List<JvmFileOwner> OwnersOf(string full, ref bool leftOut)
+    {
+        List<Match> found = [];
+        Walk(full, found);
+        string? language = JvmLanguageSession.LanguageOf(full);
+        List<JvmFileOwner> owners = [];
+        foreach (Match match in found)
+        {
+            if (match.Folder.Set is not { } set) continue;
+            bool compiled = false;
+            foreach (Compiler compiler in match.Folder.Compiles.Where(one => one.Compilation.Language == language))
+            {
+                if (Takes(match, compiler)) compiled = true;
+                else leftOut = true;
+            }
+            owners.Add(new(match.Folder.Module, set, match.Folder.Path, compiled, match.Depth) { IsTest = set.IsTest, Kind = match.Folder.Kind, Relative = match.Relative });
+        }
+        return owners;
+    }
+
+    private static bool Takes(Match match, Compiler compiler) => !match.Folder.Patterns
+        || AntPatterns.Takes(match.Relative.Length > 0 ? match.Relative : System.IO.Path.GetFileName(match.File), compiler.Includes, compiler.Excludes);
 
     /// <summary>Whether the build has a file, as the path is given: it is in a folder of one of its sets, or below a module that failed.</summary>
     public bool Has(string path)
@@ -436,7 +461,7 @@ public sealed class WorkspaceQueries
     /// <summary>A production main first, then other production sets, then tests.</summary>
     private static int Rank(JvmCompilation compilation) => compilation.IsTest ? 2 : compilation.Sets.Any(set => set.Name == "main") ? 0 : 1;
 
-    private static int Rank(JvmSourceSet? set) => set is null ? 3 : set.IsTest ? 2 : set.Name == "main" ? 0 : 1;
+    internal static int Rank(JvmSourceSet? set) => set is null ? 3 : set.IsTest ? 2 : set.Key.Name == "main" ? 0 : 1;
 
     private static string Stable(JvmCompilationKey key) => $"{key.Module.Build.Root}\n{key.Module.Path}\n{key.Name}";
 
@@ -483,7 +508,7 @@ public sealed class WorkspaceQueries
     private sealed record Compiler(JvmCompilation Compilation, IReadOnlyList<string> Includes, IReadOnlyList<string> Excludes);
 
     /// <summary>A folder of the build, and what compiles the files in it.</summary>
-    private sealed record Folder(string Path, JvmModule Module, JvmSourceSet? Set, JvmFileRole Role, IReadOnlyList<Compiler> Compiles, bool Patterns);
+    private sealed record Folder(string Path, JvmModule Module, JvmSourceSet? Set, JvmFileRole Role, IReadOnlyList<Compiler> Compiles, bool Patterns, JvmSourceKind? Kind = null);
 
     /// <summary>A folder that holds a file: <paramref name="Depth"/> is the length of its spelling, <paramref name="Relative"/> the way to the
     /// file in forward slashes, <paramref name="File"/> the path that was looked up.</summary>
@@ -687,39 +712,9 @@ public sealed class WorkspaceQueries
                 {
                     if (!Sets.TryAdd(set.Key, new(module, set, Resolve))) continue;
                     IReadOnlyList<Compiler> compiles = CompilersOf(set.Key);
-                    Compiler[] Of(string? language) => [.. compiles.Where(compiler => language is null || compiler.Compilation.Language == language)];
-                    Compiler[] own = set.Compile is { } key ? [.. compiles.Where(compiler => compiler.Compilation.Key == key)] : [];
-                    // A root is had once in each role and language it is of; another folder that is one of them is had as that root.
-                    Dictionary<string, List<string>> taken = new(PathNames.Comparer);
-                    void Add(string? path, JvmFileRole role, IReadOnlyList<Compiler> by, bool patterns, string? root = null)
-                    {
-                        if (path is null || Full(path) is not { } full) return;
-                        if (taken.TryGetValue(full, out List<string>? marks))
-                        {
-                            if (root is null || marks.Contains(root)) return;
-                            marks.Add(root);
-                        }
-                        else taken[full] = [root ?? "-"];
-                        Folders.Add(path, new Folder(full, module, set, role, by, patterns));
-                    }
-                    foreach (JvmSourceRoot root in set.Roots)
-                    {
-                        // A root feeds the compilations of its own language; a generated one, whichever its files are in.
-                        (JvmFileRole role, string? language) = root.Kind switch
-                        {
-                            JvmSourceKind.MainResources or JvmSourceKind.TestResources => (JvmFileRole.Resources, "none"),
-                            JvmSourceKind.Generated => (JvmFileRole.Generated, null),
-                            JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin => (JvmFileRole.Sources, "kotlin"),
-                            _ => (JvmFileRole.Sources, "java"),
-                        };
-                        Add(root.Path, role, Of(language), patterns: true, $"{role}/{language}");
-                    }
-                    foreach (JvmLanguageSources language in set.Languages)
-                        foreach (string folder in language.Folders) Add(folder, JvmFileRole.OtherLanguage, Of(language.Language), patterns: true);
-                    // A generator's folder holds what it wrote, which only a root of the set compiles.
-                    foreach (JvmGenerator generator in set.Generators) Add(generator.Path, JvmFileRole.Generator, [], patterns: false);
+                    foreach (JvmSetFolder folder in JvmSetFolder.Of(module, set))
+                        Folders.Add(folder.Path, new Folder(folder.Path, module, set, folder.Role, [.. compiles.Where(compiler => folder.Feeds(set, compiler.Compilation))], folder.Patterns, folder.Kind));
                     string?[] processed = [set.Compiler?.GeneratedSources, GeneratedRoots.SourceOutput(module, set.Compiler)];
-                    foreach (string? folder in processed) Add(folder, JvmFileRole.Processed, own, patterns: false);
                     foreach (string? folder in processed.Append(snapshot.BuildSystem == JvmBuildSystem.Maven ? GeneratedRoots.Folder(set) : null))
                         if (folder is not null) Written.Add(folder, new Folder(folder, module, set, JvmFileRole.Processed, [], Patterns: false));
                     foreach (string output in set.Outputs) Own(output, set.Key, resolver);

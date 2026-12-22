@@ -1,4 +1,5 @@
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Passenger.Core;
 using WayfarerWanderer.App;
 using WayfarerWanderer.Jvm;
@@ -35,6 +36,44 @@ public class ProjectStructureDialogTests
             await dialog.OfferToModulesAsync("tools");
             Assert.DoesNotContain(JvmProjectStructure.OrderEntries(Path.Combine(root, "one", "util.iml")), entry => entry.Name == "tools");
             Assert.Contains(JvmProjectStructure.OrderEntries(Path.Combine(root, "two", "util.iml")), entry => entry.Name == "tools");
+        }
+        finally
+        {
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>Two modules of one id are two: the one asked for by its key is shown, and a library's choice tells them apart by where they lie.</summary>
+    [AvaloniaFact]
+    public async Task TwoModulesOfOneIdAreTwo()
+    {
+        string root = TestFolders.Create("wayfarer-structure-ids-");
+        try
+        {
+            JvmModule[] modules = [.. new[] { "one", "two" }.Select(at =>
+            {
+                string folder = Directory.CreateDirectory(Path.Combine(root, at)).FullName;
+                File.Copy(Path.Combine(WorkspaceImportTests.FixtureFolder("idea/multi"), "core", "core.iml"), Path.Combine(folder, "util.iml"));
+                return HandModels.Module(at, folder, [HandModels.Set(at, "main", false, new JvmSourceRoot(Path.Combine(folder, "src"), JvmSourceKind.MainJava))]) with { Id = "util.iml", Name = "util" };
+            })];
+            ProjectStructureDialog dialog = new(root, new WorkspaceSnapshot(1, root, JvmBuildSystem.Idea, Path.Combine(root, ".idea", "modules.xml"), HandModels.None, modules),
+                ProjectStructureDialog.ModulesPage, "util.iml", TestKeys.Module("two"));
+            dialog.Show();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Avalonia.Controls.ListBox list = dialog.GetVisualDescendants().OfType<Avalonia.Controls.ListBox>().Single(box => box.ItemsSource is IEnumerable<JvmModule>);
+            Assert.Equal(TestKeys.Module("two"), (list.SelectedItem as JvmModule)?.Key);
+            list.SelectedItem = modules[0];
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(TestKeys.Module("one"), (list.SelectedItem as JvmModule)?.Key);
+            dialog.Choose = (_, _, items, _) =>
+            {
+                Assert.Equal(["util.iml (one)", "util.iml (two)"], items);
+                return Task.FromResult<IReadOnlyList<string>?>(["util.iml (two)"]);
+            };
+            await dialog.OfferToModulesAsync("tools");
+            Assert.DoesNotContain(JvmProjectStructure.OrderEntries(Path.Combine(root, "one", "util.iml")), entry => entry.Name == "tools");
+            Assert.Contains(JvmProjectStructure.OrderEntries(Path.Combine(root, "two", "util.iml")), entry => entry.Name == "tools");
+            dialog.Close();
         }
         finally
         {

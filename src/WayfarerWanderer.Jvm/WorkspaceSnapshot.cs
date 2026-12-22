@@ -381,9 +381,7 @@ public sealed record WorkspaceSnapshot(
 
     /// <summary><see cref="Has"/> by a look through every set's folders.</summary>
     private bool Scanned(string path) => Modules.Any(module => module.Failed && Passenger.Core.PathNames.Within(path, module.Root)
-        || module.SourceSets.Any(set => set.Roots.Select(root => root.Path).Concat(set.Languages.SelectMany(language => language.Folders))
-            .Concat(set.Generators.Select(generator => generator.Path)).Append(set.Compiler?.GeneratedSources).Append(GeneratedRoots.SourceOutput(module, set.Compiler))
-            .OfType<string>().Any(folder => Passenger.Core.PathNames.Within(path, Path.GetFullPath(folder)))));
+        || module.SourceSets.Any(set => JvmSetFolder.Of(module, set).Any(folder => Passenger.Core.PathNames.Within(path, folder.Path))));
 
     /// <summary>The answers of this snapshot, made on this thread if no one has made them yet, or waited for while another makes
     /// them: never on the window's thread, which takes <see cref="ReadyQueries"/>. A copy made with <c>with</c> has answers of its own.</summary>
@@ -542,6 +540,9 @@ public sealed record WorkspaceSnapshot(
 
     /// <summary>The module of a key; null for one the snapshot has not.</summary>
     public JvmModule? Module(JvmModuleKey key) => Modules.FirstOrDefault(module => module.Key == key);
+
+    /// <summary>The one module of an id; null for none, and where several have it, as nothing tells which is meant.</summary>
+    public JvmModule? Only(string id) => Modules.Where(module => string.Equals(module.Id, id, StringComparison.Ordinal)).Take(2).ToArray() is [var one] ? one : null;
 
     public JvmModule? Module(string id) =>
         Modules.FirstOrDefault(module => string.Equals(module.Id, id, StringComparison.Ordinal)) ??

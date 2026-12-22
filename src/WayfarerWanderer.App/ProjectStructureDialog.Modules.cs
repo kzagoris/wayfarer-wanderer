@@ -21,12 +21,12 @@ public sealed partial class ProjectStructureDialog
     private string moduleTab = SourcesTab;
 
     /// <summary>The module whose JDK box is open after Use Another JDK…, before a JDK of its own is chosen.</summary>
-    private string? choosingJdkFor;
+    private JvmModuleKey? choosingJdkFor;
 
     /// <summary>The folders open in the Sources tab's tree, and the one chosen there.</summary>
     private readonly HashSet<string> openFolders = new(PathNames.Comparer);
     private string? chosenFolder;
-    private string? foldersOpenedFor;
+    private JvmModuleKey? foldersOpenedFor;
 
     /// <summary>The tab the Modules page shows for its module; Sources at first, as IntelliJ opens it.</summary>
     public string ModuleTab
@@ -50,14 +50,14 @@ public sealed partial class ProjectStructureDialog
             return;
         }
         ListBox modules = new() { Classes = { StyleClasses.Tree }, [Avalonia.Automation.AutomationProperties.NameProperty] = "Modules" };
-        ReusedRows.Use(modules, ModuleItem);
+        ReusedRows.Use(modules, () => ModuleItem(snapshot));
         modules.ItemsSource = snapshot.Modules.ToList();
         ContentControl detail = new();
         modules.SelectionChanged += (_, _) =>
         {
             if (modules.SelectedItem is JvmModule chosen)
             {
-                selectedModule = chosen.Id;
+                (selectedModule, selectedKey) = (chosen.Id, chosen.Key);
                 problem.IsVisible = false;
                 detail.Content = ModuleDetail(chosen);
             }
@@ -67,11 +67,11 @@ public sealed partial class ProjectStructureDialog
         Grid page = new() { ColumnDefinitions = new ColumnDefinitions("190,*"), Children = { list, detail } };
         Grid.SetColumn(detail, 1);
         pageHost.Content = page;
-        modules.SelectedItem = snapshot.Module(selectedModule ?? string.Empty) ?? snapshot.Modules[0];
+        modules.SelectedItem = (selectedKey is { } key ? snapshot.Module(key) : null) ?? snapshot.Module(selectedModule ?? string.Empty) ?? snapshot.Modules[0];
     }
 
     /// <summary>A module's row: its name, and its problem count at the end.</summary>
-    private static Control ModuleItem()
+    private static Control ModuleItem(WorkspaceSnapshot snapshot)
     {
         TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         Border count = ProblemTag(null);
@@ -81,7 +81,7 @@ public sealed partial class ProjectStructureDialog
         return row.Showing<JvmModule>(module =>
         {
             name.Text = module.Name;
-            IReadOnlyList<ProjectProblem> problems = JvmProjectStructure.ModuleProblems(module);
+            IReadOnlyList<ProjectProblem> problems = JvmProjectStructure.ModuleProblems(module, snapshot);
             count.IsVisible = problems.Count > 0;
             Tags.WordsOf(count).Text = problems.Count.ToString(CultureInfo.InvariantCulture);
             ToolTip.SetTip(count, string.Join("\n", problems.Select(p => p.Message)));
@@ -97,9 +97,14 @@ public sealed partial class ProjectStructureDialog
         header.Children.Add(FormRows.Of("Module JDK", ModuleJdkField(module), [FormRows.Note(ModuleJdkNote(module))]));
         header.Children.Add(FormRows.Of("Language level", new TextBlock
         {
-            Text = module.CompileToolchain.LanguageVersion?.ToString(CultureInfo.InvariantCulture) ?? "as the JDK says",
+            Text = JvmProjectStructure.LevelWords(module),
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
-        }));
+        }, JvmProjectStructure.LevelOrigin(module) is { } origin && JvmProjectStructure.MixedLevels(module) is null ? [FormRows.Note(origin)] : []));
+        if (snapshot!.Retained.Contains(module.Key))
+        {
+            header.Children.Add(FormRows.Note("Of an earlier import: the module could not be read now, and this is what the last import that could had of it."));
+        }
         Segments<string> tabs = new() { Margin = new Thickness(0, 0, 0, Gaps.Normal) };
         foreach (string tab in (string[])[SourcesTab, PathsTab, DependenciesTab])
         {
@@ -139,7 +144,7 @@ public sealed partial class ProjectStructureDialog
 
     /// <summary>Whether an IntelliJ module takes the project's JDK: it then says so, with Use Another JDK… to give it its own.</summary>
     private bool InheritsJdk(JvmModule module) =>
-        IsIdea && File.Exists(JvmProjectStructure.ImlOf(module)) && IdeaProjectWriter.ModuleJdk(JvmProjectStructure.ImlOf(module)) is null && choosingJdkFor != module.Id;
+        IsIdea && File.Exists(JvmProjectStructure.ImlOf(module)) && IdeaProjectWriter.ModuleJdk(JvmProjectStructure.ImlOf(module)) is null && choosingJdkFor != module.Key;
 
     /// <summary>The project's JDK in words, as a module that takes it shows it.</summary>
     private string ProjectJdkWords() => ProjectJdkName() is not { } name ? "No project JDK chosen"
@@ -161,7 +166,7 @@ public sealed partial class ProjectStructureDialog
             ToolTip.SetTip(another, "Give this module a JDK of its own instead of the project's");
             another.Click += (_, _) =>
             {
-                choosingJdkFor = module.Id;
+                choosingJdkFor = module.Key;
                 ShowPage();
             };
             field.Children.Add(another);
@@ -254,13 +259,20 @@ public sealed partial class ProjectStructureDialog
         }
         ColumnTitles titles = ColumnTitles.Of("*,170", ["Folder", "Marked as"]);
         StackPanel table = new() { Children = { titles } };
-        foreach (JvmSourceRoot source in module.SourceRoots)
+        // A folder is listed once, with what it is to each set that has it.
+        foreach (IGrouping<string, (string Path, string Mark)> folder in Marks(module).GroupBy(one => one.Path, PathNames.Comparer))
         {
-            table.Children.Add(titles.Ruled(Cell(Relative(source.Path)), Cell(KindWords(source.Kind), muted: true)));
+            table.Children.Add(titles.Ruled(Cell(Relative(folder.Key)), Cell(string.Join(", ", folder.Select(one => one.Mark).Distinct(StringComparer.Ordinal)), muted: true)));
         }
         tab.Children.Add(table);
         tab.Children.Add(FormRows.Note(snapshot is null ? string.Empty : $"From {Path.GetFileName(snapshot.BuildFile)}. Change source folders in the build file."));
     }
+
+    /// <summary>The source folders of a module's sets, in the build's order, each with what it is marked as and the set, where that is neither main nor
+    /// test.</summary>
+    private static IEnumerable<(string Path, string Mark)> Marks(JvmModule module) => module.SourceSets.Count == 0
+        ? module.SourceRoots.Select(root => (root.Path, KindWords(root.Kind)))
+        : module.SourceSets.SelectMany(set => set.Roots.Select(root => (root.Path, set.Name is "main" or "test" ? KindWords(root.Kind) : $"{KindWords(root.Kind)} of {set.Name}")));
 
     /// <summary>Marks a folder of an IntelliJ module as <paramref name="kind"/> (one of
     /// <see cref="IdeaProjectWriter.FolderKinds"/>), or unmarks it when null.</summary>
@@ -304,10 +316,10 @@ public sealed partial class ProjectStructureDialog
             marks[folder] = kind;
         }
         string top = Path.GetFullPath(module.Root);
-        if (foldersOpenedFor != module.Id)
+        if (foldersOpenedFor != module.Key)
         {
             // Opened at first down to every marked folder, so each mark shows.
-            foldersOpenedFor = module.Id;
+            foldersOpenedFor = module.Key;
             openFolders.Clear();
             openFolders.Add(top);
             foreach (string marked in marks.Keys)
@@ -530,14 +542,9 @@ public sealed partial class ProjectStructureDialog
         tab.Children.Add(FormRows.Note($"From {Path.GetFileName(snapshot!.BuildFile)}. Change dependencies in the build file; the project is imported again when it changes."));
         ColumnTitles titles = ColumnTitles.Of("*,110", ["Dependency", "Scope"]);
         StackPanel table = new() { Children = { titles } };
-        JvmSourceSet? main = module.SourceSet("main");
-        foreach (JvmClasspathEntry entry in main?.CompileClasspath ?? [])
+        foreach (ProjectDependency uses in JvmProjectStructure.Dependencies(module))
         {
-            table.Children.Add(titles.Ruled(Cell(entry.Coordinates ?? entry.ModuleRef ?? Path.GetFileName(entry.Path)), Cell("Compile", muted: true)));
-        }
-        foreach (JvmClasspathEntry entry in (main?.RuntimeClasspath ?? []).Where(e => main!.CompileClasspath.All(c => c.Path != e.Path) && e.ModuleRef != module.Id + ":main"))
-        {
-            table.Children.Add(titles.Ruled(Cell(entry.Coordinates ?? entry.ModuleRef ?? Path.GetFileName(entry.Path)), Cell("Runtime", muted: true)));
+            table.Children.Add(titles.Ruled(Cell(uses.Unresolved is { } why ? $"{uses.Name} (unresolved: {why})" : uses.Name), Cell(uses.Runtime ? "Runtime" : "Compile", muted: true)));
         }
         tab.Children.Add(table);
     }
@@ -650,8 +657,9 @@ public sealed partial class ProjectStructureDialog
     /// A project of one module still asks, so the person sees where the library went.</summary>
     public async Task OfferToModulesAsync(string library)
     {
-        Dictionary<string, string> modules = (snapshot?.Modules ?? []).Select(module => (module.Id, Iml: JvmProjectStructure.ImlOf(module)))
-            .Where(module => File.Exists(module.Iml)).ToDictionary(module => module.Id, module => module.Iml);
+        // By their ids, with where they lie where two have one.
+        Dictionary<string, string> modules = (snapshot?.Modules ?? []).Select(module => (Said: snapshot!.Only(module.Id) is null ? $"{module.Id} ({Relative(module.Root)})" : module.Id, Iml: JvmProjectStructure.ImlOf(module)))
+            .Where(module => File.Exists(module.Iml)).DistinctBy(module => module.Said).ToDictionary(module => module.Said, module => module.Iml);
         if (modules.Count == 0)
         {
             return;

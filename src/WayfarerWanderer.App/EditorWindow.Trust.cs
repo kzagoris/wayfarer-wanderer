@@ -495,7 +495,11 @@ public sealed partial class EditorWindow
         }
         if (Session == session && !closing)
         {
-            Explorer.Update(session.Snapshot);
+            await Explorer.UpdateAsync(session.Snapshot);
+            if (Session != session || closing)
+            {
+                return;
+            }
             ShowMissingJdks();
             UpdateToolbar();
             OfferAgents();

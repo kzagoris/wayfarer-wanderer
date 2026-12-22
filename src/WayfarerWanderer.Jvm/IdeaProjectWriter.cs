@@ -27,8 +27,8 @@ public static class IdeaProjectWriter
 {
     public static readonly IReadOnlyList<string> Scopes = ["COMPILE", "TEST", "RUNTIME", "PROVIDED"];
 
-    /// <summary>The project's libraries, in file order.</summary>
-    public static IReadOnlyList<IdeaProjectLibrary> Libraries(string root)
+    /// <summary>The project's libraries, in file order; with <paramref name="reads"/>, of the files alone that it lets be read, asked of each before it is.</summary>
+    public static IReadOnlyList<IdeaProjectLibrary> Libraries(string root, Func<string, bool>? reads = null)
     {
         string folder = Path.Combine(root, ".idea", "libraries");
         List<IdeaProjectLibrary> found = [];
@@ -38,7 +38,7 @@ public static class IdeaProjectWriter
         }
         foreach (string file in Directory.GetFiles(folder, "*.xml").Order(StringComparer.Ordinal))
         {
-            if (Load(file) is not { } document)
+            if (reads?.Invoke(file) == false || Load(file) is not { } document)
             {
                 continue;
             }
@@ -130,8 +130,10 @@ public static class IdeaProjectWriter
 
     /// <summary>Writes a repository library for <paramref name="coordinates"/> (<c>group:artifact:version</c>) whose jar
     /// sits in <c>$MAVEN_REPOSITORY$</c>; the import downloads it there when it is missing. With <paramref name="sources"/>
-    /// or <paramref name="javadoc"/> its <c>-sources</c> and <c>-javadoc</c> jars are listed as IntelliJ lists them.</summary>
-    public static IdeaProjectLibrary AddMavenLibrary(string root, string coordinates, bool transitive, bool sources = false, bool javadoc = false)
+    /// or <paramref name="javadoc"/> its <c>-sources</c> and <c>-javadoc</c> jars are listed as IntelliJ lists them. The libraries there are are
+    /// <paramref name="libraries"/>, where the caller read them.</summary>
+    public static IdeaProjectLibrary AddMavenLibrary(string root, string coordinates, bool transitive, bool sources = false, bool javadoc = false,
+        IReadOnlyList<IdeaProjectLibrary>? libraries = null)
     {
         string[] parts = coordinates.Trim().Split(':');
         if (parts.Length < 3 || parts.Any(part => part.Length == 0))
@@ -155,7 +157,7 @@ public static class IdeaProjectWriter
               </library>
             </component>
             """;
-        return WriteLibrary(root, name, xml, [jar], name);
+        return WriteLibrary(root, name, xml, [jar], name, libraries);
     }
 
     /// <summary>Writes a plain library of jars and folders: a jar as a jar root, a folder as a jar directory (its jars).
@@ -188,13 +190,16 @@ public static class IdeaProjectWriter
     }
 
     /// <summary>Removes a project library and every module's entry for it.</summary>
-    public static void RemoveLibrary(string root, string name, IEnumerable<string> modules)
+    public static void RemoveLibrary(string root, string name, IEnumerable<string> modules) => RemoveLibrary(Libraries(root), name, modules);
+
+    /// <summary>Removes a library and every module's entry for it: of <paramref name="libraries"/> alone, the files the caller read and may change.</summary>
+    public static void RemoveLibrary(IReadOnlyList<IdeaProjectLibrary> libraries, string name, IEnumerable<string> modules)
     {
         foreach (string iml in modules)
         {
             RemoveDependency(iml, name);
         }
-        foreach (IdeaProjectLibrary library in Libraries(root).Where(l => l.Name == name))
+        foreach (IdeaProjectLibrary library in libraries.Where(l => l.Name == name))
         {
             File.Delete(library.File);
         }
@@ -455,9 +460,9 @@ public static class IdeaProjectWriter
         return written.Replace('\\', '/').TrimEnd('/');
     }
 
-    private static IdeaProjectLibrary WriteLibrary(string root, string name, string xml, IReadOnlyList<string> classes, string? mavenId)
+    private static IdeaProjectLibrary WriteLibrary(string root, string name, string xml, IReadOnlyList<string> classes, string? mavenId, IReadOnlyList<IdeaProjectLibrary>? libraries = null)
     {
-        if (Libraries(root).Any(library => library.Name == name))
+        if ((libraries ?? Libraries(root)).Any(library => library.Name == name))
         {
             throw new ArgumentException($"The project already has a library named {name}.", nameof(name));
         }

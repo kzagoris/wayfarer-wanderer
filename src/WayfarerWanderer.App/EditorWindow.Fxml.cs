@@ -533,20 +533,15 @@ public sealed partial class EditorWindow
         return null;
     }
 
-    /// <summary>The source folders a view's classes are looked up in: its module's main Java and Kotlin roots, then the
-    /// folder's <c>src/main/java</c>, <c>src/main/kotlin</c> and <c>src</c>.</summary>
+    /// <summary>The source folders a view's classes are looked up in: the Java and Kotlin roots its set is compiled with (its own, then main's); for one of
+    /// no module, and before the project is read, the folder's <c>src/main/java</c>, <c>src/main/kotlin</c> and <c>src</c>.</summary>
     private List<string> ClassRoots(string? viewPath)
     {
         List<string> roots = [];
-        if (Session?.Snapshot is { } snapshot && viewPath is { } path)
+        if (viewPath is not null && OwnersOf(viewPath) is { Module: not null } owners)
         {
-            roots.AddRange(snapshot.Modules
-                .Where(m => PathNames.IsUnder(path, m.Root))
-                .OrderByDescending(m => m.Root.Length)
-                .Take(1)
-                .SelectMany(m => m.SourceRoots)
-                .Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin)
-                .Select(r => r.Path));
+            // What the build says is all there is: a folder by custom may be another module's, or none's.
+            return [.. owners.Lookup(kind => kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin or JvmSourceKind.TestJava or JvmSourceKind.TestKotlin)];
         }
         if (Session?.Root is { } root)
         {
@@ -571,7 +566,7 @@ public sealed partial class EditorWindow
             foreach (string extension in new[] { ".java", ".kt" })
             {
                 string candidate = Path.GetFullPath(Path.Combine(folder, relative + extension));
-                if (PathNames.IsUnder(candidate, inside) && File.Exists(candidate))
+                if (PathNames.IsUnder(candidate, inside) && File.Exists(candidate) && WhyOutside(candidate) is null)
                 {
                     return candidate;
                 }
@@ -579,6 +574,11 @@ public sealed partial class EditorWindow
         }
         return null;
     }
+
+    /// <summary>Why a file that a designer found is not read or written, as a link leads it out of the open folder; null where it is in it. Asked as it is found and
+    /// again as it is changed: a link may have been made since.</summary>
+    private string? WhyOutside(string path) => Session?.Root is { } inside && !PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(inside))
+        ? $"{Path.GetFileName(path)} leads out of {inside}, so it was left as it is" : null;
 
     /// <summary>Controller ↗: the view's controller opened; on a controller, FXML ↗: the view naming it.</summary>
     private void OpenFxmlController()

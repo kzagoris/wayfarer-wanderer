@@ -171,7 +171,7 @@ public sealed partial class EditorWindow
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : Session is not { IsTrusted: true } ? "The folder is not trusted"
                 : Session.IsRunning ? "A build or run is under way" : null);
         Row(A.OpenModuleSettings, "Open Module Settings",
-            row => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ModulesPage, ModuleOf(row)!.Id)),
+            row => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ModulesPage, ModuleOf(row)!.Id, ModuleOf(row)!.Key)),
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : null);
         AddExistingItemActions();
         Actions.Registry.Add(new IdeAction(A.SelectOpenedFile, SelectOpenedFileTitle, ExplorerGroup, SelectOpenedFile)
@@ -280,8 +280,7 @@ public sealed partial class EditorWindow
 
     /// <summary>The module whose folder a row is, if the import named one there.</summary>
     private JvmModule? ModuleOf(ExplorerNode row) => row is { JvmFolder: JvmFolder.Module, Path: { } folder }
-        ? Session?.Snapshot?.Modules.FirstOrDefault(m => PathNames.Same(PathNames.Canonical(m.Root), folder))
-        : null;
+        && Explorer.Tree.ModuleAt(folder) is { } key ? Session?.Snapshot?.Module(key) : null;
 
     /// <summary>The keys the Explorer's rows take while they have them, by the keymap in force: the clipboard's and Delete
     /// (Backspace too) on the chosen rows, Rename, Copy Path and New.</summary>
@@ -604,12 +603,11 @@ public sealed partial class EditorWindow
     private string PackageOf(string folder)
     {
         string canonical = Path.TrimEndingDirectorySeparator(folder);
-        string? root = Session?.Snapshot?.Modules.SelectMany(m => m.SourceRoots)
-            .Select(r => Path.GetFullPath(r.Path))
-            .Where(r => PathNames.Within(canonical, r))
-            .OrderByDescending(r => r.Length)
-            .FirstOrDefault()
-            ?? ConventionalRoot(canonical);
+        if (OwnersOf(canonical)?.RootOf((_, _) => true) is { } held)
+        {
+            return held.Package;
+        }
+        string? root = ConventionalRoot(canonical);
         if (root is null)
         {
             return string.Empty;
@@ -721,23 +719,15 @@ public sealed partial class EditorWindow
         string? root = null;
         string? java = null;
         string? resources = null;
-        foreach (JvmModule module in Session?.Snapshot?.Modules ?? [])
+        string? package = null;
+        if (OwnersOf(canonical)?.RootOf((owner, kind) => owner.Set is null or { Key.Name: "main" } && kind is JvmSourceKind.MainJava or JvmSourceKind.MainResources) is { } held)
         {
-            JvmSourceRoot[] roots = [.. (module.SourceSet("main")?.Roots ?? module.SourceRoots)
-                .Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainResources)];
-            foreach (JvmSourceRoot source in roots)
-            {
-                string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.Path));
-                if (PathNames.Within(canonical, path) && (root is null || path.Length > root.Length))
-                {
-                    root = path;
-                    string main = Path.Combine(module.Root, "src", "main");
-                    java = source.Kind == JvmSourceKind.MainJava ? path
-                        : roots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainJava)?.Path ?? Path.Combine(main, "java");
-                    resources = source.Kind == JvmSourceKind.MainResources ? path
-                        : roots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainResources)?.Path ?? Path.Combine(main, "resources");
-                }
-            }
+            IReadOnlyList<JvmSourceRoot> roots = held.Set?.Roots ?? held.Module.SourceRoots;
+            string main = Path.Combine(held.Module.Root, "src", "main");
+            root = held.Folder;
+            package = held.Package;
+            java = held.Kind == JvmSourceKind.MainJava ? root : roots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainJava)?.Path ?? Path.Combine(main, "java");
+            resources = held.Kind == JvmSourceKind.MainResources ? root : roots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainResources)?.Path ?? Path.Combine(main, "resources");
         }
         // The convention stands in only until the import names the roots: a folder the build leaves out takes no view.
         if (root is null && Session?.Snapshot is null)
@@ -756,9 +746,8 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        string below = Path.GetRelativePath(root, canonical);
-        string[] parts = below == "." ? [] : below.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return parts.All(IsIdentifier) ? (java!, resources!, string.Join('.', parts)) : null;
+        package ??= Path.GetRelativePath(root, canonical) is var below && below == "." ? string.Empty : below.Replace(Path.DirectorySeparatorChar, '.').Replace(Path.AltDirectorySeparatorChar, '.');
+        return package.Length == 0 || package.Split('.').All(IsIdentifier) ? (java!, resources!, package) : null;
     }
 
     /// <summary>A type's name as an FXML file's: its words in lower case joined by '-' (TempConverter, temp-converter;

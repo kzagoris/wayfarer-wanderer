@@ -285,7 +285,8 @@ public sealed class TestInvocation
     /// <summary>The originating module of one report file: for Gradle the module whose task directory the report sits
     /// under (<c>&lt;module&gt;/test/TEST-…</c> below the invocation's folder, the root project's reports straight under
     /// it), for Maven the module whose root holds the report (the longest matching root, so a nested module wins over
-    /// the root holding it); the selector's own module when no module matches unambiguously.</summary>
+    /// the root holding it); the selector's own module when none matches, or it is one of several that match alike; null, as not
+    /// known, for several alike otherwise.</summary>
     public string? ModuleForReportPath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -297,9 +298,7 @@ public sealed class TestInvocation
         if (Selector.BuildSystem == JvmBuildSystem.Gradle && PathNames.IsUnder(full, ReportDirectory))
         {
             string relative = Path.GetRelativePath(ReportDirectory, full);
-            string? best = null;
-            int bestLength = -1;
-            foreach ((string moduleId, string moduleRoot) in modules)
+            int Matched(string moduleId, string moduleRoot)
             {
                 // test-reports.gradle writes reports by the task's path in the tree of builds,
                 // i.e. the logical Gradle project path (:app -> app/..., :services:billing -> services/billing/...),
@@ -307,52 +306,33 @@ public sealed class TestInvocation
                 string logical = moduleId.Trim().TrimStart(':');
                 if (logical.Length == 0 || logical == ".")
                 {
-                    if (best is null)
-                    {
-                        best = moduleId;
-                        bestLength = 0;
-                    }
-                    continue;
-                }
-                string logicalPrefix = logical.Replace(':', Path.DirectorySeparatorChar)
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                    + Path.DirectorySeparatorChar;
-                if (relative.StartsWith(logicalPrefix, StringComparison.OrdinalIgnoreCase) && logicalPrefix.Length > bestLength)
-                {
-                    best = moduleId;
-                    bestLength = logicalPrefix.Length;
-                    continue;
+                    return 0;
                 }
                 string moduleRelative = Path.GetRelativePath(WorkspaceRoot, Path.GetFullPath(moduleRoot));
-                if (moduleRelative != "." && moduleRelative.Length > 0)
-                {
-                    string prefix = moduleRelative.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                        + Path.DirectorySeparatorChar;
-                    if (relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && prefix.Length > bestLength)
-                    {
-                        best = moduleId;
-                        bestLength = prefix.Length;
-                    }
-                }
+                return Math.Max(Prefix(logical.Replace(':', Path.DirectorySeparatorChar)), moduleRelative is "." or "" ? -1 : Prefix(moduleRelative));
             }
-            if (best is not null)
+            int Prefix(string folder)
             {
-                return best;
+                string prefix = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                return relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? prefix.Length : -1;
             }
+            return Longest(modules.Select(module => (module.ModuleId, Matched(module.ModuleId, module.ModuleRoot))));
+        }
+        return Longest(modules.Select(module => (module.ModuleId, Path.GetFullPath(module.ModuleRoot) is var root && PathNames.IsUnder(full, root) ? root.Length : -1)));
+    }
+
+    /// <summary>The module matched by the longest part of a report's path; the selector's own where none is, and of several matched alike only where it is one
+    /// of them: otherwise which it is is not known.</summary>
+    private string? Longest(IEnumerable<(string Id, int Length)> matched)
+    {
+        (string Id, int Length)[] held = [.. matched.Where(module => module.Length >= 0)];
+        if (held.Length == 0)
+        {
             return Module;
         }
-        string? longest = null;
-        int longestLength = -1;
-        foreach ((string moduleId, string moduleRoot) in modules)
-        {
-            string root = Path.GetFullPath(moduleRoot);
-            if (PathNames.IsUnder(full, root) && root.Length > longestLength)
-            {
-                longest = moduleId;
-                longestLength = root.Length;
-            }
-        }
-        return longest ?? Module;
+        int longest = held.Max(module => module.Length);
+        string[] alike = [.. held.Where(module => module.Length == longest).Select(module => module.Id)];
+        return alike.Length == 1 ? alike[0] : alike.Count(id => id == Module) == 1 ? Module : null;
     }
 
     public TestRunResult Complete(int exitCode, bool wasCancelled = false)

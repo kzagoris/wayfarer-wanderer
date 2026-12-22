@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
@@ -212,8 +213,8 @@ public sealed partial class WayfarerTools
 
     [McpServerTool(Name = McpTools.TestsList, Title = "The unit tests", ReadOnly = true), Description(
         "The JUnit tests discovered in the workspace's test source roots and the results from the last test run, each with its " +
-        "full name, state (passed, failed, skipped, notRun) and file:line. filter narrows by substring of the full name; state " +
-        "narrows by state.")]
+        "full name, state (passed, failed, skipped, notRun) and file:line, and module (module or module:sourceSet) where another " +
+        "test has its name. filter narrows by substring of the full name; state narrows by state.")]
     public Task<CallToolResult> TestsList(
         [Description("Part of a test's full name (package.Class.method)")] string? filter = null,
         [Description("passed, failed, skipped or notRun")] string? state = null,
@@ -243,15 +244,25 @@ public sealed partial class WayfarerTools
         }
 
         List<TestInfoRow> rows = [];
-        Dictionary<string, int> byFullName = new(StringComparer.Ordinal);
-        if (session.Snapshot is { } snapshot)
+        // Where each test is from, by its name: two modules, or two sets of one, may have a class of one name.
+        List<(string Module, string SourceSet)> places = [];
+        Dictionary<string, List<int>> byFullName = new(StringComparer.Ordinal);
+        void Add(string name, string key, string state, string? at, string? module, string? set)
         {
-            foreach (JunitTestSource test in window.DiscoverTestsForAgent(snapshot))
+            if (!byFullName.TryGetValue(key, out List<int>? of)) byFullName[key] = of = [];
+            of.Add(rows.Count);
+            rows.Add(new TestInfoRow(name, state, at));
+            places.Add((module ?? string.Empty, set ?? string.Empty));
+        }
+        if (session.Snapshot is not null)
+        {
+            foreach (JunitTestSource test in (await window.DiscoverTestsForAgentAsync(session, cancel)).Tests)
             {
-                byFullName[test.FullName] = rows.Count;
-                rows.Add(new TestInfoRow(test.FullName, "notRun", string.Create(CultureInfo.InvariantCulture, $"{Relative(test.Path)}:{test.Line}")));
+                Add(test.FullName, test.FullName, "notRun", string.Create(CultureInfo.InvariantCulture, $"{Relative(test.Path)}:{test.Line}"), test.ModuleId, test.SourceSet);
             }
         }
+        // A test that ran and was not found in the sources is a row of its own, as each run of one with parameters is.
+        int discovered = rows.Count;
         foreach (JunitCase ran in window.TestsTool.Cases)
         {
             string full = string.IsNullOrWhiteSpace(ran.ClassName) ? ran.DisplayName : $"{ran.ClassName}.{ran.DisplayName}";
@@ -266,14 +277,25 @@ public sealed partial class WayfarerTools
             string? loc = ran.SourcePath is { Length: > 0 } p
                 ? ran.Line is int l ? string.Create(CultureInfo.InvariantCulture, $"{Relative(p)}:{l}") : Relative(p)
                 : null;
-            if (byFullName.TryGetValue(canonicalKey, out int existing))
+            // Of those of the name, the one it ran as: of its module and set, as far as the result says them. One of a module or set that is gone, or of one of two
+            // modules of an id, is a row of its own.
+            JvmModule? of = ran.Module is { Length: > 0 } id ? session.Snapshot?.Only(id) : null;
+            string? set = JvmTarget.SetRan(of, ran.SourceSet);
+            int[] same = [.. (byFullName.GetValueOrDefault(canonicalKey) ?? []).Where(at => at < discovered && (string.IsNullOrEmpty(ran.Module) || of is not null && places[at].Module == of.Id)
+                && (set is null || places[at].SourceSet.Length == 0 || places[at].SourceSet == set))];
+            if (same is [int existing])
             {
                 rows[existing] = rows[existing] with { State = outcome, Location = loc ?? rows[existing].Location };
             }
             else
             {
-                rows.Add(new TestInfoRow(full, outcome, loc));
+                Add(full, canonicalKey, outcome, loc, ran.Module, ran.SourceSet);
             }
+        }
+        foreach (int at in byFullName.Values.Where(of => of.Any(at => at < discovered) && of.Count > 1).SelectMany(of => of))
+        {
+            (string module, string set) = places[at];
+            rows[at] = rows[at] with { Module = set.Length > 0 ? $"{module}:{set}" : module.Length > 0 ? module : null };
         }
 
         List<TestInfoRow> matched = [.. rows.Where(r =>
@@ -310,7 +332,18 @@ public sealed partial class WayfarerTools
         EnsureAllSaved();
 
         JvmModule? targetModule = string.IsNullOrWhiteSpace(module) ? null : ResolveModule(snapshot, module);
-        TestSelector selector = BuildTestSelector(snapshot, targetModule, filter);
+        IReadOnlyList<JunitTestSource> found = [];
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            (snapshot, found) = await window.DiscoverTestsForAgentAsync(session, cancel);
+            // The module is meant as the model has it that the tests were found in.
+            targetModule = targetModule is null ? null : ResolveModule(snapshot, targetModule.Id);
+            if (session.IsRunning)
+            {
+                throw new InvalidOperationException("A build or run is already under way: stop ends it");
+            }
+        }
+        TestSelector selector = TestsCalled(snapshot, targetModule, filter, found);
 
         window.ToolDock.ShowBehind(debug ? ToolWindowIds.Debug : ToolWindowIds.Tests);
         window.BuildTool.Reset();
@@ -469,9 +502,6 @@ public sealed partial class WayfarerTools
         _ => null,
     };
 
-    private TestSelector BuildTestSelector(WorkspaceSnapshot snapshot, JvmModule? targetModule, string? filter) =>
-        TestsCalled(snapshot, targetModule, filter, string.IsNullOrWhiteSpace(filter) ? [] : window.DiscoverTestsForAgent(snapshot));
-
     /// <summary>The tests a filter names among those found: a class, a method of one, or whatever holds the text. One class is run of the module and
     /// source set its file is in.</summary>
     /// <exception cref="ArgumentException">The class or method is in several modules or sets, which are named.</exception>
@@ -494,7 +524,7 @@ public sealed partial class WayfarerTools
             string cls = query[..hash].Trim();
             string method = query[(hash + 1)..].Trim();
             JunitTestSource[] named = [.. OfClass(cls).Where(d => d.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase))];
-            return named.Length == 0 ? new TestSelector(snapshot.BuildSystem, DefaultTestModule(snapshot, targetModule), cls, method) : Of(named, named[0].MethodName);
+            return named.Length == 0 ? new TestSelector(snapshot.BuildSystem, Module(OfClass(cls)), cls, method) : Of(named, named[0].MethodName);
         }
 
         if (OfClass(query) is { Length: > 0 } ofClass)
@@ -508,7 +538,16 @@ public sealed partial class WayfarerTools
         {
             return Of(matching, matching.DistinctBy(d => d.MethodName).Count() == 1 ? matching[0].MethodName : null);
         }
-        return new TestSelector(snapshot.BuildSystem, DefaultTestModule(snapshot, targetModule), query);
+        return new TestSelector(snapshot.BuildSystem, Module(matching), query);
+
+        // The module of what a filter means that is no one class: an empty one would run every module's.
+        string Module(JunitTestSource[] meant)
+        {
+            string[] of = [.. meant.Select(d => d.ModuleId).Distinct(StringComparer.Ordinal)];
+            string module = targetModule?.Id ?? (of is [var one] ? one : DefaultTestModule(snapshot, null));
+            return module.Length > 0 ? module
+                : throw new ArgumentException($"Which module's tests '{query}' means is not known: name one with module{(of.Length > 0 ? $", of {string.Join(", ", of.Take(8))}" : string.Empty)}");
+        }
 
         // The tests of the class of a name, whole before simple.
         JunitTestSource[] OfClass(string name) =>
@@ -517,7 +556,7 @@ public sealed partial class WayfarerTools
 
         TestSelector Of(JunitTestSource[] found, string? method)
         {
-            (string Module, string Set, string Class)[] places = [.. found.Select(d => (d.ModuleId, JvmTarget.ForFile(snapshot, d.Path).Target?.Set?.Name ?? string.Empty, d.ClassName)).Distinct()];
+            (string Module, string Set, string Class)[] places = [.. found.Select(d => (d.ModuleId, d.SourceSet.Length > 0 ? d.SourceSet : JvmTarget.ForFile(snapshot, d.Path).Target?.Set?.Name ?? string.Empty, d.ClassName)).Distinct()];
             return places.Length == 1 ? new TestSelector(snapshot.BuildSystem, places[0].Module, places[0].Class, method) { SourceSet = places[0].Set }
                 : throw new ArgumentException($"More than one test class matches '{query}': {string.Join(", ", places.Select(place => $"{place.Module}{(place.Set.Length > 0 ? ":" + place.Set : "")}: {place.Class}"))}");
         }
@@ -529,7 +568,7 @@ public sealed partial class WayfarerTools
         {
             return targetModule.Id;
         }
-        JvmModule[] withTests = [.. snapshot.Modules.Where(m => m.SourceRoots.Any(r => r.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin))];
+        JvmModule[] withTests = [.. snapshot.Modules.Where(EditorWindow.HasTests)];
         return withTests.Length == 1 ? withTests[0].Id : string.Empty;
     }
 
@@ -632,7 +671,15 @@ public sealed record BuildResult(bool Succeeded, string Message, int Errors, int
 public sealed record RunResult(bool Running, int? ExitCode, string Status, string Output);
 
 /// <summary>A unit test as tests_list lists it.</summary>
-public sealed record TestInfoRow(string Name, string State, string? Location);
+/// <param name="Name">The class and the method.</param>
+/// <param name="State">Passed, failed, skipped or notRun.</param>
+/// <param name="Location">Its file and line.</param>
+public sealed record TestInfoRow(string Name, string State, string? Location)
+{
+    /// <summary>The module, and its source set, the test is of, where another row has its name; null otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Module { get; init; }
+}
 
 /// <summary>The outcome of tests_run: summary, counts, failing tests, and build output tail when the test build failed.</summary>
 public sealed record TestRunInfo(string Summary, int Passed, int Failed, int Skipped, IReadOnlyList<TestFailure> Failures, string? Output = null)

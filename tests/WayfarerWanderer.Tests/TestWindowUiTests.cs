@@ -526,9 +526,8 @@ public sealed class TestWindowUiTests : IDisposable
             Assert.True(ListKeys.Hold(window.TestsTool.TreeList, chooseFirst: true));
             window.UpdateLayout();
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-            Dispatcher.UIThread.RunJobs();
-            Assert.Equal(realPath, window.SourcePath);
-            Assert.Equal(6, window.Editor.CaretPosition.Line);
+            // The sources are looked through off the window's thread.
+            await Wait.UntilAsync(() => window.SourcePath == realPath && window.Editor.CaretPosition.Line == 6, "the method to be shown");
 
             // And by double-click, from a different file open.
             window.OpenSource(testPath);
@@ -539,9 +538,7 @@ public sealed class TestWindowUiTests : IDisposable
             Control? container = window.TestsTool.TreeList.ContainerFromIndex(index);
             Assert.NotNull(container);
             RaiseDoubleTapped(container!);
-            Dispatcher.UIThread.RunJobs();
-            Assert.Equal(realPath, window.SourcePath);
-            Assert.Equal(6, window.Editor.CaretPosition.Line);
+            await Wait.UntilAsync(() => window.SourcePath == realPath && window.Editor.CaretPosition.Line == 6, "the method to be shown again");
         }
         finally
         {

@@ -170,6 +170,10 @@ public sealed class WorkspaceImportSession : IDisposable
     /// session is disposed end there, and nothing is raised after.</summary>
     public event Action<ImportEnding>? Ended;
 
+    /// <summary>The answers of the workspace's model are made (<see cref="WorkspaceSnapshot.ReadyQueries"/>): what was answered without them may be asked
+    /// again. Raised on a pool thread, with the snapshot, while that is still the model.</summary>
+    public event Action<WorkspaceSnapshot>? Prepared;
+
     public WorkspaceSnapshotState State { get; } = new();
 
     /// <summary>Raised a debounce after a file the current model was evaluated from changed: the model may no longer
@@ -392,9 +396,19 @@ public sealed class WorkspaceImportSession : IDisposable
                 return;
             }
             (last, preparing) = (preparing, next);
-            prepared = snapshot.PrepareQueriesAsync(next.Token);
+            Task<WorkspaceQueries?> making = prepared = snapshot.PrepareQueriesAsync(next.Token);
+            _ = Task.Run(() => TellAsync(making), CancellationToken.None);
         }
         Stop(last);
+
+        async Task TellAsync(Task<WorkspaceQueries?> making)
+        {
+            if (await making.ConfigureAwait(false) is null) return;
+            lock (telling)
+            {
+                if (!Volatile.Read(ref disposed) && ReferenceEquals(State.Current, snapshot)) Prepared?.Invoke(snapshot);
+            }
+        }
     }
 
     private static void Stop(CancellationTokenSource? preparation)

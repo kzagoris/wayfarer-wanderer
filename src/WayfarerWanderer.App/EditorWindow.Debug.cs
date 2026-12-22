@@ -632,7 +632,7 @@ public sealed partial class EditorWindow
         Session?.Snapshot is { } snapshot ? SelectLaunch(snapshot, SourcePath) : null;
 
     /// <summary>The launch target Run, Debug and the toolbar pick for <paramref name="sourcePath"/>: an exact active-file
-    /// match across all runnable modules, else the deepest runnable module containing the file (preferring a configured
+    /// match, else the runnable module the file is of (<see cref="JvmFileOwners"/>; preferring a configured
     /// main), else the first module with a configured main before any discovered-only module.</summary>
     public static JvmLaunchConfiguration? SelectLaunch(WorkspaceSnapshot snapshot, string? sourcePath)
     {
@@ -646,11 +646,8 @@ public sealed partial class EditorWindow
             {
                 return own;
             }
-            JvmModule? containing = modules
-                .Where(module => PathNames.IsUnder(sourcePath, module.Root))
-                .OrderByDescending(module => Path.GetFullPath(module.Root).Length)
-                .FirstOrDefault();
-            if (containing is not null)
+            JvmFileOwners owners = JvmFileOwners.Of(snapshot, sourcePath);
+            if (owners.All.Select(owner => owner.Module).Append(owners.Around).FirstOrDefault(module => module?.MainClasses.Count > 0) is { } containing)
             {
                 return LaunchFor(containing, PreferredMain(containing));
             }
@@ -666,29 +663,24 @@ public sealed partial class EditorWindow
 
     /// <summary>The run of the main class a file declares, as the import lists it: of the set the file is in, though the class may be listed in
     /// another that has it too; null for a file of none.</summary>
-    private static JvmLaunchConfiguration? LaunchOfFile(WorkspaceSnapshot snapshot, string path)
+    internal static JvmLaunchConfiguration? LaunchOfFile(WorkspaceSnapshot snapshot, string path)
     {
         if (JvmTarget.OfFile(snapshot, path) is { } held
             && held.Of.MainClasses.FirstOrDefault(main => main.SourcePath.Length > 0 && (PathNames.Same(path, main.SourcePath) || IsShadowOf(held, main, path))) is { } its)
         {
             return LaunchFor(held.Of, its, held.Set);
         }
-        // One in no folder of a set's that is known, as in a model made by hand.
-        foreach (JvmModule module in snapshot.Modules)
-        {
-            if (module.MainClasses.FirstOrDefault(main => main.SourcePath.Length > 0 && PathNames.Same(path, main.SourcePath)) is { } listed)
-            {
-                return LaunchFor(module, listed);
-            }
-        }
-        return null;
+        // One in no folder of a set's that is known, as in a model made by hand, is the one module's that lists it.
+        return JvmFileOwners.Of(snapshot, path).All.Count > 0 ? null
+            : snapshot.Modules.SelectMany(module => module.MainClasses.Where(main => main.SourcePath.Length > 0 && PathNames.Same(path, main.SourcePath)).Take(1).Select(main => (Module: module, Main: main)))
+                .Take(2).ToArray() is [var listed] ? LaunchFor(listed.Module, listed.Main) : null;
     }
 
-    /// <summary>Why the file worked in cannot be run, though it has a main class: two modules or sets have it alike. Null where it can, and where
-    /// what runs is not chosen by the file.</summary>
+    /// <summary>Why the file worked in cannot be run, though it has a main class: two modules or sets have it alike, or the build leaves it out. Null where it can, and
+    /// where what runs is not chosen by the file.</summary>
     private string? WhyNotCurrentFile() =>
-        Session?.Snapshot is { } snapshot && SourcePath is { Length: > 0 } path && LaunchOfFile(snapshot, path) is not null && JvmTarget.OfFile(snapshot, path) is { Set: not null }
-            ? JvmTarget.ForFile(snapshot, path).WhyNot : null;
+        Session?.Snapshot is { } snapshot && SourcePath is { Length: > 0 } path && LaunchOfFile(snapshot, path) is not null && OwnersOf(path) is { All.Count: > 0 } owners
+            ? owners.WhyNotRun : null;
 
     /// <summary>Whether a file is at the place in its set that a main class's file has in the set the class is listed in.</summary>
     private static bool IsShadowOf(JvmTarget held, JvmMainClass main, string path)
@@ -819,6 +811,7 @@ public sealed partial class EditorWindow
         if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted && landings.IsCompleted) return;
         args.Cancel = true;
         closing = true;
+        Explorer.StopUpdating();
         try
         {
             await Task.WhenAll(session?.DisposeAsync().AsTask() ?? Task.CompletedTask, stoppedLanguageClients, checks, landings);

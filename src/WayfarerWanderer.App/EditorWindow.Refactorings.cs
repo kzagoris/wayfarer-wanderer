@@ -163,14 +163,19 @@ public sealed partial class EditorWindow
 
     private string? RefactorWhyNot(string label, ActionContext context, bool optimize = false)
     {
-        if (optimize && InExplorer(context) && Explorer.Selected?.Path is { } chosen
-            && ExplorerOptimizeFiles(chosen) is { Count: > 0 })
+        // Whether a folder has any such file is found as it is run: a menu asks this again and again.
+        if (optimize && InExplorer(context) && Explorer.Selected is { Path: { } chosen } row && (row.Kind == Shell.Explorer.NodeKind.Folder || Language(chosen) is not null))
         {
+            bool folder = row.Kind == Shell.Explorer.NodeKind.Folder;
             if (!ExplorerServerAvailable())
             {
                 return "Optimize Imports needs a running Java or Kotlin language server: trust the folder and let its project be read";
             }
-            return File.Exists(chosen) && RunningServerFor(chosen) is { HasCodeActions: false }
+            if (folder && Session?.WhyNotWhole() is { } older)
+            {
+                return older;
+            }
+            return !folder && RunningServerFor(chosen) is { HasCodeActions: false }
                 ? "Optimize Imports is not offered by this language server"
                 : null;
         }
@@ -222,20 +227,25 @@ public sealed partial class EditorWindow
         !semanticBusy && (languageSessionInjected || Session is { IsTrusted: true, Snapshot: not null });
 
     /// <summary>Every Java and Kotlin file Optimize Imports would work on under <paramref name="chosen"/>
-    /// (a folder or module), the file itself where a Java or Kotlin file is chosen; null where there are none.</summary>
-    private static IReadOnlyList<string>? ExplorerOptimizeFiles(string chosen)
+    /// (a folder or module), the file itself where a Java or Kotlin file is chosen; null where there are none. It walks the folder: not for the window's
+    /// thread.</summary>
+    private static (IReadOnlyList<string>? Files, bool Single) ExplorerOptimizeFiles(string chosen, CancellationToken cancel)
     {
         if (Language(chosen) is not null && File.Exists(chosen))
         {
-            return [chosen];
+            return ([chosen], true);
         }
         if (!Directory.Exists(chosen))
         {
-            return null;
+            return (null, false);
         }
-        string[] files = [.. Directory.EnumerateFiles(chosen, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
-            .Where(f => Language(f) is not null).OrderBy(f => f, PathNames.Comparer)];
-        return files.Length > 0 ? files : null;
+        List<string> files = [];
+        foreach (string file in Directory.EnumerateFiles(chosen, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (Language(file) is not null) files.Add(file);
+        }
+        return (files.Count > 0 ? [.. files.Order(PathNames.Comparer)] : null, false);
     }
 
     /// <summary>Runs one refactoring action: Optimize Imports (in the editor, or over the Explorer's
@@ -253,14 +263,14 @@ public sealed partial class EditorWindow
         normalized = NormalizeRefactorKind(normalized);
         string label = RefactorLabel(normalized);
         if (normalized == "optimize_imports" && context is not null && InExplorer(context)
-            && Explorer.Selected?.Path is { } chosen && ExplorerOptimizeFiles(chosen) is { } files)
+            && Explorer.Selected is { Path: { } chosen } row)
         {
-            if (Directory.Exists(chosen))
+            if (row.Kind == Shell.Explorer.NodeKind.Folder)
             {
                 await OptimizeImportsInFolderAsync(chosen);
                 return;
             }
-            if (File.Exists(chosen) && Language(chosen) is not null
+            if (Language(chosen) is not null
                 && !PathNames.Same(chosen, SourcePath ?? string.Empty))
             {
                 // One file chosen in the Explorer: optimize only that file, never its whole folder.
@@ -280,12 +290,31 @@ public sealed partial class EditorWindow
     /// stopping the files after it.</summary>
     public async Task OptimizeImportsInFolderAsync(string folder)
     {
-        if (ExplorerOptimizeFiles(folder) is not { } files)
+        CancellationToken batchToken = semanticLifetime.Token;
+        IReadOnlyList<string>? found;
+        bool singleFile;
+        try
+        {
+            (found, singleFile) = await Task.Run(() => ExplorerOptimizeFiles(folder, batchToken), batchToken);
+        }
+        catch (OperationCanceledException) when (batchToken.IsCancellationRequested)
+        {
+            return;
+        }
+        if (batchToken.IsCancellationRequested)
+        {
+            return;
+        }
+        if (found is not { } files)
         {
             StatusText = $"No Java or Kotlin files under {Path.GetFileName(folder)}";
             return;
         }
-        bool singleFile = File.Exists(folder);
+        if (!singleFile && Session?.WhyNotWhole() is { } older)
+        {
+            StatusText = older;
+            return;
+        }
         string message = singleFile
             ? $"Optimize imports in {Path.GetFileName(folder)}?"
             : $"Optimize imports in {Plural.Of(files.Count, "Java and Kotlin file")} under {Path.GetFileName(folder)}?";
@@ -304,7 +333,6 @@ public sealed partial class EditorWindow
             StatusText = "Optimize Imports cancelled";
             return;
         }
-        CancellationToken batchToken = semanticLifetime.Token;
         int changed = 0;
         int skipped = 0;
         foreach (string file in files)
@@ -312,6 +340,12 @@ public sealed partial class EditorWindow
             if (batchToken.IsCancellationRequested)
             {
                 StatusText = "Optimize Imports cancelled";
+                return;
+            }
+            if (!singleFile && Session?.WhyNotWhole() is { } meanwhile)
+            {
+                // Libraries a module lost with its build file would be taken for unused.
+                StatusText = $"Optimize Imports stopped after {Plural.Of(changed, "file")}. {meanwhile}";
                 return;
             }
             if (FindOpenDocument(file)?.IsModified == true)
@@ -322,7 +356,7 @@ public sealed partial class EditorWindow
             }
             try
             {
-                AgentRefactorOutcome outcome = await RefactorForAgentAsync("optimize_imports", file, 1, 1, null, null, null, false, _ => { }, batchToken);
+                AgentRefactorOutcome outcome = await RefactorForAgentAsync("optimize_imports", file, 1, 1, null, null, null, false, _ => { }, batchToken, ofSeveral: !singleFile);
                 if (outcome.ChangedFiles.Count > 0)
                 {
                     changed++;
@@ -500,6 +534,8 @@ public sealed partial class EditorWindow
         CodeEditor editor = Editor;
         JsonElement? edit = candidate.Edit;
         (string Command, JsonElement? Arguments)? command = candidate.Command;
+        // What the server works out from here on is of the model there is now.
+        WorkspaceSnapshot? expectedModel = Session?.Snapshot;
         List<JsonElement> sources = [];
         if (edit is { } given)
         {
@@ -552,7 +588,7 @@ public sealed partial class EditorWindow
         {
             if (edit is { } direct)
             {
-                (applied, madeChanges) = await ApplyRefactorEditAsync(direct, candidate.Title, path, document, appliedEdits);
+                (applied, madeChanges) = await ApplyRefactorEditAsync(direct, candidate.Title, path, document, appliedEdits, expectedModel);
                 if (!applied)
                 {
                     applyFailure = "its edit was not applied";
@@ -577,7 +613,7 @@ public sealed partial class EditorWindow
                                 return;
                             }
                             sources.Add(incoming);
-                            (ok, bool changed) = await ApplyRefactorEditAsync(incoming, candidate.Title, path, document, appliedEdits);
+                            (ok, bool changed) = await ApplyRefactorEditAsync(incoming, candidate.Title, path, document, appliedEdits, expectedModel);
                             if (!ok)
                             {
                                 applyFailure ??= "its edit was not applied";
@@ -595,7 +631,7 @@ public sealed partial class EditorWindow
                 }
                 else if (LooksLikeWorkspaceEdit(result))
                 {
-                    (bool resultApplied, bool resultChanged) = await ApplyRefactorEditAsync(result, candidate.Title, path, document, appliedEdits);
+                    (bool resultApplied, bool resultChanged) = await ApplyRefactorEditAsync(result, candidate.Title, path, document, appliedEdits, expectedModel);
                     if (resultApplied && resultChanged)
                     {
                         applied = true;
@@ -643,7 +679,7 @@ public sealed partial class EditorWindow
     /// Sent-snapshot verification is never disabled on this path. Whether it applied, and whether it
     /// changed anything.</summary>
     private async Task<(bool Applied, bool Changed)> ApplyRefactorEditAsync(JsonElement edit, string title, string path, TextDocument document,
-        List<TextEdit> appliedEdits)
+        List<TextEdit> appliedEdits, WorkspaceSnapshot? of)
     {
         TextSnapshot current = document.Snapshot;
         if (QuickFixes.Edits(edit, path, current) is { } edits)
@@ -659,7 +695,7 @@ public sealed partial class EditorWindow
             appliedEdits.AddRange(edits);
             return (true, true);
         }
-        (bool applied, _) = await ApplyWorkspaceEditWithPreviewAsync(edit, title, path, semanticLifetime.Token);
+        (bool applied, _) = await ApplyWorkspaceEditWithPreviewAsync(edit, title, path, semanticLifetime.Token, of);
         return applied ? (true, true) : (false, false);
     }
 

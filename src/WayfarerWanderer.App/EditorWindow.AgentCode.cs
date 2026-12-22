@@ -290,23 +290,26 @@ public sealed partial class EditorWindow
             return null;
         }
         string folder = named.Package.Replace('.', Path.DirectorySeparatorChar);
-        foreach (JvmSourceRoot root in snapshot.Modules.SelectMany(m => m.SourceRoots).Where(r => r.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin))
+        string? readable = Folder;
+        // A production main's before a test's, whichever module is first; each folder once.
+        string[] roots = [.. snapshot.Modules.SelectMany(m => m.SourceRoots).Where(r => r.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin)
+            .OrderBy(r => r.Kind == JvmSourceKind.TestKotlin).Select(r => r.Path).Distinct(PathNames.Comparer)];
+        foreach (string root in roots)
         {
-            string inPackage = Path.Combine(root.Path, folder);
-            if (!Directory.Exists(inPackage))
+            // A source root may lie outside the folder, or a file in it link out: only what the agent reads is read.
+            string[] files = await Task.Run(() =>
             {
-                continue;
-            }
-            string facade = named.Class.EndsWith("Kt", StringComparison.Ordinal) ? Path.Combine(inPackage, named.Class[..^2] + ".kt") : string.Empty;
-            IEnumerable<string> files = File.Exists(facade) ? [facade] : facade.Length > 0 ? [] : Directory.EnumerateFiles(inPackage, "*.kt");
-            foreach (string candidate in files)
-            {
-                // A source root may lie outside the folder, or a file in it link out: only what the agent reads is read.
-                string file = PathNames.Canonical(candidate);
-                if (!Mcp.AgentReach.Reads(file, Folder))
+                string inPackage = Path.Combine(root, folder);
+                if (!Directory.Exists(inPackage))
                 {
-                    continue;
+                    return [];
                 }
+                string facade = named.Class.EndsWith("Kt", StringComparison.Ordinal) ? Path.Combine(inPackage, named.Class[..^2] + ".kt") : string.Empty;
+                IEnumerable<string> candidates = File.Exists(facade) ? [facade] : facade.Length > 0 ? [] : Directory.EnumerateFiles(inPackage, "*.kt");
+                return candidates.Select(PathNames.Canonical).Where(file => Mcp.AgentReach.Reads(file, readable)).ToArray();
+            }, cancel);
+            foreach (string file in files)
+            {
                 string text = OpenText(file)?.ToString() ?? await File.ReadAllTextAsync(file, cancel);
                 KotlinDeclarations.Found found = KotlinDeclarations.In(text, named.Class, member, parameters);
                 if (found.At is not null || found.Doubtful.Count > 0)
@@ -370,7 +373,7 @@ public sealed partial class EditorWindow
         List<SymbolRow> rows = [];
         // The languages read once the import is: before it, the folder seems to hold none and the answer would be empty.
         ProjectSession session = await AgentSessionAsync(say, cancel);
-        foreach (string language in SourceLanguages(session.Snapshot!, cancel))
+        foreach (string language in (await SourceLanguagesAsync(session.Snapshot!, cancel)).Languages)
         {
             JvmLanguageClient client = await AgentServerAsync(language, say, cancel);
             rows.AddRange(WorkspaceSymbols(await client.OwnSymbolsAsync(query, cancel), Session?.Root));
@@ -714,6 +717,10 @@ public sealed partial class EditorWindow
         string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
         await AgentServerAsync(language, say, cancel);
         OpenDocumentBehind(full);
+        // The rename is of one model, one text of each open file and one of each closed one: what is another as it is applied refuses it, a whole model too.
+        WorkspaceSnapshot? of = session.Snapshot;
+        Dictionary<string, TextSnapshot> texts = new(PathNames.Comparer);
+        foreach (string source in OpenSourcePaths) texts[PathNames.Canonical(source)] = FindOpenDocument(source)!.Snapshot;
         result = await LanguageSession.RenameAsync(full, at.Line, at.Column, newName, cancel);
         Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(result, root, p => sentSources.TryGetValue(p, out (int Version, TextSnapshot Text) v) ? v.Version : null);
         Dictionary<string, List<TextEdit>> rawEdits = new(PathNames.Comparer);
@@ -724,8 +731,10 @@ public sealed partial class EditorWindow
             {
                 throw new InvalidOperationException($"Rename was not applied: {canonical} is outside {Folder}");
             }
-            TextSnapshot source = OpenText(canonical)
-                ?? TextSnapshot.From((FileText.Load(canonical) ?? throw new IOException($"Cannot read {canonical}")).Text);
+            if (!texts.TryGetValue(canonical, out TextSnapshot? source))
+            {
+                texts[canonical] = source = await Task.Run(() => TextSnapshot.From((FileText.Load(canonical) ?? throw new IOException($"Cannot read {canonical}")).Text), cancel);
+            }
             rawEdits[canonical] = [.. edits.EnumerateArray()
                 .Select(e => JvmSemanticEdits.Edit(source, e.GetProperty("range"), e.GetProperty("newText").GetString()!))
                 .OrderBy(e => e.Start)];
@@ -733,32 +742,21 @@ public sealed partial class EditorWindow
         string? note = null;
         if (Session?.Snapshot is { } snapshot)
         {
-            bool mixed = snapshot.Modules.SelectMany(m => m.SourceRoots)
-                .Where(s => Directory.Exists(s.Path)).SelectMany(s => Directory.EnumerateFiles(s.Path, "*", new EnumerationOptions { RecurseSubdirectories = true }))
-                .Select(Language).Where(l => l != null).Distinct().Take(2).Count() == 2;
-            if (mixed)
+            Dictionary<string, string> read = rawEdits.Keys.ToDictionary(file => file, file => texts[file].ToString(), PathNames.Comparer);
+            (_, note, bool whole) = await CoordinateMixedRenameAsync(snapshot, snapshot.Root, rawEdits, read, newName, cancel);
+            foreach ((string file, string text) in read) texts.TryAdd(file, TextSnapshot.From(text));
+            if (!whole)
             {
-                try
-                {
-                    MixedMethodRename coordinator = new(snapshot.Root);
-                    if (coordinator.Mixed)
-                    {
-                        note = await coordinator.CoordinateAsync(rawEdits, newName, async (targetFile, pos) =>
-                        {
-                            JvmLanguageClient targetClient = await LanguageClientAsync(targetFile, cancel);
-                            return await targetClient.RequestAsync("textDocument/definition", new { textDocument = DocumentId(targetFile), position = Point(pos) }, cancel);
-                        });
-                        if (note is null)
-                        {
-                            coordinator.Revalidate();
-                        }
-                    }
-                }
-                catch (Exception error) when (error is IOException or InvalidOperationException)
-                {
-                    note = error.Message;
-                }
+                throw new InvalidOperationException($"Rename was not applied: {note}");
             }
+        }
+        if (Session != session || session.WhyNotWhole() is not null)
+        {
+            throw new InvalidOperationException($"Rename was not applied: {(Session == session ? session.WhyNotWhole() : "the open folder changed meanwhile")}");
+        }
+        if (!ReferenceEquals(session.Snapshot, of))
+        {
+            throw new InvalidOperationException("Rename was not applied: the project was read again meanwhile. Rename again");
         }
         // Validate every target file before changing any, so a refusal leaves nothing half-renamed.
         List<(OpenDocument Document, TextEdit[] Edits)> planned = [];
@@ -777,6 +775,10 @@ public sealed partial class EditorWindow
             if (open.Text.IsReadOnly)
             {
                 throw new InvalidOperationException($"Rename was not applied: {open.Name} is read-only");
+            }
+            if (texts[canonical] is var was && !ReferenceEquals(open.Text.Snapshot, was) && open.Text.Snapshot.ToString() != was.ToString())
+            {
+                throw new InvalidOperationException($"Rename was not applied: {open.Name} changed meanwhile. Rename again");
             }
             planned.Add((open, [.. edits.OrderBy(e => e.Start)]));
         }

@@ -1,0 +1,124 @@
+using Passenger.Core;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.App.Shell.Explorer;
+
+/// <summary>What the import says of a folder: what it is, the words its row shows, and the module where it is one's.</summary>
+internal sealed record ExplorerMark(JvmFolder Kind, string Detail, JvmModuleKey? Module = null);
+
+/// <summary>What the Explorer marks of a snapshot, made once and never changed: its modules' folders, the source folders of every set, and what the build
+/// writes. Of two modules of one folder, or two sets, the first by one order is shown, whichever order the build gave them in.</summary>
+internal sealed class ExplorerMarks
+{
+    public static ExplorerMarks None { get; } = new(new Dictionary<string, ExplorerMark>(), []);
+
+    /// <summary>The folders the build writes, dimmed with all they hold.</summary>
+    private readonly IReadOnlyCollection<string> output;
+
+    private ExplorerMarks(IReadOnlyDictionary<string, ExplorerMark> folders, IReadOnlyCollection<string> output)
+    {
+        Folders = folders;
+        this.output = output;
+    }
+
+    /// <summary>The import's folders, by canonical path.</summary>
+    public IReadOnlyDictionary<string, ExplorerMark> Folders { get; }
+
+    /// <summary>The marks of a snapshot. It makes each folder canonical, which asks the disk: a snapshot of any size is not for the window's
+    /// thread.</summary>
+    public static ExplorerMarks Of(WorkspaceSnapshot? snapshot, CancellationToken cancel = default)
+    {
+        if (snapshot is null)
+        {
+            return None;
+        }
+        Dictionary<string, ExplorerMark> marked = new(PathNames.Comparer);
+        HashSet<string> output = new(PathNames.Comparer), written = new(PathNames.Comparer), kept = new(PathNames.Comparer);
+        JvmModule[] modules = [.. snapshot.Modules.OrderBy(module => module.Key.Build.Root, StringComparer.Ordinal).ThenBy(module => module.Key.Path, StringComparer.Ordinal)];
+        foreach (JvmModule module in modules)
+        {
+            cancel.ThrowIfCancellationRequested();
+            string root = PathNames.Canonical(module.Root);
+            string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
+            marked.TryAdd(root, new(JvmFolder.Module, string.Equals(name, module.Name, StringComparison.Ordinal) ? "module" : module.Name, module.Key));
+            kept.Add(root);
+            if (snapshot.BuildSystem == JvmBuildSystem.Idea)
+            {
+                if (!string.IsNullOrEmpty(snapshot.OutputRoot))
+                {
+                    output.Add(snapshot.OutputRoot);
+                }
+                // A module made by hand may have no sets to say where it is compiled to.
+                if (module.SourceSets.Count == 0 && module.Classpath.Runtime.FirstOrDefault() is { } classes)
+                {
+                    output.Add(classes);
+                }
+            }
+            else
+            {
+                output.Add(Path.Combine(root, snapshot.BuildSystem == JvmBuildSystem.Maven ? "target" : "build"));
+                if (snapshot.BuildSystem == JvmBuildSystem.Gradle)
+                {
+                    output.Add(Path.Combine(root, ".gradle"));
+                }
+            }
+        }
+        // A folder is what it is to a production main first, then to the other sets; one of sources before one of resources or generated ones.
+        IEnumerable<(JvmModule Module, JvmSourceSet? Set)> sets = modules.SelectMany(module => module.SourceSets.Count == 0 ? [(module, (JvmSourceSet?)null)]
+            : module.SourceSets.OrderBy(set => set.IsTest ? 2 : set.Key.Name == "main" ? 0 : 1).ThenBy(set => set.Key.Name, StringComparer.Ordinal).Select(set => (module, (JvmSourceSet?)set)));
+        foreach (((JvmModule module, JvmSourceSet? set), JvmSourceRoot source) in sets.SelectMany(of => (of.Set?.Roots ?? of.Module.SourceRoots).Select(root => (of, root)))
+            .OrderBy(one => one.of.Set is { IsTest: true }).ThenBy(one => one.root.Kind switch { JvmSourceKind.Generated => 2, JvmSourceKind.MainResources or JvmSourceKind.TestResources => 1, _ => 0 }).ToArray())
+        {
+            cancel.ThrowIfCancellationRequested();
+            string folder = PathNames.Canonical(source.Path);
+            marked.TryAdd(folder, new(JvmFolder.SourceRoot, Words(source.Kind)));
+            if (source.Kind != JvmSourceKind.Generated)
+            {
+                kept.Add(folder);
+            }
+        }
+        foreach ((JvmModule module, JvmSourceSet? set) in sets)
+        {
+            cancel.ThrowIfCancellationRequested();
+            foreach (string generated in set is null ? [] : JvmFileOwners.GeneratedFolders(module, set))
+            {
+                marked.TryAdd(PathNames.Canonical(generated), new(JvmFolder.SourceRoot, Words(JvmSourceKind.Generated)));
+            }
+            written.UnionWith(set?.Outputs ?? []);
+        }
+        foreach (string folder in written.Select(PathNames.Canonical).Order(PathNames.Comparer))
+        {
+            cancel.ThrowIfCancellationRequested();
+            // Most are in the build's own folder, had already. One that holds a module or its sources is not dimmed: a build may write beside them.
+            if (!output.Any(had => PathNames.Within(folder, had)) && !kept.Any(inside => PathNames.Within(inside, folder)))
+            {
+                output.Add(folder);
+            }
+        }
+        return new(marked, output);
+    }
+
+    /// <summary>What a source root's row says it holds.</summary>
+    internal static string Words(JvmSourceKind kind) => kind switch
+    {
+        JvmSourceKind.MainJava or JvmSourceKind.MainKotlin => "sources",
+        JvmSourceKind.TestJava or JvmSourceKind.TestKotlin => "tests",
+        JvmSourceKind.MainResources => "resources",
+        JvmSourceKind.TestResources => "test resources",
+        JvmSourceKind.Generated => "generated",
+        _ => string.Empty,
+    };
+
+    /// <summary>Whether the build writes a folder, or it is inside one.</summary>
+    public bool IsOutput(string path)
+    {
+        foreach (string folder in output)
+        {
+            if (PathNames.Within(path, folder))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+}

@@ -207,12 +207,28 @@ public sealed partial class EditorWindow
 
             string language = Language(path) ?? string.Empty;
             // A file of Wayfarer's own help belongs to no module.
-            JvmModule? module = AssistFor(path) is null ? CurrentModule() : null;
-            (QuickDoc doc, string? footer) = await Task.Run(() =>
+            QuickDoc doc;
+            string? footer;
+            int tries = 0;
+            while (true)
             {
-                QuickDoc parsed = QuickDocParser.Parse(markdown ?? string.Empty, language);
-                return (parsed, parsed.IsEmpty ? null : QuickDocFooter(parsed, module));
-            }, ask.Token);
+                JvmFileOwners? owners = AssistFor(path) is null ? OwnersOf(path) : null;
+                (doc, footer) = await Task.Run(() =>
+                {
+                    QuickDoc parsed = QuickDocParser.Parse(markdown ?? string.Empty, language);
+                    return (parsed, parsed.IsEmpty ? null : QuickDocFooter(parsed, owners));
+                }, ask.Token);
+                // Of the model there is as it is shown: one that came meanwhile is asked, and where they keep coming nothing is said of the file.
+                if (owners is null || ReferenceEquals(OwnersOf(path), owners))
+                {
+                    break;
+                }
+                if (++tries == 3)
+                {
+                    footer = null;
+                    break;
+                }
+            }
             if (ask.IsCancellationRequested || SourcePath != path || !Shows(editor, document)
                 || !ReferenceEquals(document.Snapshot, snapshot) || CaretLeftWord(sticky, word)
                 || (doc.IsEmpty && problems.Count == 0))
@@ -277,20 +293,37 @@ public sealed partial class EditorWindow
         return markdown.Length > 0 ? markdown : null;
     }
 
-    private static string? QuickDocFooter(QuickDoc doc, JvmModule? module)
+    /// <summary>The open card's footer said again, as the model's answers were made or the model is another.</summary>
+    private async Task SayQuickDocFooterAgainAsync()
     {
+        if (quickDocCard is not { IsOpen: true, Shown: { } doc } card || quickDocTarget is not { } target || AssistFor(target.Path) is not null || OwnersOf(target.Path) is not { } owners)
+        {
+            return;
+        }
+        string? footer = await Task.Run(() => QuickDocFooter(doc, owners));
+        if (!closing && card.IsOpen && ReferenceEquals(card.Shown, doc) && ReferenceEquals(OwnersOf(target.Path), owners))
+        {
+            card.SayFooter(footer);
+        }
+    }
+
+    /// <summary>What the card says below: the JDK of what compiles the file, for a class of Java's own, else the module the file is of, with the others that
+    /// have it; null for a file of no module.</summary>
+    private static string? QuickDocFooter(QuickDoc doc, JvmFileOwners? owners)
+    {
+        JvmModule? module = owners?.Module;
         if (IsJdkOwner(doc.Owner))
         {
-            if (ModuleJdkName(module) is { Length: > 0 } jdk)
+            if (ModuleJdkName(module, owners?.Set) is { Length: > 0 } jdk)
             {
                 return $"< {jdk} >";
             }
         }
         if (module is { Name.Length: > 0 })
         {
-            return module.Name;
+            return owners!.Others is { } others ? $"{module.Name} (also in {others})" : module.Name;
         }
-        if (ModuleJdkName(module) is { Length: > 0 } fallbackJdk)
+        if (ModuleJdkName(module, owners?.Set) is { Length: > 0 } fallbackJdk)
         {
             return $"< {fallbackJdk} >";
         }
@@ -306,9 +339,9 @@ public sealed partial class EditorWindow
         || owner.StartsWith("org.xml.", StringComparison.Ordinal)
         || owner.StartsWith("org.ietf.", StringComparison.Ordinal));
 
-    private static string? ModuleJdkName(JvmModule? module)
+    private static string? ModuleJdkName(JvmModule? module, JvmSourceSet? set)
     {
-        JvmToolchain? toolchain = module?.CompileToolchain.Home is not null ? module.CompileToolchain
+        JvmToolchain? toolchain = set?.Jdk?.Home is not null ? set.Jdk : module?.CompileToolchain.Home is not null ? module.CompileToolchain
             : module?.RuntimeToolchain.Home is not null ? module.RuntimeToolchain
             : null;
         if (toolchain?.Home is { Length: > 0 } home)

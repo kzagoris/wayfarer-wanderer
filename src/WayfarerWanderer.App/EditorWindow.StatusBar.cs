@@ -322,15 +322,20 @@ public sealed partial class EditorWindow
         string name = LanguageOf.ForPath(path).Name;
         (string? state, string tip) = Language(path) is { } served ? ServerState(served, name) : (null, name);
         if (state is null && Language(path) is not null && OutsideTheBuild(path) is { } outside) (state, tip) = ("Not in the build", outside);
+        // The one shown is the first of several: the others are said.
+        else if (Language(path) is not null && OwnersOf(path) is { Others: { } others } owners)
+        {
+            tip = $"{tip}\n{Path.GetFileName(path)} is shown as of {owners.Module!.Name} ({owners.First!.SetName}); it is also in {others}";
+        }
         languageText.Text = state is null ? name : $"{name} · {state}";
         ToolTip.SetTip(languageText, tip);
     }
 
-    /// <summary>Why a source file of the project shows no errors of types and finds none: no module of the build has it; null
+    /// <summary>Why a source file of the project shows no errors of types and finds none: no module of the build has it, or its patterns leave it out; null
     /// for one that has, and for one outside the project.</summary>
     private string? OutsideTheBuild(string path)
     {
-        // Asked at every word of a server, and read off every POM where the file is outside.
+        // Asked at every word of a server.
         if (outsideTheBuild.Path != path || !ReferenceEquals(outsideTheBuild.Snapshot, Session?.Snapshot)) outsideTheBuild = (path, Session?.Snapshot, Why(path));
         return outsideTheBuild.Why;
     }
@@ -339,11 +344,30 @@ public sealed partial class EditorWindow
 
     private string? Why(string path)
     {
-        if (Session is not { IsTrusted: true, Snapshot: { Modules.Count: > 0 } snapshot } session || !PathNames.Within(path, session.Root) || snapshot.Has(path))
-            return null;
+        if (Session is not { IsTrusted: true, Snapshot: { Modules.Count: > 0 } snapshot } session || !PathNames.Within(path, session.Root)) return null;
+        if (OwnersOf(path) is { IsLeftOut: true }) return $"{Path.GetFileName(path)} is left out of the build by a pattern of its source folder, so only its syntax is checked";
+        if (snapshot.Has(path)) return null;
         string why = $"{Path.GetFileName(path)} is in no source folder of the build, so only its syntax is checked";
-        return snapshot.BuildSystem == Jvm.JvmBuildSystem.Maven && Jvm.MavenProfiles.Of(session.Root, snapshot).Any(profile => !profile.Active)
-            ? why + ". Its module may belong to a Maven profile that is off: see File › Project Structure › Project" : why;
+        if (snapshot.BuildSystem != Jvm.JvmBuildSystem.Maven) return why;
+        if (!ReferenceEquals(profilesOff.Snapshot, snapshot))
+        {
+            profilesOff = (snapshot, false);
+            Shell.IdeErrors.Observe(LookAtProfilesAsync(session, snapshot));
+        }
+        return profilesOff.Off ? why + ". Its module may belong to a Maven profile that is off: see File › Project Structure › Project" : why;
+    }
+
+    /// <summary>Whether a snapshot's POMs declare a profile that is off, once they were read.</summary>
+    private (Jvm.WorkspaceSnapshot? Snapshot, bool Off) profilesOff;
+
+    /// <summary>Reads the POMs for a profile that is off, which every POM is read for, and says it in the status bar if they are still the project's.</summary>
+    private async Task LookAtProfilesAsync(ProjectSession session, Jvm.WorkspaceSnapshot snapshot)
+    {
+        bool off = await Task.Run(() => Jvm.MavenProfiles.Of(session.Root, snapshot).Any(profile => !profile.Active));
+        if (!off || closing || Session != session || !ReferenceEquals(profilesOff.Snapshot, snapshot)) return;
+        profilesOff = (snapshot, true);
+        outsideTheBuild = default;
+        ShowLanguage();
     }
 
     /// <summary>A language's server as the language widget words it: its state while it is not ready (null once it is), and

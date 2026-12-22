@@ -102,7 +102,7 @@ public sealed partial class EditorWindow
             : new FxmlControllerState(simple, named, path, null, $"{Path.GetFileName(path)} declares no class {simple}");
     }
 
-    /// <summary>The .java file of a form's bound class: under its module's Java source folders, else the folders a view's
+    /// <summary>The .java file of a form's bound class: under the Java source folders its own set is compiled with, else the folders a view's
     /// classes are looked up in (<see cref="ClassRoots"/>), inside the open folder; null where none is found.</summary>
     private string? FormClassSource(string? formPath, string qualified)
     {
@@ -111,9 +111,7 @@ public sealed partial class EditorWindow
             return null;
         }
         string relative = qualified.Replace('.', Path.DirectorySeparatorChar) + ".java";
-        IEnumerable<string> roots = (formPath is null ? null : FormModuleOf(Session.Snapshot, formPath))?.SourceRoots
-            .Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava)
-            .Select(r => r.Path) ?? [];
+        IEnumerable<string> roots = (formPath is null ? null : OwnersOf(formPath))?.Lookup(kind => kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava) ?? [];
         string canonicalRoot = PathNames.Canonical(inside);
         foreach (string folder in roots.Concat(ClassRoots(formPath)))
         {
@@ -630,7 +628,8 @@ public sealed partial class EditorWindow
                     found.Add((open, text));
                 }
             }
-            IEnumerable<string> roots = FormModuleOf(Session?.Snapshot, javaPath)?.SourceRoots.Select(r => r.Path) ?? [];
+            // Any set of the class's module may have a form that binds it, a test one too.
+            IEnumerable<string> roots = OwnersOf(javaPath)?.Module?.SourceRoots.Select(r => r.Path) ?? [];
             int read = 0;
             bool capped = false;
             foreach (string root in roots.Concat(ClassRoots(javaPath)).Append(Path.GetDirectoryName(javaPath)!).Where(Directory.Exists).Distinct(PathNames.Comparer))
@@ -739,13 +738,12 @@ public sealed partial class EditorWindow
     private string? GuiFormPackage(string folder)
     {
         string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        string? root = Session?.Snapshot?.Modules.SelectMany(m => m.SourceRoots)
-            .Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava)
-            .Select(r => Path.TrimEndingDirectorySeparator(Path.GetFullPath(r.Path)))
-            .Where(r => PathNames.Within(canonical, r))
-            .OrderByDescending(r => r.Length)
-            .FirstOrDefault();
-        if (root is null && Session?.Snapshot is null)
+        if (OwnersOf(canonical)?.RootOf((_, kind) => kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava) is { } held)
+        {
+            return held.Package.Length == 0 || held.Package.Split('.').All(FxmlControllerBridge.IsIdentifier) ? held.Package : null;
+        }
+        string? root = null;
+        if (Session?.Snapshot is null)
         {
             root = ConventionalRoot(canonical);
             if (root is null && Session?.Root is { } open && Path.Combine(open, "src") is var src && PathNames.Within(canonical, src))

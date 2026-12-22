@@ -56,10 +56,10 @@ public sealed partial class EditorWindow
             : kept with { Kind = SearchScopeKind.Directory, Directory = folder };
     }
 
-    /// <summary>The project's modules by name, their folders each once; none before the project is read.</summary>
+    /// <summary>The project's modules by name, their folders each once, there or not; none before the project is read.</summary>
     private IReadOnlyList<SearchModule> Modules() =>
         Session?.Snapshot is { } snapshot
-            ? [.. snapshot.Modules.Where(m => Directory.Exists(m.Root)).DistinctBy(m => PathNames.Canonical(m.Root)).Select(m => new SearchModule(m.Name, m.Root)).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)]
+            ? [.. snapshot.Modules.DistinctBy(m => Path.TrimEndingDirectorySeparator(Path.GetFullPath(m.Root)), PathNames.Comparer).Select(m => new SearchModule(m.Name, m.Root)).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)]
             : [];
 
     /// <summary>The scope kept, which the popup opens on: the module and directory chosen last, else the shown file's.</summary>
@@ -67,8 +67,7 @@ public sealed partial class EditorWindow
     {
         IReadOnlyList<SearchModule> modules = Modules();
         string? module = findModule is not null && modules.Any(m => m.Folder == findModule) ? findModule
-            : modules.Where(m => SourcePath is { } shown && PathNames.IsUnder(shown, m.Folder)).OrderByDescending(m => m.Folder.Length).FirstOrDefault()?.Folder
-            ?? modules.FirstOrDefault()?.Folder;
+            : (OpenFileModule() is { } own ? modules.FirstOrDefault(m => PathNames.Same(Path.GetFullPath(m.Folder), Path.GetFullPath(own.Root)))?.Folder : null) ?? modules.FirstOrDefault()?.Folder;
         string? directory = findDirectory ?? (SourcePath is { } path ? Path.GetDirectoryName(path) : Session?.Root);
         SearchScopeKind kind = findKind == SearchScopeKind.Module && module is null ? SearchScopeKind.Project : findKind;
         return new SearchScope(kind, module, directory, findRecursive, findNamed ?? OpenFilesScope, findMask);

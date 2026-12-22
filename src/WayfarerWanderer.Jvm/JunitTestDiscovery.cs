@@ -7,6 +7,9 @@ public sealed record JunitTestSource(string ModuleId, string ClassName, string M
 {
     public string FullName => $"{ClassName}.{MethodName}";
 
+    /// <summary>The source set it was found in, by the build tool's name of it; empty where that is not known.</summary>
+    public string SourceSet { get; init; } = string.Empty;
+
     /// <summary>The 1-based line the declaration range starts on: its leading test annotation when there is one,
     /// else <see cref="Line"/>.</summary>
     public int StartLine { get; init; } = Line;

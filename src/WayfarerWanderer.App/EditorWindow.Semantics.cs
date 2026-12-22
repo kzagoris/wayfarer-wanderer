@@ -68,7 +68,14 @@ public sealed partial class EditorWindow
         // running) the rename waits. Completion only suggests, so it stays.
         // In a .fxml file, Rename on an fx:id or a #handler renames it in the view and in its controller.
         Actions.Add(new(RenameAction, "Rename Symbol…", () => (SemanticAvailable() && Session?.IsWhole == true) || FxmlRenameAvailable(),
-            () => UnawaitedWork.Observe(FxmlRenameAvailable() ? RenameFxmlAsync() : RunSemanticAsync(StartInlineRenameAsync))) { KeysOf = Shell.AppActions.Rename });
+            () => UnawaitedWork.Observe(FxmlRenameAvailable() ? RenameFxmlAsync() : RunSemanticAsync(StartInlineRenameAsync)))
+        {
+            KeysOf = Shell.AppActions.Rename,
+            WhyNot = () => SemanticAvailable() && Session?.IsWhole == true || FxmlRenameAvailable() ? null
+                : SourcePath is null ? Shell.Refusals.NoFile
+                : (SemanticAvailable() || IsFxml(SourcePath)) && Session?.WhyNotWhole() is { } older ? older
+                : "Rename Symbol… is not available here",
+        });
         Actions.Add(new(UndoRenameAction, "Undo Workspace Rename", () => !semanticBusy && lastRename != null && Session?.IsTrusted == true,
             () => UnawaitedWork.Observe(RunSemanticAsync(UndoRenameAsync))));
         AddHandler(KeyDownEvent, (_, args) =>
@@ -319,7 +326,9 @@ public sealed partial class EditorWindow
         {
             try
             {
-                IReadOnlyList<string> languages = await Task.Run(() => SourceLanguages(snapshot, lifetime), lifetime);
+                IReadOnlyList<string> languages = (await SourceLanguagesAsync(snapshot, lifetime)).Languages;
+                // A newer model asks for itself.
+                if (!ReferenceEquals(session.Snapshot, snapshot)) return;
                 bool hasJava = languages.Contains("java", StringComparer.Ordinal);
                 foreach (string language in languages)
                 {
@@ -367,22 +376,8 @@ public sealed partial class EditorWindow
 
     /// <summary>The languages, of those with a server, that the model's source roots hold files of: Java first, since on
     /// Maven the Kotlin class bridge waits for the Java server.</summary>
-    private static IReadOnlyList<string> SourceLanguages(WorkspaceSnapshot snapshot, CancellationToken token)
-    {
-        EnumerationOptions everywhere = new() { RecurseSubdirectories = true, IgnoreInaccessible = true };
-        HashSet<string> found = [];
-        foreach (string root in snapshot.Modules.SelectMany(m => m.SourceRoots).Select(s => s.Path).Distinct(PathNames.Comparer))
-        {
-            if (!Directory.Exists(root)) continue;
-            foreach (string file in Directory.EnumerateFiles(root, "*", everywhere))
-            {
-                token.ThrowIfCancellationRequested();
-                if (Language(file) is { } language && found.Add(language) && found.Count == 2)
-                    return [.. found.Order()];
-            }
-        }
-        return [.. found.Order()];
-    }
+    private static Task<(IReadOnlyList<string> Languages, bool Whole)> SourceLanguagesAsync(WorkspaceSnapshot snapshot, CancellationToken token) =>
+        SourceScan.RunAsync(snapshot, () => SourceScan.Languages(snapshot, token), token);
 
     private async Task RunSemanticAsync(Func<Task> action)
     {
@@ -460,6 +455,8 @@ public sealed partial class EditorWindow
     /// <param name="startingWords">What the status bar says while it starts, in place of "Starting the … server…".</param>
     private Task<JvmLanguageClient> StartedClientAsync(string language, bool restart = false, string? startingWords = null)
     {
+        // What still asks as the window closes (folds, once typing paused) must not start a server that no one would end.
+        if (closing) return Task.FromCanceled<JvmLanguageClient>(new CancellationToken(canceled: true));
         if (!restart && languageClients.TryGetValue(language, out var running) && !running.HasExited)
             return Task.FromResult(running);
         if (startingClients.TryGetValue(language, out var starting) && !starting.IsCompleted)
@@ -967,84 +964,47 @@ public sealed partial class EditorWindow
         var client = await LanguageClientAsync(path, token);
         var result = await client.RequestAsync("textDocument/rename", new { textDocument = DocumentId(path), position = Point(caret), newName }, token);
         Validate();
-        var files = JvmSemanticEdits.Documents(result, root, p => sentSources.TryGetValue(p, out var value) ? value.Version : null);
-        List<SemanticFileChange> changes = [];
-        Dictionary<string, TextEdit[]> applied = new(PathNames.Comparer);
-        List<string> lines = [];
-        foreach (var (file, edits) in files)
+        // What is open is read here, and the files and what becomes of them off the window's thread: none is changed before Validate, which is asked again.
+        Dictionary<string, int> sent = sentSources.ToDictionary(pair => pair.Key, pair => pair.Value.Version, PathNames.Comparer);
+        Dictionary<string, (bool Modified, TextSnapshot Text)> open = new(PathNames.Comparer);
+        foreach (string source in versions.Keys) open[source] = (FindOpenDocument(source)!.IsModified, FindOpenDocument(source)!.Snapshot);
+        // Each file's text that the edits are of: one that is another as they are put in it refuses them.
+        Dictionary<string, string> texts = new(PathNames.Comparer);
+        var (files, changes, lines) = await Task.Run(() =>
         {
-            var open = FindOpenDocument(file);
-            byte[] bytes = File.ReadAllBytes(file);
-            FileText disk = FileText.Load(file) ?? throw new IOException("Cannot read " + file);
-            if (disk.IsBinary || open != null && (open.IsModified || open.Snapshot.ToString() != disk.Text))
-                throw new InvalidOperationException("Save or reload " + file + " before renaming.");
-            var source = TextSnapshot.From(disk.Text);
-            var replacements = edits.EnumerateArray().Select(e => JvmSemanticEdits.Edit(source, e.GetProperty("range"), e.GetProperty("newText").GetString()!)).OrderBy(e => e.Start).ToArray();
-            foreach (var change in replacements)
+            var documents = JvmSemanticEdits.Documents(result, root, p => sent.TryGetValue(p, out int version) ? version : null);
+            Dictionary<string, List<TextEdit>> edited = new(PathNames.Comparer);
+            foreach (var (file, edits) in documents)
             {
-                var location = source.GetPosition(change.Start);
-                lines.Add($"{Path.GetRelativePath(root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
+                token.ThrowIfCancellationRequested();
+                var source = TextSnapshot.From((FileText.Load(file) ?? throw new IOException("Cannot read " + file)).Text);
+                texts[file] = source.ToString();
+                edited[file] = [.. edits.EnumerateArray().Select(e => JvmSemanticEdits.Edit(source, e.GetProperty("range"), e.GetProperty("newText").GetString()!)).OrderBy(e => e.Start)];
             }
-            changes.Add(new(file, disk, source.Apply(replacements).ToString(), bytes));
-            applied[file] = replacements;
-        }
-        var mixed = (snapshot?.Modules ?? []).SelectMany(m => m.SourceRoots)
-            .Where(s => Directory.Exists(s.Path)).SelectMany(s => Directory.EnumerateFiles(s.Path, "*", new EnumerationOptions { RecurseSubdirectories = true }))
-            .Select(Language).Where(l => l != null).Distinct().Take(2).Count() == 2;
-        if (mixed)
+            var (made, said) = Planned(edited);
+            return (edited, made, said);
+        }, token);
+        if (snapshot is not null)
         {
-            string? note = null;
-            try
+            // What was found is added where all of it was.
+            Dictionary<string, List<TextEdit>> found = files.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), PathNames.Comparer);
+            (bool coordinated, string? note, bool whole) = await CoordinateMixedRenameAsync(snapshot, root, found, texts, newName, token);
+            if (coordinated)
             {
-                MixedMethodRename coordinator = new(root);
-                if (coordinator.Mixed)
-                {
-                    Dictionary<string, List<TextEdit>> rawEdits = new(PathNames.Comparer);
-                    foreach (var (file, edits) in files)
-                    {
-                        var source = TextSnapshot.From(FileText.Load(file)!.Text);
-                        rawEdits[file] = [.. edits.EnumerateArray().Select(e => JvmSemanticEdits.Edit(source, e.GetProperty("range"), e.GetProperty("newText").GetString()!)).OrderBy(e => e.Start)];
-                    }
-                    note = await coordinator.CoordinateAsync(rawEdits, newName, async (targetFile, pos) =>
-                    {
-                        var targetClient = await LanguageClientAsync(targetFile, token);
-                        return await targetClient.RequestAsync("textDocument/definition", new { textDocument = DocumentId(targetFile), position = Point(pos) }, token);
-                    });
-                    if (note is null)
-                    {
-                        coordinator.Revalidate();
-                        changes.Clear();
-                        applied.Clear();
-                        lines.Clear();
-                        foreach (var (file, replacements) in rawEdits)
-                        {
-                            byte[] bytes = File.ReadAllBytes(file);
-                            FileText disk = FileText.Load(file)!;
-                            var source = TextSnapshot.From(disk.Text);
-                            var ordered = replacements.OrderBy(e => e.Start).ToArray();
-                            foreach (var change in ordered)
-                            {
-                                var location = source.GetPosition(change.Start);
-                                lines.Add($"{Path.GetRelativePath(root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
-                            }
-                            changes.Add(new(file, disk, source.Apply(ordered).ToString(), bytes));
-                            applied[file] = ordered;
-                        }
-                    }
-                }
+                files = found;
+                (changes, lines) = await Task.Run(() => Planned(files), token);
             }
-            catch (Exception error) when (error is IOException or InvalidOperationException)
+            // One that could not look at every source is never applied by itself, however little it changes.
+            if (note is not null && (changes.Count > 1 || !whole))
             {
-                note = error.Message;
-            }
-            if (note is not null && changes.Count > 1)
-            {
+                Validate();
                 lines.Insert(0, $"Note: {note} Review edits carefully before applying.");
                 var review = ChoiceDialog("Review Rename", new ListBox { ItemsSource = lines }, "Apply", out _);
                 if (!await review.ShowDialog<bool>(this)) return null;
             }
         }
         Validate();
+        Dictionary<string, TextEdit[]> applied = files.ToDictionary(pair => pair.Key, pair => pair.Value.OrderBy(e => e.Start).ToArray(), PathNames.Comparer);
         using (Shell.Editors.CommandHistory.Recording recording = Commands.Record(oldName is { } old ? $"Rename {old} to {newName}" : $"Rename to {newName}"))
         {
             foreach (SemanticFileChange change in changes)
@@ -1063,16 +1023,93 @@ public sealed partial class EditorWindow
         lastRename = changes;
         return applied;
 
+        (List<SemanticFileChange> Changes, List<string> Lines) Planned(Dictionary<string, List<TextEdit>> edited)
+        {
+            RenamePlanning?.Invoke();
+            List<SemanticFileChange> made = [];
+            List<string> said = [];
+            foreach (var (file, replacements) in edited)
+            {
+                token.ThrowIfCancellationRequested();
+                byte[] bytes = File.ReadAllBytes(file);
+                FileText disk = FileText.Load(file) ?? throw new IOException("Cannot read " + file);
+                if (disk.IsBinary || open.TryGetValue(file, out var shown) && (shown.Modified || shown.Text.ToString() != disk.Text))
+                    throw new InvalidOperationException("Save or reload " + file + " before renaming.");
+                if (disk.Text != texts[file]) throw new InvalidOperationException("The file changed: " + file);
+                var source = TextSnapshot.From(disk.Text);
+                var ordered = replacements.OrderBy(e => e.Start).ToArray();
+                foreach (var change in ordered)
+                {
+                    var location = source.GetPosition(change.Start);
+                    said.Add($"{Path.GetRelativePath(root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
+                }
+                made.Add(new(file, disk, source.Apply(ordered).ToString(), bytes));
+            }
+            return (made, said);
+        }
+
         void Validate()
         {
             token.ThrowIfCancellationRequested();
             WorkspaceTrust.Check(root);
+            if (Session?.WhyNotWhole() is { } older)
+                throw new InvalidOperationException($"Nothing was renamed. {older}.");
             if (!ReferenceEquals(Session?.Snapshot, snapshot) || SourcePath != path || !Shows(origin, document) ||
                 OpenSourcePaths.Count != versions.Count ||
                 versions.Any(kv => FindOpenDocument(kv.Key)?.Version != kv.Value))
                 throw new InvalidOperationException("The workspace changed. Request a new preview.");
         }
     }
+
+    /// <summary>Completes a rename of a method that Java and Kotlin both call, where the project's sources are of both: each server renames its own language's,
+    /// and <see cref="MixedMethodRename"/> finds what they left. The sources are read off the window's thread, and the servers asked on it.</summary>
+    /// <param name="snapshot">The model the rename is of.</param>
+    /// <param name="root">The project's folder.</param>
+    /// <param name="edits">The edits of each file, to which those found are added.</param>
+    /// <param name="texts">The text of each file that its edits are of, to which those of the files found are added.</param>
+    /// <param name="newName">The new name.</param>
+    /// <param name="token">Stops it.</param>
+    /// <returns>Whether the edits are whole now, what could not be told where they may not be, and whether every source was looked at; no note for a project
+    /// known to be of one language.</returns>
+    private async Task<(bool Coordinated, string? Note, bool Whole)> CoordinateMixedRenameAsync(WorkspaceSnapshot snapshot, string root, Dictionary<string, List<TextEdit>> edits,
+        Dictionary<string, string> texts, string newName, CancellationToken token)
+    {
+        const string Unseen = "Not every source of the project could be looked at, so a use of the name in the other language may be left.";
+        (IReadOnlyList<string> languages, bool all) = await SourceLanguagesAsync(snapshot, token);
+        if (languages.Count < 2) return (false, all ? null : Unseen, all);
+        try
+        {
+            return await Task.Run<(bool, string?, bool)>(async () =>
+            {
+                MixedMethodRename coordinator = new(snapshot, root, token);
+                if (coordinator.Incomplete) return (false, Unseen, false);
+                if (!coordinator.Mixed) return (false, null, true);
+                if (edits.Keys.FirstOrDefault(file => coordinator.TextOf(file) is { } text && text != texts[file]) is { } other) return (false, $"{Path.GetFileName(other)} is not on the disk as the rename read it.", true);
+                string? note;
+                try
+                {
+                    note = await coordinator.CoordinateAsync(edits, newName, (file, at) => Dispatcher.UIThread.InvokeAsync(async () =>
+                    {
+                        JvmLanguageClient client = await LanguageClientAsync(file, token);
+                        return await client.RequestAsync("textDocument/definition", new { textDocument = DocumentId(file), position = Point(at) }, token);
+                    }));
+                }
+                finally
+                {
+                    foreach (string file in edits.Keys.Where(file => !texts.ContainsKey(file))) texts[file] = coordinator.TextOf(file)!;
+                }
+                if (note is null) coordinator.Revalidate();
+                return (note is null, note, true);
+            }, token);
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException)
+        {
+            return (false, error.Message, true);
+        }
+    }
+
+    /// <summary>Called as a rename's changes are worked out: a seam for tests.</summary>
+    internal Action? RenamePlanning { get; set; }
 
     private Task UndoRenameAsync()
     {
@@ -1083,8 +1120,12 @@ public sealed partial class EditorWindow
 
     private void ApplyRename(IReadOnlyList<SemanticFileChange> changes, bool undo)
     {
+        string root = PathNames.Canonical(Session!.Root);
         foreach (var change in changes)
         {
+            // Asked again as it is written: a link may lead a folder elsewhere since the server named the file.
+            if (!PathNames.IsUnder(PathNames.Canonical(change.Path), root))
+                throw new InvalidOperationException($"{change.Path} is not in {root} any more.");
             var doc = FindOpenDocument(change.Path);
             if (doc != null && (doc.IsReadOnly || doc.IsModified || doc.Snapshot.ToString() != (undo ? change.After : change.Before.Text)))
                 throw new InvalidOperationException("The document changed: " + change.Path);

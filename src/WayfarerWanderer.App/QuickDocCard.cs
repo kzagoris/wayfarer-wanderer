@@ -181,6 +181,22 @@ public sealed class QuickDocCard
     /// <summary>The footer label currently shown, or empty when no footer is shown: for tests.</summary>
     public string FooterText { get; private set; } = string.Empty;
 
+    /// <summary>The documentation shown; null while the card is closed.</summary>
+    internal QuickDoc? Shown => IsOpen ? current : null;
+
+    private bool canGo;
+
+    /// <summary>Says another footer in the open card, the rest left as it is.</summary>
+    internal void SayFooter(string? footer)
+    {
+        if (current is not { IsEmpty: false } doc || !IsOpen)
+        {
+            return;
+        }
+        footerBar.Child = null;
+        BuildFooter(doc, footer, canGo);
+    }
+
     /// <summary>The card's visual frame: for tests and layout inspection.</summary>
     public Border Frame => frame;
 
@@ -202,6 +218,7 @@ public sealed class QuickDocCard
         Problems = problems;
         ProblemsNote = problems.Count > 0 ? problemsNote : null;
         IsSticky = sticky;
+        canGo = canGoToDeclaration;
         ClearStepped();
         closeGeneration++;
 

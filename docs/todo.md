@@ -97,6 +97,32 @@ timer (`PreviewHost.HungAfter`) that should end such a previewer. It was so befo
 thread, the drawing sent once it stands and dropped where the file or model changed meanwhile, and requests written by a loop of the
 process's own from a bounded queue that keeps the newest, so what waits is never the window.
 
+## Designers: the class of a view or form is looked for on the window's thread (2026-12-22)
+
+`EditorWindow.Fxml.ClassSource`, `EditorWindow.FormBoundClass.FormClassSource` and `FormsBinding` ask the disk for a view's controller, a form's
+class and the forms that bind a class: a file in each source folder of the view's module, and for `FormsBinding` a walk of those folders (at most
+`FormSearchLimit` forms, kept three seconds). Menus, the designers' inspectors and completion ask them where an answer is needed at once.
+It was so before the workspace model plan, which changed only which folders are asked. It needs the designers to take a controller that comes later.
+
+## Project Structure and `java_import_status`: folders listed on the window's thread (2026-12-22)
+
+- Project Structure's Sources tab walks an IntelliJ module's folder as it draws the folder tree (`ProjectStructureDialog.Modules.cs`, the tree of
+  marked folders): the open folders' contents, each time a mark or a folder changes.
+- `java_import_status` (`WayfarerTools.Project.cs`) lists the installed Java servers (`JdtlsInstalls.Find` and the lookups of Wayfarer's own copy and VS
+  Code's), which reads each candidate's plugin folder.
+
+Both were so before the workspace model plan. The first needs the tree read on a pool thread and put in as it comes, the later of two winning; the
+second an answer made on a pool thread, of the choices as they were when asked.
+
+## Related symbols across Java and Kotlin with the real servers (2026-12-22)
+
+With `WAYFARER_LANGUAGE_ACCEPTANCE=1`, `RelatedSymbolsTests.JdtLsAndKotlinLspGoAcrossJavaAndKotlinOnTheMavenFixture` fails: Base Symbols of `Square.kt`
+(the class at 2, `describe` at 5 and 7, `area` at 14) says that they are only in compiled classes, which have no source to show, where it should reach
+`Polygon.java`, `Shape.java` and `Square.kt`; Derived Symbols and Go to Type Declaration of the same file say so too. It fails alike at `740080f2`
+and `a114010d`, before phases 6 and 7 of the workspace model plan. The cause was not looked for. Look first at the places the Kotlin server
+answers with, and at how `EditorWindow.RelatedSymbols` tells one in the project's sources from one in a class file: a place in `Square.kt` itself is
+taken for compiled too, and `Shape.java` is said to lie outside the project's sources.
+
 ## Profiling tests of a Maven project on Windows (2026-12-21)
 
 A profiled test run of a Maven project does not start on Windows, nor did it at `0577b18e`. The JVM options go to Surefire on

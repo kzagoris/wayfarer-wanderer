@@ -24,7 +24,7 @@ internal sealed record TestCaretTarget(TestSelector? Selector, string? MainClass
     /// <summary>The source set of the file a main class is in; empty where it was not begun from one.</summary>
     public string SourceSet { get; init; } = string.Empty;
 
-    /// <summary>Why it cannot be run, where the file it was begun from is of more than one set or module alike; null where it can.</summary>
+    /// <summary>Why nothing of the file or module it was begun from can be run (<see cref="JvmFileOwners.WhyNotRun"/>); null where it can.</summary>
     public string? WhyNot { get; init; }
 }
 
@@ -37,174 +37,128 @@ public sealed partial class EditorWindow
     /// <summary>The run-mark menu last opened, kept for a test to read; null once it closes.</summary>
     internal ContextMenu? RunMarkMenu { get; private set; }
 
-    private readonly Dictionary<(string Module, string ClassName, string MethodName), (string Path, int Line, long ModifiedTicks)> resolvedTestCases = [];
+    /// <summary>Where the tests asked for were found in the sources, in the snapshot they were found in, against the file's stamp.</summary>
+    private readonly Dictionary<(string Module, string SourceSet, string ClassName, string MethodName), (WorkspaceSnapshot? Of, string Path, int Line, DateTime Written)> resolvedTestCases = [];
 
-    /// <summary>Where a reported test case lives in the sources when its report carried no usable path: the
-    /// method of its class found by scanning the module's test source roots (its class declaration where the
-    /// method itself is not found), cached against the file's stamp. Null when no test source declares it.</summary>
-    internal (string Path, int Line)? ResolveTestCaseSource(JunitCase chosen)
+    private CancellationTokenSource? sourceOfTest;
+
+    /// <summary>Shows where a test of the results is declared: at once where its report says, else where the sources do, once they were looked through. A later
+    /// choice, another folder or a newer model ends the look, and one who went elsewhere in the editor meanwhile stays there.</summary>
+    internal async Task GoToTestCaseAsync(JunitCase chosen)
     {
         ArgumentNullException.ThrowIfNull(chosen);
+        sourceOfTest?.Cancel();
+        if (chosen.SourcePath is { Length: > 0 } reported && File.Exists(reported))
+        {
+            NavigateTo(reported, new TextPosition(Math.Max(0, (chosen.Line ?? 1) - 1), 0));
+            return;
+        }
+        (string? Path, TextPosition Caret) before = (SourcePath, Editor.CaretPosition);
+        using CancellationTokenSource mine = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
+        sourceOfTest = mine;
+        try
+        {
+            if (await ResolveTestCaseSourceAsync(chosen, mine.Token) is { } found && !mine.IsCancellationRequested && before == (SourcePath, Editor.CaretPosition))
+            {
+                NavigateTo(found.Path, new TextPosition(Math.Max(0, found.Line - 1), 0));
+            }
+        }
+        catch (OperationCanceledException) when (mine.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (sourceOfTest == mine)
+            {
+                sourceOfTest = null;
+            }
+        }
+    }
+
+    /// <summary>Where a test case lives whose report carried no usable path: the method of its class (else its class's declaration) in the
+    /// sources of the module and set it ran of, looked for off the window's thread. Null when none declares it, and where the folder or its model is another by the time it is found.</summary>
+    internal async Task<(string Path, int Line)?> ResolveTestCaseSourceAsync(JunitCase chosen, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(chosen);
+        UiThread.Check();
         if (Session is not { } session)
         {
             return null;
         }
-        string wantedClass = chosen.ClassName.Replace('$', '.');
-        string wantedMethod = chosen.BaseMethodName;
-        var cacheKey = (chosen.Module ?? string.Empty, wantedClass, wantedMethod);
-        if (resolvedTestCases.TryGetValue(cacheKey, out var cached))
+        WorkspaceSnapshot? snapshot = session.Snapshot;
+        string root = session.Root;
+        Func<string, string?> open = OpenSourcesNow();
+        var key = (chosen.Module ?? string.Empty, chosen.SourceSet ?? string.Empty, chosen.ClassName.Replace('$', '.'), chosen.BaseMethodName);
+        (string Path, int Line)? kept = resolvedTestCases.TryGetValue(key, out var had) && ReferenceEquals(had.Of, snapshot) ? (had.Path, had.Line) : null;
+        (string Path, int Line, DateTime Written)? found = snapshot is null ? await Task.Run(Look, cancel) : await SourceScan.RunAsync(snapshot, Look, cancel);
+        cancel.ThrowIfCancellationRequested();
+        if (Session != session || !ReferenceEquals(session.Snapshot, snapshot))
         {
-            try
-            {
-                if (new FileInfo(cached.Path).LastWriteTimeUtc.Ticks == cached.ModifiedTicks && File.Exists(cached.Path))
-                {
-                    return (cached.Path, cached.Line);
-                }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-            }
-            resolvedTestCases.Remove(cacheKey);
+            return null;
         }
+        if (found is not { } at)
+        {
+            resolvedTestCases.Remove(key);
+            return null;
+        }
+        // What was found in a model that is gone keeps it in memory no longer.
+        if (resolvedTestCases.Values.Any(one => !ReferenceEquals(one.Of, snapshot)))
+        {
+            resolvedTestCases.Clear();
+        }
+        resolvedTestCases[key] = (snapshot, at.Path, at.Line, at.Written);
+        return (at.Path, at.Line);
 
-        List<string> roots = [];
-        if (session.Snapshot is { } snapshot)
+        (string, int, DateTime)? Look()
         {
-            IReadOnlyList<JvmModule> candidates = chosen.Module is { Length: > 0 } module && snapshot.Module(module) is { } own
-                ? [own]
-                : snapshot.Modules;
-            roots.AddRange(candidates
-                .SelectMany(candidate => candidate.SourceRoots)
-                .Where(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin)
-                .Select(root => root.Path));
-            if (roots.Count == 0)
+            if (kept is { } before && File.Exists(before.Path) && File.GetLastWriteTimeUtc(before.Path) == had.Written && open(before.Path) is null)
             {
-                roots.AddRange(candidates
-                    .SelectMany(candidate => candidate.SourceRoots)
-                    .Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin)
-                    .Select(root => root.Path));
+                return (before.Path, before.Line, had.Written);
             }
+            return SourceScan.SourceOf(snapshot, root, chosen, open, cancel) is { } source ? (source.Path, source.Line, File.GetLastWriteTimeUtc(source.Path)) : null;
         }
-        if (roots.Count == 0)
-        {
-            roots.Add(session.Root);
-        }
+    }
 
-        string outerName = wantedClass[(wantedClass.LastIndexOf('.') + 1)..].Split('$')[0];
-        string? reportedFile = chosen.SourcePath is { Length: > 0 } reported ? Path.GetFileName(reported) : null;
-        List<string> matchingName = [];
-        List<string> everySource = [];
-        foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+    /// <summary>The texts of the open sources as they stand, by canonical path, for a look off the window's thread.</summary>
+    private Func<string, string?> OpenSourcesNow()
+    {
+        UiThread.Check();
+        Dictionary<string, TextSnapshot> open = new(PathNames.Comparer);
+        foreach ((string path, OpenDocument document) in documents)
         {
-            CollectSourceFiles(root, outerName, reportedFile, matchingName, everySource);
-        }
-        foreach (string file in matchingName.Count > 0 ? matchingName : everySource)
-        {
-            string text = documents.TryGetValue(Path.GetFullPath(file), out OpenDocument? open)
-                ? open.Document.Snapshot.ToString()
-                : ReadTextOrEmpty(file);
-            if (text.Length == 0)
+            if (document.HoldsText && (Language(path) is not null || SourceScan.IsKotlin(path)))
             {
-                continue;
-            }
-            bool kotlin = Path.GetExtension(file).ToLowerInvariant() is ".kt" or ".kts";
-            foreach (JunitTestSource method in JunitTestDiscovery.Scan(chosen.Module ?? string.Empty, file, text, kotlin))
-            {
-                if (string.Equals(method.ClassName.Replace('$', '.'), wantedClass, StringComparison.Ordinal)
-                    && string.Equals(method.MethodName, wantedMethod, StringComparison.Ordinal))
-                {
-                    return CacheResolved(cacheKey, file, method.Line);
-                }
-            }
-            foreach (JunitTestClassSource cls in JunitTestDiscovery.ScanClasses(chosen.Module ?? string.Empty, file, text, kotlin))
-            {
-                if (string.Equals(cls.ClassName.Replace('$', '.'), wantedClass, StringComparison.Ordinal))
-                {
-                    return CacheResolved(cacheKey, file, cls.Line);
-                }
+                open[path] = document.Document.Snapshot;
+                open[PathNames.Canonical(path)] = document.Document.Snapshot;
             }
         }
-        return null;
-
-        (string Path, int Line)? CacheResolved((string, string, string) key, string file, int line)
-        {
-            long modified = 0;
-            try
-            {
-                modified = new FileInfo(file).LastWriteTimeUtc.Ticks;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-            }
-            resolvedTestCases[key] = (file, line, modified);
-            return (file, line);
-        }
-
-        static void CollectSourceFiles(string root, string outerName, string? reportedFile,
-            List<string> matchingName, List<string> everySource)
-        {
-            if (!Directory.Exists(root))
-            {
-                return;
-            }
-            Stack<string> pending = new([root]);
-            while (pending.Count > 0)
-            {
-                string dir = pending.Pop();
-                IEnumerable<string> entries;
-                try
-                {
-                    entries = Directory.EnumerateFileSystemEntries(dir).ToList();
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    continue;
-                }
-                foreach (string entry in entries)
-                {
-                    string name = Path.GetFileName(entry);
-                    if (Directory.Exists(entry))
-                    {
-                        if (name is not ("target" or "build" or ".wayfarer" or ".git" or "bin" or "obj" or ".gradle"))
-                        {
-                            pending.Push(entry);
-                        }
-                        continue;
-                    }
-                    string extension = Path.GetExtension(entry).ToLowerInvariant();
-                    if (extension is not (".java" or ".kt" or ".kts"))
-                    {
-                        continue;
-                    }
-                    everySource.Add(entry);
-                    string stem = Path.GetFileNameWithoutExtension(entry);
-                    if (string.Equals(stem, outerName, StringComparison.Ordinal)
-                        || reportedFile is not null && string.Equals(name, reportedFile, StringComparison.OrdinalIgnoreCase))
-                    {
-                        matchingName.Add(entry);
-                    }
-                }
-            }
-        }
+        return path => open.GetValueOrDefault(path)?.ToString();
     }
 
     /// <summary>What a group's run marks are read from: its file's path, text and module.</summary>
     private (string? Path, string? Text, string ModuleId) ShownForRunMarks(EditorGroup group) =>
         group.Editor.IsVisible && PathIn(group) is { } path
-            ? (path, group.Editor.Document.Snapshot.ToString(), ModuleOfFile(path)?.Id ?? string.Empty)
+            ? (path, group.Editor.Document.Snapshot.ToString(), OwnersOf(path)?.Module?.Id ?? string.Empty)
             : (null, null, string.Empty);
 
-    /// <summary>Outcome of a mark in the session's latest runs: a method's own, a class's aggregated, a main's none.</summary>
-    private TestOutcome? OutcomeOfRunMark(RunMark mark)
+    /// <summary>Outcome of a mark in the session's latest runs, of the module and set its file is in: a method's own, a class's aggregated, a main's
+    /// none.</summary>
+    internal TestOutcome? OutcomeOfRunMark(RunMark mark)
     {
         if (Session is not { } session)
         {
             return null;
         }
-        return mark.Kind switch
+        JvmFileOwners? owners = OwnersOf(mark.Path);
+        // Results name a module by its id: of a file of one of two modules of an id none is known. Of a file that several sets have, the first of them it ran in.
+        bool Known(JvmModule module) => owners.Snapshot.Only(module.Id) is not null;
+        return owners is not { All.Count: > 0 } ? owners?.Module is { } around && !Known(around) ? null : Of(owners?.Module?.Id, null)
+            : owners.All.Where(owner => Known(owner.Module)).Select(owner => Of(owner.Module.Id, owner.Set?.Key.Name)).FirstOrDefault(outcome => outcome is not null);
+
+        TestOutcome? Of(string? module, string? set) => mark.Kind switch
         {
-            RunMarkKind.TestMethod => session.TestOutcomeFor(mark.ClassName, mark.MethodName ?? string.Empty),
-            RunMarkKind.TestClass => session.TestOutcomeForClass(mark.ClassName),
+            RunMarkKind.TestMethod => session.TestOutcomeFor(mark.ClassName, mark.MethodName ?? string.Empty, module, set),
+            RunMarkKind.TestClass => session.TestOutcomeForClass(mark.ClassName, module, set),
             _ => null,
         };
     }
@@ -256,7 +210,9 @@ public sealed partial class EditorWindow
 
     /// <summary>What Run Tests (or Debug Tests) runs now, resolved as IntelliJ resolves it: the Explorer's chosen file,
     /// package or module when the Explorer has the keys; in the open file, the test method or class at the caret, else
-    /// its <c>main</c>; otherwise the active module's tests.</summary>
+    /// its <c>main</c>; otherwise the active module's tests. It reads no disk, for what is asked again and again (a title, a reason): what an
+    /// Explorer row holds that only its files say is what was found when last looked, and is looked for meanwhile. What is about to run is
+    /// asked for with <see cref="ResolveCaretTargetAsync"/>.</summary>
     internal TestCaretTarget? ResolveCaretTarget()
     {
         if (Session?.Snapshot is not { } snapshot)
@@ -265,7 +221,7 @@ public sealed partial class EditorWindow
         }
         if (ExplorerHasKeys() && Explorer.Selected?.Path is { } chosen)
         {
-            return TargetForPath(snapshot, chosen);
+            return KnownTargetForPath(snapshot, chosen, Explorer.Selected.Kind == Shell.Explorer.NodeKind.Folder);
         }
         if (SourcePath is { } path && Path.GetExtension(path).ToLowerInvariant() is ".java" or ".kt" or ".kts")
         {
@@ -275,10 +231,38 @@ public sealed partial class EditorWindow
                 return TargetForMark(snapshot, mark);
             }
         }
-        JvmModule? module = ActiveTestModule(snapshot);
-        return module is null ? null : new TestCaretTarget(
-            new TestSelector(snapshot.BuildSystem, module.Id, string.Empty), null, module.Id, null);
+        return ActiveTests(snapshot);
     }
+
+    /// <summary>As <see cref="ResolveCaretTarget"/>, with the files an Explorer row holds read now, off the window's thread. A model that is another by then
+    /// gives none: nothing is run of what was found in the one before.</summary>
+    /// <exception cref="OperationCanceledException">It was cancelled, or the folder is another.</exception>
+    internal async Task<TestCaretTarget?> ResolveCaretTargetAsync(CancellationToken cancel)
+    {
+        UiThread.Check();
+        if (Session is not { Snapshot: { } snapshot } session || !ExplorerHasKeys() || Explorer.Selected?.Path is not { } chosen)
+        {
+            return ResolveCaretTarget();
+        }
+        bool folder = Explorer.Selected.Kind == Shell.Explorer.NodeKind.Folder;
+        TestCaretTarget? target = await LookForTargetAsync(snapshot, chosen, folder, cancel);
+        cancel.ThrowIfCancellationRequested();
+        if (Session != session)
+        {
+            throw new OperationCanceledException("The folder is another now.");
+        }
+        return ReferenceEquals(session.Snapshot, snapshot) ? target
+            : CannotRun($"The project changed while {Path.GetFileName(chosen)} was looked at. Run it again.");
+    }
+
+    /// <summary>All the tests of a module; nothing, with why, where it has none: no other's stand in.</summary>
+    private static TestCaretTarget OfModule(WorkspaceSnapshot snapshot, JvmModule module) =>
+        HasTests(module) ? new(new TestSelector(snapshot.BuildSystem, module.Id, string.Empty), null, module.Id, null) : CannotRun($"Module '{module.Name}' has no tests.");
+
+    /// <summary>What cannot be run, and why: it names nothing that could be run in its place.</summary>
+    private static TestCaretTarget CannotRun(string whyNot, string? label = null) => new(null, null, string.Empty, label) { WhyNot = whyNot };
+
+    private static TestCaretTarget InNoModule(string path) => CannotRun($"{Path.GetFileName(path)} is in no module of this project.");
 
     private bool ExplorerHasKeys()
     {
@@ -289,40 +273,36 @@ public sealed partial class EditorWindow
         return ReferenceEquals(focused, Explorer) || focused.GetVisualAncestors().Contains(Explorer);
     }
 
-    /// <summary>The active module for a run with nothing chosen: the open file's module when it holds tests, else the
-    /// first module that does, else the open file's (or the project's first).</summary>
-    private JvmModule? ActiveTestModule(WorkspaceSnapshot snapshot)
+    /// <summary>The tests a run with nothing chosen is of: the open file's module's, which may have none, and with no file open those of the first module that
+    /// has any. A file of no module has none.</summary>
+    private TestCaretTarget? ActiveTests(WorkspaceSnapshot snapshot) =>
+        SourcePath is { } path ? snapshot.Modules.Count == 0 ? null : JvmFileOwners.Of(snapshot, path).Module is { } own ? OfModule(snapshot, own) : InNoModule(path)
+            : (snapshot.Modules.FirstOrDefault(HasTests) ?? snapshot.Modules.FirstOrDefault()) is { } first ? OfModule(snapshot, first) : null;
+
+    /// <summary>Whether a module has a set of tests with code, whatever it is called.</summary>
+    internal static bool HasTests(JvmModule module) => module.SourceSets.Count == 0 ? module.SourceRoots.Any(root => SourceScan.HoldsTests(module, null, root.Kind))
+        : module.SourceSets.Any(set => set.IsTest && set.Roots.Any(root => root.Kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources)));
+
+    private static TestCaretTarget TargetForMark(WorkspaceSnapshot snapshot, RunMark mark) => TargetForMark(snapshot, mark.Kind, mark.ClassName, mark.MethodName, mark.Path);
+
+    /// <param name="path">The file the class is in, of whose module and source set it is run. One of which nothing is run
+    /// (<see cref="JvmFileOwners.WhyNotRun"/>) gives a target that names nothing but why.</param>
+    private static TestCaretTarget TargetForMark(WorkspaceSnapshot snapshot, RunMarkKind kind, string className, string? methodName, string path)
     {
-        JvmModule? current = CurrentModule();
-        if (current is not null && current.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin))
+        JvmFileOwners owners = JvmFileOwners.Of(snapshot, path);
+        string label = kind switch
         {
-            return current;
-        }
-        return snapshot.Modules.FirstOrDefault(candidate =>
-                candidate.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin))
-            ?? current;
-    }
-
-    private TestCaretTarget? TargetForMark(WorkspaceSnapshot snapshot, RunMark mark) => TargetForMark(snapshot,
-        mark.Kind, mark.ClassName, mark.MethodName, mark.ModuleId, mark.Path);
-
-    /// <param name="path">The file the class is in, whose module and source set it is run of.</param>
-    /// <param name="moduleId">The module where no folder of one holds the file.</param>
-    private static TestCaretTarget TargetForMark(WorkspaceSnapshot snapshot, RunMarkKind kind, string className, string? methodName, string moduleId, string path)
-    {
-        JvmTarget? held = JvmTarget.OfFile(snapshot, path);
-        string id = held?.Of.Id ?? moduleId, set = held?.Set?.Name ?? string.Empty;
-        return Target() with { WhyNot = held is null ? null : JvmTarget.ForFile(snapshot, path).WhyNot };
-
-        TestCaretTarget Target() => kind switch
-        {
-            RunMarkKind.TestMethod => new TestCaretTarget(
-                new TestSelector(snapshot.BuildSystem, id, className, methodName) { SourceSet = set }, null, id,
-                $"{TestSimpleName(className)}.{methodName}()"),
-            RunMarkKind.Main => new TestCaretTarget(null, className, id, $"{TestSimpleName(className)}.main()") { SourceSet = set },
-            _ => new TestCaretTarget(
-                new TestSelector(snapshot.BuildSystem, id, className) { SourceSet = set }, null, id, TestSimpleName(className)),
+            RunMarkKind.TestMethod => $"{TestSimpleName(className)}.{methodName}()",
+            RunMarkKind.Main => $"{TestSimpleName(className)}.main()",
+            _ => TestSimpleName(className),
         };
+        if (owners.WhyNotRun is { } whyNot || owners.First is not { } owner)
+        {
+            return CannotRun(owners.WhyNotRun ?? $"{Path.GetFileName(path)} is in no module of this project.", label);
+        }
+        string id = owner.Module.Id, set = owner.Set?.Name ?? string.Empty;
+        return kind == RunMarkKind.Main ? new TestCaretTarget(null, className, id, label) { SourceSet = set }
+            : new TestCaretTarget(new TestSelector(snapshot.BuildSystem, id, className, kind == RunMarkKind.TestMethod ? methodName : null) { SourceSet = set }, null, id, label);
     }
 
     private static string TestSimpleName(string className)
@@ -332,93 +312,133 @@ public sealed partial class EditorWindow
         return nested >= 0 ? afterPackage[(nested + 1)..] : afterPackage;
     }
 
-    private static JvmModule? ModuleContaining(WorkspaceSnapshot snapshot, string path) => snapshot.Modules
-        .Where(module => PathNames.IsUnder(path, module.Root))
-        .OrderByDescending(module => Path.GetFullPath(module.Root).Length)
-        .FirstOrDefault();
+    /// <summary>What the Explorer's row was found to run when its files were last read, in the snapshot it was found in; a null target while they are
+    /// being read.</summary>
+    private (string Path, WorkspaceSnapshot Of, TestCaretTarget? Target)? explorerTarget;
 
-    /// <summary>What a chosen Explorer path runs: a file's test class (else its <c>main</c>), a package folder's tests,
-    /// a main-source folder's first <c>main</c>, or a module's tests.</summary>
-    private TestCaretTarget? TargetForPath(WorkspaceSnapshot snapshot, string path)
+    /// <summary>What a chosen Explorer path runs as far as that is known without reading it: of an open file, its text; of a row that was looked at, what was
+    /// found. Of any other the module's tests stand in, and it is looked at meanwhile.</summary>
+    private TestCaretTarget? KnownTargetForPath(WorkspaceSnapshot snapshot, string path, bool folder)
     {
-        JvmModule? module = ModuleContaining(snapshot, path) ?? ActiveTestModule(snapshot);
-        if (module is null)
+        (TestCaretTarget target, bool certain) = TargetForPath(snapshot, path, folder, text => FindOpenDocument(text)?.Snapshot.ToString(), disk: false, CancellationToken.None);
+        if (certain)
         {
-            return null;
+            return target;
         }
-        string moduleId = module.Id;
-        if (Directory.Exists(path))
+        if (explorerTarget is not { } kept || !ReferenceEquals(kept.Of, snapshot) || !PathNames.Same(kept.Path, path))
         {
-            if (PathNames.Same(path, module.Root))
+            explorerTarget = kept = (path, snapshot, null);
+            UnawaitedWork.Observe(KeepAsync(semanticLifetime.Token));
+        }
+        return kept.Target ?? target;
+
+        async Task KeepAsync(CancellationToken lifetime)
+        {
+            try
             {
-                return new TestCaretTarget(new TestSelector(snapshot.BuildSystem, moduleId, string.Empty), null, moduleId, null);
-            }
-            JvmSourceRoot? root = module.SourceRoots
-                .Where(candidate => PathNames.IsUnder(path, candidate.Path))
-                .OrderByDescending(candidate => candidate.Path.Length)
-                .FirstOrDefault();
-            if (root is null)
-            {
-                return new TestCaretTarget(new TestSelector(snapshot.BuildSystem, moduleId, string.Empty), null, moduleId, null);
-            }
-            string package = Path.GetRelativePath(root.Path, path)
-                .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .Where(segment => segment.Length > 0 && segment != ".")
-                .Aggregate(string.Empty, (acc, segment) => acc.Length == 0 ? segment : acc + "." + segment);
-            if (root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin)
-            {
-                return package.Length == 0
-                    ? new TestCaretTarget(new TestSelector(snapshot.BuildSystem, moduleId, string.Empty), null, moduleId, null)
-                    : new TestCaretTarget(TestSelector.ForPackage(snapshot.BuildSystem, moduleId, package), null, moduleId, null);
-            }
-            foreach (string file in Directory.EnumerateFiles(path, "*.java", SearchOption.AllDirectories)
-                         .Concat(Directory.EnumerateFiles(path, "*.kt", SearchOption.AllDirectories))
-                         .Order(PathNames.Comparer))
-            {
-                string text;
-                try
+                TestCaretTarget? found = await LookForTargetAsync(snapshot, path, folder, lifetime);
+                if (!lifetime.IsCancellationRequested && explorerTarget is { } asked && ReferenceEquals(asked.Of, snapshot) && asked.Path == path)
                 {
-                    text = File.ReadAllText(file);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    continue;
-                }
-                bool kotlin = file.EndsWith(".kt", StringComparison.OrdinalIgnoreCase);
-                if (JunitTestDiscovery.ScanMains(moduleId, file, text, kotlin).FirstOrDefault() is { } main)
-                {
-                    return TargetForMark(snapshot, RunMarkKind.Main, main.ClassName, null, moduleId, file);
+                    explorerTarget = (path, snapshot, found);
+                    UpdateToolbar();
                 }
             }
-            return new TestCaretTarget(new TestSelector(snapshot.BuildSystem, moduleId, string.Empty), null, moduleId, null);
-        }
-        if (File.Exists(path) && Path.GetExtension(path).ToLowerInvariant() is ".java" or ".kt" or ".kts")
-        {
-            string text = documents.TryGetValue(Path.GetFullPath(path), out OpenDocument? open)
-                ? open.Document.Snapshot.ToString()
-                : ReadTextOrEmpty(path);
-            bool kotlin = Path.GetExtension(path).ToLowerInvariant() is ".kt" or ".kts";
-            if (JunitTestDiscovery.ScanClasses(moduleId, path, text, kotlin).FirstOrDefault() is { } cls)
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
             {
-                return TargetForMark(snapshot, RunMarkKind.TestClass, cls.ClassName, null, moduleId, path);
-            }
-            if (JunitTestDiscovery.ScanMains(moduleId, path, text, kotlin).FirstOrDefault() is { } main)
-            {
-                return TargetForMark(snapshot, RunMarkKind.Main, main.ClassName, null, moduleId, path);
             }
         }
-        return new TestCaretTarget(new TestSelector(snapshot.BuildSystem, moduleId, string.Empty), null, moduleId, null);
     }
 
-    private static string ReadTextOrEmpty(string path)
+    private Task<TestCaretTarget?> LookForTargetAsync(WorkspaceSnapshot snapshot, string path, bool folder, CancellationToken cancel)
     {
-        try
+        Func<string, string?> open = OpenSourcesNow();
+        return SourceScan.RunAsync<TestCaretTarget?>(snapshot, () => TargetForPath(snapshot, path, folder, open, disk: true, cancel).Target, cancel);
+    }
+
+    /// <summary>What a chosen Explorer path runs: a file's test class (else its <c>main</c>), a package folder's tests,
+    /// a main-source folder's first <c>main</c>, or a module's tests; and whether that is certain, as it is not where only a file that is not open says it and
+    /// <paramref name="disk"/> may not be read.</summary>
+    private static (TestCaretTarget Target, bool Certain) TargetForPath(WorkspaceSnapshot snapshot, string path, bool folder, Func<string, string?> open, bool disk, CancellationToken cancel)
+    {
+        JvmFileOwners owners = JvmFileOwners.Of(snapshot, path);
+        if (owners.Module is not { } module)
         {
-            return File.ReadAllText(path);
+            // The project's own folder is all of its modules': the one row that means every test there is.
+            return (PathNames.Same(path, snapshot.Root) ? new TestCaretTarget(TestSelector.ForModule(snapshot.BuildSystem, string.Empty), null, string.Empty, null) : InNoModule(path), true);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        if (folder)
         {
-            return string.Empty;
+            if (owners.Around is { } around && PathNames.Same(path, around.Root))
+            {
+                return (OfModule(snapshot, around), true);
+            }
+            if (owners.RootOf((_, _) => true) is not { Kind: { } kind } root)
+            {
+                return (OfModule(snapshot, module), true);
+            }
+            module = root.Module;
+            if (SourceScan.HoldsTests(module, root.Set, kind) && kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources))
+            {
+                TestSelector tests = root.Package.Length == 0 ? new TestSelector(snapshot.BuildSystem, module.Id, string.Empty) : TestSelector.ForPackage(snapshot.BuildSystem, module.Id, root.Package);
+                // The usual set's are the usual task's; another set's are its own.
+                return (new TestCaretTarget(root.Set is { Key.Name: not "test" } set ? tests with { SourceSet = set.Key.Name } : tests, null, module.Id, null), true);
+            }
+            return !disk ? (OfModule(snapshot, module), false)
+                : (SourceScan.MainUnder(snapshot, path, open, cancel) is { } main ? TargetForMark(snapshot, RunMarkKind.Main, main.Main.ClassName, null, main.Path) : OfModule(snapshot, module), true);
+        }
+        if (Language(path) is not null || SourceScan.IsKotlin(path))
+        {
+            if ((open(path) ?? (disk ? SourceScan.Read(path) : null)) is not { } text)
+            {
+                return (OfModule(snapshot, module), disk);
+            }
+            bool kotlin = SourceScan.IsKotlin(path);
+            if (JunitTestDiscovery.ScanClasses(module.Id, path, text, kotlin).FirstOrDefault() is { } cls)
+            {
+                return (TargetForMark(snapshot, RunMarkKind.TestClass, cls.ClassName, null, path), true);
+            }
+            if (JunitTestDiscovery.ScanMains(module.Id, path, text, kotlin).FirstOrDefault() is { } main)
+            {
+                return (TargetForMark(snapshot, RunMarkKind.Main, main.ClassName, null, path), true);
+            }
+        }
+        return (OfModule(snapshot, module), true);
+    }
+
+    private CancellationTokenSource? resolvingTarget;
+
+    /// <summary>Starts what the caret or the Explorer's chosen row is in, once it is known; asked again meanwhile, the last asked for alone.</summary>
+    private void StartCaretTarget(LaunchMode mode)
+    {
+        if (Session is { IsTrusted: false })
+        {
+            UnawaitedWork.Observe(EnsureTrustedAndRunAsync(VerbOf(mode) + " tests", $"{mode} Tests", () => StartCaretTarget(mode)));
+            return;
+        }
+        UnawaitedWork.Observe(StartAsync());
+
+        async Task StartAsync()
+        {
+            resolvingTarget?.Cancel();
+            using CancellationTokenSource mine = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
+            resolvingTarget = mine;
+            TestCaretTarget? target;
+            try
+            {
+                target = await ResolveCaretTargetAsync(mine.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                if (resolvingTarget == mine)
+                {
+                    resolvingTarget = null;
+                }
+            }
+            await StartTargetAsync(mode, target);
         }
     }
 
@@ -497,7 +517,8 @@ public sealed partial class EditorWindow
     private string? WhyNotRunUntilFailure() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning || session.IsTestRunActive ? "A build or run is under way"
-        : session.LastTestSelector is null && ResolveCaretTarget()?.Selector is null ? "Run a test first, or place the caret in a test"
+        : session.LastTestSelector is null && ResolveCaretTarget() is var target && target?.Selector is null
+            ? target?.WhyNot?.TrimEnd('.') ?? "Run a test first, or place the caret in a test"
         : null;
 
     private void RerunLastTests()
@@ -521,13 +542,14 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        string FallbackModule() => ActiveTestModule(snapshot)?.Id ?? snapshot.Modules.FirstOrDefault()?.Id ?? string.Empty;
-        // One task runs the tests of one source set: each failed test is run of the one it ran of, where the module still has it.
-        string SetOf(string module, JunitCase test) =>
-            (test.SourceSet ?? session.LastTestSelector?.SourceSet) is { Length: > 0 } ran && JvmTarget.Named(snapshot, module).Module?.SourceSets.Any(set => set.Key.Name == ran) == true ? ran : string.Empty;
+        // One task runs the tests of one source set: each failed test is run of the module and set it ran of. What is gone is said to be, and what is not known of
+        // a result is refused, unless there is only the one module.
+        string ModuleOf(JunitCase test) => test.Module is { Length: > 0 } ran ? ran : session.LastTestSelector?.Module is { Length: > 0 } asked ? asked
+            : snapshot.Modules is [var only] ? only.Id : string.Empty;
+        string SetOf(string module, JunitCase test) => JvmTarget.SetRan(JvmTarget.Named(snapshot, module).Module, test.SourceSet ?? session.LastTestSelector?.SourceSet) ?? string.Empty;
         List<IGrouping<(string Module, string Set), JunitCase>> groups =
         [
-            .. failed.Select(test => (Case: test, Module: test.Module ?? session.LastTestSelector?.Module ?? FallbackModule()))
+            .. failed.Select(test => (Case: test, Module: ModuleOf(test)))
                 .GroupBy(test => (test.Module, SetOf(test.Module, test.Case)), test => test.Case),
         ];
         if (groups.Count == 1)
@@ -610,8 +632,25 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        TestSelector? selector = session.LastTestSelector ?? ResolveCaretTarget()?.Selector;
+        TestSelector? selector = session.LastTestSelector;
         if (selector is null)
+        {
+            try
+            {
+                TestCaretTarget? target = await ResolveCaretTargetAsync(semanticLifetime.Token);
+                if (target?.WhyNot is { } whyNot)
+                {
+                    SayWhyNotRun(whyNot);
+                    return;
+                }
+                selector = target?.Selector;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+        if (Session != session || IsRunUntilFailureActive || selector is null)
         {
             return;
         }
@@ -739,6 +778,13 @@ public sealed partial class EditorWindow
         UnawaitedWork.Observe(StartTargetAsync(mode, target));
     }
 
+    private void SayWhyNotRun(string whyNot)
+    {
+        ToolDock.ShowBehind(ToolWindowIds.Build);
+        BuildTool.Reset();
+        BuildTool.AppendError(whyNot);
+    }
+
     private async Task StartTargetAsync(LaunchMode mode, TestCaretTarget? target)
     {
         if (Session is not { } session || session.Snapshot is not { } snapshot || target is null)
@@ -752,11 +798,9 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(unsaved);
             return;
         }
-        if (target.WhyNot is { } alike)
+        if (target.WhyNot is { } whyNot)
         {
-            ToolDock.ShowBehind(ToolWindowIds.Build);
-            BuildTool.Reset();
-            BuildTool.AppendError(alike);
+            SayWhyNotRun(whyNot);
             return;
         }
         if (target.MainClass is { } mainClass)

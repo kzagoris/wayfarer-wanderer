@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
@@ -30,6 +31,9 @@ public sealed record QuickFix(string Title, string? Kind, bool Preferred, string
 
     /// <summary>The workspace root every touched path was checked inside, as <see cref="QuickFixes.Parse"/> was given it.</summary>
     public string? WorkspaceRoot { get; init; }
+
+    /// <summary>The model it was offered in, which its workspace edit is of; null where that is not known.</summary>
+    internal WorkspaceSnapshot? Of { get; init; }
 
     /// <summary>Whether it fixes a problem, as the card offers, rather than reworks code that is fine.</summary>
     public bool FixesProblem => Kind is null || Kind == "quickfix" || Kind.StartsWith("quickfix.", StringComparison.Ordinal);

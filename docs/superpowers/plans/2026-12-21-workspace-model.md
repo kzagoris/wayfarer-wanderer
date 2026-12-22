@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A and B (phases 0–5) implemented on 2026-12-21 and 22. Batch C, phase 6, is next: see the [handoff](#handoff-from-batch-b-to-batch-c).
+**Status:** Batches A to C (phases 0–7) implemented on 2026-12-21 and 22. Batch D, phase 8, is next: see the [handoff](#handoff-from-batch-c-to-batch-d).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -106,14 +106,14 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ### Phase 6 — Route builds and launches through explicit targets
 
-- [ ] In `JvmBuild.cs`, `JvmLaunch.cs`, `MavenBuildPlan.cs`, `JunitTestDiscovery.cs` and `App/ProjectSession*.cs`, resolve each request once to an owner, native selector, compilation, JDK, ordered outputs and runtime dependencies. Validate revision and trust again before starting the process.
-- [ ] Thread that selection through debug, tests, profiling, forms, FXML and Compose. Keep wrapper-specific build plans, Maven reactor ordering and IDEA compilation. Never feed an Eclipse-only dependency into a launch. Preserve legacy saved selectors when unique and explain ambiguity otherwise.
+- [x] In `JvmBuild.cs`, `JvmLaunch.cs`, `MavenBuildPlan.cs`, `JunitTestDiscovery.cs` and `App/ProjectSession*.cs`, resolve each request once to an owner, native selector, compilation, JDK, ordered outputs and runtime dependencies. Validate revision and trust again before starting the process.
+- [x] Thread that selection through debug, tests, profiling, forms, FXML and Compose. Keep wrapper-specific build plans, Maven reactor ordering and IDEA compilation. Never feed an Eclipse-only dependency into a launch. Preserve legacy saved selectors when unique and explain ambiguity otherwise.
 - **Exit** — `GradleLaunchSelectionTests`, `LaunchJdkTests`, `ProjectBuildTasksTests`, `JunitTestDiscoveryTests`, `JvmDebugSessionTests` and `FormCompilerTests` prove custom main, test runtime, class shadowing, JDK and working directory agree with the selected build. Check the actual process arguments using existing launch fixtures.
 
 ### Phase 7 — Migrate IDE and MCP reads
 
-- [ ] Audit `JvmProjectStructure.cs`, `App/EditorWindow.{Semantics,Tests,Explorer,RefreshProblems}.cs`, `ProjectStructureDialog.Modules.cs`, `App/Mcp/WayfarerTools*.cs` and preview paths for flattened classpath or first-matching-root assumptions. Migrate by query, preserving existing public MCP fields and limits.
-- [ ] Report mixed language levels as mixed where appropriate. Show option origins only when known. Keep stale data readable with diagnostics and preserve `ProjectSession.IsWhole` guards on destructive workspace edits. Recheck file containment independently in MCP and editors. Keep UI updates on Avalonia's thread.
+- [x] Audit `JvmProjectStructure.cs`, `App/EditorWindow.{Semantics,Tests,Explorer,RefreshProblems}.cs`, `ProjectStructureDialog.Modules.cs`, `App/Mcp/WayfarerTools*.cs` and preview paths for flattened classpath or first-matching-root assumptions. Migrate by query, preserving existing public MCP fields and limits.
+- [x] Report mixed language levels as mixed where appropriate. Show option origins only when known. Keep stale data readable with diagnostics and preserve `ProjectSession.IsWhole` guards on destructive workspace edits. Recheck file containment independently in MCP and editors. Keep UI updates on Avalonia's thread.
 - **Exit** — `ProjectStructureTests`, `ProjectStructureDialogTests`, `ExplorerTests`, `McpIdeTests`, `McpBuildTests` and `McpHardeningTests` agree on shared/generated files, unknown owners and stale state. Inventory remaining compatibility reads with a reason and removal phase.
 
 ### Phase 8 — Capture Kotlin JVM settings during the existing import
@@ -279,8 +279,8 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | --- | --- | --- |
 | A | Done | Phases 0–2, reviewed once each. Full suite passes. See the handoff below. |
 | B | Done | Phases 3–5, reviewed once each. Full suite passes. See the handoff below. |
-| C | Next | Unblocked: Java's projects come from compilations and queries, with listed differences. Start at phase 6. |
-| D | Pending | Requires compilation context contract. |
+| C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
+| D | Next | Unblocked: compilations hold options with provenance, and every reader asks them. Start at phase 8. |
 | E | Pending | Requires successful JVM export experiments. |
 | F | Pending | See mixed Kotlin release condition above. |
 | G | Pending | Requires completed consumer and link migrations. |
@@ -406,3 +406,60 @@ groups at once: Gradle's importers in one process, the rest in five.
 
 Reviews found what the briefs had not listed: interleavings and the window's thread in phase 4, cancellation and late snapshots in phase 5. For phase 6,
 list for each request (run, test, debug, profile) the stale, cancelled and untrusted cases in the brief, with a failing test for each.
+
+### Handoff from batch C to batch D
+
+**Batch / phases / base / last implementation commit** — C, 6–7, base `740080f2`. Phase 6 is `a114010d`, phase 7 the commit "Ask one rule which module and set a file is of".
+
+**What works, and what remains authoritative**
+
+- `JvmTarget` is what a build, run, debug, test, profile, preview or hot reload is of: module, set, compilation, the tool's selector and task, JDKs, outputs and runtime classpath, resolved once in one snapshot. `Check` asks
+  cancellation, trust and revision again on the thread that starts the process. A command Wayfarer made of the old model is refused if it would differ now, a build tool's own only where its target is gone or ambiguous.
+- A name, main class or test class that several modules or sets have is refused with the candidates. `JvmLaunchConfiguration.SourceSet` and `TestSelector.SourceSet` say which. Older saved configurations without one run as they did.
+- `JvmFileOwners` is the one rule for a file's module and set, with or without the snapshot's answers: a compilation takes it, the deepest folder, production main, key. The editor, Tests, Explorer, Project Structure and MCP use it. The window's thread never makes
+  the answers nor waits for them, and `ProjectSession.AnswersReady` puts right what was said before.
+- `SourceScan` holds the looks through sources: off the window's thread, cancellable, bounded (50,000 files, 1 MB each), each file contained by its canonical path.
+- [The reads left on compatibility views](2026-12-21-workspace-model-reads.md), each with its reason and the phase that removes it.
+- Kotlin is as before: its compilations have unknown options, and its server imports the project itself.
+
+**Behaviour that changed on purpose**
+
+- A file of no module, in no set or left out by a pattern runs nothing, and says why. It ran the first module's tests before. Run Tests in a module without tests says so too.
+- Tests of a custom Gradle set run by the task of the set's name, and are refused where the build has none. Debugging gives Gradle the task, so another `Test` task it depends on is not suspended.
+- Hot Reload of a main outside the main set is refused. An IntelliJ module is not compiled into a folder another module writes to.
+- Project levels that differ, or are not known, are said as "Mixed: …" or unknown, and the MCP number is then null. The new MCP fields are additive: `languageLevels`, `levels`, `unresolved`, `older`, `module`.
+- Edits worked out for several files (rename, quick fixes, Optimize Imports over a folder) wait for a whole model, and are refused if the model or a file changed since. Replace in Files and edits of the project's structure are not held back.
+- The operation begins before it waits for an import, so `IsRunning` is true during that wait and Stop ends it.
+
+**Tests** — The full suite on the combined revision, after one build, in seven processes: 2,653 passed, 109 skipped, one failed, zero warnings. The one
+(`ExplorerTests.TreeShowsTheFolder…`) is a disk look in the background that did not land in 10 s under that load, in code the batch did not change, and its class passed alone three times. Phase 6's gate was the fast suite plus its classes: 1,924 passed, 53 skipped, and one failure of
+the same kind (`Passenger053PortTests`), which passed alone. `WAYFARER_DEBUG_ACCEPTANCE=1` passed after phase 6 (67 of 67) and again on the final code together with `WAYFARER_LANGUAGE_ACCEPTANCE=1` (79 passed, one skipped as not for Windows): wrapper, arguments, folder, breakpoints,
+process exit and handles, and the import, Kotlin class and MCP tests with the real servers. Command lines of 813 requests over the fixtures differ from the base in two ways, both meant: Gradle's test debugging names its task, and Hot Reload of a custom set is refused.
+Phase 7 also took the other non-test sets' folders from the form and FXML previews' roots. All 610 fixture files keep their module and set. The tests of phase 7 were mostly written with or after the code; those of its fixes were in the main seen to fail with the fix undone.
+The other skips are other platforms', pictures' and the tracked ones. Briefs, reviews, fix lists, reports and logs are in `artifacts/workspace-model/batch-c/`.
+
+**Contract, migration, rollback** — Host protocol 4 and cache 10, unchanged. `sourceSet` in a saved launch configuration is written only where it is set, and older files load. Undo phase 7 before phase 6.
+
+**Open, none blocking phase 8**
+
+- `docs/todo.md` has four new entries, all older than this batch: previewers started and written to on the window's thread, the designers' class lookup there, two folder listings there, and `RelatedSymbolsTests`' acceptance test, which fails at `740080f2` too.
+- Kotlin mains and tests in files of other names are not seen as shadowing. Debugging the whole project's Gradle tests suspends each test task. A main class renamed during its own compile fails in `java`.
+- Results name a module by its id, so two modules of one id are shown under it and neither is marked. Phase 13 gives reports an owner.
+- Not covered by a test of its own: the containment checks at the edit and save of an FXML controller, a closed file that changes while a rename is worked out, and a rename across Java and Kotlin with the real servers.
+- `RealRepositoryTests` was not run in this batch, as neither phase changes what the Java server is given.
+
+**Next** — Phase 8. Read first `WayfarerModelBuilder.java`, `Targets.java`, `Compiles.java`, `Protocol.java`, then `HostProtocol.cs`, `JvmCompilerSettings.cs` and `JvmCompilation` in `WorkspaceSnapshot.cs`, and "Kotlin server: give it Wayfarer's model" in
+[the to-do list](../../todo.md). The wire changes: protocol 5 and cache 11. Kotlin's compilations exist already with `Unknown` said, so fill those in rather than add a second kind. Keep to `Secrets.cs` for free arguments and plugin options.
+
+**Calibration** — One implementer (Opus), one Codex review (`gpt-6.3-astra`, high) and one fix pass a phase. The fix pass ran the new and touched classes only, and the orchestrator ran the gate once.
+
+| Phase | Implementing / review / fixing / gate | Of it waiting on builds and tests: implementing / fixing | Review findings: blocking, fixed / declined |
+| --- | --- | --- | --- |
+| 6 | 69 / 8 / 22 / 18 min | 51 min, partly worked beside / 10 min | 18: 18, four of them in part / 0 |
+| 7 | 54 / 8 / 31 / 31 min | 31 min, 12 worked beside / 18 min, some worked beside | 16: 16, three of them in part / 0 |
+
+- Fixing took 22 and 31 minutes against 32–35 in batch B, and its waits 10 and 18 against 19–23.
+- The implementer of phase 7 ran out of context in its fix pass, about 11 minutes in, after some 796,000 tokens on the phase. A fresh one finished it in 20 minutes from the numbered list. For phases of this size start the fix pass with a fresh implementer and the list.
+- The full run took 16.5 minutes after its build, set again by the Gradle group (991 s, without `JavaModelTests`, which passes beside it in 462 s). The other five ended in 12–13 minutes. Seven processes slow each other, so one more would not help.
+- Each review found cases the brief had not listed. In phase 6: the last moment before a start, and work left running after its file or trust went. In phase 7: links, excluded files, and an answer given for a model that was replaced since. For phase 8 list absent, unsupported and explicitly empty for every Kotlin option of each
+  producer, with secrets and sizes, and a failing test for each.

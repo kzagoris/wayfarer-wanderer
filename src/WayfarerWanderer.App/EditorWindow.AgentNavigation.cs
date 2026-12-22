@@ -207,7 +207,8 @@ public sealed partial class EditorWindow
         string? actionChoice,
         bool describe,
         Action<string?> say,
-        CancellationToken cancel)
+        CancellationToken cancel,
+        bool ofSeveral = false)
     {
         UiThread.Check();
         string normalized = NormalizeRefactorKind(kind);
@@ -319,7 +320,7 @@ public sealed partial class EditorWindow
         List<AgentRefactorFile> changedAll = [];
         if (workspaceEdit is { } directEdit)
         {
-            changedAll.AddRange(ApplyAgentWorkspaceEdit(directEdit, chosen.Title, expectedRoot, verifySentSnapshots: liveServer));
+            changedAll.AddRange(ApplyAgentWorkspaceEdit(directEdit, chosen.Title, expectedRoot, verifySentSnapshots: liveServer, ofSeveral));
         }
 
         if (command is { } serverCommand)
@@ -346,7 +347,7 @@ public sealed partial class EditorWindow
                         try
                         {
                             EnsureStillValid(chosen.Title, checkOriginalSnapshot: false);
-                            IReadOnlyList<AgentRefactorFile> applied = ApplyAgentWorkspaceEdit(incomingEdit, chosen.Title, expectedRoot, verifySentSnapshots: liveServer);
+                            IReadOnlyList<AgentRefactorFile> applied = ApplyAgentWorkspaceEdit(incomingEdit, chosen.Title, expectedRoot, verifySentSnapshots: liveServer, ofSeveral);
                             changedAll.AddRange(applied);
                             ok = true;
                         }
@@ -365,7 +366,7 @@ public sealed partial class EditorWindow
                 EnsureStillValid(chosen.Title, checkOriginalSnapshot: false);
                 if (LooksLikeWorkspaceEdit(commandResult))
                 {
-                    changedAll.AddRange(ApplyAgentWorkspaceEdit(commandResult, chosen.Title, expectedRoot, verifySentSnapshots: liveServer));
+                    changedAll.AddRange(ApplyAgentWorkspaceEdit(commandResult, chosen.Title, expectedRoot, verifySentSnapshots: liveServer, ofSeveral));
                 }
             }
         }
@@ -389,11 +390,16 @@ public sealed partial class EditorWindow
     /// <summary>Validates and applies an LSP <c>WorkspaceEdit</c> for an agent, ensuring every target file is inside
     /// <see cref="Mcp.AgentReach.Changes"/>, matches the snapshot the server saw (for live servers), and is writable on
     /// disk before modifying or saving any file; applies each file as one Undo step behind the person's tab.</summary>
-    private IReadOnlyList<AgentRefactorFile> ApplyAgentWorkspaceEdit(JsonElement workspaceEdit, string label, string expectedRoot, bool verifySentSnapshots)
+    private IReadOnlyList<AgentRefactorFile> ApplyAgentWorkspaceEdit(JsonElement workspaceEdit, string label, string expectedRoot, bool verifySentSnapshots, bool ofSeveral)
     {
         UiThread.Check();
         Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(workspaceEdit, expectedRoot,
             p => sentSources.TryGetValue(p, out (int Version, TextSnapshot Text) v) ? v.Version : null);
+        // Edits all over the project are of what the whole of it says, as a rename is.
+        if ((ofSeveral || files.Count > 1) && Session?.WhyNotWhole() is { } older)
+        {
+            throw new InvalidOperationException(ofSeveral ? $"'{label}' was not applied. {older}" : $"'{label}' was not applied, as it changes {files.Count} files. {older}");
+        }
         List<(OpenDocument Document, TextEdit[] Edits, int[] Lines)> planned = [];
         foreach ((string target, JsonElement editsElement) in files)
         {

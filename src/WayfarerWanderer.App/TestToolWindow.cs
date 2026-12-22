@@ -745,7 +745,11 @@ public sealed class TestToolWindow : UserControl
             }
             ApplyExpanded(module, moduleName, className: string.Empty, methodName: string.Empty);
             roots.Add(module);
-            foreach (IGrouping<string, JunitCase> classGroup in moduleGroup.GroupBy(test => test.ClassName, StringComparer.Ordinal))
+            // A class that several source sets of the module have ran once in each, and is a row for each.
+            HashSet<string> inSeveral = [.. moduleGroup.Where(test => !string.IsNullOrEmpty(test.SourceSet)).Select(test => (test.ClassName, test.SourceSet)).Distinct()
+                .GroupBy(one => one.ClassName, StringComparer.Ordinal).Where(sets => sets.Count() > 1).Select(sets => sets.Key)];
+            foreach (IGrouping<string, JunitCase> classGroup in moduleGroup.GroupBy(test => inSeveral.Contains(test.ClassName) && !string.IsNullOrEmpty(test.SourceSet)
+                ? $"{test.ClassName} ({test.SourceSet})" : test.ClassName, StringComparer.Ordinal))
             {
                 TestTreeNode klass = new(TestTreeNodeKind.Class, classGroup.Key, module, [.. classGroup], FirstOf(classGroup));
                 ApplyExpanded(klass, moduleName, classGroup.Key, string.Empty);

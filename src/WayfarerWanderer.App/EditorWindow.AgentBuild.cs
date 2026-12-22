@@ -195,47 +195,40 @@ public sealed partial class EditorWindow
         return true;
     }
 
-    /// <summary>Scans the snapshot's Java and Kotlin test roots for JUnit test methods (<c>@Test</c>,
-    /// <c>@ParameterizedTest</c>, <c>@RepeatedTest</c>, <c>@TestFactory</c>), reading open documents where open.</summary>
-    internal IReadOnlyList<JunitTestSource> DiscoverTestsForAgent(WorkspaceSnapshot snapshot)
+    /// <summary>The JUnit test methods (<c>@Test</c>, <c>@ParameterizedTest</c>, <c>@RepeatedTest</c>, <c>@TestFactory</c>) of the snapshot's test sets, whatever
+    /// those are called, reading open documents where open. The files are read off the window's thread. Where the project was read again meanwhile the tests are
+    /// looked for in the model there is then; another folder ends the look.</summary>
+    internal async Task<(WorkspaceSnapshot Of, IReadOnlyList<JunitTestSource> Tests)> DiscoverTestsForAgentAsync(ProjectSession session, CancellationToken cancel)
     {
-        List<JunitTestSource> discovered = [];
-        foreach (JvmModule module in snapshot.Modules)
+        UiThread.Check();
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, semanticLifetime.Token);
+        while (true)
         {
-            foreach (JvmSourceRoot root in module.SourceRoots.Where(r => r.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin))
+            WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
+            string? folder = Folder;
+            Func<string, string?> open = OpenSourcesNow();
+            IReadOnlyList<JunitTestSource> found = [];
+            try
             {
-                if (!Directory.Exists(root.Path))
-                {
-                    continue;
-                }
-                string ext = root.Kind == JvmSourceKind.TestKotlin ? "*.kt" : "*.java";
-                foreach (string candidate in Directory.EnumerateFiles(root.Path, ext, SearchOption.AllDirectories).Order(PathNames.Comparer))
-                {
-                    string file = PathNames.Canonical(candidate);
-                    if (!Mcp.AgentReach.Reads(file, Folder))
-                    {
-                        continue;
-                    }
-                    string text;
-                    if (OpenText(file) is { } open)
-                    {
-                        text = open.ToString();
-                    }
-                    else
-                    {
-                        try
-                        {
-                            text = File.ReadAllText(file);
-                        }
-                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                        {
-                            continue;
-                        }
-                    }
-                    discovered.AddRange(JunitTestDiscovery.Scan(module.Id, file, text, root.Kind == JvmSourceKind.TestKotlin));
-                }
+                found = await SourceScan.RunAsync(snapshot, () => SourceScan.Tests(snapshot, open, file => Mcp.AgentReach.Reads(file, folder), linked.Token), linked.Token);
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            {
+                // The folder was let go of.
+            }
+            if (Session != session || linked.IsCancellationRequested)
+            {
+                throw new InvalidOperationException("The open folder changed meanwhile");
+            }
+            if (ReferenceEquals(session.Snapshot, snapshot))
+            {
+                return (snapshot, found);
+            }
+            // Read again while an import runs, the project has its model once that ends.
+            if (session.IsImporting)
+            {
+                await session.WaitForImportAsync(linked.Token);
             }
         }
-        return discovered;
     }
 }

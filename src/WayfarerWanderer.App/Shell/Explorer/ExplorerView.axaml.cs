@@ -205,6 +205,7 @@ public partial class ExplorerView : UserControl
     /// <summary>Shows a folder's files, its modules and source roots marked once the import reads them.</summary>
     public void Load(string root, WorkspaceSnapshot? snapshot)
     {
+        StopUpdating();
         folder = PathNames.Canonical(root);
         Tree.Load(folder, snapshot);
         Rows.IsVisible = true;
@@ -215,21 +216,60 @@ public partial class ExplorerView : UserControl
         Refilter();
     }
 
-    /// <summary>The import read the folder again: its modules and source roots marked anew, the rows open and chosen kept.</summary>
-    public void Update(WorkspaceSnapshot? snapshot)
+    /// <summary>What stops the marks being made for the model told of last.</summary>
+    private CancellationTokenSource? updating;
+
+    /// <summary>The import read the folder again: its modules and source roots marked anew, the rows read, open and chosen kept as they are. The marks are made off the
+    /// window's thread; those of an older model, or of another folder, never take the place of newer ones.</summary>
+    public async Task UpdateAsync(WorkspaceSnapshot? snapshot)
     {
+        UiThread.Check();
+        StopUpdating();
         if (folder is null)
         {
             return;
         }
-        Tree.Take(snapshot);
+        CancellationTokenSource mine = updating = new();
+        CancellationToken stopped = mine.Token;
+        ExplorerMarks marks;
+        try
+        {
+            marks = await Task.Run(() => ExplorerMarks.Of(snapshot, stopped), stopped);
+        }
+        catch (OperationCanceledException) when (stopped.IsCancellationRequested)
+        {
+            return;
+        }
+        finally
+        {
+            if (updating == mine)
+            {
+                updating = null;
+            }
+            mine.Dispose();
+        }
+        if (stopped.IsCancellationRequested)
+        {
+            return;
+        }
+        Tree.Take(marks);
+        Tree.Remark();
         indexed = null;
-        Refresh();
+        // A filter's answer under way was made by the marks before: it is let go of, and the filter asked again.
+        IdeErrors.Observe(MatchAsync());
+    }
+
+    /// <summary>Gives up the marks being made: the folder is another now, or its window closes.</summary>
+    internal void StopUpdating()
+    {
+        updating?.Cancel();
+        updating = null;
     }
 
     /// <summary>Shows nothing, its hint in its place, as it did before a folder opened.</summary>
     public void Unload()
     {
+        StopUpdating();
         StopWatching();
         folder = null;
         indexed = null;
@@ -346,13 +386,14 @@ public partial class ExplorerView : UserControl
         if (folder is { } root)
         {
             IReadOnlyList<string>? files = indexed;
+            ExplorerMarks marks = Tree.Marks;
             found = await Task.Run(() =>
             {
-                files ??= Index(root, Tree.IsOutput);
+                files ??= Index(root, marks.IsOutput);
                 ExplorerFilter.Matches named = ExplorerFilter.Of(files, text);
                 return named with { Files = [.. named.Files.Select(f => PathNames.Canonical(Path.Combine(root, f)))] };
             });
-            if (folder == root)
+            if (folder == root && Tree.Marks == marks)
             {
                 indexed ??= files;
             }

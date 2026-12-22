@@ -167,7 +167,11 @@ public sealed partial class EditorWindow
                         {
                             return;
                         }
-                        Explorer.Update(session.Snapshot);
+                        await Explorer.UpdateAsync(session.Snapshot);
+                        if (!StillSameWorkspace())
+                        {
+                            return;
+                        }
                         ShowMissingJdks();
                         if (!session.IsStale && session.Snapshot is { } updated)
                         {
@@ -194,21 +198,29 @@ public sealed partial class EditorWindow
                 working.Say("Checking problems again");
 
                 bool refreshedAny = false;
+                // What is found is of this model: over one that came meanwhile, whose own problems are told of as they are, nothing of it is put.
+                WorkspaceSnapshot? of = session?.Snapshot;
+                bool StillItsModel() => ReferenceEquals(session?.Snapshot, of);
                 if (java is not null)
                 {
-                    await RefreshJavaProblemsAsync(java, reloadedBuild, token);
+                    await RefreshJavaProblemsAsync(java, reloadedBuild, StillItsModel, token);
                     refreshedAny = true;
                 }
                 if (!StillSameWorkspace())
                 {
                     return;
                 }
-                if (kotlin is not null)
+                if (kotlin is not null && StillItsModel())
                 {
-                    refreshedAny |= await RefreshKotlinProblemsAsync(kotlin, session, token);
+                    refreshedAny |= await RefreshKotlinProblemsAsync(kotlin, session, StillItsModel, token);
                 }
                 if (!StillSameWorkspace())
                 {
+                    return;
+                }
+                if (!StillItsModel())
+                {
+                    working.Tell(false, "The project was read again meanwhile: refresh its problems again");
                     return;
                 }
 
@@ -278,7 +290,7 @@ public sealed partial class EditorWindow
         }
     }
 
-    private async Task RefreshJavaProblemsAsync(JvmLanguageClient java, bool modelJustReloaded, CancellationToken token)
+    private async Task RefreshJavaProblemsAsync(JvmLanguageClient java, bool modelJustReloaded, Func<bool> stillItsModel, CancellationToken token)
     {
         await SyncOpenSourcesForClientAsync(java, "java", token);
         long startSequence = diagnosticsSequence;
@@ -291,6 +303,10 @@ public sealed partial class EditorWindow
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         token.ThrowIfCancellationRequested();
 
+        if (!stillItsModel())
+        {
+            return;
+        }
         foreach (string path in previousJavaPaths)
         {
             if (publishedDiagnostics.TryGetValue(path, out var state) && state.Sequence > startSequence)
@@ -301,7 +317,7 @@ public sealed partial class EditorWindow
         }
     }
 
-    private async Task<bool> RefreshKotlinProblemsAsync(JvmLanguageClient kotlin, ProjectSession? session, CancellationToken token)
+    private async Task<bool> RefreshKotlinProblemsAsync(JvmLanguageClient kotlin, ProjectSession? session, Func<bool> stillItsModel, CancellationToken token)
     {
         await SyncOpenSourcesForClientAsync(kotlin, "kotlin", token);
         if (!kotlin.IsReady)
@@ -309,18 +325,28 @@ public sealed partial class EditorWindow
             await kotlin.WaitUntilReadyAsync(token);
         }
         token.ThrowIfCancellationRequested();
+        if (!stillItsModel()) return false;
 
-        HashSet<string> openKotlin = new(OpenSourcePaths.Where(path => Language(path) == "kotlin").Select(PathNames.Canonical), PathNames.Comparer);
-        HashSet<string> existingKotlin = new(workspaceDiagnostics.Keys.Where(path => Language(path) == "kotlin"), PathNames.Comparer);
-
-        // Clear stale diagnostics for closed Kotlin files that no longer exist on disk.
-        foreach (string path in existingKotlin.ToArray())
+        string[] openNow = [.. OpenSourcePaths.Where(path => Language(path) == "kotlin")], had = [.. workspaceDiagnostics.Keys.Where(path => Language(path) == "kotlin")];
+        WorkspaceSnapshot? of = session is { IsTrusted: true } ? session.Snapshot : null;
+        // Closed files that are gone, or that the build leaves out now, have no problems of the project's any more.
+        (HashSet<string> openKotlin, HashSet<string> existingKotlin, List<string> gone) Look()
         {
-            if (!openKotlin.Contains(path) && !File.Exists(path))
+            HashSet<string> open = new(openNow.Select(PathNames.Canonical), PathNames.Comparer), existing = new(PathNames.Comparer);
+            List<string> over = [];
+            foreach (string path in had)
             {
-                ApplyDiagnostics(path, [], null);
-                existingKotlin.Remove(path);
+                token.ThrowIfCancellationRequested();
+                if (!open.Contains(path) && (!File.Exists(path) || of is not null && JvmFileOwners.Of(of, path).IsLeftOut)) over.Add(path);
+                else existing.Add(path);
             }
+            return (open, existing, over);
+        }
+        (HashSet<string> openKotlin, HashSet<string> existingKotlin, List<string> gone) = of is null ? await Task.Run(Look, token) : await SourceScan.RunAsync(of, Look, token);
+        if (!stillItsModel()) return false;
+        foreach (string path in gone)
+        {
+            ApplyDiagnostics(path, [], null);
         }
 
         if (!kotlin.HasDocumentDiagnostics)
@@ -341,9 +367,9 @@ public sealed partial class EditorWindow
 
         if (session is { IsTrusted: true, Snapshot: { } snapshot })
         {
-            string canonicalRoot = PathNames.Canonical(snapshot.Root);
-            IReadOnlyList<string> closedWorkspaceFiles = await Task.Run(() =>
-                CollectClosedKotlinFiles(snapshot, canonicalRoot, seen, MaxKotlinWorkspacePullFiles, token), token);
+            IReadOnlyList<string> closedWorkspaceFiles = await SourceScan.RunAsync(snapshot, () =>
+                CollectClosedKotlinFiles(snapshot, PathNames.Canonical(snapshot.Root), seen, MaxKotlinWorkspacePullFiles, token), token);
+            if (!stillItsModel()) return false;
             targets.AddRange(closedWorkspaceFiles);
         }
 
@@ -351,7 +377,7 @@ public sealed partial class EditorWindow
         {
             token.ThrowIfCancellationRequested();
             bool isOpen = openKotlin.Contains(path);
-            if (!isOpen && !File.Exists(path))
+            if (!isOpen && !await Task.Run(() => File.Exists(path), token))
             {
                 ApplyDiagnostics(path, [], null);
                 continue;
@@ -360,6 +386,7 @@ public sealed partial class EditorWindow
             int? versionBefore = openDoc?.Version;
             IReadOnlyList<JvmDiagnostic>? pulled = await kotlin.PullDiagnosticsAsync(path, token);
             token.ThrowIfCancellationRequested();
+            if (!stillItsModel()) return false;
             if (pulled is null)
             {
                 continue;
@@ -382,33 +409,17 @@ public sealed partial class EditorWindow
         CancellationToken token)
     {
         List<string> found = [];
-        HashSet<string> added = new(alreadyQueued, PathNames.Comparer);
-        EnumerationOptions options = new() { RecurseSubdirectories = true, IgnoreInaccessible = true };
-        foreach (string sourceRoot in snapshot.Modules.SelectMany(m => m.SourceRoots).Select(r => r.Path).Distinct(PathNames.Comparer))
+        // Of all sets, each folder once, without what the build leaves out; a folder outside the project is a library's to it.
+        foreach ((string file, _) in SourceScan.Files(snapshot, null, token))
         {
-            token.ThrowIfCancellationRequested();
-            if (!Directory.Exists(sourceRoot))
+            if (JvmLanguageSession.LanguageOf(file) != "kotlin" || alreadyQueued.Contains(file) || !PathNames.Within(file, canonicalRoot))
             {
                 continue;
             }
-            string canonicalSourceRoot = PathNames.Canonical(sourceRoot);
-            if (!PathNames.Within(canonicalSourceRoot, canonicalRoot))
+            found.Add(file);
+            if (found.Count >= limit)
             {
-                continue;
-            }
-            foreach (string file in Directory.EnumerateFiles(sourceRoot, "*.kt", options))
-            {
-                token.ThrowIfCancellationRequested();
-                string canonical = PathNames.Canonical(file);
-                if (!PathNames.Within(canonical, canonicalRoot) || !added.Add(canonical))
-                {
-                    continue;
-                }
-                found.Add(canonical);
-                if (found.Count >= limit)
-                {
-                    return found;
-                }
+                break;
             }
         }
         return found;

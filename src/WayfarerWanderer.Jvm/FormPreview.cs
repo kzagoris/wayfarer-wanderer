@@ -57,11 +57,11 @@ public static class FormPreviewer
         return
         [
             .. JvmPreviewers.OwnRoots(set),
-            .. modules.SelectMany(each => each.SourceRoots)
+            .. modules.SelectMany(each => JvmTarget.SetOf(each, "main")?.Roots ?? (each.SourceSets.Count == 0 ? each.SourceRoots : []))
                 .Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin or JvmSourceKind.MainResources)
                 .Select(root => root.Path)
                 .Distinct(StringComparer.Ordinal),
-            .. (module.SourceSet("main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
+            .. (JvmTarget.SetOf(module, "main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
         ];
     }
 

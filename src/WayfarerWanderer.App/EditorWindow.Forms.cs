@@ -269,7 +269,7 @@ public sealed partial class EditorWindow
     /// <summary>The module owning a form: prefers the module with the most specific matching declared source root (since
     /// IntelliJ <c>.iml</c> files can sit in a different folder from their source roots), falling back to longest module
     /// directory containment.</summary>
-    internal static JvmModule? FormModuleOf(WorkspaceSnapshot? snapshot, string formPath) => snapshot is null ? null : JvmTarget.OfFile(snapshot, formPath)?.Of;
+    internal static JvmModule? FormModuleOf(WorkspaceSnapshot? snapshot, string formPath) => snapshot is null ? null : JvmFileOwners.Of(snapshot, formPath).Module;
 
     /// <summary>A click on the form's preview: the caret to the component's element, the keys to the editor (to the
     /// Component Tree in Design, where the component is chosen).</summary>

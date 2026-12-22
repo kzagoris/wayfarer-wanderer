@@ -39,11 +39,11 @@ public sealed class ExplorerTree
     /// <see cref="PathNames.IsSystemFile"/>).</summary>
     private const string GitStore = ".git";
 
-    /// <summary>The import's folders, by canonical path: what each is and the words its row shows.</summary>
-    private Dictionary<string, (JvmFolder Kind, string Detail)> marked = new(PathNames.Comparer);
+    /// <summary>What the import says of the folders.</summary>
+    private ExplorerMarks marks = ExplorerMarks.None;
 
-    /// <summary>The folders the build writes, dimmed with all they hold: each module's own target or build folder.</summary>
-    private HashSet<string> output = new(PathNames.Comparer);
+    /// <summary>What the import says of the folders now: another whenever it says anything else.</summary>
+    internal ExplorerMarks Marks => marks;
 
     public TreeRows<ExplorerNode> Rows { get; } = [];
 
@@ -134,68 +134,43 @@ public sealed class ExplorerTree
 
     /// <summary>The import's modules and source roots, which the rows made after this mark: <see cref="Reread"/> shows
     /// them on the rows already made.</summary>
-    public void Take(WorkspaceSnapshot? snapshot)
+    public void Take(WorkspaceSnapshot? snapshot) => Take(ExplorerMarks.Of(snapshot));
+
+    /// <summary>As <see cref="Take(WorkspaceSnapshot?)"/>, of marks made elsewhere, as making them asks the disk.</summary>
+    internal void Take(ExplorerMarks marks) => this.marks = marks;
+
+    /// <summary>The rows already read marked anew as the marks now say, and none read again: what is open, chosen and filtered stays as it is.</summary>
+    internal void Remark()
     {
-        marked = new(PathNames.Comparer);
-        output = new(PathNames.Comparer);
-        if (snapshot is null)
+        if (Root is not null)
         {
-            return;
+            Again(Root, dimmed: false);
         }
-        foreach (JvmModule module in snapshot.Modules)
+
+        void Again(ExplorerNode node, bool dimmed)
         {
-            string root = PathNames.Canonical(module.Root);
-            string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
-            marked[root] = (JvmFolder.Module, string.Equals(name, module.Name, StringComparison.Ordinal) ? "module" : module.Name);
-            if (snapshot.BuildSystem == JvmBuildSystem.Idea)
+            if (node is { Kind: NodeKind.Folder, Path: { } path })
             {
-                if (!string.IsNullOrEmpty(snapshot.OutputRoot))
-                {
-                    output.Add(snapshot.OutputRoot);
-                }
-                if (module.Classpath.Runtime.FirstOrDefault() is { } classes)
-                {
-                    output.Add(classes);
-                }
+                (JvmFolder kind, string? detail) = marks.Folders.GetValueOrDefault(path) is { } mark ? (mark.Kind, mark.Detail) : (JvmFolder.None, null);
+                dimmed |= IsOutput(path);
+                node.Say(kind, detail, dimmed);
             }
             else
             {
-                output.Add(Path.Combine(root, snapshot.BuildSystem == JvmBuildSystem.Maven ? "target" : "build"));
-                if (snapshot.BuildSystem == JvmBuildSystem.Gradle)
-                {
-                    output.Add(Path.Combine(root, ".gradle"));
-                }
+                node.Say(JvmFolder.None, null, dimmed);
             }
-            foreach (JvmSourceRoot source in module.SourceRoots)
+            foreach (ExplorerNode child in node.LoadedChildren ?? [])
             {
-                marked.TryAdd(PathNames.Canonical(source.Path), (JvmFolder.SourceRoot, Words(source.Kind)));
+                Again(child, dimmed);
             }
         }
     }
 
-    /// <summary>What a source root's row says it holds.</summary>
-    internal static string Words(JvmSourceKind kind) => kind switch
-    {
-        JvmSourceKind.MainJava or JvmSourceKind.MainKotlin => "sources",
-        JvmSourceKind.TestJava or JvmSourceKind.TestKotlin => "tests",
-        JvmSourceKind.MainResources => "resources",
-        JvmSourceKind.TestResources => "test resources",
-        JvmSourceKind.Generated => "generated",
-        _ => string.Empty,
-    };
+    /// <summary>The module whose folder a row is, as the import named it; null for another.</summary>
+    internal JvmModuleKey? ModuleAt(string path) => marks.Folders.GetValueOrDefault(path)?.Module;
 
     /// <summary>Whether the build writes a folder (or it is inside one), so its rows are dimmed and the filter passes over it.</summary>
-    public bool IsOutput(string path)
-    {
-        foreach (string folder in output)
-        {
-            if (PathNames.Within(path, folder))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    public bool IsOutput(string path) => marks.IsOutput(path);
 
     public void Toggle(ExplorerNode node)
     {
@@ -407,19 +382,16 @@ public sealed class ExplorerTree
         openBefore = null;
         Rows.Clear();
         Root = null;
-        marked = new(PathNames.Comparer);
-        output = new(PathNames.Comparer);
+        marks = ExplorerMarks.None;
     }
 
     private ExplorerNode Folder(string path, int depth, bool dimmed)
     {
-        (JvmFolder kind, string? detail) = marked.TryGetValue(path, out (JvmFolder Kind, string Detail) mark) ? mark : (JvmFolder.None, null);
+        (JvmFolder kind, string? detail) = marks.Folders.GetValueOrDefault(path) is { } mark ? (mark.Kind, mark.Detail) : (JvmFolder.None, null);
         bool passed = dimmed || IsOutput(path);
         ExplorerNode folder = new(NodeKind.Folder, Path.GetFileName(path) is { Length: > 0 } name ? name : path, path, depth, passed,
-            node => Contents(path, node.Depth + 1, node.IsDimmed), detail)
-        {
-            JvmFolder = kind,
-        };
+            node => Contents(path, node.Depth + 1, node.IsDimmed), detail);
+        folder.Say(kind, detail, passed);
         Mark(folder);
         return folder;
     }
@@ -500,13 +472,29 @@ public sealed class ExplorerNode : Observable, ITreeRow
     public string Name { get; }
     public string? Path { get; }
     public int Depth { get; }
-    public bool IsDimmed { get; }
+    public bool IsDimmed { get; private set; }
 
     /// <summary>A quieter word beside the name: what the import says a folder is (a module's name, "sources", "tests").</summary>
-    public string? Detail { get; }
+    public string? Detail { get; private set; }
 
     /// <summary>What the JVM import says the folder is, which its icon shows.</summary>
-    public JvmFolder JvmFolder { get; init; }
+    public JvmFolder JvmFolder { get; private set; }
+
+    /// <summary>What the import says of the row now.</summary>
+    internal void Say(JvmFolder folder, string? detail, bool dimmed)
+    {
+        if ((JvmFolder, Detail, IsDimmed) == (folder, detail, dimmed))
+        {
+            return;
+        }
+        (JvmFolder, Detail, IsDimmed) = (folder, detail, dimmed);
+        Raise(nameof(JvmFolder));
+        Raise(nameof(Detail));
+        Raise(nameof(IsDimmed));
+        Raise(nameof(Opacity));
+        Raise(nameof(Icon));
+        Raise(nameof(IconTint));
+    }
 
     /// <summary>Whether a folder holds anything its rows would show, found on the disk off the window's thread before its
     /// children are read (<see cref="Probe"/>), found again as the folder changes; null until found, a chevron shown

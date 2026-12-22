@@ -12,10 +12,7 @@ public sealed record JavaImportProblem(string? ModuleRoot, string Summary, strin
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(problems);
         if (problems.Count == 0) return null;
-        string? moduleRoot = snapshot.Modules.SelectMany(module => module.SourceRoots.Select(root => new { Module = module, Root = root }))
-            .Where(item => PathNames.Within(path, item.Root.Path)).MaxBy(item => item.Root.Path.Length)?.Module.Root;
-        moduleRoot ??= snapshot.Modules.Where(module => PathNames.Within(path, module.Root))
-            .MaxBy(module => module.Root.Length)?.Root;
+        string? moduleRoot = JvmFileOwners.Of(snapshot, path).Module?.Root;
         return problems.FirstOrDefault(problem => problem.ModuleRoot is { } root && moduleRoot is not null && PathNames.Same(root, moduleRoot))
             ?? problems.FirstOrDefault(problem => problem.ModuleRoot is null);
     }

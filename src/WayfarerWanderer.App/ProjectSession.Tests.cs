@@ -10,7 +10,8 @@ namespace WayfarerWanderer.App;
 public sealed partial class ProjectSession
 {
     private readonly object testOutcomesGate = new();
-    private readonly Dictionary<(string ClassName, string MethodName), TestOutcome> latestTestOutcomes = [];
+    /// <summary>The latest outcome of each method that ran, in each module and source set it ran in, the last run at the end.</summary>
+    private readonly Dictionary<(string ClassName, string MethodName), List<(string? Module, string? SourceSet, TestOutcome Outcome)>> latestTestOutcomes = [];
     private CancellationTokenSource? pendingTestDebug;
 
     /// <summary>Completes once the last test debug has let the workspace go, its build ended with its debugger.</summary>
@@ -37,7 +38,7 @@ public sealed partial class ProjectSession
         {
             lock (testOutcomesGate)
             {
-                return new Dictionary<(string, string), TestOutcome>(latestTestOutcomes);
+                return latestTestOutcomes.ToDictionary(pair => pair.Key, pair => pair.Value[^1].Outcome);
             }
         }
     }
@@ -45,39 +46,44 @@ public sealed partial class ProjectSession
     /// <summary>Raised on the UI thread when the latest test outcomes change, so gutter marks recolour at once.</summary>
     public event Action? TestOutcomesChanged;
 
-    /// <summary>The last outcome of one test method, or null when it has not run in this session.</summary>
-    public TestOutcome? TestOutcomeFor(string className, string methodName)
+    /// <summary>The last outcome of one test method, or null when it has not run in this session. Where <paramref name="module"/> is given it is the one of
+    /// that module and <paramref name="sourceSet"/>, as another may have a class of the name; a result whose module or set was not told
+    /// counts for each.</summary>
+    public TestOutcome? TestOutcomeFor(string className, string methodName, string? module = null, string? sourceSet = null)
     {
         lock (testOutcomesGate)
         {
             // TryGetValue, never GetValueOrDefault: a missing method must read as "not run" (null), not as
             // (TestOutcome)0, which is Passed.
-            return latestTestOutcomes.TryGetValue((NormalizeClass(className), JunitResults.BaseMethodNameOf(methodName)), out TestOutcome outcome)
-                ? outcome
-                : null;
+            return latestTestOutcomes.TryGetValue((NormalizeClass(className), JunitResults.BaseMethodNameOf(methodName)), out var ran) ? LatestOf(ran, module, sourceSet) : null;
         }
     }
 
-    /// <summary>The aggregated outcome of a class's tests: failed when any failed, else passed when any passed, else
+    /// <summary>The latest of a method's outcomes by where it ran, of those that may be the module's and set's asked for.</summary>
+    private static TestOutcome? LatestOf(IReadOnlyList<(string? Module, string? SourceSet, TestOutcome Outcome)> ran, string? module, string? sourceSet)
+    {
+        for (int at = ran.Count - 1; at >= 0; at--)
+        {
+            if ((module is null || ran[at].Module is null || ran[at].Module == module) && (sourceSet is null || ran[at].SourceSet is null || ran[at].SourceSet == sourceSet)) return ran[at].Outcome;
+        }
+        return null;
+    }
+
+    /// <summary>The aggregated outcome of a class's tests (<see cref="TestOutcomeFor"/>): failed when any failed, else passed when any passed, else
     /// skipped when any ran; null when none has run in this session.</summary>
-    public TestOutcome? TestOutcomeForClass(string className)
+    public TestOutcome? TestOutcomeForClass(string className, string? module = null, string? sourceSet = null)
     {
         string wanted = NormalizeClass(className);
         lock (testOutcomesGate)
         {
             TestOutcome? best = null;
-            foreach (((string cls, string _), TestOutcome outcome) in latestTestOutcomes)
+            foreach (((string cls, string _), var ran) in latestTestOutcomes)
             {
-                if (!string.Equals(cls, wanted, StringComparison.Ordinal))
+                if (!string.Equals(cls, wanted, StringComparison.Ordinal) || LatestOf(ran, module, sourceSet) is not { } outcome)
                 {
                     continue;
                 }
-                best = outcome switch
-                {
-                    TestOutcome.Failed => TestOutcome.Failed,
-                    TestOutcome.Passed => best == TestOutcome.Failed ? best : TestOutcome.Passed,
-                    _ => best ?? TestOutcome.Skipped,
-                };
+                best = CombineOutcomes(best, outcome);
                 if (best == TestOutcome.Failed)
                 {
                     break;
@@ -97,17 +103,21 @@ public sealed partial class ProjectSession
         {
             return;
         }
-        Dictionary<(string, string), TestOutcome?> batch = [];
+        WorkspaceSnapshot? snapshot = Snapshot;
+        string? SetOf(JunitCase test) => JvmTarget.SetRan(test.Module is { Length: > 0 } of ? snapshot?.Only(of) : null, test.SourceSet);
+        Dictionary<((string, string) Method, string? Module, string? SourceSet), TestOutcome?> batch = [];
         foreach (JunitCase test in cases)
         {
-            var key = (NormalizeClass(test.ClassName), test.BaseMethodName);
+            var key = ((NormalizeClass(test.ClassName), test.BaseMethodName), string.IsNullOrEmpty(test.Module) ? null : test.Module, SetOf(test));
             batch[key] = CombineOutcomes(batch.GetValueOrDefault(key), test.Outcome);
         }
         lock (testOutcomesGate)
         {
             foreach ((var key, TestOutcome? outcome) in batch)
             {
-                latestTestOutcomes[key] = outcome!.Value;
+                if (!latestTestOutcomes.TryGetValue(key.Method, out var ran)) latestTestOutcomes[key.Method] = ran = [];
+                ran.RemoveAll(one => (one.Module, one.SourceSet) == (key.Module, key.SourceSet));
+                ran.Add((key.Module, key.SourceSet, outcome!.Value));
             }
         }
         OnUi(() => TestOutcomesChanged?.Invoke());

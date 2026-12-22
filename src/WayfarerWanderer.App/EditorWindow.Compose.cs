@@ -175,13 +175,14 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>A file was saved: where the shown previews' module holds it, their module is built again after a pause
+    /// <summary>A file was saved: where it is of the shown previews' module, in whichever folder, their module is built again after a pause
     /// (while it runs with Hot Reload, the reload builds instead).</summary>
     private void ComposeFileSaved(string path)
     {
         if (ComposePreview is not { IsVisible: true } || ComposePreviewModel.Path is not { } previewed
             || Session is not { IsTrusted: true } session || OfFile(session, previewed)?.Of is not { } module
-            || !PathNames.IsUnder(path, module.Root) || session.HotReloading is not null)
+            || OwnersOf(path)?.IsOf(module.Key) != true
+            || session.HotReloading is not null)
         {
             return;
         }

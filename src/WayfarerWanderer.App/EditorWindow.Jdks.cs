@@ -195,7 +195,11 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        Explorer.Update(session.Snapshot);
+        await Explorer.UpdateAsync(session.Snapshot);
+        if (Session != session || lifetime.IsCancellationRequested)
+        {
+            return;
+        }
         if (!session.IsStale && session.Snapshot is { } snapshot)
         {
             ReloadLanguageModels(snapshot, restartJava: retryJava);
@@ -203,9 +207,9 @@ public sealed partial class EditorWindow
         ShowMissingJdks();
     }
 
-    /// <summary>Project Structure, at <paramref name="page"/> (and on the Modules page at <paramref name="module"/>); what
-    /// it changed is imported again as it closes.</summary>
-    public async Task ShowProjectStructureAsync(string? page = null, string? module = null)
+    /// <summary>Project Structure, at <paramref name="page"/> (and on the Modules page at <paramref name="module"/>, by its
+    /// <paramref name="key"/> where that is known); what it changed is imported again as it closes.</summary>
+    public async Task ShowProjectStructureAsync(string? page = null, string? module = null, JvmModuleKey? key = null)
     {
         if (Session is not { } session)
         {
@@ -216,7 +220,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        ProjectStructureDialog dialog = new(session.Root, session.Snapshot, page, module) { OpenFile = OpenSource };
+        ProjectStructureDialog dialog = new(session.Root, session.Snapshot, page, module, key) { OpenFile = OpenSource };
         if (await ShowStructure(dialog) && Session == session && session.IsTrusted)
         {
             await ImportAgainAsync(session);

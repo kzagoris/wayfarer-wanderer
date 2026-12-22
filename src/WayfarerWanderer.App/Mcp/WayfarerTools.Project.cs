@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
@@ -115,11 +116,17 @@ public sealed partial class WayfarerTools
             EnsureCurrent(session, cancel);
             ValidateIdeaPath(Path.Combine(root, ".idea"), forWrite: true);
             ValidateIdeaPath(Path.Combine(root, ".idea", "libraries"), forWrite: true);
-            foreach (IdeaProjectLibrary existing in SafeIdeaLibraries(root))
+            // Asked again after the download, just before they are written: a file may have been made a link meanwhile.
+            foreach (string iml in imls)
+            {
+                ValidateIdeaPath(iml, forWrite: true);
+            }
+            IReadOnlyList<IdeaProjectLibrary> libraries = SafeIdeaLibraries(root);
+            foreach (IdeaProjectLibrary existing in libraries)
             {
                 ValidateIdeaPath(existing.File, forWrite: true);
             }
-            IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(root, addition, imls);
+            IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(root, addition, imls, libraries);
             await window.ReimportForAgentAsync(session, cancel);
             List<string> touched = [Relative(library.File), .. imls.Select(Relative)];
             return new LibraryAddedInfo(addition.Coordinates.Full, "Idea", [.. addition.Modules.Select(m => m.Name)], addition.Scope, touched,
@@ -202,7 +209,7 @@ public sealed partial class WayfarerTools
         "Tells what of the open project Wayfarer's Java editor could not take though Wayfarer's own import of the build works. " +
         "Returns the Eclipse JDT LS in use (version, where it came from: WAYFARER_JDTLS_HOME, Wayfarer's own copy, VS Code's redhat.java or a " +
         "folder; the newest Java its compiler knows, once it runs), the copies installed, the Settings choice, the Java version each module asks " +
-        "for, what the server could not take (each with its details), Wayfarer's advice and whether its own JDT LS knows the build's Java, the " +
+        "for (its main sources', with levels where its compilations differ), what the server could not take (each with its details), Wayfarer's advice and whether its own JDT LS knows the build's Java, the " +
         "server's log path and its error entries for this run. A null advice means nothing is wrong.")]
     public Task<JavaImportStatusAnswer> JavaImportStatus(
         [Description("Most error entries of the server's log to return, newest last (default 5, 0 for none)")] int logEntries = 5,
@@ -223,7 +230,7 @@ public sealed partial class WayfarerTools
         return new JavaImportStatusAnswer(
             Server(client?.JdtlsInstall ?? JdtlsInstalls.Find(), client?.NewestJava), client is not null, Server(own), Server(code),
             window.SettingsKept.Value.JavaLanguageServer.ToString(), Environment.GetEnvironmentVariable(JdtlsInstalls.Variable),
-            session.Snapshot is { } model ? [.. model.Modules.Select(m => new JavaModuleLevel(m.Name, m.CompileToolchain.LanguageVersion))] : [],
+            session.Snapshot is { } model ? [.. model.Modules.Select(m => new JavaModuleLevel(m.Name, JvmProjectStructure.LanguageLevel(m)) { Levels = JvmProjectStructure.MixedLevels(m) })] : [],
             [.. problems.Select(p => new JavaImportProblemAnswer(p.ModuleRoot is null ? null : Relative(p.ModuleRoot), p.Summary, p.Details, p.Cause?.ToString()))],
             advice is null ? null : new JavaAdviceAnswer(advice.Title, advice.Explanation, advice.OfferWayfarerServer, JavaImportAdvice.WayfarerServer.ToString(), advice.Java),
             log, log is null ? [] : JavaServerLog.Errors(log, Math.Clamp(logEntries, 0, 50)));
@@ -232,7 +239,9 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.ProjectStructure, Title = "Read or edit Project Structure", Destructive = true), Description(
         "Reads or edits the open project's Project Structure (as File › Project Structure shows it). " +
         "With action omitted or 'read', returns the project's build system, JDK, language level, compiler output, modules " +
-        "(JDK, source folders, dependencies, problems), project libraries, and problems. " +
+        "(JDK, source folders, dependencies, problems), project libraries, and problems. languageLevel is a module's main sources' and " +
+        "the project's where all agree (else null, with languageLevels saying which differ, the first few); a dependency whose module " +
+        "cannot be told says why in unresolved. " +
         "Write actions (re-importing when the folder is trusted): " +
         "'set_project_jdk' (jdk, optional languageLevel on IntelliJ projects), " +
         "'set_language_level' (languageLevel, IntelliJ projects), " +
@@ -417,7 +426,7 @@ public sealed partial class WayfarerTools
                 {
                     ValidateIdeaPath(iml, forWrite: true);
                 }
-                IdeaProjectWriter.RemoveLibrary(root, library, imls);
+                IdeaProjectWriter.RemoveLibrary(matching, library, imls);
                 break;
             }
             default:
@@ -434,7 +443,7 @@ public sealed partial class WayfarerTools
     private ProjectStructureInfo BuildProjectStructureInfo(string root, WorkspaceSnapshot? snapshot, bool isIdea)
     {
         string? projectJdk = CurrentProjectJdkName(root, snapshot);
-        int? languageLevel = snapshot?.Modules.FirstOrDefault()?.CompileToolchain.LanguageVersion;
+        int? languageLevel = JvmProjectStructure.LanguageLevel(snapshot);
         string? compilerOutput = isIdea ? Relative(snapshot?.OutputRoot ?? Path.Combine(root, "out")) : null;
 
         List<ProjectModuleStructure> modules = [];
@@ -448,19 +457,17 @@ public sealed partial class WayfarerTools
 
             List<ModuleFolderInfo> folders = hasIml
                 ? [.. IdeaProjectWriter.SourceFolders(iml).Select(f => new ModuleFolderInfo(Relative(f.Folder), f.Kind))]
-                : [.. m.SourceRoots.Select(s => new ModuleFolderInfo(Relative(s.Path), s.Kind.ToString()))];
+                : [.. m.SourceRoots.Select(s => new ModuleFolderInfo(Relative(s.Path), s.Kind.ToString())).Distinct()];
 
-            JvmSourceSet? mainSet = m.SourceSet("main");
             List<ModuleDependencyInfo> deps = hasIml
                 ? [.. JvmProjectStructure.OrderEntries(iml).Select(e => new ModuleDependencyInfo(e.Name, e.Type, e.Scope))]
-                : [
-                    .. (mainSet?.CompileClasspath ?? []).Select(c => new ModuleDependencyInfo(c.Coordinates ?? c.ModuleRef ?? Path.GetFileName(c.Path), c.ModuleRef is not null ? "module" : "library", "COMPILE")),
-                    .. (mainSet?.RuntimeClasspath ?? []).Where(r => (mainSet?.CompileClasspath ?? []).All(c => !PathNames.Same(c.Path, r.Path)) && r.ModuleRef != m.Id + ":main")
-                        .Select(r => new ModuleDependencyInfo(r.Coordinates ?? r.ModuleRef ?? Path.GetFileName(r.Path), r.ModuleRef is not null ? "module" : "library", "RUNTIME")),
-                ];
+                : [.. JvmProjectStructure.Dependencies(m).Select(d => new ModuleDependencyInfo(d.Name, d.IsModule ? "module" : "library", d.Runtime ? "RUNTIME" : "COMPILE") { Unresolved = d.Unresolved })];
 
-            IReadOnlyList<string> problems = [.. JvmProjectStructure.ModuleProblems(m).Select(p => p.Message)];
-            modules.Add(new ProjectModuleStructure(m.Id, m.Name, Relative(m.Root), jdkLabel, inheritsJdk, m.CompileToolchain.LanguageVersion, folders, deps, problems));
+            IReadOnlyList<string> problems = [.. JvmProjectStructure.ModuleProblems(m, snapshot).Select(p => p.Message)];
+            modules.Add(new ProjectModuleStructure(m.Id, m.Name, Relative(m.Root), jdkLabel, inheritsJdk, JvmProjectStructure.LanguageLevel(m), folders, deps, problems)
+            {
+                LanguageLevels = JvmProjectStructure.MixedLevels(m),
+            });
         }
 
         List<ProjectLibraryInfo> libraries = isIdea
@@ -490,7 +497,10 @@ public sealed partial class WayfarerTools
             compilerOutput,
             modules,
             libraries,
-            allProblems);
+            allProblems)
+        {
+            LanguageLevels = JvmProjectStructure.MixedLevels(snapshot),
+        };
     }
 
     private string RequireModuleIml(WorkspaceSnapshot? snapshot, string? module)
@@ -566,7 +576,7 @@ public sealed partial class WayfarerTools
         {
             return [];
         }
-        return [.. IdeaProjectWriter.Libraries(root).Where(l => IsIdeaPathReadable(l.File))];
+        return IdeaProjectWriter.Libraries(root, IsIdeaPathReadable);
     }
 
     private static string ExistingAncestorCanonical(string path)
@@ -603,7 +613,12 @@ public sealed record JavaImportStatusAnswer(
 
 public sealed record JavaServerAnswer(string Description, string Home, string Source, string? Version, int? NewestJava);
 
-public sealed record JavaModuleLevel(string Module, int? JavaVersion);
+public sealed record JavaModuleLevel(string Module, int? JavaVersion)
+{
+    /// <summary>The Java of each of its compilations where they differ, in words; null where they do not.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Levels { get; init; }
+}
 
 public sealed record JavaImportProblemAnswer(string? Module, string Summary, string Details, string? Cause);
 
@@ -619,7 +634,12 @@ public sealed record JdksAnswer(
 
 public sealed record ModuleFolderInfo(string Path, string Kind);
 
-public sealed record ModuleDependencyInfo(string Name, string Type, string Scope);
+public sealed record ModuleDependencyInfo(string Name, string Type, string Scope)
+{
+    /// <summary>Why it is not known which of the project's modules it is; null where it is known, and for a library.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Unresolved { get; init; }
+}
 
 public sealed record ProjectModuleStructure(
     string Id,
@@ -630,7 +650,12 @@ public sealed record ProjectModuleStructure(
     int? LanguageLevel,
     IReadOnlyList<ModuleFolderInfo> SourceFolders,
     IReadOnlyList<ModuleDependencyInfo> Dependencies,
-    IReadOnlyList<string> Problems);
+    IReadOnlyList<string> Problems)
+{
+    /// <summary>The level of each of its compilations where they differ, in words; null where they do not.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LanguageLevels { get; init; }
+}
 
 public sealed record ProjectLibraryInfo(string Name, string? MavenId, IReadOnlyList<string> Classes);
 
@@ -644,4 +669,9 @@ public sealed record ProjectStructureInfo(
     string? CompilerOutput,
     IReadOnlyList<ProjectModuleStructure> Modules,
     IReadOnlyList<ProjectLibraryInfo> Libraries,
-    IReadOnlyList<string> Problems);
+    IReadOnlyList<string> Problems)
+{
+    /// <summary>The levels of the modules where they differ, in words, the first few of them; null where they do not.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LanguageLevels { get; init; }
+}

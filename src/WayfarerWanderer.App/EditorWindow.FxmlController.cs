@@ -226,6 +226,10 @@ public sealed partial class EditorWindow
         {
             return null;
         }
+        if (Session?.WhyNotWhole() is { } older)
+        {
+            return $"{old} was left as it is in {Path.GetFileName(path)}. {older}";
+        }
         string? said = EditController(path, (text, _) => FxmlControllerBridge.RenameMember(text, controller.Name, kind, old, now));
         CheckFxmlMarks();
         return said;
@@ -233,7 +237,7 @@ public sealed partial class EditorWindow
 
     /// <summary>Whether Rename at the caret of a .fxml file in the editor reaches an <c>fx:id</c> or a <c>#handler</c>.</summary>
     private bool FxmlRenameAvailable() =>
-        IsFxml(SourcePath) && Editor.IsVisible && !FxmlDesignShown
+        Session?.WhyNotWhole() is null && IsFxml(SourcePath) && Editor.IsVisible && !FxmlDesignShown
         && FxmlControllerBridge.ReferenceAt(Editor.Document.Snapshot.ToString(), Editor.Selections.Primary.Caret) is { Kind: not FxmlReferenceKind.Controller };
 
     /// <summary>Rename on a .fxml file's <c>fx:id</c> or <c>#handler</c>: the new name asked for, then
@@ -290,6 +294,11 @@ public sealed partial class EditorWindow
         {
             return $"{Path.GetFileName(view)} is read-only";
         }
+        // The view and its controller are changed together, and which class that is the model says.
+        if (Session?.WhyNotWhole() is { } older)
+        {
+            return older;
+        }
         // The controller is checked first: where its member cannot be renamed, the view is left as it is too.
         FxmlControllerState? controller = FxmlControllerOf(view, text);
         if (controller is { Path: { } path, Source: not null }
@@ -325,14 +334,18 @@ public sealed partial class EditorWindow
     /// <c>src/main/kotlin</c>, else its <c>src</c>.</summary>
     private async Task<IReadOnlyList<string>> FxmlClassNamesAsync(string viewPath, CancellationToken cancel)
     {
-        List<string> roots = [.. ClassRoots(viewPath).Where(Directory.Exists).Distinct(PathNames.Comparer)];
+        List<string> asked = ClassRoots(viewPath);
         string? src = Session?.Root is { } root ? Path.Combine(root, "src") : null;
-        if (roots.Count > 1 && src is not null)
+        return await BackgroundWork.Run(() =>
         {
-            // The folder's src only where nothing more exact is there: its main/java would read as main.java.app.
-            roots.RemoveAll(r => PathNames.Comparer.Equals(Path.GetFullPath(r), Path.GetFullPath(src)));
-        }
-        return await BackgroundWork.Run(() => ClassNamesUnder(roots), cancel);
+            List<string> roots = [.. asked.Where(Directory.Exists).Distinct(PathNames.Comparer)];
+            if (roots.Count > 1 && src is not null)
+            {
+                // The folder's src only where nothing more exact is there: its main/java would read as main.java.app.
+                roots.RemoveAll(r => PathNames.Comparer.Equals(Path.GetFullPath(r), Path.GetFullPath(src)));
+            }
+            return ClassNamesUnder(roots);
+        }, cancel);
     }
 
     /// <summary>The classes whose .java or .kt files are under folders, by their path from the folder (links and tool
@@ -400,6 +413,10 @@ public sealed partial class EditorWindow
     private string? EditController(string path, Func<string, string, FxmlControllerEdit?> make)
     {
         string full = Path.GetFullPath(path);
+        if (WhyOutside(full) is { } outside)
+        {
+            return outside;
+        }
         if (documents.TryGetValue(full, out OpenDocument? open))
         {
             TextDocument document = open.Document;
@@ -444,6 +461,10 @@ public sealed partial class EditorWindow
             foreach (TextEdit change in edit.Edits.OrderByDescending(e => e.Start))
             {
                 changed = changed.Remove(change.Start, change.Length).Insert(change.Start, change.Text);
+            }
+            if (WhyOutside(full) is { } since)
+            {
+                return since;
             }
             FileText.SaveOver(full, file, changed);
             controllerTexts.Remove(path);

@@ -42,8 +42,8 @@ public static class FxmlPreviewer
     public static IReadOnlyList<string> ResourceRoots(JvmModule module, JvmSourceSet? set = null) =>
     [
         .. JvmPreviewers.OwnRoots(set),
-        .. (module.SourceSet("main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
-        .. module.SourceRoots.Where(root => root.Kind == JvmSourceKind.MainResources).Select(root => root.Path),
+        .. (JvmTarget.SetOf(module, "main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
+        .. (JvmTarget.SetOf(module, "main")?.Roots ?? (module.SourceSets.Count == 0 ? module.SourceRoots : [])).Where(root => root.Kind == JvmSourceKind.MainResources).Select(root => root.Path),
     ];
 
     /// <summary>The previewer's jar beside the app (<c>fxml-previewer/fxml-previewer.jar</c>), else under the repository's
@@ -82,7 +82,7 @@ public static class JvmPreviewers
     /// <summary>A set's outputs and what it runs on, those of the module's main set for none.</summary>
     private static (IReadOnlyList<string> Outputs, IReadOnlyList<string> Classpath) Classpath(JvmModule module, JvmSourceSet? set) => set is { Key.Name: not "main" }
         ? (set.Outputs, [.. set.RuntimeClasspath.Select(entry => entry.Path)])
-        : (module.SourceSet("main")?.Outputs ?? [], module.Classpath.Runtime.Count > 0 ? module.Classpath.Runtime : module.Classpath.Compile);
+        : (JvmTarget.SetOf(module, "main")?.Outputs ?? [], module.Classpath.Runtime.Count > 0 ? module.Classpath.Runtime : module.Classpath.Compile);
 
     /// <summary>Whether a previewer running for a module's set draws as one started for them as they are now would: on the same JDK, classes and
     /// libraries.</summary>

@@ -190,7 +190,7 @@ public sealed record JvmTarget
     private static (JvmTarget? Target, string? WhyNot) ForTests(WorkspaceSnapshot snapshot, TestSelector selector, bool files, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(selector);
-        if (selector.Module.Length == 0) return (null, null);
+        if (selector.Module.Length == 0) return selector.Scope == TestSelectorScope.Module ? (null, null) : (null, "Which module the tests are of is not known, so they cannot be run by themselves.");
         (JvmModule? module, string? whyNot) = Named(snapshot, selector.Module);
         if (module is null) return (null, whyNot);
         JvmSourceSet? usual = SetOf(module, "test"), chosen = null;
@@ -201,7 +201,8 @@ public sealed record JvmTarget
             TestSelectorScope.Multi => [.. selector.Targets!.Select(target => target.ClassName).Distinct(StringComparer.Ordinal)],
             _ => [],
         };
-        if (classes.Count > 0 && selector.SourceSet.Length > 0 && module.SourceSets.Count > 0)
+        // A package's or a whole set's tests too are run by the set's own task, where a set is named.
+        if (snapshot.BuildSystem == JvmBuildSystem.Gradle && selector.SourceSet.Length > 0 && module.SourceSets.Count > 0)
         {
             chosen = SetOf(module, selector.SourceSet);
             if (chosen is null) return (null, NoSet(module, selector.SourceSet));
@@ -228,66 +229,19 @@ public sealed record JvmTarget
                 + "Add a Gradle task configuration for the task that does.");
     }
 
-    /// <summary>What a file is of, for what is drawn of it: the first of the sets that have it (<see cref="Holding"/>), else the main set of the deepest
+    /// <summary>What a file is of, for what is drawn of it: the first of the sets that have it (<see cref="JvmFileOwners"/>), else the main set of the deepest
     /// module around it; null outside every module. It asks nothing of the disk and waits for no answers.</summary>
-    public static JvmTarget? OfFile(WorkspaceSnapshot snapshot, string path)
-    {
-        IReadOnlyList<(JvmTarget Target, bool Compiled, int Depth)> held = Holding(snapshot, path);
-        if (held.Count > 0) return held[0].Target;
-        return snapshot.Modules.Where(module => PathNames.Within(path, module.Root)).MaxBy(module => module.Root.Length) is { } around ? To(snapshot, around) : null;
-    }
+    public static JvmTarget? OfFile(WorkspaceSnapshot snapshot, string path) => First(JvmFileOwners.Of(snapshot, path));
 
-    /// <summary>What a file is run or tested of, or why it cannot be told: as <see cref="OfFile"/>, but two sets that have the file alike are not
-    /// chosen between.</summary>
+    private static JvmTarget? First(JvmFileOwners owners) => owners.First is { } first ? new(owners.Snapshot, first.Module, first.Set)
+        : owners.Around is { } around ? To(owners.Snapshot, around) : null;
+
+    /// <summary>What a file is run or tested of, or why nothing of it is (<see cref="JvmFileOwners.WhyNotRun"/>): one in no set, one a pattern leaves out, and one
+    /// that two sets have alike are refused.</summary>
     public static (JvmTarget? Target, string? WhyNot) ForFile(WorkspaceSnapshot snapshot, string path)
     {
-        IReadOnlyList<(JvmTarget Target, bool Compiled, int Depth)> held = Holding(snapshot, path);
-        (JvmTarget Target, bool Compiled, int Depth)[] equal = held.Count == 0 ? [] : [.. held.Where(one => (one.Compiled, one.Depth) == (held[0].Compiled, held[0].Depth))];
-        return equal.Length > 1 ? (null, $"{Path.GetFileName(path)} is in {equal.Length} source sets alike: {string.Join(", ", equal.Select(one => $"{one.Target.Of.Id}:{one.Target.Set?.Name ?? "main"}"))}. Choose one in a run configuration (module and sourceSet).")
-            : OfFile(snapshot, path) is { } target ? (target, null) : (null, $"{Path.GetFileName(path)} is in no module of this project.");
-    }
-
-    /// <summary>The sets a folder of which holds a file, each once: those one of whose compilations takes it first (a pattern of the build may leave it
-    /// out), then the deepest folder's, then main's, then by key. The order is one whether the snapshot's answers are made or not; made, they
-    /// also know a folder by its other spellings.</summary>
-    private static IReadOnlyList<(JvmTarget Target, bool Compiled, int Depth)> Holding(WorkspaceSnapshot snapshot, string path)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(path);
-        return Holding(snapshot, snapshot.ReadyQueries, path);
-    }
-
-    /// <param name="snapshot">The snapshot.</param>
-    /// <param name="answers">Its answers as they were when this was asked, null for not made: they may be made meanwhile, and are not looked at again.</param>
-    /// <param name="path">The file.</param>
-    private static IReadOnlyList<(JvmTarget Target, bool Compiled, int Depth)> Holding(WorkspaceSnapshot snapshot, WorkspaceQueries? answers, string path)
-    {
-        IEnumerable<(JvmModule Module, JvmSourceSet? Set, string Folder)> folders = answers is { } ready
-            ? ready.ContextsFor(path).Members.Where(member => member.Set is not null).Select(member => (member.Module, member.Set, member.Folder))
-            : [];
-        // A module made by hand may have folders and no sets, which the answers do not have.
-        folders = folders.Concat(snapshot.Modules.Where(module => answers is null || module.SourceSets.Count == 0).SelectMany(module => module.SourceSets.Count > 0
-            ? module.SourceSets.SelectMany(set => FoldersOf(module, set).Select(folder => (module, (JvmSourceSet?)set, folder)))
-            : module.SourceRoots.Select(root => (module, (JvmSourceSet?)null, root.Path))).Where(at => PathNames.Within(path, at.Item3)));
-        return [.. folders.Select(at => (at.Module, at.Set, Compiled: Compiles(at.Module, at.Set, at.Folder, path), Depth: Path.TrimEndingDirectorySeparator(at.Folder).Length))
-            .OrderByDescending(at => at.Compiled).ThenByDescending(at => at.Depth).ThenBy(at => at.Set is null or { Key.Name: "main" } ? 0 : at.Set.IsTest ? 2 : 1)
-            .ThenBy(at => $"{at.Module.Key.Build.Root}\n{at.Module.Key.Path}\n{at.Set?.Key.Name}", StringComparer.Ordinal)
-            .DistinctBy(at => (at.Module.Key, at.Set?.Key))
-            .Select(at => (new JvmTarget(snapshot, at.Module, at.Set), at.Compiled, at.Depth))];
-    }
-
-    /// <summary>The folders a file of a set may be in, as <see cref="WorkspaceQueries"/> has them.</summary>
-    private static IEnumerable<string> FoldersOf(JvmModule module, JvmSourceSet set) =>
-        set.Roots.Select(root => root.Path).Concat(set.Languages.SelectMany(language => language.Folders)).Concat(set.Generators.Select(generator => generator.Path))
-            .Append(set.Compiler?.GeneratedSources).Append(GeneratedRoots.SourceOutput(module, set.Compiler)).OfType<string>().Select(Path.GetFullPath);
-
-    /// <summary>Whether a compilation of the set takes a file in its folder; false for a file no compilation is of, as a view or a picture.</summary>
-    private static bool Compiles(JvmModule module, JvmSourceSet? set, string folder, string path)
-    {
-        if (set is null || JvmLanguageSession.LanguageOf(path) is not { } language || !PathNames.Within(path, folder)) return false;
-        string relative = Path.GetRelativePath(folder, path).Replace('\\', '/');
-        return module.Compilations.Any(one => one.Language == language && one.Sets.Contains(set.Key)
-            && AntPatterns.Takes(relative, AntPatterns.Normalized(one.Options?.Includes), AntPatterns.Normalized(one.Options?.Excludes)));
+        JvmFileOwners owners = JvmFileOwners.Of(snapshot, path);
+        return owners.WhyNotRun is { } whyNot ? (null, whyNot) : (First(owners), null);
     }
 
     /// <summary>The configuration saved for the main class that is about to run, by whichever name of its module it was saved: one that
@@ -359,7 +313,7 @@ public sealed record JvmTarget
     }
 
     /// <summary>A set by the build tool's own key of it, else, as an older configuration may say it, by its name where one set alone has it.</summary>
-    private static JvmSourceSet? SetOf(JvmModule module, string name) => module.SourceSets.FirstOrDefault(set => set.Key.Name == name)
+    internal static JvmSourceSet? SetOf(JvmModule module, string name) => module.SourceSets.FirstOrDefault(set => set.Key.Name == name)
         ?? (module.SourceSets.Where(set => set.Name == name).Take(2).ToArray() is [var one] ? one : null);
 
     /// <summary>The set a listed main class is in: of those that have the name the list says, the one whose folder holds its file, as an
@@ -372,6 +326,11 @@ public sealed record JvmTarget
         return named.Length < 2 ? named.FirstOrDefault()
             : (main.SourcePath.Length == 0 ? null : named.FirstOrDefault(set => Code(set).Any(root => PathNames.IsUnder(main.SourcePath, root)))) ?? SetOf(module, main.SourceSet);
     }
+
+    /// <summary>The source set a report says its tests ran of, where it says one: Gradle's reports name the task, which is called what the set is, and one that is a
+    /// task of the module's and no set's tells of none. The name of a set that is gone is still its name.</summary>
+    public static string? SetRan(JvmModule? module, string? reported) => string.IsNullOrEmpty(reported)
+        || module is not null && module.SourceSets.All(set => set.Key.Name != reported) && module.Tasks.Contains(reported, StringComparer.Ordinal) ? null : reported;
 
     private static string Names(IEnumerable<JvmSourceSet> sets) => string.Join(", ", sets.Select(set => set.Key.Name));
 

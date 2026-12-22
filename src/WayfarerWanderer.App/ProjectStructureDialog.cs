@@ -35,14 +35,18 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     private readonly ScrollViewer bodyScroll = new();
     private readonly TextBlock problem = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false, Margin = new Thickness(0, Gaps.Normal, Gaps.Group, Gaps.Normal) };
     private string? selectedModule;
+
+    /// <summary>Which module it is, as two may have one id.</summary>
+    private JvmModuleKey? selectedKey;
     private string? selectedJdk;
 
-    /// <summary>The dialog at <paramref name="page"/>, its Modules page showing <paramref name="module"/> (by id) first.</summary>
-    public ProjectStructureDialog(string root, WorkspaceSnapshot? snapshot, string? page = null, string? module = null)
+    /// <summary>The dialog at <paramref name="page"/>, its Modules page showing <paramref name="module"/> (by id, and by
+    /// <paramref name="key"/> where it is known) first.</summary>
+    public ProjectStructureDialog(string root, WorkspaceSnapshot? snapshot, string? page = null, string? module = null, JvmModuleKey? key = null)
     {
         this.root = Path.GetFullPath(root);
         this.snapshot = snapshot;
-        selectedModule = module;
+        (selectedModule, selectedKey) = (module, key);
         Title = "Project Structure";
         Width = 980;
         Height = 660;
@@ -175,7 +179,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         {
             row.Problems = row.Name switch
             {
-                ModulesPage => (snapshot?.Modules ?? []).Count(m => JvmProjectStructure.ModuleProblems(m).Count > 0),
+                ModulesPage => (snapshot?.Modules ?? []).Count(m => JvmProjectStructure.ModuleProblems(m, snapshot).Count > 0),
                 JdksPage => JdkEnvironment.Current.Registry.MissingKept().Count,
                 ProblemsPage => Problems().Count,
                 _ => 0,
@@ -269,7 +273,8 @@ public sealed partial class ProjectStructureDialog : IdeWindow
                     Try(() => SetLanguageLevel(name, value));
                 }
             };
-            body.Children.Add(FormRows.Of("Language level", new StackPanel { Children = { levelBox } }, [FormRows.Note("The Java version the compiler and editor hold the sources to; at most the JDK's own.")]));
+            body.Children.Add(FormRows.Of("Language level", new StackPanel { Children = { levelBox } }, [FormRows.Note(level is null && JvmProjectStructure.MixedLevels(snapshot) is { } mixed ? $"{mixed}. One chosen here is every module's that names none."
+                : "The Java version the compiler and editor hold the sources to; at most the JDK's own.")]));
             string currentOutput = JvmProjectStructure.OutputRoot(root, snapshot) ?? Path.Combine(root, "out");
             TextBox output = new() { Text = currentOutput, MinWidth = 360 };
             output.LostFocus += (_, _) =>
@@ -287,7 +292,12 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         }
         else
         {
-            body.Children.Add(FormRows.Of("Language level", new TextBlock { Text = level?.ToString(CultureInfo.InvariantCulture) ?? "as the build says", VerticalAlignment = VerticalAlignment.Center }));
+            body.Children.Add(FormRows.Of("Language level", new TextBlock
+            {
+                Text = level?.ToString(CultureInfo.InvariantCulture) ?? JvmProjectStructure.MixedLevels(snapshot) ?? (snapshot is null ? "Not read yet" : "Unknown"),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            }));
             if (snapshot?.BuildSystem == JvmBuildSystem.Maven) ShowMavenProfiles();
             body.Children.Add(DialogFooter.Paragraph("The JDK chosen here is this machine's choice for the project. The project's own requirement (.wayfarer/project.json) and its build's toolchains are left as they are."));
         }

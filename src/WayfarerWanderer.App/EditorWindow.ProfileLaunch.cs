@@ -45,7 +45,7 @@ public sealed partial class EditorWindow
             Words = ["Run with Profiler", "Flight Recorder", "JFR"],
         });
         Actions.Add(new EditorAction(AppActions.ProfileHere, "Profile at Caret", () => WhyNotProfileHere() is null,
-            () => StartTarget(LaunchMode.Profile, ResolveCaretTarget()))
+            () => StartCaretTarget(LaunchMode.Profile))
         {
             WhyNot = WhyNotProfileHere,
             TitleNow = () => ProfileHereTarget()?.Label is { } label ? $"Profile '{label}'" : "Profile at Caret",
@@ -241,7 +241,7 @@ public sealed partial class EditorWindow
     /// <summary>What the caret is in that runs in one JVM: a <c>main</c>, or one test class or method.</summary>
     private TestCaretTarget? ProfileHereTarget() =>
         ResolveCaretTarget() is { } target
-        && (target.MainClass is not null || (target.Selector is { } selector && JvmProfilingLaunch.WhyNotTests(selector) is null)) ? target : null;
+        && (target.WhyNot is not null || target.MainClass is not null || (target.Selector is { } selector && JvmProfilingLaunch.WhyNotTests(selector) is null)) ? target : null;
 
     /// <summary>Starts a profiled main-class launch for an agent through <see cref="ProjectSession"/> and keeps toolbar and tool windows synced.</summary>
     internal ProfilingCoordinator.Launch StartProfileForAgent(ProjectSession session, JvmLaunchConfiguration configuration,

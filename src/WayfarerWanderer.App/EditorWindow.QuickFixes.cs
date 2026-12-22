@@ -83,16 +83,33 @@ public sealed partial class EditorWindow
         return PathNames.Canonical(Path.GetDirectoryName(full) ?? Path.GetPathRoot(full)!);
     }
 
-    /// <summary>A file's text as it stands now for planning an edit: its open snapshot where open, else as on disk.</summary>
-    private TextSnapshot? LiveTextOf(string candidate) =>
-        FindOpenDocument(candidate)?.Snapshot ?? (LiveStoredOf(candidate) is { } stored ? TextSnapshot.From(stored.Text) : null);
-
-    /// <summary>A file's stored form as it stands now: as its open document read it, else as on disk.</summary>
-    private FileText? LiveStoredOf(string candidate)
+    /// <summary>The files as they stand, for planning an edit off the window's thread: an open one as it was when this was made, a closed one as it is on disk when
+    /// asked for, once.</summary>
+    private sealed class FilesNow(IReadOnlyDictionary<string, (TextSnapshot Text, FileText? Stored)> open, IReadOnlyDictionary<string, int> sent)
     {
-        if (documents.TryGetValue(candidate, out OpenDocument? open)) return open.File;
-        try { return File.Exists(candidate) ? FileText.Load(candidate) : null; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+        private readonly Dictionary<string, FileText?> closed = new(PathNames.Comparer);
+
+        public TextSnapshot? TextOf(string path) => open.TryGetValue(path, out var one) ? one.Text : StoredOf(path) is { } stored ? TextSnapshot.From(stored.Text) : null;
+
+        /// <summary>A file's stored form: as its open document read it, else as on disk.</summary>
+        public FileText? StoredOf(string path)
+        {
+            if (open.TryGetValue(path, out var one)) return one.Stored;
+            if (closed.TryGetValue(path, out FileText? read)) return read;
+            try { read = File.Exists(path) ? FileText.Load(path) : null; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            return closed[path] = read;
+        }
+
+        /// <summary>The version of a file's text last sent to its server, where one was.</summary>
+        public int? VersionOf(string path) => sent.TryGetValue(path, out int version) ? version : null;
+    }
+
+    private FilesNow FilesAsTheyStand()
+    {
+        UiThread.Check();
+        return new(documents.ToDictionary(pair => pair.Key, pair => (pair.Value.Document.Snapshot, (FileText?)pair.Value.File), PathNames.Comparer),
+            sentSources.ToDictionary(pair => pair.Key, pair => pair.Value.Version, PathNames.Comparer));
     }
 
     /// <summary>The version of a file's text last sent to its server, where one was.</summary>
@@ -121,14 +138,22 @@ public sealed partial class EditorWindow
         {
             return null;
         }
+        WorkspaceSnapshot? of = Session?.Snapshot;
         // Of that very client: asked by the path, one that went meanwhile would be started again.
         JsonElement answer = await JvmLanguageSession.CodeActionsAsync(client, path,
             text.GetPosition(range.Start).Line, text.GetPosition(range.Start).Column,
             text.GetPosition(range.End).Line, text.GetPosition(range.End).Column,
             ServerDiagnostics(path, text, problems), null, cancel);
         cancel.ThrowIfCancellationRequested();
-        return ReferenceEquals(document.Snapshot, text)
-            ? QuickFixes.Parse(answer, path, text, WorkspaceRootFor(path), LiveTextOf, LiveStoredOf, LiveVersionOf) : null;
+        if (!ReferenceEquals(document.Snapshot, text))
+        {
+            return null;
+        }
+        // Each fix that changes other files is planned to be offered, which reads them.
+        string root = WorkspaceRootFor(path);
+        FilesNow files = FilesAsTheyStand();
+        IReadOnlyList<QuickFix> fixes = await Task.Run(() => QuickFixes.Parse(answer, path, text, root, files.TextOf, files.StoredOf, files.VersionOf), cancel);
+        return ReferenceEquals(document.Snapshot, text) ? [.. fixes.Select(fix => fix with { Of = of })] : null;
     }
 
     /// <summary>The problems as the server published them, where they are in <paramref name="text"/> now, with what the
@@ -374,7 +399,7 @@ public sealed partial class EditorWindow
         bool appliedEdit = false;
         if (fix.WorkspaceEdit is { } workspaceEdit)
         {
-            (bool applied, string? failure) = await ApplyWorkspaceEditWithPreviewAsync(workspaceEdit, fix.Title, path, semanticLifetime.Token);
+            (bool applied, string? failure) = await ApplyWorkspaceEditWithPreviewAsync(workspaceEdit, fix.Title, path, semanticLifetime.Token, fix.Of);
             if (!applied)
             {
                 StatusText = failure == "Cancelled by user" ? $"{fix.Title} cancelled" : $"{fix.Title} was not applied: {failure}";
@@ -503,15 +528,28 @@ public sealed partial class EditorWindow
     /// the open file (one undo step), else previews it (each file with its action) and applies it as one cross-file
     /// command Undo takes back whole. Refused, with why, where it leaves the workspace root, no longer fits, or the
     /// person cancels.</summary>
-    private async Task<(bool Applied, string? FailureReason)> ApplyWorkspaceEditWithPreviewAsync(JsonElement edit, string title, string contextPath, CancellationToken cancel)
+    private async Task<(bool Applied, string? FailureReason)> ApplyWorkspaceEditWithPreviewAsync(JsonElement edit, string title, string contextPath, CancellationToken cancel,
+        WorkspaceSnapshot? of = null)
     {
         UiThread.Check();
         string root = WorkspaceRootFor(contextPath);
         long generation = WorkspaceGeneration;
         ProjectSession? session = Session;
-        if (!WorkspaceEditPlanner.TryPlan(edit, root, LiveTextOf, LiveStoredOf, LiveVersionOf, out WorkspaceEditPlan? plan, out string? failure) || plan is null)
+        // The edit is of the model it was worked out in, and of each file as it stands now: what is another as it is applied refuses it.
+        of ??= session?.Snapshot;
+        FilesNow files = FilesAsTheyStand();
+        (WorkspaceEditPlan? plan, string? failure) = await Task.Run<(WorkspaceEditPlan?, string?)>(() =>
+        {
+            EditPlanning?.Invoke();
+            return WorkspaceEditPlanner.TryPlan(edit, root, files.TextOf, files.StoredOf, files.VersionOf, out WorkspaceEditPlan? made, out string? why) ? (made, null) : (null, why);
+        }, cancel);
+        if (plan is null)
         {
             return (false, failure ?? "The edit was not understood.");
+        }
+        if (!StillInFolder(session, generation) || cancel.IsCancellationRequested)
+        {
+            return (false, "The workspace changed");
         }
         // Verify every modified open buffer matches the text last sent to the language server, so secondary
         // buffers edited after the server computed its ranges are never silently patched at stale offsets.
@@ -552,6 +590,17 @@ public sealed partial class EditorWindow
             }
             return (true, null);
         }
+        // An edit of several files is of what the whole project says: it waits for a whole model, as a rename does, and is asked again once it was looked at.
+        bool several = plan.Modified.Count + plan.Created.Count + plan.Renamed.Count + plan.Deleted.Count > 1;
+        if (several && session?.WhyNotWhole() is { } older)
+        {
+            return (false, older);
+        }
+        const string ReadAgain = "The project was read again meanwhile: ask for it again";
+        if (!ReferenceEquals(session?.Snapshot, of))
+        {
+            return (false, ReadAgain);
+        }
         WorkspaceEditPreview preview = plan.Preview(title, root);
         if (!await ShowWorkspaceEditPreviewAsync(preview, cancel))
         {
@@ -560,6 +609,14 @@ public sealed partial class EditorWindow
         if (!StillInFolder(session, generation) || cancel.IsCancellationRequested)
         {
             return (false, "The workspace changed");
+        }
+        if (several && session?.WhyNotWhole() is { } meanwhile)
+        {
+            return (false, meanwhile);
+        }
+        if (!ReferenceEquals(session?.Snapshot, of))
+        {
+            return (false, ReadAgain);
         }
         if (RevalidatePlan(plan, root) is { } stale)
         {
@@ -575,6 +632,9 @@ public sealed partial class EditorWindow
         }
         return (true, null);
     }
+
+    /// <summary>Called as a workspace edit is planned: a seam for tests.</summary>
+    internal Action? EditPlanning { get; set; }
 
     /// <summary>Shows the multi-file preview: each file with its action and edit count, Apply and Cancel. The test hook
     /// (<see cref="PreviewWorkspaceEdit"/>) answers in its place where one is set.</summary>

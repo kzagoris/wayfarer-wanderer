@@ -58,6 +58,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
         importer = new WorkspaceImportSession(evaluates, cacheFile);
         // Off the thread it is told on: the session tells nothing else meanwhile, and closing it waits.
         importer.InputsChanged += () => IdeErrors.Observe(Task.Run(ReimportAsync));
+        importer.Prepared += snapshot => OnUi(() =>
+        {
+            if (!lifetime.IsCancellationRequested && ReferenceEquals(snapshot, Snapshot)) AnswersReady?.Invoke(snapshot);
+        });
         // Every import leaves a line in the log as it starts and as it ends, whatever ended it, and the window hears both.
         importer.Started += generation =>
         {
@@ -92,6 +96,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// the model it has. One that failed leaves the model as it was, now stale, and <see cref="ImportEnded"/> says why.</summary>
     public event Action? SnapshotChanged;
 
+    /// <summary>The answers of the session's model are made (<see cref="WorkspaceSnapshot.ReadyQueries"/>), on the UI thread, while it is still that model:
+    /// what was shown before them, by the folders' paths alone, is asked again.</summary>
+    public event Action<WorkspaceSnapshot>? AnswersReady;
+
     /// <summary>A build ran to its end, passed (true) or failed: not one cancelled. On the UI thread.</summary>
     public event Action<bool>? BuildEnded;
 
@@ -104,6 +112,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>Whether all of the model is of the last import that read the build files: what edits files all over the project
     /// (a rename) waits until it is.</summary>
     public bool IsWhole => !IsStale && Snapshot is not { IsPartlyOld: true };
+
+    /// <summary>Why an edit of files all over the project waits, in words; null where the model is whole, and where there is none to be old.</summary>
+    internal string? WhyNotWhole() => Snapshot is null || IsWhole ? null
+        : IsStale ? IsImporting ? "The project is being read again: wait for it to end" : "The project's model is older than its build files: reload the project first"
+        : "Some modules could not be read, and what is known of them is of an earlier import: correct their build files and reload the project first";
 
     /// <summary>Opens the trusted folder with the model kept from the last run when it still stands, else imports it.</summary>
     public async Task<WorkspaceSnapshot?> OpenAsync(CancellationToken cancellationToken = default)
