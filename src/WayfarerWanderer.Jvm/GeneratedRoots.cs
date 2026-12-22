@@ -15,9 +15,7 @@ internal static partial class GeneratedRoots
     /// not among them.</summary>
     public static IReadOnlyList<string> Compiled(JvmSourceSet set, string? processed)
     {
-        if (set.Outputs.Count == 0 || Path.GetDirectoryName(Path.GetFullPath(set.Outputs[0])) is not { } target) return [];
-        string generated = Path.Combine(target, set.IsTest ? "generated-test-sources" : "generated-sources");
-        if (!Directory.Exists(generated)) return [];
+        if (Folder(set) is not { } generated || !Directory.Exists(generated)) return [];
         string[] own = [.. set.Roots.Where(root => root.Kind != JvmSourceKind.Generated).Select(root => Path.GetFullPath(root.Path))];
         Lazy<DateTime> compiled = new(() => LastCompiled(set.Outputs));
         List<string> roots = [];
@@ -39,12 +37,28 @@ internal static partial class GeneratedRoots
         return [.. roots.Order(StringComparer.Ordinal)];
     }
 
+    /// <summary>The folder Maven's plugins write a set's generated sources below (<c>target/generated-sources</c>, or
+    /// <c>generated-test-sources</c> for tests), whether or not one has; null for a set with no outputs.</summary>
+    public static string? Folder(JvmSourceSet set) =>
+        BuildFolder(set) is { } target ? Path.Combine(target, set.IsTest ? "generated-test-sources" : "generated-sources") : null;
+
+    /// <summary>The folder a Maven set's outputs are in (<c>target</c>); null for a set with no outputs.</summary>
+    private static string? BuildFolder(JvmSourceSet set) =>
+        set.Outputs.Count == 0 ? null : Path.GetDirectoryName(Path.GetFullPath(set.Outputs[0]));
+
     /// <summary>Whether a Java file is in a folder generators write to, for a project of which the server may have none yet.</summary>
     public static bool Holds(WorkspaceSnapshot snapshot, string path) => snapshot.Modules.Any(module => module.SourceSets.Any(set =>
         set.Compiler?.GeneratedSources is { } folder && PathNames.Within(path, folder)
-        || JdtWorkspaceModels.SourceOutput(module, set.Compiler) is { } written && PathNames.Within(path, written)
-        || snapshot.BuildSystem == JvmBuildSystem.Maven && set.Outputs.Count > 0 && Path.GetDirectoryName(Path.GetFullPath(set.Outputs[0])) is { } target
-            && PathNames.Within(path, Path.Combine(target, set.IsTest ? "generated-test-sources" : "generated-sources"))));
+        || SourceOutput(module, set.Compiler) is { } written && PathNames.Within(path, written)
+        || snapshot.BuildSystem == JvmBuildSystem.Maven && Folder(set) is { } generated && PathNames.Within(path, generated)));
+
+    /// <summary>The folder the build has processors write to with <c>-s</c>, made full from the module's folder; null where it names none.</summary>
+    public static string? SourceOutput(JvmModule module, JvmCompilerSettings? compiler) =>
+        compiler?.SourceOutput is { } folder ? Path.GetFullPath(folder, Path.GetFullPath(module.Root)) : null;
+
+    /// <summary>Where a set's processors write: the folder named with <c>-s</c>, else the build's own for them; null for neither.</summary>
+    public static string? Processed(JvmModule module, JvmCompilerSettings? compiler) =>
+        SourceOutput(module, compiler) ?? (compiler?.GeneratedSources is { } folder ? Path.GetFullPath(folder) : null);
 
     /// <summary>The folder a Java file's package starts from; null where the file lies elsewhere than its package says.</summary>
     private static string? RootOf(string file)

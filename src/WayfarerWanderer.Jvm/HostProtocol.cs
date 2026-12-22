@@ -316,6 +316,8 @@ public static class HostModel
         private static void Arguments(HostCompiler? compiler, string of)
         {
             if (compiler?.Arguments is { } arguments && arguments.Contains(null!)) throw new InvalidDataException($"an argument of the compiler of {of} is null");
+            if (compiler?.Includes is { } includes && includes.Contains(null!) || compiler?.Excludes is { } excludes && excludes.Contains(null!))
+                throw new InvalidDataException($"a source pattern of the compiler of {of} is null");
         }
 
         public (JvmModuleKey Key, Dictionary<string, JvmSourceSetKey> Sets, Dictionary<string, JvmCompilationKey> Compilations) Of(HostBuildTarget target)

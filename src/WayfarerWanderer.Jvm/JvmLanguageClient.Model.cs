@@ -209,6 +209,8 @@ public sealed partial class JvmLanguageClient
         if (language != "java" || !IsReady || HasExited || snapshot is not { } current) return;
         List<object> changes = [];
         bool all = paths is null;
+        // Asked on the window's thread: the snapshot's answers once made, and until then a look through its folders, which reads no disk.
+        WorkspaceQueries? queries = current.ReadyQueries;
         foreach (string path in paths ?? [])
         {
             bool java = path.EndsWith(".java", StringComparison.OrdinalIgnoreCase);
@@ -226,9 +228,9 @@ public sealed partial class JvmLanguageClient
                 changes.Add(new { uri = new Uri(path).AbsoluteUri, type = there ? 2 : 3 });
             }
             // The first file of a source folder that was not there: its source set has no project yet.
-            else if (java && current.Modules.Any(module => module.SourceRoots.Any(root => PathNames.Within(path, root.Path)))) all = true;
+            else if (java && (queries?.InSourceFolder(path) ?? current.Modules.Any(module => module.SourceRoots.Any(root => PathNames.Within(path, root.Path))))) all = true;
             // What a generator wrote, in whatever way the build was started: a run, a test or a terminal.
-            else if (java && !all && GeneratedRoots.Holds(current, path)) all = true;
+            else if (java && !all && (queries?.InGeneratedFolder(path) ?? GeneratedRoots.Holds(current, path))) all = true;
             // A folder above one moved in or away, which is told of alone.
             else if (javaRoots.Any(root => PathNames.Within(root.Key, path) && Directory.Exists(root.Key) != root.Value)) all = true;
         }

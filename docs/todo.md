@@ -67,7 +67,11 @@ skipped test that states what the build does and was seen to fail without its `S
 ### Maven import: generated folders, and modules beside an unreadable POM
 
 - A folder that build-helper's `add-source` adds below `target` is the project's own source (`MainJava`), where Gradle's import
-  calls one in its build folder generated. `WorkspaceImportTests.ASourceFolderMavenAddsInItsBuildFolderIsGenerated`.
+  calls one in its build folder generated. `WorkspaceImportTests.ASourceFolderMavenAddsInItsBuildFolderIsGenerated`. Tried in phase 4
+  of the workspace model plan and undone: it needs Maven's evaluated build directory from the importer (the parent of the classes
+  folder is not it: `outputDirectory` may be `src/classes` or `target/output/classes`), the root's language and test role kept beside
+  its generated status, and a root the build names kept as the Java server's root, not left to `GeneratedRoots.Compiled`'s guess
+  (an empty folder, or one with only `module-info.java`, would go). It goes with phase 5 or a protocol change.
 - While an aggregator's POM cannot be read, the modules it listed are kept from the last import only where they lie below its folder.
   Those it lists beside it (`../core`) leave the model until the POM is repaired, as the model does not say which POM lists a module.
 
@@ -82,7 +86,8 @@ A `JavaCompile` task that is no set's own (a multi-release jar's `compileJava21J
 files it lists at import, at most 10,000 of them, an archive not opened. Nothing the build declares says so, and no file of the
 build changes when a source file is added or deleted, so a kept model keeps the sets it saw until the next import. Such a compilation
 says `Observed`. Phase 4's index of files is the place to settle it: keep the task's folders and patterns and place files by them as
-they come and go. `CompilationModelTests.GradlesCompileTasksAreEachACompilation`.
+they come and go. Phase 4 left it, as the model has the sets the task was seen to compile and not its folders and patterns, which the
+host would have to send (a new protocol). `CompilationModelTests.GradlesCompileTasksAreEachACompilation`.
 
 ## Profiling tests of a Maven project on Windows (2026-12-21)
 

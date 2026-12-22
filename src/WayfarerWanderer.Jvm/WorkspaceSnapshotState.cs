@@ -124,6 +124,10 @@ public sealed class WorkspaceImportSession : IDisposable
     private WorkspaceModelPayload? held;
     private Task writes = Task.CompletedTask;
 
+    // The answers of the snapshot last published, being made on a pool thread, and what stops them.
+    private CancellationTokenSource? preparing;
+    private Task<WorkspaceQueries?> prepared = Task.FromResult<WorkspaceQueries?>(null);
+
     /// <param name="importer">What evaluates the workspace; the JVM project host when null.</param>
     /// <param name="cacheFile">Where the last accepted model is kept for a warm reopen (<see cref="WorkspaceModelCache"/>);
     /// null keeps none.</param>
@@ -212,6 +216,10 @@ public sealed class WorkspaceImportSession : IDisposable
                     }
                 }
                 made?.Dispose();
+                if (restored)
+                {
+                    Prepare(read.Snapshot);
+                }
                 if (restored && read.Current)
                 {
                     return read.Snapshot;
@@ -312,6 +320,7 @@ public sealed class WorkspaceImportSession : IDisposable
                     write = Write(cacheFile, payload, snapshot);
                 }
             }
+            Prepare(snapshot);
             End(run, ImportOutcome.Succeeded);
             await write.ConfigureAwait(false);
             return snapshot;
@@ -360,11 +369,50 @@ public sealed class WorkspaceImportSession : IDisposable
         }
     }
 
+    /// <summary>Done once the answers of the snapshot last published are made (<see cref="WorkspaceSnapshot.Queries"/>), or were stopped
+    /// by a newer snapshot, the folder's close or switch, or trust taken back; null where they were not made. Never faults.</summary>
+    public Task<WorkspaceQueries?> WhenPreparedAsync()
+    {
+        lock (gate)
+        {
+            return prepared;
+        }
+    }
+
+    /// <summary>Has a published snapshot's answers made on a pool thread, those of the one before stopped.</summary>
+    private void Prepare(WorkspaceSnapshot snapshot)
+    {
+        CancellationTokenSource next = new();
+        CancellationTokenSource? last;
+        lock (gate)
+        {
+            if (disposed)
+            {
+                next.Dispose();
+                return;
+            }
+            (last, preparing) = (preparing, next);
+            prepared = snapshot.PrepareQueriesAsync(next.Token);
+        }
+        Stop(last);
+    }
+
+    private static void Stop(CancellationTokenSource? preparation)
+    {
+        if (preparation is null)
+        {
+            return;
+        }
+        preparation.Cancel();
+        preparation.Dispose();
+    }
+
     public void Dispose()
     {
         Run[] ending;
         Run? wanted;
         BuildInputWatcher? last;
+        CancellationTokenSource? stopping;
         lock (gate)
         {
             if (disposed)
@@ -377,7 +425,9 @@ public sealed class WorkspaceImportSession : IDisposable
             wanted = current;
             held = null;
             (last, watcher) = (watcher, null);
+            (stopping, preparing) = (preparing, null);
         }
+        Stop(stopping);
         WorkspaceTrust.Changed -= OnTrustChanged;
         last?.Dispose();
         foreach (Run run in ending)
@@ -403,6 +453,7 @@ public sealed class WorkspaceImportSession : IDisposable
         }
         Run? stopping;
         BuildInputWatcher? last;
+        CancellationTokenSource? preparation;
         lock (gate)
         {
             if (disposed || root != open)
@@ -416,7 +467,9 @@ public sealed class WorkspaceImportSession : IDisposable
                 stopping.Reason ??= "trust in the folder was taken back";
             }
             (last, watcher) = (watcher, null);
+            (preparation, preparing) = (preparing, null);
         }
+        Stop(preparation);
         last?.Dispose();
         _ = stopping?.StopAsync();
     }
@@ -426,6 +479,7 @@ public sealed class WorkspaceImportSession : IDisposable
     {
         string entered = Path.GetFullPath(workspaceRoot);
         BuildInputWatcher? last = null;
+        CancellationTokenSource? preparation = null;
         int now;
         lock (gate)
         {
@@ -438,10 +492,12 @@ public sealed class WorkspaceImportSession : IDisposable
             {
                 epoch++;
                 (last, watcher) = (watcher, null);
+                (preparation, preparing) = (preparing, null);
             }
             root = entered;
             now = epoch;
         }
+        Stop(preparation);
         last?.Dispose();
         return now;
     }

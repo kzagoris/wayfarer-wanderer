@@ -290,7 +290,7 @@ public sealed record JvmModule(
         return new(Paths(main?.CompileClasspath), Paths(test?.RuntimeClasspath), Paths(main?.RuntimeClasspath));
     }
 
-    private Views Of => made.Views ??= Normalized();
+    private Views Of => made.Views ?? made.Publish(Normalized());
 
     /// <summary>What is made of what was given: no compilation of a set the module lacks, and each set with its own compilation where
     /// that is one of its Java and compiles it, else with none.</summary>
@@ -319,7 +319,12 @@ public sealed record JvmModule(
     /// module is, so any two are equal.</summary>
     private sealed class Made
     {
-        public Views? Views { get; set; }
+        private Views? views;
+
+        public Views? Views => Volatile.Read(ref views);
+
+        /// <summary>Keeps the first views made, whichever thread made them, so every reader has the same.</summary>
+        public Views Publish(Views made) => Interlocked.CompareExchange(ref views, made, null) ?? made;
 
         public override bool Equals(object? obj) => obj is Made;
 
@@ -365,11 +370,105 @@ public sealed record WorkspaceSnapshot(
     private static IReadOnlyList<string> TasksOf(IReadOnlyList<JvmModule> modules) => [.. modules.SelectMany(module => module.Tasks).Distinct(StringComparer.Ordinal)];
 
     /// <summary>Whether the build has a file: it is in a source folder of one of its sets. One below a module that failed is
-    /// not said to be outside.</summary>
-    public bool Has(string path) => Modules.Any(module => module.Failed && Passenger.Core.PathNames.Within(path, module.Root)
+    /// not said to be outside. Never makes the answers nor waits for them, so the window's thread may ask: until they are made
+    /// (<see cref="ReadyQueries"/>) it looks through the sets' folders by their paths, which reads no disk.</summary>
+    public bool Has(string path) => ReadyQueries is { } ready ? ready.Has(path) : Scanned(path);
+
+    /// <summary><see cref="Has"/> by a look through every set's folders.</summary>
+    private bool Scanned(string path) => Modules.Any(module => module.Failed && Passenger.Core.PathNames.Within(path, module.Root)
         || module.SourceSets.Any(set => set.Roots.Select(root => root.Path).Concat(set.Languages.SelectMany(language => language.Folders))
-            .Concat(set.Generators.Select(generator => generator.Path)).Append(set.Compiler?.GeneratedSources).Append(JdtWorkspaceModels.SourceOutput(module, set.Compiler))
+            .Concat(set.Generators.Select(generator => generator.Path)).Append(set.Compiler?.GeneratedSources).Append(GeneratedRoots.SourceOutput(module, set.Compiler))
             .OfType<string>().Any(folder => Passenger.Core.PathNames.Within(path, Path.GetFullPath(folder)))));
+
+    /// <summary>The answers of this snapshot, made on this thread if no one has made them yet, or waited for while another makes
+    /// them: never on the window's thread, which takes <see cref="ReadyQueries"/>. A copy made with <c>with</c> has answers of its own.</summary>
+    public WorkspaceQueries Queries => Holder.Get();
+
+    /// <summary>The answers once they are made; null before, and never made or waited for here.</summary>
+    public WorkspaceQueries? ReadyQueries => Holder.Ready;
+
+    /// <summary>Has the answers made on a pool thread, unless they are made or being made: null where they could not be, as
+    /// <paramref name="cancel"/> stopped them or they failed (said by <see cref="WorkspaceQueries.Failed"/>), and a later ask tries again.
+    /// Never faults.</summary>
+    public Task<WorkspaceQueries?> PrepareQueriesAsync(CancellationToken cancel = default) => Holder.Prepare(cancel);
+
+    private Indexed Holder
+    {
+        get
+        {
+            Indexed now = Volatile.Read(ref indexed);
+            if (ReferenceEquals(now.Snapshot, this)) return now;
+            // A copy has the one it was made of, which answers of another snapshot.
+            Indexed made = new(this);
+            return ReferenceEquals(Interlocked.CompareExchange(ref indexed, made, now), now) ? made : Volatile.Read(ref indexed);
+        }
+    }
+
+    private Indexed indexed = Indexed.None;
+
+    /// <summary>Where the answers are kept once made, with the snapshot they are of. It is no part of what a snapshot is, so any two are equal.</summary>
+    private sealed class Indexed(WorkspaceSnapshot? snapshot)
+    {
+        public static Indexed None { get; } = new(null);
+
+        private readonly Lock gate = new();
+        private WorkspaceQueries? made;
+        private Task<WorkspaceQueries?>? preparing;
+
+        public WorkspaceSnapshot? Snapshot { get; } = snapshot;
+
+        public WorkspaceQueries? Ready => Volatile.Read(ref made);
+
+        public WorkspaceQueries Get()
+        {
+            if (Ready is { } done) return done;
+            Task<WorkspaceQueries?>? running;
+            lock (gate) running = preparing;
+            // One being made on a pool thread is waited for; one stopped or failed is made here.
+            if (running?.GetAwaiter().GetResult() is { } prepared) return prepared;
+            lock (gate)
+            {
+                if (made is not { } built) Volatile.Write(ref made, built = new WorkspaceQueries(Snapshot!));
+                return built;
+            }
+        }
+
+        public Task<WorkspaceQueries?> Prepare(CancellationToken cancel)
+        {
+            lock (gate)
+            {
+                if (made is { } done) return Task.FromResult<WorkspaceQueries?>(done);
+                if (preparing is { IsCompleted: false } running) return running;
+                return preparing = Task.Run(() => Build(cancel), CancellationToken.None);
+            }
+        }
+
+        private WorkspaceQueries? Build(CancellationToken cancel)
+        {
+            try
+            {
+                WorkspaceQueries built = new(Snapshot!, cancel);
+                lock (gate)
+                {
+                    if (made is null) Volatile.Write(ref made, built);
+                    return made;
+                }
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+            {
+                return null;
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                WorkspaceQueries.Report(error);
+                return null;
+            }
+        }
+
+        public override bool Equals(object? obj) => obj is Indexed;
+
+        public override int GetHashCode() => 0;
+    }
 
     /// <summary>Whether a module's part is an earlier import's, its build file being wrong now (<see cref="KeepingWhatFailed"/>):
     /// what edits files all over the project waits, as it does for a stale model.</summary>

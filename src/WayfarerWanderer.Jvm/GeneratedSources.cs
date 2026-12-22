@@ -45,7 +45,7 @@ public static class GeneratedSources
     {
         foreach (JvmGenerator generator in set.Generators) yield return generator;
         if (set.Compiler is { Processing: not JvmProcessing.Off, ProcessorPath: { } path } compiler && path.Any(file => !File.Exists(file) && !Directory.Exists(file))
-            && (JdtWorkspaceModels.SourceOutput(module, compiler) ?? compiler.GeneratedSources) is { } written)
+            && (GeneratedRoots.SourceOutput(module, compiler) ?? compiler.GeneratedSources) is { } written)
         {
             string task = set.Name == "main" ? "compileJava" : $"compile{char.ToUpperInvariant(set.Name[0])}{set.Name[1..]}Java";
             yield return new(Path.GetFullPath(written), [snapshot.BuildSystem == JvmBuildSystem.Gradle

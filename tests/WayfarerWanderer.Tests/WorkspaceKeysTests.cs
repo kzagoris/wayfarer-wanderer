@@ -97,6 +97,38 @@ public sealed class WorkspaceKeysTests
         }
     }
 
+    /// <summary>The answers know a set by its key: of two modules called tools, each is used by app as the build says, and each has
+    /// app for its dependent, never the other's.</summary>
+    [Fact]
+    public void TheQueriesTellSetsOfOneNameApartByTheirKeys()
+    {
+        WorkspaceSnapshot snapshot = Snapshot(Answer(Composite()));
+        WorkspaceQueries queries = snapshot.Queries;
+        JvmModule[] tools = [.. snapshot.Modules.Where(module => module.Id == "tools")];
+        JvmSourceSetKey app = snapshot.Module("app")!.SourceSets[0].Key;
+        Assert.Equal([tools[1].SourceSets[0].Key, tools[0].SourceSets[0].Key], queries.References(app, "compile").Select(reference => reference.Set));
+        Assert.All(queries.References(app, "compile"), reference => Assert.Equal(JvmReferenceKind.Target, reference.Kind));
+        foreach (JvmModule module in tools)
+        {
+            Assert.Same(module, queries.Set(module.SourceSets[0].Key)!.Value.Module);
+            Assert.Equal([app], queries.DependentsOf(module.SourceSets[0].Key).Select(dependent => dependent.Set));
+        }
+        Assert.Empty(queries.DependentsOf(snapshot.Module("tools:kit")!.SourceSets[0].Key));
+        Assert.Null(queries.Set(new(new(tools[0].Key.Build, ":gone"), "main")));
+    }
+
+    /// <summary>What the build could not resolve stays unresolved with its reason, and is no set's dependent.</summary>
+    [Fact]
+    public void AnEntryTheBuildCouldNotResolveStaysSoInTheQueries()
+    {
+        HostBuildTarget app = Module("app", ":", ":app", Uses("tools:main", To(":", ":gone")), Uses("tools:main", new(null, null, null, "2 modules are named tools")));
+        WorkspaceSnapshot snapshot = Snapshot(Answer(app, Module("tools", ":", ":tools"), Module("tools", ":tools", ":")));
+        IReadOnlyList<JvmReference> compile = snapshot.Queries.References(snapshot.Modules[0].SourceSets[0].Key, "compile");
+        Assert.Equal(["the build : has no module :gone", "2 modules are named tools"], compile.Select(reference => reference.Unresolved));
+        Assert.All(compile, reference => Assert.Equal(JvmReferenceKind.Unresolved, reference.Kind));
+        Assert.All(snapshot.Modules.Skip(1), module => Assert.Empty(snapshot.Queries.DependentsOf(module.SourceSets[0].Key)));
+    }
+
     /// <summary>What is not there is said, never taken for another of its name, and the rest is imported.</summary>
     [Fact]
     public void WhatASetUsesAndTheModelHasNotIsKeptWithTheReason()
@@ -135,6 +167,12 @@ public sealed class WorkspaceKeysTests
         Assert.Equal(["app:main", "app:main"], module.SourceSets.Select(set => set.Id));
         Assert.Equal(module.SourceSets[1].Key, module.SourceSets[0].CompileClasspath[0].Target);
         Assert.NotEqual(module.SourceSets[0].Key, module.SourceSets[1].Key);
+        // Classes a bridge compiled for "app:main" are neither's: which one it is cannot be told.
+        WorkspaceSnapshot snapshot = Snapshot(Answer(app with { SourceSets = [app.SourceSets![0], app.SourceSets[0] with { Key = "execution:main" }] }));
+        Assert.Empty(JvmObserved.ByKey(snapshot, new Dictionary<string, string> { ["app:main"] = "classes" }));
+        WorkspaceSnapshot composite = Snapshot(Answer(Composite()));
+        Assert.Equal([composite.Module("tools:kit")!.SourceSets[0].Key],
+            JvmObserved.ByKey(composite, new Dictionary<string, string> { ["tools:kit:main"] = "classes", ["tools:main"] = "other" }).Keys);
     }
 
     public static TheoryData<string, string> Malformed => new()
@@ -146,6 +184,7 @@ public sealed class WorkspaceKeysTests
         { "unknown build", "module app is of the build :none, which it does not list" },
         { "two roots", "two builds are :" },
         { "null module", "the answer lacks a module's id" },
+        { "null pattern", "a source pattern of the compiler of the source set main of module app is null" },
     };
 
     /// <summary>An answer that gives no identity, or one to two, is the host's fault, and said as that rather than as the build's.</summary>
@@ -162,6 +201,7 @@ public sealed class WorkspaceKeysTests
             "no path" => Answer(app with { Path = null! }),
             "unknown build" => Answer(app with { Build = ":none" }),
             "two roots" => Answer(app) with { Builds = [new(":", Root), new(":", Path.Combine(Root, "other"))] },
+            "null pattern" => Answer(app with { SourceSets = [app.SourceSets![0] with { Compiler = new HostCompiler(Excludes: ["**/A.java", null!]) }] }),
             _ => Answer(app, null!),
         };
         ProjectHostFailed failed = Assert.Throws<ProjectHostFailed>(() => ProjectHostImporter.Understood(() => Snapshot(answer)));

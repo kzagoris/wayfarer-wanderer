@@ -56,6 +56,7 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
             (report["kotlinLsp"], report["kotlinLspSource"]) = File.Exists(build) ? ((await File.ReadAllTextAsync(build, cancel)).Trim(), build) : (Path.GetFileName(kotlin), "the name of " + kotlin);
         }
         IReadOnlyList<string>? contexts = null, projects = null;
+        WorkspaceSnapshot? cold = null;
         ConcurrentDictionary<int, string> started = new();
         EventHandler<ChildStart> starts = (_, child) => started[child.ProcessId] = Path.GetFileNameWithoutExtension(child.Command);
         DateTime began = DateTime.Now;
@@ -84,6 +85,7 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
                     report["moduleProblems"] = snapshot.Modules.Where(module => module.Problem is not null).Select(module => $"{module.Id}: {module.Problem}").ToArray();
                     contexts = EffectiveContexts.Of(snapshot);
                     await File.WriteAllLinesAsync(trial.Contexts, contexts, cancel);
+                    cold = snapshot;
                 }
                 else EffectiveContexts.Same(contexts!, EffectiveContexts.Of(snapshot));
                 // Making the Java server's projects reads the libraries it is about to read: left to a trial that starts none.
@@ -99,6 +101,8 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
                 foreach (JvmProjectHost host in ProjectHosts.Current) report["hostPeakMiB"] = PeakMiB(host.ProcessId);
                 await ProjectHosts.ReleaseAsync(root);
             }
+            // After both openings, as it collects garbage, which would spare the warm one its own.
+            if (cold is not null) Indexing(cold, report);
         }
         finally
         {
@@ -109,6 +113,35 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
             await File.WriteAllTextAsync(trial.Report, text, CancellationToken.None);
             said.WriteLine(text);
         }
+    }
+
+    /// <summary>What making a snapshot's answers (<see cref="WorkspaceQueries"/>) takes, on a copy not asked before once the session's
+    /// own are made: the time, what it allocates and what it keeps, then the time to resolve every classpath and index what uses what;
+    /// and how many entries the build left unresolved the one owner of their path settles.</summary>
+    private static void Indexing(WorkspaceSnapshot snapshot, Dictionary<string, object?> report)
+    {
+        _ = snapshot.Queries;
+        WorkspaceSnapshot fresh = snapshot with { };
+        long kept = GC.GetTotalMemory(forceFullCollection: true), allocated = GC.GetAllocatedBytesForCurrentThread();
+        Stopwatch clock = Stopwatch.StartNew();
+        WorkspaceQueries queries = fresh.Queries;
+        report["indexMicroseconds"] = clock.Elapsed.Ticks / 10;
+        report["indexAllocatedKiB"] = (GC.GetAllocatedBytesForCurrentThread() - allocated) / 1024;
+        report["indexKeptKiB"] = (GC.GetTotalMemory(forceFullCollection: true) - kept) / 1024;
+        // Every set's classpaths resolved, and what uses each, made when first asked for.
+        clock.Restart();
+        if (snapshot.Modules.SelectMany(module => module.SourceSets).FirstOrDefault() is { } first) _ = queries.DependentsOf(first.Key);
+        report["reverseMicroseconds"] = clock.Elapsed.Ticks / 10;
+        int unresolved = 0, settled = 0;
+        foreach (JvmSourceSet set in snapshot.Modules.SelectMany(module => module.SourceSets))
+            foreach (JvmReference reference in queries.References(set.Key, "compile").Concat(queries.References(set.Key, "runtime")).Where(reference => reference.Entry.Unresolved is not null))
+            {
+                unresolved++;
+                if (reference.Kind == JvmReferenceKind.Output) settled++;
+            }
+        report["unresolvedEntries"] = unresolved;
+        report["settledByOutput"] = settled;
+        GC.KeepAlive(queries);
     }
 
     /// <summary>Starts a language's server and asks for a declaration until it is the right one; of the Java server's first

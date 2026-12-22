@@ -214,7 +214,9 @@ public sealed class ProjectHostTests
     public async Task AnAnswerTooLongEndsItsRequestAndTheHostGoesOn()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        await using JvmProjectHost host = await JvmProjectHost.StartAsync(JdkEnvironment.Current.FindTooling(), Testing with { LongestAnswer = 50_000 }, cancel);
+        // Pings at their usual pace: writing two million characters may take the host more than the tests' one second on a busy machine.
+        await using JvmProjectHost host = await JvmProjectHost.StartAsync(JdkEnvironment.Current.FindTooling(),
+            Testing with { LongestAnswer = 50_000, PingInterval = TimeSpan.FromSeconds(5) }, cancel);
         System.Collections.Concurrent.ConcurrentQueue<string> logged = [];
         void Log(int process, string line) { if (process == host.ProcessId) logged.Enqueue(line); }
         JvmProjectHost.ErrorLine += Log;

@@ -117,6 +117,53 @@ public sealed class GeneratedSourcesTests : IDisposable
         finally { await ProjectHosts.ReleaseAsync(root); }
     }
 
+    private static readonly HostJvm Java = new("/jdk", "24", 24, null);
+
+    /// <summary>A Maven module by hand whose main set has these folders, of the kind given, and writes its classes to <paramref name="output"/>.</summary>
+    private WorkspaceSnapshot Maven(string output, params (string Path, string Kind)[] sources)
+    {
+        string module = Path.Combine(root, "app");
+        HostSourceSet main = new("app:main", "main", "main", false, [.. sources.Select(source => new HostSourceItem(Path.Combine(module, source.Path), source.Kind, false))],
+            [Path.Combine(module, output)], null);
+        HostBuildTarget app = new("app", ".", "app/pom.xml", "app", module, null, null, null, [main], null, null, null, null, null);
+        return HostModel.ToSnapshot(new HostWorkspaceResult(1, root, "maven", Path.Combine(root, "pom.xml"), null, [new(".", root)], [app], null, null), Java);
+    }
+
+    /// <summary>What a build wrote since the import is read apart from it, in readings of their own: a file in a folder found there is
+    /// compiled by its set's compile, and the answers had before, and the snapshot, stay as they were.</summary>
+    [Fact]
+    public void WhatABuildWroteIsReadApartFromTheImport()
+    {
+        WorkspaceSnapshot snapshot = Maven("target/classes", ("src/main/java", "java"));
+        JvmModule app = snapshot.Modules[0];
+        JvmSourceSet main = app.SourceSets[0];
+        WorkspaceSnapshot compiled = snapshot with { Modules = [app with { Compilations = [new JvmCompilation(new(app.Key, "compile@default-compile"), "java", "jvm", false, [main.Key])] }] };
+        string file = Write("app/target/generated-sources/made/m/Made.java", "package m;\n\nclass Made { }\n");
+        WorkspaceQueries prior = compiled.Queries;
+        Assert.False(prior.Has(file));
+        Assert.True(prior.InGeneratedFolder(file));
+
+        JvmObserved first = JvmObserved.Read(compiled, classes: JvmObserved.ByKey(compiled, new Dictionary<string, string> { ["app:main"] = Path.Combine(root, "kotlin-classes") }), cancel: TestContext.Current.CancellationToken);
+        Assert.Same(compiled, first.Snapshot);
+        Assert.Equal(1, first.Revision);
+        Assert.Equal([Path.Combine(root, "app", "target", "generated-sources", "made")], first.Generated[main.Key], PathNames.Comparer);
+        WorkspaceQueries observing = prior.Observing(first, TestContext.Current.CancellationToken);
+        JvmFileContexts contexts = observing.ContextsFor(file);
+        Assert.Equal("compile@default-compile", Assert.Single(contexts.Contexts).Compilation.Key.Name);
+        Assert.Equal(JvmFileRole.Observed, Assert.Single(contexts.Members).Role);
+        Assert.Equal([Path.Combine(root, "kotlin-classes")], observing.Context(new(app.Key, "compile@default-compile"))!.Classes);
+        Assert.False(prior.ContextsFor(file).IsMember);
+        Assert.Empty(prior.Context(new(app.Key, "compile@default-compile"))!.Classes);
+        Assert.Same(main, compiled.Modules[0].SourceSets[0]);
+        Assert.Equal([JvmSourceKind.MainJava], main.Roots.Select(at => at.Kind));
+
+        File.Delete(file);
+        JvmObserved second = JvmObserved.Read(compiled, first, cancel: TestContext.Current.CancellationToken);
+        Assert.Equal(2, second.Revision);
+        Assert.Empty(second.Generated);
+        Assert.True(observing.ContextsFor(file).IsMember);
+    }
+
     /// <summary>A project never built: the notice says what its errors come from, and its button has the build write the sources.
     /// A folder that nothing misses is not spoken of.</summary>
     [AvaloniaFact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]

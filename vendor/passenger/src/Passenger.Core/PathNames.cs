@@ -358,8 +358,8 @@ public static partial class PathNames
     /// <summary>The characters that part a path's names: both slashes on Windows.</summary>
     public static ReadOnlySpan<char> Separators => OperatingSystem.IsWindows() ? @"\/" : "/";
 
-    /// <summary>How many names this thread has asked the file system to resolve, each a call into the system: read to
-    /// bound what the window's thread asks of the disk.</summary>
+    /// <summary>How many names this thread has asked the file system about, each a call into the system: to resolve one, or
+    /// whether a folder tells case apart. Read to bound what the window's thread asks of the disk.</summary>
     public static int ResolvedOnThisThread => resolvedOnThread;
 
     [ThreadStatic]
@@ -447,6 +447,7 @@ public static partial class PathNames
     /// itself does (one made case-sensitive says so); null for one that is not there. One that cannot say ignores it.</summary>
     private static unsafe bool? IgnoresCase(string folder)
     {
+        resolvedOnThread++;
         if (!OperatingSystem.IsWindows())
         {
             nint told = PathConf(folder, CaseSensitive);
