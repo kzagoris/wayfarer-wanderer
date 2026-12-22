@@ -442,7 +442,7 @@ The other skips are other platforms', pictures' and the tracked ones. Briefs, re
 
 **Open, none blocking phase 8**
 
-- `docs/todo.md` has four new entries, all older than this batch: previewers started and written to on the window's thread, the designers' class lookup there, two folder listings there, and `RelatedSymbolsTests`' acceptance test, which fails at `740080f2` too.
+- `docs/todo.md` has three new entries, all older than this batch: previewers started and written to on the window's thread, the designers' class lookup there, and two folder listings there. A fourth fault found here, Base Symbols from Kotlin on Windows, is fixed by `75bc9da5`.
 - Kotlin mains and tests in files of other names are not seen as shadowing. Debugging the whole project's Gradle tests suspends each test task. A main class renamed during its own compile fails in `java`.
 - Results name a module by its id, so two modules of one id are shown under it and neither is marked. Phase 13 gives reports an owner.
 - Not covered by a test of its own: the containment checks at the edit and save of an FXML controller, a closed file that changes while a rename is worked out, and a rename across Java and Kotlin with the real servers.
