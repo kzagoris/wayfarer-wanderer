@@ -114,15 +114,6 @@ It was so before the workspace model plan, which changed only which folders are 
 Both were so before the workspace model plan. The first needs the tree read on a pool thread and put in as it comes, the later of two winning; the
 second an answer made on a pool thread, of the choices as they were when asked.
 
-## Related symbols across Java and Kotlin with the real servers (2026-12-22)
-
-With `WAYFARER_LANGUAGE_ACCEPTANCE=1`, `RelatedSymbolsTests.JdtLsAndKotlinLspGoAcrossJavaAndKotlinOnTheMavenFixture` fails: Base Symbols of `Square.kt`
-(the class at 2, `describe` at 5 and 7, `area` at 14) says that they are only in compiled classes, which have no source to show, where it should reach
-`Polygon.java`, `Shape.java` and `Square.kt`; Derived Symbols and Go to Type Declaration of the same file say so too. It fails alike at `740080f2`
-and `a114010d`, before phases 6 and 7 of the workspace model plan. The cause was not looked for. Look first at the places the Kotlin server
-answers with, and at how `EditorWindow.RelatedSymbols` tells one in the project's sources from one in a class file: a place in `Square.kt` itself is
-taken for compiled too, and `Shape.java` is said to lie outside the project's sources.
-
 ## Profiling tests of a Maven project on Windows (2026-12-21)
 
 A profiled test run of a Maven project does not start on Windows, nor did it at `0577b18e`. The JVM options go to Surefire on

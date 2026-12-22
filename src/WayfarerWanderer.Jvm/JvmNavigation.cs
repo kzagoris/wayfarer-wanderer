@@ -73,7 +73,7 @@ public static class JvmNavigation
             {
                 continue;
             }
-            found.Add(new JvmLocation(uri, LocalPathOf(uri), line, col, endLine, endCol));
+            found.Add(new JvmLocation(uri, ServerAddress.PathOf(uri), line, col, endLine, endCol));
         }
         return found;
     }
@@ -188,7 +188,7 @@ public static class JvmNavigation
     /// <summary>A location's place for telling it from another: its file on disk where it has one, else its URI.</summary>
     private static string PlaceOf(JvmLocation location)
     {
-        string? local = location.LocalPath ?? LocalPathOf(location.Uri);
+        string? local = location.LocalPath ?? ServerAddress.PathOf(location.Uri);
         return local is not null ? PathNames.Canonical(local) : location.Uri;
     }
 
@@ -229,7 +229,7 @@ public static class JvmNavigation
         {
             return null;
         }
-        return new JvmHierarchyItem(name, kind, detail, uri, LocalPathOf(uri), line, col, endLine, endCol, item.Clone());
+        return new JvmHierarchyItem(name, kind, detail, uri, ServerAddress.PathOf(uri), line, col, endLine, endCol, item.Clone());
     }
 
     /// <summary>Parses <c>callHierarchy/incomingCalls</c> (<c>from</c> + <c>fromRanges</c>) or
@@ -399,9 +399,6 @@ public static class JvmNavigation
         endCol = col;
         return true;
     }
-
-    private static string? LocalPathOf(string uri) =>
-        Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed) && parsed.IsFile ? parsed.LocalPath : null;
 
     private static string? String(JsonElement owner, string property) =>
         owner.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String

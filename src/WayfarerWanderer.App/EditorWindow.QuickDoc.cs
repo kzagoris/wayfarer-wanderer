@@ -369,9 +369,8 @@ public sealed partial class EditorWindow
 
     private void FollowQuickDocLink(Uri uri)
     {
-        if (uri.IsFile)
+        if (ServerAddress.PathOf(uri) is { } localPath)
         {
-            string localPath = uri.LocalPath;
             if (!File.Exists(localPath))
             {
                 StatusText = $"{localPath} is not there";

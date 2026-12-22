@@ -108,8 +108,7 @@ internal sealed class MixedMethodRename
                 if (resolved.Length != 1) return Unresolved(path, doc.GetPosition(match.Index));
                 JsonElement loc = resolved[0];
                 string uri = (loc.TryGetProperty("targetUri", out var targetUri) ? targetUri : loc.GetProperty("uri")).GetString()!;
-                var dest = new Uri(uri);
-                string at = dest.IsFile ? PathNames.Canonical(dest.LocalPath) : string.Empty;
+                string at = ServerAddress.PathOf(uri) is { } dest ? PathNames.Canonical(dest) : string.Empty;
                 if (!texts.TryGetValue(at, out var declared)) return Unresolved(path, doc.GetPosition(match.Index));
                 var range = loc.TryGetProperty("targetSelectionRange", out var selected) ? selected : loc.GetProperty("range");
                 var decl = TextSnapshot.From(declared);

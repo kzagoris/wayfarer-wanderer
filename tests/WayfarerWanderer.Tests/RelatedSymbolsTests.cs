@@ -115,6 +115,48 @@ public sealed class RelatedSymbolsTests
         }
     }
 
+    /// <summary>kotlin-lsp escapes the colon of a Windows drive in the addresses it answers with (<c>file:///c%3A/x</c>): its
+    /// places are the project's files all the same, not compiled classes. Elsewhere a path has no drive to escape.</summary>
+    [AvaloniaFact]
+    public async Task PlacesWhoseDriveTheServerEscapesAreTheProjectsFiles()
+    {
+        string root = TestFolders.Create("wayfarer-related-drive-");
+        string box = Path.Combine(root, "Box.kt");
+        File.WriteAllText(box, "open class Box\nopen class Crate : Box()\nclass Case : Crate()\n");
+        JsonElement Escaped(string name, int line, int column)
+        {
+            string item = Item(name, 5, box, line, column).GetRawText();
+            return JsonDocument.Parse(System.Text.RegularExpressions.Regex.Replace(item, "file:///([A-Za-z]):", m => $"file:///{m.Groups[1].Value.ToLowerInvariant()}%3A")).RootElement.Clone();
+        }
+        EditorWindow window = await OpenedAsync(root, box);
+        try
+        {
+            TestLanguageSession.Install(window, root, language: "kotlin", responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
+            {
+                "textDocument/definition" => Items(Escaped("Case", 2, 6)),
+                "textDocument/prepareTypeHierarchy" => Items(Escaped("Case", 2, 6)),
+                "typeHierarchy/supertypes" => ItemName(request) switch
+                {
+                    "Case" => Items(Escaped("Crate", 1, 11)),
+                    "Crate" => Items(Escaped("Box", 0, 11)),
+                    _ => Items(),
+                },
+                _ => null,
+            }));
+
+            window.Editor.GoTo(new TextPosition(2, 7));
+            window.StatusText = null;
+            await window.GoToBaseSymbolsAsync();
+            Assert.Equal("Found 2 base symbols of 'Case'", window.StatusText);
+            Assert.Equal([1, 0], window.FindTool.Matches.Select(m => m.Line));
+            Assert.All(window.FindTool.Matches, m => Assert.True(PathNames.SameFile(m.Path, box), m.Path));
+        }
+        finally
+        {
+            Closed(window, root);
+        }
+    }
+
     [AvaloniaFact]
     public async Task ObjectIsNoBaseOfATypeThatHasItOnlyThroughAnother()
     {

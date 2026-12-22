@@ -236,7 +236,7 @@ public static class QuickFixes
         List<TextEdit> edits = [];
         bool Add(string uri, JsonElement changes)
         {
-            if (!Uri.TryCreate(uri, UriKind.Absolute, out Uri? location) || !location.IsFile || !PathNames.Same(location.LocalPath, path)
+            if (ServerAddress.PathOf(uri) is not { } named || !PathNames.Same(named, path)
                 || changes.ValueKind != JsonValueKind.Array)
             {
                 return false;

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
@@ -227,11 +228,8 @@ internal static class WorkspaceEditPlanner
         List<(string Path, bool Overwrite, bool IgnoreIfExists)> creates = [];
         List<(string Path, bool IgnoreIfNotExists)> deletes = [];
 
-        string? PathOf(string uri)
-        {
-            if (!Uri.TryCreate(uri, UriKind.Absolute, out Uri? location) || !location.IsFile) return null;
-            return WorkspaceContainment.TryCanonicalInside(location.LocalPath, canonicalRoot, out string full) ? full : null;
-        }
+        string? PathOf(string uri) =>
+            ServerAddress.PathOf(uri) is { } named && WorkspaceContainment.TryCanonicalInside(named, canonicalRoot, out string full) ? full : null;
 
         static string? UriOf(JsonElement owner, string name) =>
             owner.TryGetProperty(name, out JsonElement uri) && uri.ValueKind == JsonValueKind.String ? uri.GetString() : null;

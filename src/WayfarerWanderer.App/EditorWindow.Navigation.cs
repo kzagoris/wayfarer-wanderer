@@ -416,12 +416,11 @@ public sealed partial class EditorWindow
         foreach (JsonElement symbol in answer.EnumerateArray())
         {
             if (!symbol.TryGetProperty("location", out JsonElement location) || !location.TryGetProperty("uri", out JsonElement uri)
-                || !Uri.TryCreate(uri.GetString(), UriKind.Absolute, out Uri? file) || !file.IsFile)
+                || ServerAddress.PathOf(uri.GetString()) is not { } path)
             {
                 continue;
             }
             TextPosition at = location.TryGetProperty("range", out JsonElement range) ? PositionOf(range.GetProperty("start")) : new TextPosition(0, 0);
-            string path = file.LocalPath;
             string? container = symbol.TryGetProperty("containerName", out JsonElement held) && held.GetString() is { Length: > 0 } c ? c : null;
             yield return new SymbolRow(symbol.GetProperty("name").GetString() ?? "", container, $"{FileIndex.Shown(path, root)}:{at.Line + 1}",
                 KindOf(symbol), path, at);

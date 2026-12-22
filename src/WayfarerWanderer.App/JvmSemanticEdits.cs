@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
@@ -28,12 +29,11 @@ internal static class JvmSemanticEdits
         Dictionary<string, JsonElement> edits = new(PathNames.Comparer);
         void Add(string uri, JsonElement changes, int? expectedVersion)
         {
-            Uri location = new(uri);
-            if (!location.IsFile || !PathNames.IsUnder(PathNames.Canonical(location.LocalPath), PathNames.Canonical(root)))
+            if (ServerAddress.PathOf(uri) is not { } path || !PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(root)))
                 throw new InvalidDataException("The requested edit leaves this workspace.");
-            if (expectedVersion is not null && expectedVersion != version(location.LocalPath))
+            if (expectedVersion is not null && expectedVersion != version(path))
                 throw new InvalidOperationException("The server's edit targets an earlier document version.");
-            if (changes.GetArrayLength() > 0) edits.Add(location.LocalPath, changes);
+            if (changes.GetArrayLength() > 0) edits.Add(path, changes);
         }
 
         if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("changes", out var changes))

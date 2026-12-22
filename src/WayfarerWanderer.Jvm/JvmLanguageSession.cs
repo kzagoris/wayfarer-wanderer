@@ -106,12 +106,12 @@ public sealed class JvmLanguageSession : IAsyncDisposable
                 : place.TryGetProperty("uri", out JsonElement plain) ? plain.GetString() : null;
             JsonElement range = place.TryGetProperty("targetSelectionRange", out JsonElement named) ? named
                 : place.TryGetProperty("range", out JsonElement whole) ? whole : default;
-            if (uri is null || range.ValueKind != JsonValueKind.Object || !Uri.TryCreate(uri, UriKind.Absolute, out Uri? file) || !file.IsFile)
+            if (uri is null || range.ValueKind != JsonValueKind.Object || ServerAddress.PathOf(uri) is not { } path)
             {
                 continue;
             }
             (int line, int column) = PositionOf(range.GetProperty("start"));
-            return (file.LocalPath, line, column);
+            return (path, line, column);
         }
         return null;
     }

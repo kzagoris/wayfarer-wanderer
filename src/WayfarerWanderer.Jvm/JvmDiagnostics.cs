@@ -33,13 +33,11 @@ public sealed record JvmDiagnostic(
     {
         if (parameters.ValueKind != JsonValueKind.Object
             || !parameters.TryGetProperty("uri", out JsonElement uriElement)
-            || uriElement.GetString() is not { Length: > 0 } rawUri
-            || !Uri.TryCreate(rawUri, UriKind.Absolute, out Uri? uri)
-            || !uri.IsFile)
+            || ServerAddress.PathOf(uriElement.GetString()) is not { } named)
         {
             return null;
         }
-        string path = PathNames.Canonical(uri.LocalPath);
+        string path = PathNames.Canonical(named);
         int? version = parameters.TryGetProperty("version", out JsonElement versionElement)
             && versionElement.ValueKind == JsonValueKind.Number && versionElement.TryGetInt32(out int number) ? number : null;
         if (!parameters.TryGetProperty("diagnostics", out JsonElement items) || items.ValueKind != JsonValueKind.Array)
