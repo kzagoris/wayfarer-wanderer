@@ -167,12 +167,7 @@ public sealed class WorkspaceKeysTests
         Assert.Equal(["app:main", "app:main"], module.SourceSets.Select(set => set.Id));
         Assert.Equal(module.SourceSets[1].Key, module.SourceSets[0].CompileClasspath[0].Target);
         Assert.NotEqual(module.SourceSets[0].Key, module.SourceSets[1].Key);
-        // Classes a bridge compiled for "app:main" are neither's: which one it is cannot be told.
-        WorkspaceSnapshot snapshot = Snapshot(Answer(app with { SourceSets = [app.SourceSets![0], app.SourceSets[0] with { Key = "execution:main" }] }));
-        Assert.Empty(JvmObserved.ByKey(snapshot, new Dictionary<string, string> { ["app:main"] = "classes" }));
-        WorkspaceSnapshot composite = Snapshot(Answer(Composite()));
-        Assert.Equal([composite.Module("tools:kit")!.SourceSets[0].Key],
-            JvmObserved.ByKey(composite, new Dictionary<string, string> { ["tools:kit:main"] = "classes", ["tools:main"] = "other" }).Keys);
+        // The bridge gives the classes it compiled by set key, so each has its own (JavaProjectionParityTests.OtherLanguagesClassesGoToTheSetOfTheirKey).
     }
 
     public static TheoryData<string, string> Malformed => new()

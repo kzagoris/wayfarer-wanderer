@@ -38,7 +38,8 @@ public sealed class JavaModelTests
             JvmSourceSet Set(string set, string[] uses, JvmCompilerSettings? settings)
             {
                 bool isTest = set == "test";
-                JvmClasspathEntry Entry(string use) => use.Contains(':') && !Path.IsPathRooted(use) ? new(Output(use), null, use) : new(use, null, null);
+                // A set is named by its id and its key, as an import names it.
+                JvmClasspathEntry Entry(string use) => use.Contains(':') && !Path.IsPathRooted(use) ? new(Output(use), null, use) { Target = TestKeys.Set(use) } : new(use, null, null);
                 return new JvmSourceSet($"{name}:{set}", set, isTest, [new(Path.Combine(at, "src", set, "java"), isTest ? JvmSourceKind.TestJava : JvmSourceKind.MainJava)],
                     [Output($"{name}:{set}")], [.. uses.Where(use => use[0] != '~').Select(Entry)], [.. uses.Select(use => Entry(use.TrimStart('~')))])
                 { Key = TestKeys.Set($"{name}:{set}"), Compiler = settings ?? new JvmCompilerSettings { Release = 17 } };
@@ -139,6 +140,52 @@ public sealed class JavaModelTests
             Assert.Equal(2, java.ModelApplied!.Removed);
             await Has(java, "Indirect.java: middle cannot be resolved", expected[1]);
         }
+    }
+
+    /// <summary>Of two models asked for one after the other, the newer is the one that stands, whichever finishes first: the older is
+    /// made of the snapshot the client has as it publishes, and the server takes no revision older than its own; an older snapshot that comes
+    /// last is not taken at all. What the projects were
+    /// given a choice of is told once for each change of it.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task AnOlderModelNeverReplacesANewerOne()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using Made made = new();
+        made.Write("core/src/main/java/c/Core.java", "package c;\n\npublic class Core { }\n");
+        made.Module("core", []);
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.ContextNotes);
+        long first = java.ModelApplied!.Revision;
+
+        WorkspaceSnapshot older = made.Snapshot(2);
+        made.Write("extra/src/main/java/e/Extra.java", "package e;\n\npublic class Extra { }\n");
+        made.Module("extra", []);
+        // A second set of core's over its sources: a choice the projects are given.
+        made.Modules[0] = made.Modules[0] with { SourceSets = [.. made.Modules[0].SourceSets, made.Modules[0].SourceSet("main")! with { Id = "core:again", Name = "again", Key = TestKeys.Set("core:again") }] };
+        WorkspaceSnapshot newer = made.Snapshot(3);
+        List<string> noted = [];
+        void Note(string note)
+        {
+            lock (noted) noted.Add(note);
+        }
+        JvmLanguageClient.ContextsNoted += Note;
+        try
+        {
+            Task late = java.ReloadModelAsync(older, cancel);
+            Task last = java.ReloadModelAsync(newer, cancel);
+            await Task.WhenAll(late, last);
+            Assert.Equal(first + 2, java.ModelApplied!.Revision);
+            Assert.Equal(["core.again", "core.main", "extra.main"], java.ModelApplied.Projects.Select(project => project.Name).Order(StringComparer.Ordinal));
+            string said = $"The folder {Path.Combine(made.Root, "core", "src", "main", "java")} is in 2 source sets (core:main, core:again): the Java server opens its files in core:main.";
+            Assert.Equal([said], java.ContextNotes);
+            await java.ReloadModelAsync(made.Snapshot(4), cancel);
+            lock (noted) Assert.Single(noted, said);
+            // An older snapshot of the project that comes last is not taken: the newer stands, and the server is asked nothing.
+            long now = java.ModelApplied!.Revision;
+            await java.ReloadModelAsync(older, cancel);
+            Assert.Equal((4L, now), (java.Snapshot!.Generation, java.ModelApplied!.Revision));
+        }
+        finally { JvmLanguageClient.ContextsNoted -= Note; }
     }
 
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
@@ -314,7 +361,7 @@ public sealed class JavaModelTests
         string missingJar = Path.Combine(made.Root, "shaded", "build", "distributions", "shaded-missing.jar");
         made.Write("uses-unbuilt/src/main/java/u/Unbuilt.java", "package u;\n\nclass Unbuilt {\n    p.Patch patch;\n    lib.Inner inner;\n}\n");
         made.Module("uses-unbuilt", []);
-        ReplaceMainClasspath(made, "uses-unbuilt", [new JvmClasspathEntry(missingJar, null, "shaded:main")]);
+        ReplaceMainClasspath(made, "uses-unbuilt", [new JvmClasspathEntry(missingJar, null, "shaded:main") { Target = TestKeys.Set("shaded:main") }]);
 
         // Built modular consumer: depends on shaded:main via a built shaded jar containing Patch + Inner + Automatic-Module-Name.
         string work = Path.Combine(made.State, "shaded-jar"), classes = Path.Combine(work, "classes");
@@ -330,7 +377,7 @@ public sealed class JavaModelTests
         made.Write("uses-built/src/main/java/module-info.java", "module uses.built { requires shaded.lib; }\n");
         made.Write("uses-built/src/main/java/b/Built.java", "package b;\n\nclass Built {\n    p.Patch patch;\n    lib.Inner inner;\n}\n");
         made.Module("uses-built", []);
-        ReplaceMainClasspath(made, "uses-built", [new JvmClasspathEntry(builtJar, null, "shaded:main")]);
+        ReplaceMainClasspath(made, "uses-built", [new JvmClasspathEntry(builtJar, null, "shaded:main") { Target = TestKeys.Set("shaded:main") }]);
 
         // Plain (non-shaded) consumer: depends on shaded:main's normal classes output -> Inner stays closed.
         made.Write("uses-plain/src/main/java/c/Plain.java", "package c;\n\nclass Plain {\n    p.Patch patch;\n    lib.Inner inner;\n}\n");
@@ -362,14 +409,14 @@ public sealed class JavaModelTests
         string missingJar = Path.Combine(made.Root, "shaded", "build", "distributions", "shaded-missing.jar");
         made.Write("uses-unbuilt/src/main/java/u/Unbuilt.java", "package u;\n\nclass Unbuilt { }\n");
         made.Module("uses-unbuilt", []);
-        ReplaceMainClasspath(made, "uses-unbuilt", [new JvmClasspathEntry(missingJar, null, "shaded:main")]);
+        ReplaceMainClasspath(made, "uses-unbuilt", [new JvmClasspathEntry(missingJar, null, "shaded:main") { Target = TestKeys.Set("shaded:main") }]);
 
         string builtJar = Path.Combine(made.Root, "shaded", "build", "distributions", "shaded.jar");
         Directory.CreateDirectory(Path.GetDirectoryName(builtJar)!);
         File.WriteAllBytes(builtJar, []);
         made.Write("uses-built/src/main/java/b/Built.java", "package b;\n\nclass Built { }\n");
         made.Module("uses-built", []);
-        ReplaceMainClasspath(made, "uses-built", [new JvmClasspathEntry(builtJar, null, "shaded:main")]);
+        ReplaceMainClasspath(made, "uses-built", [new JvmClasspathEntry(builtJar, null, "shaded:main") { Target = TestKeys.Set("shaded:main") }]);
 
         IReadOnlyList<JdtProject> projects = JdtWorkspaceModels.Projects(made.Snapshot());
         JdtProject unbuilt = projects.Single(p => p.Name.Contains("uses-unbuilt", StringComparison.Ordinal));
@@ -378,11 +425,22 @@ public sealed class JavaModelTests
         Assert.Contains(built.Entries, e => e.Path == builtJar && !e.Closed);
         Assert.DoesNotContain(built.Entries, e => e.Path == innerJar);
 
-        // So is that of a build this one includes, whose root project the import names without a colon as it does this one's own.
+        // A jar of a build this one includes is what Gradle substitutes for the project, which is the project, even where the import names
+        // its root project without a colon as it does this one's own. Before phase 5 the build was told by a colon in the id, and the
+        // jar was taken for a shaded one (JavaProjectionParityTests.ABuildIsToldByItsKeyAndNotByItsId).
         WorkspaceSnapshot snapshot = made.Snapshot();
         JdtProject composite = JdtWorkspaceModels.Projects(snapshot with { Modules = [.. snapshot.Modules.Select(module => module.Id == "shaded"
-            ? module with { Key = module.Key with { Build = module.Key.Build with { Root = "/work/shaded" }, Path = ":" } } : module)] }).Single(p => p.Set == "uses-built:main");
-        Assert.Equal(built.Entries, composite.Entries);
+            ? module with { Key = module.Key with { Build = module.Key.Build with { Root = "/work/shaded" }, Path = ":" },
+                SourceSets = [.. module.SourceSets.Select(set => set with { Key = set.Key with { Module = set.Key.Module with { Build = set.Key.Module.Build with { Root = "/work/shaded" }, Path = ":" } } })] }
+            : module with { SourceSets = [.. module.SourceSets.Select(set => set with { CompileClasspath = [.. set.CompileClasspath.Select(At)], RuntimeClasspath = [.. set.RuntimeClasspath.Select(At)] })] })] })
+            .Single(p => p.Set == "uses-built:main");
+        Assert.Equal(new JdtEntry(projects.Single(p => p.Set == "shaded:main").Name, null), composite.Entries[0]);
+        Assert.Contains(composite.Entries, e => e.Path == innerJar && e.Closed);
+        Assert.DoesNotContain(composite.Entries, e => e.Path == builtJar);
+
+        // An entry of shaded:main named where it is now.
+        static JvmClasspathEntry At(JvmClasspathEntry entry) => entry.Target is { Module.Path: ":shaded" } target
+            ? entry with { Target = target with { Module = target.Module with { Build = target.Module.Build with { Root = "/work/shaded" }, Path = ":" } } } : entry;
 
         static void ReplaceMainClasspath(Made made, string moduleId, JvmClasspathEntry[] entries)
         {
@@ -438,7 +496,7 @@ public sealed class JavaModelTests
         Directory.CreateDirectory(work);
         await File.WriteAllTextAsync(Path.Combine(work, "Twin.java"), "package a;\n\npublic class Twin {\n    public void kotlins() { }\n}\n", cancel);
         await ToolAsync("javac", ["--release", "17", "-d", kotlin, "Twin.java"], work);
-        Dictionary<string, string> folders = [];
+        Dictionary<JvmSourceSetKey, string> folders = [];
         foreach ((string module, string[] languages) in new[] { ("javas", new[] { "java", "kotlin" }), ("kotlins", ["kotlin", "java"]) })
         {
             made.Write($"{module}/src/main/java/a/Twin.java", "package a;\n\npublic class Twin {\n    public void javas() { }\n}\n");
@@ -454,7 +512,7 @@ public sealed class JavaModelTests
                 })],
             });
             // Only the classes of the bridge are there to be seen, and they are the same for both.
-            folders[module + ":main"] = kotlin;
+            folders[TestKeys.Set(module + ":main")] = kotlin;
         }
         await using JvmLanguageClient java = await made.StartAsync();
         Assert.True(await java.TakeLanguageClassesAsync(folders, cancel));

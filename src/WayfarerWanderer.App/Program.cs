@@ -316,6 +316,7 @@ internal static class Program
         WayfarerWanderer.Jvm.JvmProjectHost.ErrorLine += (process, line) =>
             Shell.IdeLog.Write(Shell.IdeLog.Ide, $"JVM project host (process {process}): {line}");
         WayfarerWanderer.Jvm.WorkspaceQueries.Failed += said => Shell.IdeLog.Write(Shell.IdeLog.Ide, said);
+        WayfarerWanderer.Jvm.JvmLanguageClient.ContextsNoted += said => Shell.IdeLog.Write(Shell.IdeLog.Ide, said);
         IDisposable? linuxScale = Shell.LinuxDisplayScale.Apply();
         try
         {

@@ -143,7 +143,7 @@ public sealed class GeneratedSourcesTests : IDisposable
         Assert.False(prior.Has(file));
         Assert.True(prior.InGeneratedFolder(file));
 
-        JvmObserved first = JvmObserved.Read(compiled, classes: JvmObserved.ByKey(compiled, new Dictionary<string, string> { ["app:main"] = Path.Combine(root, "kotlin-classes") }), cancel: TestContext.Current.CancellationToken);
+        JvmObserved first = JvmObserved.Read(compiled, classes: new Dictionary<JvmSourceSetKey, string> { [main.Key] = Path.Combine(root, "kotlin-classes") }, cancel: TestContext.Current.CancellationToken);
         Assert.Same(compiled, first.Snapshot);
         Assert.Equal(1, first.Revision);
         Assert.Equal([Path.Combine(root, "app", "target", "generated-sources", "made")], first.Generated[main.Key], PathNames.Comparer);

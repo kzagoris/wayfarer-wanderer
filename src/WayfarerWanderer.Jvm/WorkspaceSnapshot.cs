@@ -281,6 +281,11 @@ public sealed record JvmModule(
     public JvmSourceSet? SourceSet(string name) =>
         SourceSets.FirstOrDefault(set => string.Equals(set.Name, name, StringComparison.Ordinal));
 
+    /// <summary>The folder of the JDK that compiles code of the module whose own JDK is <paramref name="own"/> (a compilation's, a set's):
+    /// that one, else the module's, else the one the import ran on, the first whose folder is there; null for none. It asks the disk.</summary>
+    public string? CompileHome(JvmToolchain? own = null) =>
+        new[] { own?.Home, CompileToolchain.Home, ImportToolchain.Home }.FirstOrDefault(home => home is { Length: > 0 } && Directory.Exists(home));
+
     private static IReadOnlyList<JvmSourceRoot> RootsOf(IReadOnlyList<JvmSourceSet> sets) => [.. sets.SelectMany(set => set.Roots)];
 
     private static JvmClasspath ClasspathOf(IReadOnlyList<JvmSourceSet> sets)

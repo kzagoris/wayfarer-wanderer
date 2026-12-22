@@ -29,7 +29,9 @@ public sealed partial class JvmLanguageClient
     private readonly TaskCompletionSource serving = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string modelSession = Guid.NewGuid().ToString("N");
     private long modelRevision;
-    private IReadOnlyDictionary<string, string> languageClasses = new Dictionary<string, string>(PathNames.Comparer);
+    private IReadOnlyDictionary<JvmSourceSetKey, string> languageClasses = new Dictionary<JvmSourceSetKey, string>();
+    private JvmObserved? observed;
+    private IReadOnlyList<string> contextNotes = [];
     private IReadOnlyList<JavaImportProblem> modelProblems = [];
     private string? lombok;
     private string[] linkedRoots = [];
@@ -40,6 +42,14 @@ public sealed partial class JvmLanguageClient
     /// <summary>The errors the server has of its projects themselves (a build path it finds incomplete), by project name.</summary>
     private readonly ConcurrentDictionary<string, string[]> projectProblems = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, JdtProject> madeProjects = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What the Java server's projects were given a choice of and which they took, as the last model said it
+    /// (<see cref="JdtProjection.Notes"/>); each time that changes it is told (<see cref="ContextsNoted"/>).</summary>
+    internal IReadOnlyList<string> ContextNotes => contextNotes;
+
+    /// <summary>A note of what a Java server's projects were given a choice of, told once each time the notes of its models change,
+    /// for the IDE's log.</summary>
+    public static event Action<string>? ContextsNoted;
 
     /// <summary>The model the server last took; null before one.</summary>
     internal JavaModelApplied? ModelApplied { get; private set; }
@@ -83,20 +93,18 @@ public sealed partial class JvmLanguageClient
                 return false;
             }
             string file = Path.Combine(state, ModelFile);
-            IReadOnlyDictionary<string, string> compiled = languageClasses;
+            IReadOnlyDictionary<JvmSourceSetKey, string> compiled = languageClasses;
+            JvmObserved? last = observed;
             long next = ++modelRevision;
             Dictionary<string, bool> there = new(PathNames.Comparer);
-            IReadOnlyList<JdtProject> projects = await Task.Run(() =>
+            (JdtProjection projection, JvmObserved reading) = await Task.Run(async () =>
             {
                 foreach (JvmSourceRoot root in current.Modules.SelectMany(module => module.SourceRoots).Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))
                     there[Path.GetFullPath(root.Path)] = Directory.Exists(root.Path);
-                IReadOnlyList<JdtProject> made = JdtWorkspaceModels.Projects(current, compiled);
-                string staged = file + ".tmp";
-                using (FileStream stream = File.Create(staged))
-                    JsonSerializer.Serialize(stream, new JdtWorkspaceModel(next, modelSession, made), ModelJson);
-                File.Move(staged, file, overwrite: true);
-                return made;
+                return await WriteModelAsync(current, last, compiled, file, next, modelSession, cancel).ConfigureAwait(false);
             }, cancel).ConfigureAwait(false);
+            IReadOnlyList<JdtProject> projects = projection.Projects;
+            observed = reading;
             JsonElement answer = await RequestAsync("workspace/executeCommand", new { command = ModelCommand, arguments = new[] { file } }, cancel,
                 TimeSpan.FromMinutes(30)).ConfigureAwait(false);
             JavaModelApplied applied = answer.Deserialize<JavaModelApplied>(ModelJson) ?? throw new InvalidDataException("The Java server took the model without a word.");
@@ -109,6 +117,11 @@ public sealed partial class JvmLanguageClient
             linkedRoots = [.. projects.SelectMany(project => project.Roots).Select(root => root.Path).Distinct(PathNames.Comparer)];
             ForgetProblemsOf([.. left.Except(linkedRoots, PathNames.Comparer)]);
             modelProblems = Problems(current, projects, applied, NewestJava);
+            if (!projection.Notes.SequenceEqual(contextNotes, StringComparer.Ordinal))
+            {
+                contextNotes = projection.Notes;
+                foreach (string note in contextNotes) ContextsNoted?.Invoke(note);
+            }
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or InvalidDataException or JsonException or UnauthorizedAccessException
             || error is TimeoutException && !cancel.IsCancellationRequested)
@@ -119,6 +132,38 @@ public sealed partial class JvmLanguageClient
         finally { publishing.Release(); }
         StatusChanged?.Invoke();
         return taken;
+    }
+
+    /// <summary>Makes the model of <paramref name="current"/> as its disk is now and writes it to <paramref name="file"/>: what the disk has
+    /// is read once, so the whole model is of one reading. The snapshot's answers are waited for as long as <paramref name="cancel"/> lets,
+    /// and a cancelled publish writes nothing and replaces no model. Not for the window's thread.</summary>
+    internal static async Task<(JdtProjection Projection, JvmObserved Reading)> WriteModelAsync(WorkspaceSnapshot current, JvmObserved? last,
+        IReadOnlyDictionary<JvmSourceSetKey, string> classes, string file, long revision, string session, CancellationToken cancel)
+    {
+        WorkspaceQueries queries = await QueriesAsync(current, cancel).ConfigureAwait(false);
+        JvmObserved now = JvmObserved.Read(current, ReferenceEquals(last?.Snapshot, current) ? last : null, classes, cancel);
+        JdtProjection made = JdtWorkspaceModels.Of(queries.Observing(now, cancel));
+        cancel.ThrowIfCancellationRequested();
+        string staged = file + ".tmp";
+        using (FileStream stream = File.Create(staged))
+            JsonSerializer.Serialize(stream, new JdtWorkspaceModel(revision, session, made.Projects), ModelJson);
+        cancel.ThrowIfCancellationRequested();
+        File.Move(staged, file, overwrite: true);
+        return (made, now);
+    }
+
+    /// <summary>The snapshot's answers: those being made (the session's) are waited for as long as <paramref name="cancel"/> lets, and
+    /// left to finish when it stops the wait; those that stopped or failed are made again, stopped by <paramref name="cancel"/> alone.
+    /// Answers that cannot be made at all are an <see cref="InvalidOperationException"/>.</summary>
+    internal static async Task<WorkspaceQueries> QueriesAsync(WorkspaceSnapshot snapshot, CancellationToken cancel)
+    {
+        if (snapshot.ReadyQueries is { } ready) return ready;
+        for (int tries = 0; tries < 2; tries++)
+        {
+            if (await snapshot.PrepareQueriesAsync(cancel).WaitAsync(cancel).ConfigureAwait(false) is { } made) return made;
+            cancel.ThrowIfCancellationRequested();
+        }
+        throw new InvalidOperationException("The workspace's answers could not be made: see the IDE's log.");
     }
 
     /// <summary>Takes back what was said of the files of source folders no project has any more: the server takes such a
@@ -267,9 +312,9 @@ public sealed partial class JvmLanguageClient
         }
     }
 
-    /// <summary>Takes the folders of classes compiled of other languages than Java, by the id of their source set. Answers whether every project has them: one
+    /// <summary>Takes the folders of classes compiled of other languages than Java, by their source set. Answers whether every project has them: one
     /// that could not be given them still reads the folder it had.</summary>
-    internal async Task<bool> TakeLanguageClassesAsync(IReadOnlyDictionary<string, string> folders, CancellationToken cancel)
+    internal async Task<bool> TakeLanguageClassesAsync(IReadOnlyDictionary<JvmSourceSetKey, string> folders, CancellationToken cancel)
     {
         languageClasses = folders;
         return await PublishModelAsync(cancel).ConfigureAwait(false);

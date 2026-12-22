@@ -76,6 +76,26 @@ public sealed class KotlinClassBridgeTests
         Assert.Null(ClassFiles.SourceFile("no class"u8));
     }
 
+    /// <summary>The cached copies of classes are by place, so the same sets in another order, of one id each, are another cache: no set takes
+    /// a folder of classes another set's place held.</summary>
+    [Fact]
+    public void SetsOfOneIdInAnotherOrderAreAnotherCache()
+    {
+        JvmToolchain jdk = new(null, 21, null);
+        JvmBuildKey Build(string root) => new(new JvmOwnerKey(JvmBuildSystem.Gradle, Path.GetFullPath("work"), "settings.gradle"), Path.GetFullPath(root));
+        LanguageClassBridge.Part Part(string root)
+        {
+            JvmModuleKey key = new(Build(root), ":");
+            JvmSourceSet set = new("x:main", "main", false, [], [], [], []) { Key = new(key, "main") };
+            return new(new JvmModule("x", "x", Path.GetFullPath(root), [], new JvmClasspath([], [], []), jdk, jdk, jdk, [], []) { Key = key, SourceSets = [set] }, set);
+        }
+        LanguageClassBridge.Part one = Part("one"), two = Part("two");
+        WorkspaceSnapshot snapshot = new(1, Path.GetFullPath("work"), JvmBuildSystem.Gradle, Path.GetFullPath("work/settings.gradle"), jdk, [one.Module, two.Module]);
+        string Print(params LanguageClassBridge.Part[] parts) => LanguageClassBridge.ComputeInputFingerprint(snapshot, parts, TestContext.Current.CancellationToken).Fingerprint;
+        Assert.Equal(Print(one, two), Print(one, two));
+        Assert.NotEqual(Print(one, two), Print(two, one));
+    }
+
     /// <summary>Java sees Groovy's classes as it does Kotlin's, of its own source set and of others it uses; a module that does
     /// not compile keeps back its own alone, and says so.</summary>
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]

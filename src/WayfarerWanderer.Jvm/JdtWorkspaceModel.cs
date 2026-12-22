@@ -52,32 +52,74 @@ internal sealed record JdtEntry(string? Project, string? Path, string? Sources =
 
 internal sealed record JdtProcessing(IReadOnlyList<string> Path, IReadOnlyList<string> Processors, IReadOnlyDictionary<string, string> Options);
 
-/// <summary>Makes a <see cref="JdtWorkspaceModel"/> of a snapshot and what a build has left on disk since.</summary>
+/// <summary>The projects for the Java server, and what it was given a choice of and what it took, said for a person: a set compiled by
+/// several compilations, a folder in several sets.</summary>
+internal sealed record JdtProjection(IReadOnlyList<JdtProject> Projects, IReadOnlyList<string> Notes);
+
+/// <summary>Makes a <see cref="JdtWorkspaceModel"/> of a snapshot's answers (<see cref="WorkspaceQueries"/>) and what was observed on
+/// disk with them (<see cref="JvmObserved"/>): which set an entry is, which build a module is of and the JDK that compiles a set are
+/// theirs; what is Eclipse's own (runtime entries closed, the module path, Lombok, processors or their folder, other languages'
+/// classes, folders inside folders) is decided here.</summary>
 internal static partial class JdtWorkspaceModels
 {
-    /// <summary>The projects for <paramref name="snapshot"/>. <paramref name="compiled"/> has the folder of the
-    /// classes compiled of a set's other languages, by the set's id (<see cref="LanguageClassBridge"/>).</summary>
-    public static IReadOnlyList<JdtProject> Projects(WorkspaceSnapshot snapshot, IReadOnlyDictionary<string, string>? compiled = null)
+    /// <summary>The most notes said of one projection; the rest are counted.</summary>
+    internal const int MostNotes = 20;
+
+    /// <summary>The projects for <paramref name="snapshot"/> as its disk is now, with <paramref name="classes"/>, the folders of the classes
+    /// compiled of a set's other languages (<see cref="LanguageClassBridge"/>). It walks folders: never on the window's thread.</summary>
+    public static IReadOnlyList<JdtProject> Projects(WorkspaceSnapshot snapshot, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        return Of(snapshot.Queries.Observing(JvmObserved.Read(snapshot, classes: classes))).Projects;
+    }
+
+    /// <summary>The projects of <paramref name="queries"/>, with what they observed. It asks the disk: never on the window's thread.</summary>
+    public static JdtProjection Of(WorkspaceQueries queries)
+    {
+        ArgumentNullException.ThrowIfNull(queries);
+        WorkspaceSnapshot snapshot = queries.Snapshot;
         List<Part> parts = [];
-        Dictionary<string, Part> byId = new(StringComparer.Ordinal), byOutput = new(PathNames.Comparer);
+        Dictionary<JvmSourceSetKey, Part> byKey = [];
         HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
         foreach (JvmModule module in snapshot.Modules)
         {
             foreach (JvmSourceSet set in module.SourceSets)
             {
-                Part part = new(module, set, NameOf(module, set, names), Processing(module, set), snapshot.BuildSystem == JvmBuildSystem.Maven);
-                part.Roots = Roots(snapshot, module, set, part.Processing is not null);
-                part.Compiled = compiled?.GetValueOrDefault(set.Id);
+                JvmContext? context = set.Compile is { } own ? queries.Context(own) : null;
+                Part part = new(module, set, NameOf(module, set, names), Processing(queries, module, set, context), snapshot.BuildSystem == JvmBuildSystem.Maven)
+                {
+                    Context = context,
+                    Compiled = queries.Observed.Classes.GetValueOrDefault(set.Key),
+                };
+                part.Roots = Roots(queries, module, set, part.Processing is not null);
                 parts.Add(part);
-                byId.TryAdd(set.Id, part);
-                foreach (string output in set.Outputs) byOutput.TryAdd(Path.GetFullPath(output), part);
+                byKey.TryAdd(set.Key, part);
             }
         }
-        Own(parts);
-        foreach (Part part in parts.Where(part => part.Roots.Count > 0)) part.Modular = IsModule(part);
-        return [.. parts.Where(part => part.Roots.Count > 0).Select(part => Project(part, byId, byOutput))];
+        Notes notes = new();
+        Own(parts, notes);
+        foreach (Part part in parts.Where(part => part.Roots.Count > 0))
+        {
+            part.Modular = IsModule(part);
+            Alternatives(part, notes);
+        }
+        JdtProject[] projects = [.. parts.Where(part => part.Roots.Count > 0).Select(part => Project(part, queries, byKey))];
+        return new(projects, notes.Said);
+    }
+
+    /// <summary>Notes as they come, at most <see cref="MostNotes"/> made into words: the rest are only counted.</summary>
+    private sealed class Notes
+    {
+        private readonly List<string> said = [];
+        private int unsaid;
+
+        public void Add(Func<string> note)
+        {
+            if (said.Count < MostNotes) said.Add(note());
+            else unsaid++;
+        }
+
+        public IReadOnlyList<string> Said => unsaid == 0 ? said : [.. said, $"{unsaid} more such choices are not said."];
     }
 
     /// <summary>A source set on its way to a project; one with no Java on disk gets none.</summary>
@@ -88,19 +130,23 @@ internal static partial class JdtWorkspaceModels
         public JvmSourceSet Set { get; } = set;
         public string Name { get; } = name;
         public JdtProcessing? Processing { get; } = processing;
+
+        /// <summary>Its own compilation as the workspace has it; null where the build runs none for it.</summary>
+        public JvmContext? Context { get; init; }
+
         public List<JdtRoot> Roots { get; set; } = [];
-        public string? Compiled { get; set; }
+        public string? Compiled { get; init; }
         public bool Modular { get; set; }
     }
 
-    private static JdtProject Project(Part part, Dictionary<string, Part> byId, Dictionary<string, Part> byOutput)
+    private static JdtProject Project(Part part, WorkspaceQueries queries, Dictionary<JvmSourceSetKey, Part> byKey)
     {
         JvmCompilerSettings? compiler = part.Set.Compiler;
-        string? jdk = JdkOf(part.Module, part.Set);
+        string? jdk = JdkOf(part.Module, part.Set, part.Context);
         return new JdtProject(part.Name, part.Set.Id, part.Module.Id, Path.GetFullPath(part.Module.Root), part.Set.IsTest)
         {
             Roots = part.Roots,
-            Entries = Entries(part, byId, byOutput),
+            Entries = Entries(part, queries, byKey),
             Jdk = jdk,
             Level = compiler?.Level ?? part.Module.CompileToolchain.LanguageVersion ?? (jdk is null ? null : JdkRelease.FeatureAt(jdk)),
             Release = compiler?.Release is not null,
@@ -114,46 +160,69 @@ internal static partial class JdtWorkspaceModels
         };
     }
 
-    /// <summary>The JDK that compiles a set: its own, its module's, else the one the import ran on.</summary>
-    private static string? JdkOf(JvmModule module, JvmSourceSet set) =>
-        new[] { set.Jdk?.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }.FirstOrDefault(home => home is { Length: > 0 } && Directory.Exists(home));
+    /// <summary>The JDK that compiles a set: its own compilation's, else as the build would compile it (<see cref="JvmModule.CompileHome"/>).</summary>
+    private static string? JdkOf(JvmModule module, JvmSourceSet set, JvmContext? own) => own?.CompileHome() ?? module.CompileHome(set.Jdk);
 
-    private static List<JdtEntry> Entries(Part part, Dictionary<string, Part> byId, Dictionary<string, Part> byOutput)
+    /// <summary>What a set is compiled by besides its own compilation, which the server does not read it as: one note, naming at most three.</summary>
+    private static void Alternatives(Part part, Notes notes)
+    {
+        JvmCompilation[] others = [.. part.Module.Compilations.Where(compilation => compilation.Language == "java" && compilation.Sets.Contains(part.Set.Key)
+            && compilation.Key != part.Set.Compile && compilation.Options?.Processing != JvmProcessing.Only).OrderBy(compilation => compilation.Key.Name, StringComparer.Ordinal)];
+        if (others.Length == 0) return;
+        static string Said(JvmCompilation compilation) => compilation.Options?.Level is int level ? $"{compilation.Key.Name} (Java {level})" : compilation.Key.Name;
+        notes.Add(() =>
+        {
+            string named = string.Join(", ", others.Take(3).Select(Said)) + (others.Length > 3 ? $" and {others.Length - 3} more" : "");
+            string chosen = part.Context is { } own ? $"as {Said(own.Compilation)} compiles it" : "as its build says it is compiled";
+            return $"The Java server reads {part.Set.Id} {chosen}, and not as {named} {(others.Length == 1 ? "does" : "do")}.";
+        });
+    }
+
+    private static List<JdtEntry> Entries(Part part, WorkspaceQueries queries, Dictionary<JvmSourceSetKey, Part> byKey)
     {
         List<JdtEntry> entries = [];
         HashSet<string> taken = new(PathNames.Comparer);
+        // The files that stand for a project already there: another entry of the same file is that project, and goes.
+        HashSet<string> standing = new(PathNames.Comparer);
         HashSet<Part> through = [];
         HashSet<Part> packagedUsed = [];
         Func<string, bool> onModulePath = part.Modular ? OnModulePath(part) : _ => false;
+        IReadOnlyList<JvmReference> compile = queries.References(part.Set.Key, "compile"), runtime = queries.References(part.Set.Key, "runtime");
         if (part.Compiled is { } own) Add(new JdtEntry(null, own));
-        foreach (JvmClasspathEntry entry in part.Set.CompileClasspath) Take(entry, closed: false);
-        foreach (JvmClasspathEntry entry in part.Set.RuntimeClasspath) Take(entry, closed: true);
+        foreach (JvmReference entry in compile) Take(entry, closed: false);
+        foreach (JvmReference entry in runtime) Take(entry, closed: true);
         // What the sets it uses were compiled with and keep to themselves: their classes name such types, which javac never
         // looks up and Eclipse's compiler gives up for want of (Elasticsearch's server and hppc), the rest of the set with it.
         // Of a library that is there already no other version comes.
-        HashSet<string> libraries = [.. part.Set.CompileClasspath.Concat(part.Set.RuntimeClasspath).Select(LibraryOf).OfType<string>()];
-        HashSet<string> seen = new(StringComparer.Ordinal);
-        foreach (Part used in part.Set.CompileClasspath.Select(entry => entry.ModuleRef).OfType<string>().Distinct(StringComparer.Ordinal)
-            .Select(id => byId.GetValueOrDefault(id)).OfType<Part>().Where(used => !ReferenceEquals(used, part) && !packagedUsed.Contains(used)))
+        HashSet<string> libraries = [.. compile.Concat(runtime).Select(entry => LibraryOf(entry.Entry)).OfType<string>()];
+        HashSet<object> seen = [];
+        foreach (Part used in compile.Where(entry => entry.Kind == JvmReferenceKind.Target).Select(entry => entry.Set!).Distinct()
+            .Select(key => byKey.GetValueOrDefault(key)).OfType<Part>().Where(used => !ReferenceEquals(used, part) && !packagedUsed.Contains(used)))
         {
             // In a module each is where that set has it: the module that needs it finds it there.
             if (part.Modular) onModulePath = used.Modular ? OnModulePath(used) : _ => false;
-            foreach (JvmClasspathEntry entry in used.Set.CompileClasspath)
-                if (seen.Add(entry.ModuleRef ?? entry.Path) && (LibraryOf(entry) is not { } library || libraries.Add(library))) Take(entry, closed: true);
+            foreach (JvmReference entry in queries.References(used.Set.Key, "compile"))
+                if (seen.Add((object?)entry.Entry.Target ?? entry.Entry.Path) && (LibraryOf(entry.Entry) is not { } library || libraries.Add(library))) Take(entry, closed: true);
         }
         return entries;
 
-        void Take(JvmClasspathEntry entry, bool closed)
+        void Take(JvmReference reference, bool closed)
         {
+            JvmClasspathEntry entry = reference.Entry;
             // A folder another set compiles into is that set, however the build came to name it: jadx-gui's tests name
-            // jadx-core's test classes as plain files.
-            if (entry.ModuleRef is { } id && byId.TryGetValue(id, out Part? used) || entry.Coordinates is null && byOutput.TryGetValue(Path.GetFullPath(entry.Path), out used))
+            // jadx-core's test classes as plain files. One that several sets compile into is none of them.
+            if (reference is { Kind: JvmReferenceKind.Target or JvmReferenceKind.Output, Set: { } key } && byKey.TryGetValue(key, out Part? used))
             {
                 if (ReferenceEquals(used, part)) return;
+                // The same file named before, by a classpath that did not say whose it is (Elasticsearch's build-tools-internal names an
+                // included build's jar both ways): it is had once, where it came first.
+                string file = Path.GetFullPath(entry.Path);
+                if (taken.Contains(file)) return;
                 // A packaged/shaded jar (not the set's plain classes): once built, it carries both the project's own classes
                 // and everything shaded into it (with its own manifest/Automatic-Module-Name and any relocated packages);
-                // before a build, fall through to the project and its libraries open.
-                bool packaged = IsArchive(entry.Path) && SameBuild(part, used) && !used.Set.Outputs.Any(o => PathNames.Same(o, entry.Path));
+                // before a build, fall through to the project and its libraries open. Of another build a jar is what Gradle
+                // substitutes for the project, which is the project.
+                bool packaged = reference.Packaged && part.Module.Key.Build == used.Module.Key.Build;
                 if (packaged)
                 {
                     string jar = Path.GetFullPath(entry.Path);
@@ -170,11 +239,15 @@ internal static partial class JdtWorkspaceModels
                 {
                     Func<string, bool> before = onModulePath;
                     if (part.Modular && used.Modular) onModulePath = OnModulePath(used);
-                    foreach (JvmClasspathEntry library in used.Set.CompileClasspath.Concat(used.Set.RuntimeClasspath)) Take(library, closed);
+                    foreach (JvmReference library in queries.References(used.Set.Key, "compile").Concat(queries.References(used.Set.Key, "runtime"))) Take(library, closed);
                     onModulePath = before;
                 }
                 if (OthersFirst(used)) AddCompiled();
-                if (used.Roots.Count > 0) Add(new JdtEntry(used.Name, null, Closed: closed, Module: part.Modular && used.Modular));
+                if (used.Roots.Count > 0)
+                {
+                    Add(new JdtEntry(used.Name, null, Closed: closed, Module: part.Modular && used.Modular));
+                    standing.Add(file);
+                }
                 AddCompiled();
                 return;
 
@@ -184,13 +257,10 @@ internal static partial class JdtWorkspaceModels
                 }
             }
             string path = Path.GetFullPath(entry.Path);
+            if (standing.Contains(path)) return;
             if (Directory.Exists(path) || IsArchive(path) && File.Exists(path))
                 Add(new JdtEntry(null, path, Sources(path), closed, onModulePath(path)));
         }
-
-        static bool SameBuild(Part a, Part b) => BuildPrefix(a.Module.Id) == BuildPrefix(b.Module.Id);
-
-        static string BuildPrefix(string moduleId) => moduleId.IndexOf(':') is int at && at >= 0 ? moduleId[..at] : "";
 
         void Add(JdtEntry entry)
         {
@@ -264,8 +334,9 @@ internal static partial class JdtWorkspaceModels
 
     /// <summary>The set's Java roots on disk. A folder processors write to is one only where the server runs none: it makes
     /// the same types itself, and each would then be there twice.</summary>
-    private static List<JdtRoot> Roots(WorkspaceSnapshot snapshot, JvmModule module, JvmSourceSet set, bool processes)
+    private static List<JdtRoot> Roots(WorkspaceQueries queries, JvmModule module, JvmSourceSet set, bool processes)
     {
+        WorkspaceSnapshot snapshot = queries.Snapshot;
         JvmCompilerSettings? compiler = set.Compiler;
         string[] includes = AntPatterns.Normalized(compiler?.Includes), excludes = AntPatterns.Normalized(compiler?.Excludes);
         string? unused = compiler?.GeneratedSources is { } folder ? Path.GetFullPath(folder) : null;
@@ -284,8 +355,9 @@ internal static partial class JdtWorkspaceModels
                 || generated && snapshot.BuildSystem == JvmBuildSystem.Maven) continue;
             Add(root.Path, generated);
         }
+        // As they were observed with the answers (JvmObserved), which one projection reads once.
         if (snapshot.BuildSystem == JvmBuildSystem.Maven && set.Name is "main" or "test")
-            foreach (string root in GeneratedRoots.Compiled(set, processed)) Add(root, generated: true);
+            foreach (string root in queries.Observed.Generated.GetValueOrDefault(set.Key) ?? []) Add(root, generated: true);
         // Compiled whatever the set's patterns take of its sources. The last, as it comes with a build: the server numbers the
         // folders, and what it said of the files of one that is given another number would stand.
         if (written) roots.Add(new JdtRoot(processed!, [], [], Generated: true));
@@ -303,12 +375,24 @@ internal static partial class JdtWorkspaceModels
         && Directory.EnumerateFiles(folder, "*.java", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Any();
 
     /// <summary>Gives every source folder one project to open its files in: a folder inside another is left out of the
-    /// outer one, and of the sets that share one the first main set owns it.</summary>
-    private static void Own(List<Part> parts)
+    /// outer one, and of the sets that share one a production main set owns it, then another production set, then by key. Each
+    /// folder that is shared is a note.</summary>
+    private static void Own(List<Part> parts, Notes notes)
     {
         Dictionary<string, Part> owners = new(PathNames.Comparer);
-        foreach (Part part in parts.OrderBy(part => part.Set.IsTest ? 2 : part.Set.Name == "main" ? 0 : 1))
-            foreach (JdtRoot root in part.Roots) owners.TryAdd(root.Path, part);
+        Dictionary<string, List<Part>> sharing = new(PathNames.Comparer);
+        foreach (Part part in parts.OrderBy(part => part.Set.IsTest ? 2 : part.Set.Name == "main" ? 0 : 1)
+            .ThenBy(part => $"{part.Set.Key.Module.Build.Root}\n{part.Set.Key.Module.Path}\n{part.Set.Key.Name}", StringComparer.Ordinal))
+        {
+            foreach (JdtRoot root in part.Roots)
+            {
+                if (owners.TryAdd(root.Path, part)) sharing[root.Path] = [part];
+                else if (!sharing[root.Path].Contains(part)) sharing[root.Path].Add(part);
+            }
+        }
+        foreach ((string folder, List<Part> sets) in sharing.Where(shared => shared.Value.Count > 1))
+            notes.Add(() => $"The folder {folder} is in {sets.Count} source sets ({string.Join(", ", sets.Take(3).Select(set => set.Set.Id))}{(sets.Count > 3 ? $" and {sets.Count - 3} more" : "")}): "
+                + $"the Java server opens its files in {sets[0].Set.Id}.");
         string[] all = [.. owners.Keys];
         foreach (Part part in parts)
         {
@@ -328,7 +412,7 @@ internal static partial class JdtWorkspaceModels
 
     /// <summary>The processors the build runs over the set, as the server is to run them; null for none. Lombok is the server's
     /// agent (<see cref="JdtlsLombok"/>), and a javac plugin (Error Prone) is no processor.</summary>
-    private static JdtProcessing? Processing(JvmModule module, JvmSourceSet set)
+    private static JdtProcessing? Processing(WorkspaceQueries queries, JvmModule module, JvmSourceSet set, JvmContext? own)
     {
         if (set.Compiler is not { Processing: not JvmProcessing.Off } compiler) return null;
         // What the build's processors wrote where it has them write is kept beside the sources, and is the types as the build
@@ -339,9 +423,10 @@ internal static partial class JdtWorkspaceModels
         if (compiler.ProcessorPath is { } named) path = named;
         else
         {
-            int? jdk = JdkOf(module, set) is { } home ? JdkRelease.FeatureAt(home) : null;
+            int? jdk = JdkOf(module, set, own) is { } home ? JdkRelease.FeatureAt(home) : null;
             if (compiler.Processing == JvmProcessing.Default && jdk >= 23) return null;
-            path = set.CompileClasspath.Where(entry => entry.ModuleRef is null).Select(entry => entry.Path);
+            // The libraries: what names no set of the workspace, known or not.
+            path = queries.References(set.Key, "compile").Where(entry => entry.Entry is { Target: null, Unresolved: null }).Select(entry => entry.Entry.Path);
         }
         string[] files = [.. path.Where(file => JdtlsLombok.VersionOf(file) is null && IsArchive(file) && File.Exists(file)).Distinct(PathNames.Comparer)];
         string[] found = [.. files.SelectMany(file => Jars.Read(file).Processors).Distinct(StringComparer.Ordinal)];
@@ -352,19 +437,22 @@ internal static partial class JdtWorkspaceModels
     }
 
     /// <summary>A project's name: the set's id with what a file name cannot hold made dots, told apart where two come out
-    /// alike, by a hash of the id and not by order, so a module added elsewhere renames none.</summary>
+    /// alike, by a hash of the id and not by order, so a module added elsewhere renames none; where the ids are alike too (sets of two
+    /// builds), by a hash of the set's key.</summary>
     private static string NameOf(JvmModule module, JvmSourceSet set, HashSet<string> taken)
     {
         string id = set.Id.StartsWith(".:", StringComparison.Ordinal) ? module.Name + set.Id[1..] : set.Id;
         string name = NotInAName().Replace(id, ".").Trim('.');
-        return taken.Add(name) ? name : Told();
-
-        string Told()
+        if (taken.Add(name)) return name;
+        JvmSourceSetKey key = set.Key;
+        foreach (string by in new[] { set.Id, $"{key.Module.Build.Root}\n{key.Module.Path}\n{key.Name}" })
         {
-            string told = $"{name}~{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(set.Id)))[..8]}";
-            taken.Add(told);
-            return told;
+            string told = $"{name}~{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(by)))[..8]}";
+            if (taken.Add(told)) return told;
         }
+        // Two sets of one key, which no import gives: each is had once all the same.
+        for (int at = 2; ; at++)
+            if (taken.Add($"{name}~{at}")) return $"{name}~{at}";
     }
 
     [GeneratedRegex(@"[^\w\-.~]+")]

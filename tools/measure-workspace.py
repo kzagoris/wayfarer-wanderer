@@ -181,7 +181,7 @@ def measure(name, source, out, trial, build, places):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("workspace", help="gradle, maven or the folder of a jadx clone")
+    parser.add_argument("workspace", help="gradle, maven or the folder of a jadx clone; with --import-only, the folder of any clone")
     parser.add_argument("--trials", type=int, default=3)
     parts = parser.add_mutually_exclusive_group()
     parts.add_argument("--build", action="store_true", help="build in the last trial and compare the Java server's errors before and after")
@@ -191,7 +191,7 @@ def main():
     fixture = args.workspace in ("gradle", "maven")
     source = ROOT / "tests/fixtures/jvm" / args.workspace if fixture else Path(args.workspace).resolve()
     name = source.name
-    if name not in PLACES or not source.is_dir():
+    if not source.is_dir() or name not in PLACES and not args.import_only:
         parser.error(f"No place to go to is known for {source}")
     if not TESTS.exists():
         parser.error(f"Build the solution first: {TESTS} is not there")

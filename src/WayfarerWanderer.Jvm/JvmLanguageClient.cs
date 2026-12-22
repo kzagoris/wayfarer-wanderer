@@ -492,6 +492,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// </summary>
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
+        // A snapshot older than the one it has, of the same project, came late: the newer stands.
+        if (IsOlder(next, snapshot)) return;
         snapshot = next;
         // Nothing of it is the Java server's to be told again: a formatter file that now resolves otherwise goes with the
         // next reformat (RefreshFormatterAsync).
@@ -504,6 +506,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             MarkKotlinReady();
         }
     }
+
+    /// <summary>Whether <paramref name="next"/> is an earlier import of the project <paramref name="current"/> is of: a lower generation of the
+    /// same folder, which the one session that imports it gave out before.</summary>
+    internal static bool IsOlder(WorkspaceSnapshot next, WorkspaceSnapshot? current) =>
+        current is not null && next.Generation < current.Generation && PathNames.Same(next.Root, current.Root);
 
     /// <summary>Has the Java server take the sources a build has just generated, in folders only the plugin that
     /// wrote them names (<see cref="GeneratedRoots"/>). Where that fails Java goes on without them.</summary>

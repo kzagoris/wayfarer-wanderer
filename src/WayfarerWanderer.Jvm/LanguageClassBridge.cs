@@ -164,19 +164,21 @@ public sealed class LanguageClassBridge : IDisposable
                 // After a failure the next refresh tries again.
                 if (failed is null) WriteStamp(stampPath, fingerprint, folder);
             }
-            Dictionary<string, string> given = new(StringComparer.Ordinal);
+            Dictionary<JvmSourceSetKey, string> given = [];
             List<string> attached = [];
             for (int index = 0; index < parts.Length; index++)
             {
                 string copy = Path.Combine(folder, index.ToString(CultureInfo.InvariantCulture));
                 if (!Directory.Exists(copy) || !Directory.EnumerateFiles(copy, "*.class", SearchOption.AllDirectories).Any()) continue;
-                given[parts[index].Set.Id] = copy;
+                given[parts[index].Set.Key] = copy;
                 string root = Path.GetFullPath(parts[index].Module.Root);
                 if (!attached.Contains(root, PathNames.Comparer)) attached.Add(root);
             }
 
-            // The folders go with the projects (JdtWorkspaceModel), which the server has once it is ready.
+            // The folders go with the projects (JdtWorkspaceModel), which the server has once it is ready. Of a snapshot the server
+            // has since left for a newer one they are not given: the refresh asked for with that one gives its own.
             await java.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
+            if (java.Snapshot is { } now && JvmLanguageClient.IsOlder(snapshot, now)) return [];
             bool taken = await java.TakeLanguageClassesAsync(given, cancel).ConfigureAwait(false);
             if (taken)
                 foreach (string old in Directory.EnumerateDirectories(state).Where(path => !PathNames.Same(path, folder)))
@@ -200,7 +202,7 @@ public sealed class LanguageClassBridge : IDisposable
         return max;
     }
 
-    private static (string Fingerprint, DateTime NewestInputUtc) ComputeInputFingerprint(
+    internal static (string Fingerprint, DateTime NewestInputUtc) ComputeInputFingerprint(
         WorkspaceSnapshot snapshot, Part[] parts, CancellationToken cancel)
     {
         List<(string Path, long Length, long ModifiedTicks)> entries = [];
@@ -253,9 +255,10 @@ public sealed class LanguageClassBridge : IDisposable
 
         entries.Sort((a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
         StringBuilder builder = new();
+        // The cached copies are by place: each place's set by its whole key, so sets of one id in another order are another cache.
         foreach (Part part in parts)
         {
-            builder.Append("S|").Append(part.Set.Id).Append('\n');
+            builder.Append("S|").Append(part.Set.Id).Append('|').Append(part.Set.Key).Append('\n');
         }
         foreach ((string path, long length, long ticks) in entries)
         {

@@ -20,6 +20,8 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     private Task bridgeRefresh = Task.CompletedTask;
     private bool bridgeQueued;
     private bool bridgeForceCompile;
+    private WorkspaceSnapshot? bridgeSnapshot;
+    private JvmLanguageClient? bridgeJava;
 
     public JvmLanguageSession(string root, string jdtSources, string? cacheRoot,
         Func<string, CancellationToken, Task<JvmLanguageClient>> clientFor,
@@ -506,6 +508,9 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         lock (bridgeGate)
         {
             if (forceCompile) bridgeForceCompile = true;
+            // The refresh queued takes the latest snapshot and server asked for, whichever asked first.
+            bridgeSnapshot = snapshot;
+            bridgeJava = java;
             if (bridgeQueued) return;
             bridgeQueued = true;
             bridge ??= new(cacheRoot: cacheRoot);
@@ -518,14 +523,17 @@ public sealed class JvmLanguageSession : IAsyncDisposable
             await ready.ConfigureAwait(false);
             try { await previous.ConfigureAwait(false); } catch (Exception) { /* reported by the earlier refresh */ }
             bool compile;
+            WorkspaceSnapshot latest;
+            JvmLanguageClient server;
             lock (bridgeGate)
             {
                 bridgeQueued = false;
                 if (token.IsCancellationRequested) return;
                 compile = bridgeForceCompile;
                 bridgeForceCompile = false;
+                (latest, server) = (bridgeSnapshot!, bridgeJava!);
             }
-            try { await refreshing.RefreshAsync(java, snapshot, cancel: token, forceCompile: compile).ConfigureAwait(false); }
+            try { await refreshing.RefreshAsync(server, latest, cancel: token, forceCompile: compile).ConfigureAwait(false); }
             catch (OperationCanceledException) { }
             catch (Exception error) when (!token.IsCancellationRequested) { report?.Invoke(error); }
         }

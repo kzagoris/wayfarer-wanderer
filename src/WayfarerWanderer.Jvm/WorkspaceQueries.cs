@@ -117,6 +117,9 @@ public sealed record JvmContext(JvmModule Module, JvmCompilation Compilation, IR
     /// <summary>The JDK it runs on: its own, else its module's.</summary>
     public JvmToolchain Jdk => Compilation.Jdk ?? Module.CompileToolchain;
 
+    /// <summary>The folder of the JDK it compiles with, as <see cref="JvmModule.CompileHome"/> finds it: it asks the disk.</summary>
+    public string? CompileHome() => Module.CompileHome(Compilation.Jdk);
+
     /// <summary>The folders it writes classes to.</summary>
     public IReadOnlyList<string> Outputs => Compilation.Outputs;
 
@@ -186,18 +189,6 @@ public sealed record JvmObserved(WorkspaceSnapshot? Snapshot, long Revision)
             }
         }
         return new(snapshot, (previous?.Revision ?? 0) + 1) { Generated = generated, Classes = classes ?? FrozenDictionary<JvmSourceSetKey, string>.Empty };
-    }
-
-    /// <summary>Folders named by a set's id (<see cref="JvmSourceSet.Id"/>, as <see cref="LanguageClassBridge"/> has them) by set key: an
-    /// id two sets share names neither, as which one it is cannot be told, and one no set has is left out.</summary>
-    public static IReadOnlyDictionary<JvmSourceSetKey, string> ByKey(WorkspaceSnapshot snapshot, IReadOnlyDictionary<string, string> byId)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(byId);
-        Dictionary<JvmSourceSetKey, string> keyed = [];
-        foreach ((string id, string folder) in byId)
-            if (snapshot.Modules.SelectMany(module => module.SourceSets).Where(set => set.Id == id).Take(2).ToArray() is [{ } one]) keyed[one.Key] = folder;
-        return keyed;
     }
 }
 
