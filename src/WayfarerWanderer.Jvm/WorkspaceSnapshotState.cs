@@ -119,6 +119,8 @@ public sealed class WorkspaceImportSession : IDisposable
     private bool disposed;
     /// <summary>How many models were accepted: only the last one is put in the cache, whatever order their writes end in.</summary>
     private long accepted;
+    /// <summary>The epoch the model was accepted or restored in: once it is another, the model is of a folder that was let go.</summary>
+    private int modelled;
     /// <summary>What is kept of the model that is the workspace's, for the modules the next one may have to keep of it: the cache's
     /// file may not have been written, or be gone. It shares its text with the model, and costs what its lists take.</summary>
     private WorkspaceModelPayload? held;
@@ -216,6 +218,7 @@ public sealed class WorkspaceImportSession : IDisposable
                     if (restored)
                     {
                         held = read.Payload;
+                        modelled = epoch;
                         (watcher, made) = (made, watcher);
                     }
                 }
@@ -317,6 +320,7 @@ public sealed class WorkspaceImportSession : IDisposable
                 }
                 run.IsAccepted = true;
                 accepted++;
+                modelled = epoch;
                 held = payload;
                 (watcher, unused) = (unused, watcher);
                 if (cacheFile is not null && payload is not null)
@@ -516,6 +520,54 @@ public sealed class WorkspaceImportSession : IDisposable
         return now;
     }
 
+    /// <summary>The model as it stands now, for what is made of it and put somewhere later; null where there is none, or its folder is no longer
+    /// the one open and trusted, trusted again since or not.</summary>
+    internal ModelHold? Hold()
+    {
+        ModelHold hold;
+        lock (gate)
+        {
+            if (State.Current is not { } model) return null;
+            hold = new(this, model, modelled, accepted);
+        }
+        return hold.End == HoldEnd.None ? hold : null;
+    }
+
+    /// <summary>A model as it stood when it was taken hold of. What is made of it takes its time, and is put in its place only while the session
+    /// has the same model still, of the same folder, which was neither closed, left for another nor untrusted in between.</summary>
+    internal sealed class ModelHold(WorkspaceImportSession session, WorkspaceSnapshot snapshot, int opened, long revision)
+    {
+        public WorkspaceSnapshot Snapshot => snapshot;
+
+        /// <summary>Why nothing of it may be put anywhere any more; <see cref="HoldEnd.None"/> where it may.</summary>
+        public HoldEnd End
+        {
+            get
+            {
+                lock (session.gate)
+                {
+                    return session.disposed ? HoldEnd.Closed
+                        : !WorkspaceTrust.Trusts(snapshot.Root) ? HoldEnd.Untrusted
+                        : opened != session.epoch ? HoldEnd.Left
+                        : revision != session.accepted ? HoldEnd.Replaced
+                        : HoldEnd.None;
+                }
+            }
+        }
+
+        /// <summary>Does <paramref name="put"/> with the session held as it is, where the model still stands; else says why not. It is to
+        /// be short, and to ask nothing of the session.</summary>
+        public HoldEnd Put(Action put)
+        {
+            lock (session.gate)
+            {
+                HoldEnd end = End;
+                if (end == HoldEnd.None) put();
+                return end;
+            }
+        }
+    }
+
     /// <summary>Whether nothing was asked for since an open was, and its folder is still open and trusted.</summary>
     private bool Holds(Place place)
     {
@@ -596,18 +648,11 @@ public sealed class WorkspaceImportSession : IDisposable
     /// one accepted, whether or not a later one could be written, and the session goes on. Never fails (<see cref="WorkspaceModelCache.Write"/>).</summary>
     private Task Write(string file, WorkspaceModelPayload payload, WorkspaceSnapshot snapshot)
     {
-        long revision = accepted;
-        int opened = epoch;
+        ModelHold hold = new(this, snapshot, epoch, accepted);
         Task write = Task.Run(() => WorkspaceModelCache.Write(file, payload, replace =>
         {
             Replacing?.Invoke(snapshot);
-            lock (gate)
-            {
-                if (!disposed && epoch == opened && revision == accepted && WorkspaceTrust.Trusts(snapshot.Root))
-                {
-                    replace();
-                }
-            }
+            hold.Put(replace);
         }));
         writes = Task.WhenAll(writes, write);
         return write;
@@ -663,4 +708,23 @@ public sealed class WorkspaceImportSession : IDisposable
             }
         }
     }
+}
+
+/// <summary>Why what was made of a model may not be put in its place (<see cref="WorkspaceImportSession.ModelHold"/>).</summary>
+internal enum HoldEnd
+{
+    /// <summary>It may.</summary>
+    None,
+
+    /// <summary>The session is over.</summary>
+    Closed,
+
+    /// <summary>The folder is not trusted.</summary>
+    Untrusted,
+
+    /// <summary>Another folder was opened since, or the folder's trust was taken back, given again or not.</summary>
+    Left,
+
+    /// <summary>Another model was accepted since.</summary>
+    Replaced,
 }

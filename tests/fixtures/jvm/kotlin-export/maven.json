@@ -1,0 +1,433 @@
+{
+  "modules": [
+    {
+      "name": "app",
+      "coordinate": "example:app:1",
+      "dependencies": [
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "library",
+          "name": "Maven: org.jetbrains.kotlin:kotlin-stdlib:2.2.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Maven: org.jetbrains:annotations:13.0",
+          "scope": "compile"
+        },
+        {
+          "type": "module",
+          "name": "lib",
+          "scope": "compile"
+        },
+        {
+          "type": "module",
+          "name": "plain",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Maven: org.apache.commons:commons-text:1.12.0",
+          "scope": "test"
+        },
+        {
+          "type": "library",
+          "name": "Maven: commons-io:commons-io:2.16.1",
+          "scope": "runtime"
+        },
+        {
+          "type": "library",
+          "name": "Maven: org.apache.commons:commons-lang3:3.17.0",
+          "scope": "provided"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/app",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/app/src/main/java",
+              "type": "java-source"
+            },
+            {
+              "path": "<WORKSPACE>/app/src/main/resources",
+              "type": "java-resource"
+            },
+            {
+              "path": "<WORKSPACE>/app/src/main/kotlin",
+              "type": "java-source"
+            },
+            {
+              "path": "<WORKSPACE>/app/target/generated-sources/probe",
+              "type": "java-source",
+              "generated": true
+            },
+            {
+              "path": "<WORKSPACE>/app/src/test/java",
+              "type": "java-test"
+            },
+            {
+              "path": "<WORKSPACE>/app/src/test/resources",
+              "type": "java-test-resource"
+            },
+            {
+              "path": "<WORKSPACE>/app/src/test/kotlin",
+              "type": "java-test"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/app"
+    },
+    {
+      "name": "kt",
+      "dependencies": [
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "moduleSource"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/"
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/"
+    },
+    {
+      "name": "lib",
+      "coordinate": "example:lib:1",
+      "dependencies": [
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "library",
+          "name": "Maven: org.jetbrains.kotlin:kotlin-stdlib:2.2.20",
+          "scope": "compile"
+        },
+        {
+          "type": "library",
+          "name": "Maven: org.jetbrains:annotations:13.0",
+          "scope": "compile"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/lib",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/lib/src/main/java",
+              "type": "java-source"
+            },
+            {
+              "path": "<WORKSPACE>/lib/src/main/resources",
+              "type": "java-resource"
+            },
+            {
+              "path": "<WORKSPACE>/lib/src/main/kotlin",
+              "type": "java-source"
+            },
+            {
+              "path": "<WORKSPACE>/lib/src/test/java",
+              "type": "java-test"
+            },
+            {
+              "path": "<WORKSPACE>/lib/src/test/resources",
+              "type": "java-test-resource"
+            },
+            {
+              "path": "<WORKSPACE>/lib/src/test/kotlin",
+              "type": "java-test"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/lib"
+    },
+    {
+      "name": "plain",
+      "coordinate": "example:plain:1",
+      "dependencies": [
+        {
+          "type": "sdk",
+          "name": "<JDK>",
+          "kind": "JavaSDK"
+        },
+        {
+          "type": "moduleSource"
+        },
+        {
+          "type": "library",
+          "name": "Maven: wayfarer.counted:probe:1-SNAPSHOT",
+          "scope": "provided"
+        }
+      ],
+      "contentRoots": [
+        {
+          "path": "<WORKSPACE>/plain",
+          "sourceRoots": [
+            {
+              "path": "<WORKSPACE>/plain/src/main/java",
+              "type": "java-source"
+            },
+            {
+              "path": "<WORKSPACE>/plain/src/main/resources",
+              "type": "java-resource"
+            },
+            {
+              "path": "<WORKSPACE>/plain/src/test/java",
+              "type": "java-test"
+            },
+            {
+              "path": "<WORKSPACE>/plain/src/test/resources",
+              "type": "java-test-resource"
+            }
+          ]
+        }
+      ],
+      "externalProjectPath": "<WORKSPACE>/plain"
+    }
+  ],
+  "libraries": [
+    {
+      "name": "Maven: commons-io:commons-io:2.16.1",
+      "type": "repository",
+      "roots": [
+        {
+          "path": "<JAR>/commons-io-2.16.1.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "commons-io",
+          "artifactId": "commons-io",
+          "version": "2.16.1",
+          "baseVersion": "2.16.1"
+        }
+      }
+    },
+    {
+      "name": "Maven: org.apache.commons:commons-lang3:3.17.0",
+      "type": "repository",
+      "roots": [
+        {
+          "path": "<JAR>/commons-lang3-3.17.0.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "org.apache.commons",
+          "artifactId": "commons-lang3",
+          "version": "3.17.0",
+          "baseVersion": "3.17.0"
+        }
+      }
+    },
+    {
+      "name": "Maven: org.apache.commons:commons-text:1.12.0",
+      "type": "repository",
+      "roots": [
+        {
+          "path": "<JAR>/commons-text-1.12.0.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "org.apache.commons",
+          "artifactId": "commons-text",
+          "version": "1.12.0",
+          "baseVersion": "1.12.0"
+        }
+      }
+    },
+    {
+      "name": "Maven: org.jetbrains.kotlin:kotlin-stdlib:2.2.20",
+      "type": "repository",
+      "roots": [
+        {
+          "path": "<JAR>/kotlin-stdlib-2.2.20.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "org.jetbrains.kotlin",
+          "artifactId": "kotlin-stdlib",
+          "version": "2.2.20",
+          "baseVersion": "2.2.20"
+        }
+      }
+    },
+    {
+      "name": "Maven: org.jetbrains:annotations:13.0",
+      "type": "repository",
+      "roots": [
+        {
+          "path": "<JAR>/annotations-13.0.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "org.jetbrains",
+          "artifactId": "annotations",
+          "version": "13.0",
+          "baseVersion": "13.0"
+        }
+      }
+    },
+    {
+      "name": "Maven: wayfarer.counted:probe:1-SNAPSHOT",
+      "type": "repository",
+      "roots": [
+        {
+          "path": "<JAR>/probe-1-SNAPSHOT.jar"
+        }
+      ],
+      "properties": {
+        "attributes": {
+          "groupId": "wayfarer.counted",
+          "artifactId": "probe",
+          "version": "1-20260101.000000-1",
+          "baseVersion": "1-20260101.000000-1"
+        }
+      }
+    }
+  ],
+  "sdks": [
+    {
+      "name": "<JDK>",
+      "type": "JavaSDK",
+      "version": "<version>",
+      "homePath": "<JDK>",
+      "additionalData": ""
+    }
+  ],
+  "kotlinSettings": [
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/app/src/main/kotlin",
+        "<WORKSPACE>/app/target/generated-sources/probe",
+        "<WORKSPACE>/app/src/test/kotlin"
+      ],
+      "configFileItems": [],
+      "module": "app",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "isTestModule": false,
+      "externalProjectId": "example:app:1",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "default",
+      "compilerArguments": "J{\"languageVersion\":\"2.2\",\"jvmTarget\":\"17\",\"pluginOptions\":[\"plugin:all-open:annotation=app.Open\"],\"pluginClasspaths\":[\"\\u003CJAR\\u003E/kotlin-allopen-compiler-plugin-embeddable-2.2.20.jar\"]}",
+      "additionalArguments": "-Xcontext-parameters -opt-in=app.Careful",
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": "JVM [17]",
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    },
+    {
+      "name": "Kotlin",
+      "sourceRoots": [
+        "<WORKSPACE>/lib/src/main/kotlin",
+        "<WORKSPACE>/lib/src/test/kotlin"
+      ],
+      "configFileItems": [],
+      "module": "lib",
+      "useProjectSettings": false,
+      "implementedModuleNames": [],
+      "dependsOnModuleNames": [],
+      "additionalVisibleModuleNames": [],
+      "productionOutputPath": null,
+      "testOutputPath": null,
+      "sourceSetNames": [],
+      "isTestModule": false,
+      "externalProjectId": "example:lib:1",
+      "isHmppEnabled": true,
+      "pureKotlinSourceFolders": [],
+      "kind": "default",
+      "compilerArguments": "J{\"languageVersion\":\"2.2\"}",
+      "additionalArguments": null,
+      "scriptTemplates": null,
+      "scriptTemplatesClasspath": null,
+      "outputDirectoryForJsLibraryFiles": null,
+      "targetPlatform": null,
+      "externalSystemRunTasks": [],
+      "version": 5,
+      "flushNeeded": false
+    }
+  ],
+  "javaSettings": [
+    {
+      "module": "app",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/app/target/classes"
+      ],
+      "compilerOutputsForTests": [
+        "<WORKSPACE>/app/target/test-classes"
+      ],
+      "languageLevelId": "JDK_17",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "kt",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "languageLevelId": "JDK_17",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "lib",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/lib/target/classes"
+      ],
+      "compilerOutputsForTests": [
+        "<WORKSPACE>/lib/target/test-classes"
+      ],
+      "languageLevelId": "JDK_17",
+      "manifestAttributes": {}
+    },
+    {
+      "module": "plain",
+      "inheritedCompilerOutput": false,
+      "excludeOutput": false,
+      "compilerOutputs": [
+        "<WORKSPACE>/plain/target/classes"
+      ],
+      "compilerOutputsForTests": [
+        "<WORKSPACE>/plain/target/test-classes"
+      ],
+      "languageLevelId": "JDK_17",
+      "manifestAttributes": {}
+    }
+  ],
+  "externalSystem": "MAVEN"
+}

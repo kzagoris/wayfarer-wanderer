@@ -58,9 +58,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     internal static JvmLanguageClient Attach(ILanguageTransport transport, string language, string root, WorkspaceSnapshot? snapshot = null,
         IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true,
         JavaFormatterSelection? formatterChoice = null, bool ready = true, bool hasTypeDefinition = true,
-        bool? hasDocumentDiagnostics = null)
+        bool? hasDocumentDiagnostics = null, string? state = null)
     {
-        JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, formatterChoice)
+        JvmLanguageClient client = new(transport, state, false, null, root, language, snapshot, formatterChoice)
         {
             HasHover = true, HasReferences = true, HasImplementation = true, HasTypeDefinition = hasTypeDefinition, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
             HasDocumentHighlights = true, HasSelectionRange = true, HasDocumentDiagnostics = hasDocumentDiagnostics ?? language == "kotlin",
@@ -113,37 +113,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
             object initializationOptions = client.configuration.Init(bundles);
-            JsonElement initialized = await client.RequestAsync("initialize", new
-            {
-                processId = Environment.ProcessId, rootUri = new Uri(root).AbsoluteUri, rootPath = root,
-                workspaceFolders = client.folders,
-                initializationOptions,
-                capabilities = new { workspace = new { configuration = true, workspaceFolders = true, applyEdit = true,
-                        workspaceEdit = new { documentChanges = true, resourceOperations = new[] { "create", "rename", "delete" } },
-                        inlayHint = new { refreshSupport = true } },
-                    textDocument = new { completion = new { completionItem = new { snippetSupport = true } },
-                        publishDiagnostics = new { relatedInformation = true, versionSupport = true },
-                        hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
-                        documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
-                        references = new { dynamicRegistration = false },
-                        documentHighlight = new { dynamicRegistration = false },
-                        selectionRange = new { dynamicRegistration = false },
-                        implementation = new { dynamicRegistration = false, linkSupport = true },
-                        typeDefinition = new { dynamicRegistration = false, linkSupport = true },
-                        foldingRange = new { dynamicRegistration = false },
-                        typeHierarchy = new { dynamicRegistration = false },
-                        callHierarchy = new { dynamicRegistration = false },
-                        // Reformat Code: the whole file, or the selected lines where the server formats a range.
-                        formatting = new { dynamicRegistration = false },
-                        rangeFormatting = new { dynamicRegistration = false },
-                        // An action's edit is worked out when it is chosen (codeAction/resolve). Asked for up front, JDT LS
-                        // works out every action's, and its "Ignore compiler problem(s)" does so by turning those problems
-                        // off in every project's settings: the file's warnings go, unasked.
-                        codeAction = new { dynamicRegistration = false, isPreferredSupport = true, dataSupport = true,
-                            resolveSupport = new { properties = new[] { "edit" } },
-                            codeActionLiteralSupport = new { codeActionKind = new { valueSet = new[] { "quickfix", "refactor", "refactor.extract", "refactor.extract.function", "refactor.extract.variable", "refactor.extract.constant", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports" } } } },
-                        inlayHint = new { dynamicRegistration = false, resolveSupport = new { properties = new[] { "tooltip", "label.tooltip", "label.location" } } } } }
-            }, cancel).ConfigureAwait(false);
+            JsonElement initialized = await client.RequestAsync("initialize", InitializeParameters(root, client.folders, initializationOptions), cancel).ConfigureAwait(false);
             JsonElement capabilities = initialized.ValueKind == JsonValueKind.Object && initialized.TryGetProperty("capabilities", out JsonElement caps) ? caps : default;
             JsonElement hints = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("inlayHintProvider", out JsonElement provider) ? provider : default;
             JsonElement hover = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("hoverProvider", out JsonElement hoverProvider) ? hoverProvider : default;
@@ -204,6 +174,39 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             throw;
         }
     }
+
+    /// <summary>What a server is told as it starts: the folder, its options and all that this client does.</summary>
+    internal static object InitializeParameters(string root, object[] folders, object initializationOptions) => new
+    {
+        processId = Environment.ProcessId, rootUri = new Uri(root).AbsoluteUri, rootPath = root,
+        workspaceFolders = folders,
+        initializationOptions,
+        capabilities = new { workspace = new { configuration = true, workspaceFolders = true, applyEdit = true,
+                workspaceEdit = new { documentChanges = true, resourceOperations = new[] { "create", "rename", "delete" } },
+                inlayHint = new { refreshSupport = true } },
+            textDocument = new { completion = new { completionItem = new { snippetSupport = true } },
+                publishDiagnostics = new { relatedInformation = true, versionSupport = true },
+                hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
+                documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
+                references = new { dynamicRegistration = false },
+                documentHighlight = new { dynamicRegistration = false },
+                selectionRange = new { dynamicRegistration = false },
+                implementation = new { dynamicRegistration = false, linkSupport = true },
+                typeDefinition = new { dynamicRegistration = false, linkSupport = true },
+                foldingRange = new { dynamicRegistration = false },
+                typeHierarchy = new { dynamicRegistration = false },
+                callHierarchy = new { dynamicRegistration = false },
+                // Reformat Code: the whole file, or the selected lines where the server formats a range.
+                formatting = new { dynamicRegistration = false },
+                rangeFormatting = new { dynamicRegistration = false },
+                // An action's edit is worked out when it is chosen (codeAction/resolve). Asked for up front, JDT LS
+                // works out every action's, and its "Ignore compiler problem(s)" does so by turning those problems
+                // off in every project's settings: the file's warnings go, unasked.
+                codeAction = new { dynamicRegistration = false, isPreferredSupport = true, dataSupport = true,
+                    resolveSupport = new { properties = new[] { "edit" } },
+                    codeActionLiteralSupport = new { codeActionKind = new { valueSet = new[] { "quickfix", "refactor", "refactor.extract", "refactor.extract.function", "refactor.extract.variable", "refactor.extract.constant", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports" } } } },
+                inlayHint = new { dynamicRegistration = false, resolveSupport = new { properties = new[] { "tooltip", "label.tooltip", "label.location" } } } } }
+    };
 
     /// <summary>Uses a persistent per-workspace cache folder when one is given and no other window holds its lock;
     /// otherwise falls back to a private temporary folder deleted on exit.</summary>

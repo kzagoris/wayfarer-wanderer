@@ -41,13 +41,35 @@ Show line numbers toggle switches between On and Off.
 
 ## Kotlin server: give it Wayfarer's model (2026-12-17)
 
-**Status:** decided, not started; after 0.6.2. Wayfarer imports a build, then kotlin-lsp imports it again. Its `json` build
-tool reads a `workspace.json` instead, named by `initializationOptions.projects: [{"type": "json", "path": "file:///<folder>"}]`,
-so the file can lie in Wayfarer's state folder and Gradle does not run again.
+**Status:** decided; proven as an experiment (2026-12-22, phase 9 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md)), the
+IDE not switched. Wayfarer imports a build, then kotlin-lsp imports it again. Its `json` build tool reads a `workspace.json` instead, named by
+`initializationOptions.projects: [{"type": "json", "path": "file:///<folder>"}]`, so the file lies in Wayfarer's own folder and no build is evaluated again.
 
-Tried with kotlin-lsp 271.3588.0 on Linux, one run each, with a model the server had exported itself (`exportWorkspace`).
-Seconds until Go to Declaration answered, the server's own import / `workspace.json`: spring-boot 136 / 22 on a first open and
-17 / 26 on a reopen; jadx 17 / 24 and 19 / 22. The gain is a large project's first open, and no second Gradle import after.
+**What there is, used by its tests alone:** `KotlinWorkspaceModel.cs` makes the workspace of a snapshot, with a list of what it cannot tell (`Tellings` has every
+compiler setting and what becomes of it); `KotlinWorkspaceExport.cs` writes it while the session still has the model it is of (`WorkspaceImportSession.Hold`), in a
+folder of its own (`KotlinExportFolder.cs`); `KotlinServerModel.cs` asks the server for one model at a time and says which it answers by and what of its answers may be shown.
+`KotlinWorkspaceModelTests` compares the workspace with the server's own export (kept in `tests/fixtures/jvm/kotlin-export/`, each difference named in
+`KotlinExportDifferences`) and, with `WAYFARER_LANGUAGE_ACCEPTANCE=1`, has the server answer by it on Gradle and Maven. Timings are in [`validation/jvm-backends.md`](validation/jvm-backends.md).
+
+**What the server (271.3588.0) does, for the switch to go by:**
+
+- It takes a changed file by `intellij/reloadWorkspace` in one to three seconds and keeps unsaved text, so it is not restarted. The request's answer is the same
+  for a file it could not read, and for about a second after a good one it still answers by the old model, then with no problems at all.
+  `intellij/workspaceImportState` says which it was (`KotlinServerModel`); problems published before that are the old model's.
+- A file it cannot read, a key it does not know among them, leaves it with **no** model, not the last one, and it does not import by itself. The last good file is to
+  be given again, and the problem shown.
+- Started with no file there, it answers by the model an earlier session gave it, which it keeps by the project's path: `BLOCKED` is a problem to show too.
+- A reload that is cancelled goes on regardless, so the next is asked for once its import has ended.
+- A source folder made after the server was told of it is never seen. The projection leaves out those that are not there (`Awaited`), and the
+  workspace has to be written again once one is, as after a build that generates sources. Files in folders it knows it sees by itself.
+
+**What it cannot be told:** patterns that leave out some of a folder's files; several source sets compiled as one; one folder in two sets, which it opens in one of them;
+an argument with a quotation mark; an option of a compiler plugin given without the plugin's name; a JDK of its own for the Java beside the Kotlin; classes that are no source
+set's; a library that the compiler would add itself. Each is a gap the projection says, as is a JDK that is not there, with the one read in its place, and
+whatever may hold a secret, without it. The order of the runtime classpath is not told where it is another than the compile classpath's, and is no gap: the server runs nothing.
+
+An earlier try on Linux, one run each, with a model the server had exported itself: seconds until Go to Declaration answered, its own import / `workspace.json`,
+spring-boot 136 / 22 on a first open and 17 / 26 on a reopen; jadx 17 / 24 and 19 / 22, slower with the file. Three trials on Windows since have it faster on jadx: 18 / 14 and 29 / 18.
 
 - **No fallback to the server's own import.** JetBrains calls the format temporary but likely to stay for a while, and to
   support multiplatform as Gradle import does (Kotlin/kotlin-lsp issue 153). A model the server refuses is said as a problem.
@@ -70,7 +92,22 @@ Seconds until Go to Declaration answered, the server's own import / `workspace.j
   imported Gradle or Maven project (`additionalVisibleModuleNames`, whose friends are unread). What is read: `.idea/kotlinc.xml` and a facet's own settings, in both forms.
 - **Multiplatform and Android modules.** Wayfarer's import knows `org.jetbrains.kotlin.jvm` alone, so these have to be in its model
   before the switch: with no fallback they would lose the Kotlin support they have from the server's import.
-- **Check:** the server's exported `workspace.json` against Wayfarer's for the same project, then errors and navigation in both.
+- **`HelperFolders` was not used for the exports:** where it cannot have a folder of its own it falls back to the system's temporary one, which nothing sweeps; it takes
+  a folder for a dead process's by the number in its name alone, and removes it with all that is in it; and on Windows it takes a helper folder that is a link
+  (`UserTemporary.Own`). The exports' own folder has none of the three. For the language servers' private state they stand.
+
+**To see before the cutover:**
+
+- **What a server without the format does** when it is given one and lives: 271.2085.0 has expired and ends at once. It is refused by its version, before it is started.
+- **A Maven source set of its own without an association:** the fixture has none, so that main's `internal` is out of its reach is seen on Gradle alone.
+- **IntelliJ's own projects:** the projection makes them, with gaps, and no server was given one.
+- **Evaluations on a large project:** none by the server on the two fixtures, by the exact count of each step, reloads too; on jadx none at its start, cold and warm. A reload of
+  jadx was not tried.
+- **Problems of the model before, said late.** A `publishDiagnostics` names the version of the text and no model, so one of the old model that came after the new
+  one's import had ended, of the same text, could not be told from a new one. The rule (`KotlinServerModel.Shows`): what comes before `intellij/workspaceImportState`
+  says FINISHED is the old model's and is not shown, and what comes after it is taken to be the new one's. On the two fixtures all 38 of the
+  38 publications that came after it had the errors of the new model, 36 of them on Gradle. A server that never says FINISHED is given no other model and is to be started again.
+  `JvmLanguageClient` has no such rule: it keeps and shows whatever is published.
 
 ## Import: where the model differs from the build (2026-12-21)
 
@@ -134,6 +171,12 @@ A profiled test run of a Maven project does not start on Windows, nor did it at 
 the next option's colon, for a variable of its own; Surefire then says `unbalanced quotes`. Options in a file of the launch's own, named
 to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no quoting on any of the ways there. Until then
 `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays` skips its Maven case on Windows.
+
+## An agent's cancelled refactoring: its test races with the cancellation (2026-12-22)
+
+`McpPhase4Tests.RefactorDescribesAndAppliesActionsBehindTabAsOneUndo` failed once in a full run in seven processes ("BROKEN Calc") and passes alone. It cancels the call at the
+agent's end and at once has the language server send its edit, and nothing waits until Wayfarer was told of the cancellation, so under load the edit may come first and is applied.
+The test should wait for the tool's own token before it sends the edit; first see whether an edit that comes just before a cancellation is one that Wayfarer should take back.
 
 ## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
 

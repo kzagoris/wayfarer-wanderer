@@ -27,6 +27,20 @@ internal static partial class Secrets
 
     public static string WithoutUsers(string said) => UserOfAddress().Replace(said, "://");
 
+    /// <summary>Words to be shown or logged that a build may have had a part in: each that may be a secret, or is the value of what is one
+    /// by its name (<c>--auth-token …</c>, <c>password: …</c>), is said to be withheld.</summary>
+    public static string WithoutAny(string said)
+    {
+        bool isValue = false;
+        return Word().Replace(said, one =>
+        {
+            string word = one.Value;
+            bool isSecret = isValue || IsSecret("", word);
+            isValue = (word[0] == '-' || word[^1] is ':' or '=') && word.IndexOf('=') is var at && (at < 0 || at == word.Length - 1) && SecretName().IsMatch(word);
+            return isSecret ? "(withheld)" : word;
+        });
+    }
+
     /// <summary>Those of javac's arguments that hold no secret, in order; the same list where all are such.</summary>
     public static IReadOnlyList<string> WithoutJavacs(IReadOnlyList<string> arguments)
     {
@@ -96,6 +110,9 @@ internal static partial class Secrets
     /// <summary>Whether a run has letters and digits, at three bits a character or more, as words with a number after them seldom do.</summary>
     private static bool IsMixed(string run) => run.Any(char.IsAsciiDigit) && run.Any(char.IsAsciiLetter)
         && -run.GroupBy(letter => letter).Select(same => (double)same.Count() / run.Length).Sum(share => share * Math.Log2(share)) >= 3;
+
+    [GeneratedRegex(@"\S+", RegexOptions.CultureInvariant)]
+    private static partial Regex Word();
 
     [GeneratedRegex(@"://[^/\s]*@", RegexOptions.CultureInvariant)]
     private static partial Regex UserOfAddress();

@@ -402,6 +402,37 @@ guava, dubbo and spring-boot, left to the phases that need them. The Kotlin serv
 `WorkspaceImportTests`, `CompilerSettingsTests` and `LanguageServerModelTests` hold what each set sees and does not. Where the
 import differs from the build is in [to do](../todo.md#import-where-the-model-differs-from-the-build-2026-12-21), each with a skipped test.
 
+### The Kotlin server given Wayfarer's model (experiment)
+
+Taken 2026-12-22, before any switch: the Kotlin server importing the build itself, as the IDE has it do, against the same server given a `workspace.json` made of
+Wayfarer's import ([to do](../todo.md#kotlin-server-give-it-wayfarers-model-2026-12-17)). Seconds from the server's start until, its import done, Go to Declaration into another
+module was right, and until a type error in the file was said. Both copies of a pair were first imported by Wayfarer, untimed, as the IDE does either way, and the
+host it ran in was let go, so both start with the same build state and daemon. Making and writing the file is in the new (at most 0.2 s; 10, 25 and 257 KB).
+Median (range) of three paired trials, the two in turn first, after one pair not counted.
+
+```sh
+WAYFARER_KOTLIN_MEASURE=gradle dotnet test tests/WayfarerWanderer.Tests --filter "FullyQualifiedName~.KotlinModelMeasurementTests."
+# maven the same; for another project "<folder>|<Kotlin file>|<line>|<word>|<file that declares it>", which is copied for each trial
+# jadx: "<clone>|jadx-plugins/jadx-apkm-input/src/main/kotlin/jadx/plugins/input/apkm/ApkmInputPlugin.kt|17|DexInputPlugin|input/dex/DexInputPlugin.java"
+```
+
+| | | Its own import | Wayfarer's model |
+| --- | --- | --- | --- |
+| Gradle project of `KotlinExportProjects` | cold, declaration / problems | 8.8 (8.8–8.8) / 26.8 (26.1–26.8) | 7.3 (7.1–7.7) / 24.5 (23.5–25.8) |
+| | warm | 12.5 (11.5–15.7) / 13.8 (12.7–16.9) | 8.2 (8.0–10.8) / 9.7 (9.5–12.2) |
+| Its Maven twin | cold | 15.1 (15.1–34.1) / 31.6 (29.8–72.6) | 7.3 (7.1–7.4) / 26.2 (24.9–28.9) |
+| | warm | 21.1 (20.8–23.4) / 21.9 (21.6–24.7) | 14.0 (8.6–16.5) / 15.5 (10.2–17.9) |
+| jadx `63356dd` | cold, declaration | 18.0 (16.4–18.5) | 14.4 (13.7–14.9) |
+| | warm | 28.9 (24.2–30.8) | 17.5 (16.8–20.2) |
+
+The machine and server are those of the baseline above; Gradle's daemon was warm. Cold is a new copy, which the server has no index of; warm is the same copy again.
+Wayfarer's model was the slower in no pair. The gain in the first problems of a cold start is small, 2 s of 27 on Gradle, as the server indexes the JDK first. One cold Maven
+start by the server's own import took twice the others' time, for a reason not found. Three trials tell no more than that.
+A warm start is slower to its declaration than a cold one because the import is waited for, not the model kept from before, which may answer sooner.
+
+Evaluations of the build, counted in each trial: none by the server with Wayfarer's model, cold or warm, on all three; by itself one at each start on Gradle and jadx, and one at each on Maven.
+An earlier table here had only the new copies imported first, and other figures (jadx, its own import: 23.0 and 39.3). Raw figures: `artifacts/workspace-model/kotlin-model-<name>.json`.
+
 ## Classes of other languages for Java
 
 JDT LS compiles Java alone. `LanguageClassBridge` has the project's wrapper compile the main

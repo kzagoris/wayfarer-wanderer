@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A to C (phases 0–7) implemented on 2026-12-21 and 22. Batch D, phase 8, is next: see the [handoff](#handoff-from-batch-c-to-batch-d).
+**Status:** Batches A to D (phases 0–9) implemented on 2026-12-21 and 22. Batch E, phase 10, is next: see the [handoff](#handoff-from-batch-d-to-batch-e).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -125,9 +125,9 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ### Phase 9 — Prove the Kotlin export before enabling it
 
-- [ ] Pin the installed server version in the test report. Reproduce the `exportWorkspace` experiment from `docs/todo.md`. Capture small sanitized examples on disposable projects. Compare semantic fields after normalizing volatile paths and IDs. Preserve dependency order, visibility, source roles, platforms and plugin settings.
-- [ ] Add an internal Kotlin projection beside `JdtWorkspaceModel.cs`. Write bounded JSON atomically to private per-session state. Test `initializationOptions.projects` with a JSON project under an isolated server harness. Keep experimental output out of user repositories and the production startup path.
-- [ ] Test edit, dependency add/remove, generated output change, cancellation, invalid file and server upgrade. Probe whether the running server can reload safely. If restart is required, restore unsaved buffers and versions, cancel old requests and suppress stale diagnostics. Keep indexes and transient exports on separate retention policies.
+- [x] Pin the installed server version in the test report. Reproduce the `exportWorkspace` experiment from `docs/todo.md`. Capture small sanitized examples on disposable projects. Compare semantic fields after normalizing volatile paths and IDs. Preserve dependency order, visibility, source roles, platforms and plugin settings.
+- [x] Add an internal Kotlin projection beside `JdtWorkspaceModel.cs`. Write bounded JSON atomically to private per-session state. Test `initializationOptions.projects` with a JSON project under an isolated server harness. Keep experimental output out of user repositories and the production startup path.
+- [x] Test edit, dependency add/remove, generated output change, cancellation, invalid file and server upgrade. Probe whether the running server can reload safely. If restart is required, restore unsaved buffers and versions, cancel old requests and suppress stale diagnostics. Keep indexes and transient exports on separate retention policies.
 - **Exit** — New `KotlinWorkspaceModelTests` plus `LanguageServerModelTests` demonstrate completion, go to declaration, internal access and diagnostics on both JVM build systems. Instrument wrapper and tooling invocations to detect hidden evaluation. Record old versus new cold and warm timings. No production cutover here.
 
 ### Phase 10 — Cover multiplatform and Android variants
@@ -280,8 +280,8 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | A | Done | Phases 0–2, reviewed once each. Full suite passes. See the handoff below. |
 | B | Done | Phases 3–5, reviewed once each. Full suite passes. See the handoff below. |
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
-| D | Next | Unblocked: compilations hold options with provenance, and every reader asks them. Start at phase 8. |
-| E | Pending | Requires successful JVM export experiments. |
+| D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
+| E | Next | Unblocked for Gradle and Maven: the server answers by Wayfarer's model. IntelliJ's own projects block the cutover (phase 11). Start at phase 10. |
 | F | Pending | See mixed Kotlin release condition above. |
 | G | Pending | Requires completed consumer and link migrations. |
 
@@ -463,3 +463,58 @@ The other skips are other platforms', pictures' and the tracked ones. Briefs, re
 - The full run took 16.5 minutes after its build, set again by the Gradle group (991 s, without `JavaModelTests`, which passes beside it in 462 s). The other five ended in 12–13 minutes. Seven processes slow each other, so one more would not help.
 - Each review found cases the brief had not listed. In phase 6: the last moment before a start, and work left running after its file or trust went. In phase 7: links, excluded files, and an answer given for a model that was replaced since. For phase 8 list absent, unsupported and explicitly empty for every Kotlin option of each
   producer, with secrets and sizes, and a failing test for each.
+
+### Handoff from batch D to batch E
+
+**Batch / phases / base / last implementation commit** — D, 8–9, base `4892e7be`. Phase 8 is `199a036a`, phase 9 the commit "Prove the Kotlin server on Wayfarer's model".
+
+**What works, and what remains authoritative**
+
+- `JvmCompilation.Kotlin` (`JvmKotlinSettings`) says how the build compiles Kotlin: versions, target, opt-ins, arguments, compiler plugins and their options, friends, generated folders, Java outputs. `SourceOf(option)` is null for one that nothing sets, else
+  declared, effective, inferred, unsupported by this plugin version, or unknown because it could not be read, with the reason in `Unknown`. It is read in the one import, of Gradle's tasks, Maven's executions and IntelliJ's files. `KotlinArgument` alone takes kotlinc's arguments apart.
+- Friends are what the build passes. A test set sees no internals for being a test.
+- `KotlinWorkspaceModel.cs` makes kotlin-lsp's `workspace.json` of a snapshot, with a gap for everything it cannot tell; `Tellings` has every setting, and a test walks the enum. `KotlinWorkspaceExport.cs` writes it while the session still has that model
+  (`WorkspaceImportSession.Hold`), in a folder of its own (`KotlinExportFolder.cs`). `KotlinServerModel.cs` asks the server for one model at a time and says which it answers by.
+- **Only tests use the export.** The Kotlin server still imports the project itself, and what both servers are told at start and reload is pinned by value (`TheIdeGivesTheServersWhatItDid`).
+
+**What the server (271.3588.0) does, which decides phase 11's design** — the details are in [to do](../../todo.md#kotlin-server-give-it-wayfarers-model-2026-12-17).
+
+- No build is evaluated with Wayfarer's model, by exact counts on Gradle and Maven. By itself it evaluates one at each start.
+- `intellij/reloadWorkspace` takes a changed file in 1–3 s and keeps unsaved text, so no restart is needed. Its answer is the same for a file it refused: only `intellij/workspaceImportState` tells.
+- After a file it refuses it has no model at all and does not import by itself. Give it the last good one again and show the problem. A key it does not know is refused, so try each new server release.
+- With no file at the start it answers by the model of an earlier session. Source folders made later need a new export (`Awaited`).
+
+**Tests** — The full suite on the combined revision, after one build, in seven processes: 2,839 passed, 116 skipped, two failed, zero warnings. Both passed alone three times, in code the batch did not change: the recording written as a program is stopped, which has a time limit
+(`JvmProfilingIntegrationTests.StopProgram…`), and a refactoring cancelled by an agent (`McpPhase4Tests.RefactorDescribes…`, a race in the test, [tracked](../../todo.md)). Phase 8's gate: 1,791 passed, 33 skipped, none failed; the JVM host's own tests 65 passed, the Compose previewer left out.
+With the real servers (`WAYFARER_LANGUAGE_ACCEPTANCE=1`) on the same build: 314 passed and one skipped, as no JVM older than 21 is installed, over 17 classes with the exit classes of both phases. `RealRepositoryTests` on fresh clones: jadx 0 errors before and after its build, on phase 9 before its fix pass;
+dubbo 538 before and 0 after, on the final code. The other eight were not run, nor `WAYFARER_DEBUG_ACCEPTANCE`, as no launch changed.
+Dumps of the eight fixtures differ from the base in Kotlin's lines alone. The Go to Declaration and first problems of both ways are in [the validation notes](../../validation/jvm-backends.md): Wayfarer's model was slower in no pair of trials.
+The tests of both phases were mostly written with or after the code; faults put in on purpose were then seen to fail them, not each one. Briefs, reviews, fix lists, reports and logs are in `artifacts/workspace-model/batch-d/`.
+
+**Contract, migration, rollback** — Host protocol 5 and cache 11 (phase 8); an older cache is evaluated again. Phase 9 changes neither. Undo phase 9 before phase 8.
+
+**Open, none blocking phase 10**
+
+- **Blocks the cutover:** projects IntelliJ builds itself. Their files name no default for the versions and target, nor the jars of IntelliJ's own compiler plugins.
+- **Not seen:** a living server without the format (271.2085.0 has expired, so it is refused by version before a start); a Maven set of its own without an association; a server on an IntelliJ project; evaluations when jadx is reloaded;
+  the Gradle DSL of a Kotlin plugin before 1.8 on a real plugin, and KSP.
+- A late `publishDiagnostics` of the old model with the same text version cannot be told from a new one. The rule is in `KotlinServerModel.Shows`, and `JvmLanguageClient` does not have it yet.
+- A Gradle Kotlin import now resolves the compiler plugins' classpath, so a first import may download those jars. A generated folder that the build ties to the compile by `dependsOn` alone is taken for a hand-written one.
+- Not known, and said as unknown: a JDK given to one Kotlin task, the JVM default mode where `kotlin-dsl` rewrites it, and options that a Maven compiler plugin Wayfarer does not know adds.
+
+**Next** — Phase 10. Read first `KotlinCompiles.java` of `gradle-model`, `WayfarerModelBuilder.java`, `JvmKotlinSettings.cs`, `KotlinWorkspaceModel.cs`, `KotlinExportProjects.cs` and `KotlinWorkspaceModelTests.cs`. The host's plugin check is `org.jetbrains.kotlin.jvm` alone and a compilation's target is `jvm` alone at both
+ends of the wire. Probe the server's own export of a multiplatform and an Android project before the design: `implementedModuleNames`, `dependsOnModuleNames`, `isHmppEnabled` and `targetPlatform` are where the format has them.
+
+**Calibration** — One implementer (Opus), one Codex review (`gpt-6.3-astra`, high) and one fix pass by a fresh implementer a phase.
+
+| Phase | Implementing / review / fixing / gate | Of it waiting on builds and tests: implementing / fixing | Review findings: blocking, fixed / declined |
+| --- | --- | --- | --- |
+| 8 | 33 / 6 / 40 / 9 min | 13 / 17 min | 14: 14, three of them in part / 0 |
+| 9 | 90 / 5 / 77 / 41 min | 69 / 52 min, 23 and 24 of it timings | 13: 13 / 0 |
+
+- Tokens: phase 8 took 516,000 and 585,000, phase 9 497,000 and a fix pass that a usage limit ended as it was done. No implementer ran out of context.
+- The full run took 16.3 minutes with its build, set by the Gradle group (976 s). `KotlinWorkspaceModelTests` takes 249 s with the real server.
+- Phase 9's gate is the batch's: the full run 17, the servers' acceptance 13 and dubbo 10 minutes.
+- `RealRepositoryTests` needs dubbo alone: beside jadx it passed the ten minutes without a finished test after which the runner ends a run.
+- Each review found what the brief had not listed. In phase 8: a failed read shown as a default, provenance against its value, secrets in messages, identity by a shared output path. In phase 9: assertions that an empty answer passes, a session let go of and taken again, timings of unequal starts.
+  For phase 10 list for each target and variant what a wrong or missing selection must look like, and a positive control beside every "does not see".

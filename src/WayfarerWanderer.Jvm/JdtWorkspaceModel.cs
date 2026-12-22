@@ -441,8 +441,7 @@ internal static partial class JdtWorkspaceModels
     /// builds), by a hash of the set's key.</summary>
     private static string NameOf(JvmModule module, JvmSourceSet set, HashSet<string> taken)
     {
-        string id = set.Id.StartsWith(".:", StringComparison.Ordinal) ? module.Name + set.Id[1..] : set.Id;
-        string name = NotInAName().Replace(id, ".").Trim('.');
+        string name = PlainNameOf(module, set);
         if (taken.Add(name)) return name;
         JvmSourceSetKey key = set.Key;
         foreach (string by in new[] { set.Id, $"{key.Module.Build.Root}\n{key.Module.Path}\n{key.Name}" })
@@ -454,6 +453,10 @@ internal static partial class JdtWorkspaceModels
         for (int at = 2; ; at++)
             if (taken.Add($"{name}~{at}")) return $"{name}~{at}";
     }
+
+    /// <summary>The set's id with what a file name cannot hold made dots; another set may have the same.</summary>
+    internal static string PlainNameOf(JvmModule module, JvmSourceSet set) =>
+        NotInAName().Replace(set.Id.StartsWith(".:", StringComparison.Ordinal) ? module.Name + set.Id[1..] : set.Id, ".").Trim('.');
 
     [GeneratedRegex(@"[^\w\-.~]+")]
     private static partial Regex NotInAName();
