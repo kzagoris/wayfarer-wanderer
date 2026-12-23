@@ -21,12 +21,12 @@ Route **by technical risk**, not by role. Never assign high-risk code to a weak/
 
 | Phase risk | Code characteristics | Implementer | Reviewer (single pass) |
 |---|---|---|---|
-| **High risk** | Concurrency/async races, autosave/persistence, Workspace Trust & path/symlink security, streaming/memory bounds, JDI/DAP/LSP/MCP protocols, binary parsers (JFR/HPROF), core build/import model | Strong model (`claude-opus-5-5` high or `gpt-6.3-astra` high) | Strong adversarial reviewer (`gpt-6.3-astra` medium or high; use the other provider from the implementer when available) |
-| **Low risk / mechanical** | UI wiring, settings pages, boilerplate tests, documentation, mechanical Passenger shell ports | Fast/cost-efficient model (`gemini-helium`, `claude-sonnet-5-5`, `grok-4.7`, or `opencode/muse-ember-1.1-free`) | `gpt-6.3-astra` medium |
+| **High risk** | Concurrency/async races, autosave/persistence, Workspace Trust & path/symlink security, streaming/memory bounds, JDI/DAP/LSP/MCP protocols, binary parsers (JFR/HPROF), core build/import model | Strong model (`claude-opus-5-6` high or `gpt-6.3-astra` high) | Strong adversarial reviewer (`gpt-6.3-astra` medium or high; use the other provider from the implementer when available) |
+| **Low risk / mechanical** | UI wiring, settings pages, boilerplate tests, documentation, mechanical Passenger shell ports | Fast/cost-efficient model (`gemini-helium`, `claude-sonnet-5-6`, `grok-4.7`, or `opencode/muse-ember-1.1-free`) | `gpt-6.3-astra` medium |
 
 **Fallback chains** (only if a model hits quota, rate limit, or error):
-- Strong tier: `claude-opus-5-5` ↔ `gpt-6.3-astra` ↔ `gemini-4-neon`
-- Fast tier: `gemini-helium` ↔ `claude-sonnet-5-5` ↔ `grok-4.7` ↔ `opencode/muse-ember-1.1-free`
+- Strong tier: `claude-opus-5-6` ↔ `gpt-6.3-astra` ↔ `gemini-4-neon`
+- Fast tier: `gemini-helium` ↔ `claude-sonnet-5-6` ↔ `grok-4.7` ↔ `opencode/muse-ember-1.1-free`
 
 ## Mandatory `task_cancel` Rule (Zero Zombies)
 

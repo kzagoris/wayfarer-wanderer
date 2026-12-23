@@ -1,6 +1,6 @@
 ---
 name: run-wayfarer
-description: Run, launch, screenshot, or record a short demo video of Wayfarer to see a UI change or showcase a completed new feature — a headless picture, an MP4 feature walkthrough, or the real app opened on a project. Use before reaching for computer-use or starting WayfarerWanderer.App.exe.
+description: Run, launch, screenshot, or record a short demo video of Wayfarer to see a UI change or showcase a completed new feature — a headless picture, an MP4 feature walkthrough, or the real app opened on a project. Use before starting WayfarerWanderer.App or reaching for omabox or computer-use.
 ---
 
 Three ways to show the app. Take a **headless picture** for a quick visual check; record a **feature demo video** when a thread or session completes a **new user-facing feature**; open the **real window** only when the check needs interaction the tests can't drive, or the user asked to see it running.
@@ -61,19 +61,46 @@ Use only when the feature genuinely cannot be driven headlessly (e.g. native OS 
 windows, or compositor-specific behavior).
 
 1. Launch the app using the **Real window** steps below.
-2. Record the window (e.g. `wf-recorder` on Wayland or `ffmpeg -f x11grab` on X11) into `artifacts/demo/<slug>.mp4`,
-   transcoding if needed to H.264 `yuv420p` with `-movflags +faststart`.
+2. On Linux record the box: `omabox record start -o artifacts/demo/<slug>.mp4`, drive the feature, `omabox record stop`.
+   If `stop` cannot copy the video out, take it from `$(omabox path --home)/.cache/omabox-record/out.mp4` before
+   `omabox down`. On Windows use `ffmpeg -f gdigrab`. Transcode if needed to H.264 `yuv420p` with `-movflags +faststart`.
 3. Stop the running app cleanly and embed the `.mp4` with its absolute path as above.
 
 ## Real window
 
-1. Build the app into its own artifacts path, so the running exe never locks `artifacts/bin` for builds and tests:
-   `dotnet build src/WayfarerWanderer.App -c Debug --artifacts-path artifacts/run`. The exe is
-   `artifacts/run/bin/WayfarerWanderer.App/debug/WayfarerWanderer.App.exe`.
-2. Stage the JVM host once per clone, if `artifacts/jvm-host/host.jar` is missing: `python tools/build-jvm-host.py`. The
+1. Build the app into its own artifacts path, so the running app never locks `artifacts/bin` for builds and tests:
+   `dotnet build src/WayfarerWanderer.App -c Debug --artifacts-path artifacts/run`. The app is in
+   `artifacts/run/bin/WayfarerWanderer.App/debug/`.
+2. Stage the JVM host once per clone, if `artifacts/jvm-host/host.jar` is missing: `python3 tools/build-jvm-host.py`. The
    app finds it from any artifacts path by walking up to `WayfarerWanderer.slnx`.
-3. Point `WAYFARER_SETTINGS` at a scratchpad folder, so the user's own settings and recent projects stay untouched.
-4. Copy a fixture (`tests/fixtures/jvm/maven`, `gradle`, …) into the scratchpad and pass that copy's path as the only
-   argument. Opening a project writes into it, and the fixtures are committed.
-5. Start the exe in the background. For computer-use, call `request_access` for `WayfarerWanderer.App.exe` first.
-6. Stop the process when done; a leftover instance holds its exe and the user's screen.
+3. Start it on a copy of a fixture (`tests/fixtures/jvm/maven`, `gradle`, …), since opening a project writes into it and
+   the fixtures are committed. Point `WAYFARER_SETTINGS` at an empty folder, so the user's own settings and recent
+   projects stay untouched. The first start then shows the theme picker (**Keep the Defaults**) and asks to trust the
+   project.
+
+### Linux
+
+Run it in an `omabox` box, never on the user's desktop; the `omabox` skill covers clicks, keys and screenshots. From the
+repository root:
+
+```sh
+omabox up --size 1600x1000 --xwayland
+cp -r tests/fixtures/jvm/maven "$(omabox path --home)/maven"
+omabox run -d --wait --timeout 30s -- env WAYFARER_SETTINGS=/home/sbx/wayfarer-settings \
+  dotnet "$PWD/artifacts/run/bin/WayfarerWanderer.App/debug/WayfarerWanderer.App.dll" /home/sbx/maven
+omabox shot
+omabox down
+```
+
+- `--xwayland` is required: the app opens its window through X11 and refuses to start without it.
+- Start the `.dll` through `dotnet`: the native launcher does not find the mise-installed runtime in the box.
+- The box sees the repository read-only and has its own home, `/home/sbx`, so the project copy and settings go there, not
+  in the scratchpad.
+
+Open it on the user's own desktop only when they ask to use it themselves.
+
+### Windows
+
+Put the fixture copy and settings folder in the scratchpad and start `WayfarerWanderer.App.exe` in the background with the
+copy's path as its only argument. For computer-use, call `request_access` for `WayfarerWanderer.App.exe` first. Stop the
+process when done; a leftover instance holds its exe and the user's screen.
