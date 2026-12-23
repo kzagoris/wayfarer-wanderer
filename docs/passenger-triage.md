@@ -10,7 +10,7 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 |---|---|
 | Vendored copy (`vendor/passenger.json`) | `873631443bc4a9caeb828b3a589fa985c67ae390` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
-| Last commit triage | `d346150f2` (2026-12-20, 72 commits after `873631443`, from messages and touched files; diffs not compared with Wayfarer’s copies) |
+| Last commit triage | `32c967849` (2026-12-23, v0.5.9 + 11 commits; 413 commits after `d346150f2`, from messages and touched files, the main candidates checked against Wayfarer’s code) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
 
@@ -72,6 +72,12 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Svg.Skia 6.0.0 (`12c3f4a75`)** — not a Wayfarer dependency.
 - **Upstream’s website, glossaries, `CLAUDE.md`, flake notes, version pins and test-only commits** — nothing to port.
 
+### Reviewed in `d346150f2..32c967849` (2026-12-23)
+- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity, DB Deck and Containers changes** — excluded .NET features and subsystems.
+- **Graph pictures (`9918914f9` and what follows, #3361) and value charts (`1d7a5c438`)** — mostly draw the declined Dependency Map, schema, Aspire and Containers views.
+- **Interface words following a language change (`981804dcb`, `5b5a9e37f`, `15d564bd0`, `03048e882`) and the German and Russian translations** — Wayfarer uses English literals.
+- **`passenger FOLDER --run`, `--wait-for` screenshots, `site-shots`, the website, `CLAUDE.md`, `FLAKES.md`, version pins and test-only commits** — nothing to port.
+
 ### Large Subsystems — Declined for Routine Syncs (Require Dedicated User-Requested Plan)
 Do not bundle these into Passenger sync plans unless the user explicitly asks to build one as its own project:
 
@@ -110,6 +116,37 @@ Needs a product decision:
 - **Agent tool permissions** (`8259e5ec1`, `3c62e77db`) — Allow Once, Allow until Close and Allow Always, with questions in plain words.
 
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) mostly arrives with the next vendor update and shows nothing until Vim mode is wired. Expect overlap in `CodeEditor.Input.cs` and `CodeEditor.Rows.cs`, which Wayfarer changed for gutter hover (`d03991b`).
+
+### Queued from `d346150f2..32c967849` (2026-12-23)
+Suggested, not yet approved.
+
+**Vendor update to `32c967849`.** A trial merge had no conflicts (97 files taken, 14 merged) and the solution built with no warnings after two fixes; tests were not run. The fixes:
+- `Git.CommitIndexAsync` is gone upstream (`501166c35`), but `VcsController` commits the Staged group with it. Keep it in `vendor/passenger` as Wayfarer’s own until the commit window model is decided.
+- `GitAttribute.From` is `Words` now: `GitAttributesAssist` needs `a.From.Shown`.
+
+It brings the two-byte code pages above (`ab245f6ee`), the system’s wheel lines (`8536bd722`), a scrollbar and ruler that fit at once (`622e14086`), the caret kept in sight as a view shrinks (`fa3a140d9`, `292d1bc0d`), cheaper signpost scrolling (`442c2345e`), no layout in a closed window (`fce794da1`), Windows screen reader order (`bef709bef`) and the trust rules (`eacaad6f0`).
+
+| Shell change | Commits |
+|---|---|
+| MCP instructions under 4,096 characters, where Claude Code cuts them: Wayfarer’s attached ones are about 5,200 | `49f741a6d` |
+| A headless Wayfarer that is ended leaves no socket; its server exits with 0 on SIGTERM | `715b26ac8`, `a6911abfd` |
+| SIGTERM saves and closes the window as Quit does (macOS, Linux); Wayfarer handles it in MCP modes alone | `9e747248c` |
+| Stop asks the program to end first, so JVM shutdown hooks run; `JvmProgramHost.Stop` kills at once | `ef8e91df7` |
+| Shift+F10 and the menu key open the menu of whatever has the keys | `c2cdba775` |
+| The end of a merge or rebase is heard (`GitWatcher.Moves` leaves out `MERGE_HEAD` and the rebase folders) | `8df6cdcce`, `294eee4b9` |
+| Find in Files starts from a one-line selection or the caret’s word | `fb7efa5c0` |
+| Menus as wide as their titles need; the arrow pointer over popups | `35a127417`, `c67eacd14` |
+| Left and Right move along a dialog’s buttons; dialogs open with visible focus | `fd928588b`, `92878a9ef` |
+| Docking outlines and edge tabs match where a window lands | `539a7be75`, `ba5902c15`, `187a2c835` |
+| The Explorer stays on its rows as others come or go above | `1f4ce2b70` |
+
+Later: Copy Path with Line (`30b1277ae`), folder gone from disk (`0f3ff4f05`), recent projects that are gone (`b32804b1e`, `14ca8be72`), worktree removal progress (`2a9efc96b`), Keymap page as a list (`510ba4dcc`), Undo and Redo greyed (`e10343c36`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), inline colour swatches (`86da11776`, `bd45325ea`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
+
+Needs a product decision:
+- **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.
+- **Agents in several worktrees over one connection** (`d0f3e6ce7`, `92c0fbf23`) — about 2,100 added lines; starts a headless Wayfarer for each worktree.
+
+Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. Watch `37e241d1f` and `fe141fbbf`, which stop a failed git read from being taken for “not there”.
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
