@@ -436,6 +436,10 @@ public sealed partial class EditorWindow
                 UnawaitedWork.Observe(java.TakeGeneratedSourcesAsync());
             }
         });
+        session.BuildRan += () =>
+        {
+            if (Session == session) UnawaitedWork.Observe(TakeKotlinBuiltAsync());
+        };
         session.SnapshotChanged += () => Built(true);
     }
 

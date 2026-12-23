@@ -120,6 +120,8 @@ public sealed partial class EditorWindow
             // A superseded import: the newer one carries on under the same status.
             return;
         }
+        // Whether the Kotlin server answers by an older project now is of how this one ended.
+        ShowLanguage();
         importClock.Stop();
         importTime.Stop();
         Working? work = importWorking;

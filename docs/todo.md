@@ -41,11 +41,12 @@ Show line numbers toggle switches between On and Off.
 
 ## Kotlin server: give it Wayfarer's model (2026-12-17)
 
-**Status:** decided; proven as an experiment (2026-12-22, phase 9 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md)), the
-IDE not switched. Wayfarer imports a build, then kotlin-lsp imports it again. Its `json` build tool reads a `workspace.json` instead, named by
+**Status:** switched for Gradle and Maven (2026-12-23, phase 11 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md)); a project IntelliJ builds itself and a
+folder with no build stay on the server's own import, and the status bar's tip says why. The import kotlin-lsp would make of a build is not made any more. Its `json` build tool reads a `workspace.json` instead, named by
 `initializationOptions.projects: [{"type": "json", "path": "file:///<folder>"}]`, so the file lies in Wayfarer's own folder and no build is evaluated again.
 
-**What there is, used by its tests alone:** `KotlinWorkspaceModel.cs` makes the workspace of a snapshot, with a list of what it cannot tell (`Tellings` has every
+**What there is:** `KotlinModelLifecycle.cs`, one for each session, writes each accepted model, has the server read it, gives the last one it took again where it refuses one, and tells the window how it stands. `KotlinModelRoute.cs`
+says which projects are given a model. `KotlinWorkspaceModel.cs` makes the workspace of a snapshot, with a list of what it cannot tell (`Tellings` has every
 compiler setting and what becomes of it); `KotlinWorkspaceExport.cs` writes it while the session still has the model it is of (`WorkspaceImportSession.Hold`), in a
 folder of its own (`KotlinExportFolder.cs`); `KotlinServerModel.cs` asks the server for one model at a time and says which it answers by and what of its answers may be shown.
 `KotlinWorkspaceModelTests` compares the workspace with the server's own export (kept in `tests/fixtures/jvm/kotlin-export/`, each difference named in
@@ -82,10 +83,12 @@ spring-boot 136 / 22 on a first open and 17 / 26 on a reopen; jadx 17 / 24 and 1
 
 - **No fallback to the server's own import.** JetBrains calls the format temporary but likely to stay for a while, and to
   support multiplatform as Gradle import does (Kotlin/kotlin-lsp issue 153). A model the server refuses is said as a problem.
-  An expired server is replaced by JetBrains' latest (`LatestKotlinAsync`), so each new release is to be tried with the format.
+  An expired server is replaced by JetBrains' latest (`LatestKotlinAsync`), so each new release is to be tried with the format: run the Kotlin classes with `WAYFARER_LANGUAGE_ACCEPTANCE=1`.
+  271.3588.0 and 271.4960.0 take it. The first stopped starting in the afternoon of 2026-12-23, 30 days after `majorVersionReleaseDate` in its `product-info.json`. By that 271.4960.0,
+  the default since, ends on about 2027-01-09, and the real-server tests with it.
 - **Kotlin compiler settings in the model:** there since phase 8 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md)
   (`JvmCompilation.Kotlin`), read in the one import: versions, JVM target, opt-ins, arguments, compiler plugins and their options, and whose
-  `internal` a compile sees, each with where it is from or why it is not known. Only the tests and their dump read them yet.
+  `internal` a compile sees, each with where it is from or why it is not known.
 - **What of them is not known, and is not guessed:**
   - *Gradle:* a JDK given to one Kotlin task apart from the project's toolchain (`kotlinJavaToolchain`), as only the plugin's internals tell its
     home: the compilation says it runs on its module's. Of the generated folders, one that the build gives a set with no task that writes it
@@ -94,29 +97,35 @@ spring-boot 136 / 22 on a first open and 17 / 26 on a reopen; jadx 17 / 24 and 1
   - *Maven:* the options that a compiler plugin adds of itself, for those but `all-open`, `spring`, `no-arg`, `sam-with-receiver`,
     `kotlinx-serialization`, `power-assert` and `jpa` (not between Kotlin 2.2.20 and 2.4.20): `pluginOptions` is then unread. The JDK that
     maven-toolchains-plugin chooses is the module's. The standard library that the plugin adds as a Maven extension (2.4.20) is not on the classpath.
-- **Cutover blocker: projects IntelliJ builds itself.** Their files hold what a person changed and no default, and these are needed before the Kotlin
+- **Not switched: projects IntelliJ builds itself.** Their files hold what a person changed and no default, and these are needed before the Kotlin
   server is given such a project: the language and API version and the JVM target of a project that names none (the bundled compiler's of
   whichever IntelliJ opens it); the module name the compiler is given; the compiler plugins that IntelliJ's own plugins add (all-open, no-arg,
   serialization are options in a facet, and their jars are IntelliJ's); a facet of the form written before version 2; modules made friends by an
   imported Gradle or Maven project (`additionalVisibleModuleNames`, whose friends are unread). What is read: `.idea/kotlinc.xml` and a facet's own settings, in both forms.
-- **Multiplatform and Android modules.** Wayfarer's import knows `org.jetbrains.kotlin.jvm` alone, so these have to be in its model
-  before the switch: with no fallback they would lose the Kotlin support they have from the server's import.
 - **`HelperFolders` was not used for the exports:** where it cannot have a folder of its own it falls back to the system's temporary one, which nothing sweeps; it takes
   a folder for a dead process's by the number in its name alone, and removes it with all that is in it; and on Windows it takes a helper folder that is a link
   (`UserTemporary.Own`). The exports' own folder has none of the three. For the language servers' private state they stand.
 
-**To see before the cutover:**
+**Not seen, or known and left:**
 
 - **What a server without the format does** when it is given one and lives: 271.2085.0 has expired and ends at once. It is refused by its version, before it is started.
 - **A Maven source set of its own without an association:** the fixture has none, so that main's `internal` is out of its reach is seen on Gradle alone.
-- **IntelliJ's own projects:** the projection makes them, with gaps, and no server was given one.
+- **IntelliJ's own projects:** the projection makes them, with gaps, and no server was given one. On its own import the server said no errors for its first 19 s.
 - **Evaluations on a large project:** none by the server on the two fixtures, by the exact count of each step, reloads too; on jadx none at its start, cold and warm. A reload of
   jadx was not tried.
-- **Problems of the model before, said late.** A `publishDiagnostics` names the version of the text and no model, so one of the old model that came after the new
-  one's import had ended, of the same text, could not be told from a new one. The rule (`KotlinServerModel.Shows`): what comes before `intellij/workspaceImportState`
-  says FINISHED is the old model's and is not shown, and what comes after it is taken to be the new one's. On the two fixtures all 38 of the
-  38 publications that came after it had the errors of the new model, 36 of them on Gradle. A server that never says FINISHED is given no other model and is to be started again.
-  `JvmLanguageClient` has no such rule: it keeps and shows whatever is published.
+- **Problems of the model before, said late.** A `publishDiagnostics` names the version of the text and no model. Seen on the real server after a model was given again: problems of the model
+  before, for a text that had not changed. So only what is said of a text given since is shown as it is (`KotlinServerModel.IsSure`); else the file is asked about and the answer shown.
+- **Nothing found at first.** After a start the server finds declarations at once, and says of every file that it has no problems until its first look through the project is over: 23 s after it said that it
+  had read the model, on a small Maven project (271.4960.0). It says so with `intellij/ready-for-test`, which no documentation names. Until then it is asked for no problems, and nothing found is asked again
+  (`KotlinServerInstall.FirstLook`); a server that does not say it is believed after two minutes, so on a project that takes longer a file with errors may then be called clean. After a reload the message does not come
+  again: nothing found is asked again until a declaration was found (problems: not by that) or 5 s are over (`Settling`), a guess from small projects.
+- **271.4960.0 cannot import a Maven project by itself here:** `mvnw install:install-file` of its own helper plugin ends with 1 at once, for a reason it does not pass on. Wayfarer gives it the model, so only
+  `KotlinWorkspaceModelTests.TheServersOwnExportIsTheOneKept` for Maven is skipped, `maven.json` is still 271.3588.0's, and the Maven timings of its own import cannot be repeated. Try it with the next release.
+- **271.4960.0 is slower to its first problems on a warm start** than 271.3588.0 was, by either way (24 s for 10 to 14).
+- **A refusal is said without the server's reason,** as its words may hold a repository's address or a compiler argument.
+- **Files that go quiet in the middle of a build in a terminal** may have the model given early; it is given again after.
+- **Two Wayfarers on one folder:** a second server of the same project fails at `initialize`. Not tried with two windows.
+- **Memory of the server** by one way and the other was not measured.
 
 ## Import: where the model differs from the build (2026-12-21)
 
@@ -202,6 +211,15 @@ take Compose's and Skiko's natives of the system they run on (`composePlatform`)
 the ones for `linux-x64`. With those left out of the lock (`dependencyLocking.ignoredDependencies`), Gradle still refuses the
 Windows ones: `gradle/verification-metadata.xml` has no checksums of them. Both are to be settled together, with checksums for each
 system taken from a trusted source. Until then run the others with `-x :compose-previewer:compileTestJava -x :compose-previewer:test`.
+
+## Java server: one that stops reading keeps its senders waiting (2026-12-23)
+
+`ProcessLanguageTransport.SendAsync` finishes a message it has begun whatever the caller's token says, as a message cut short
+would leave the next one read as the rest of it. So a server that lives and reads nothing more keeps whoever sends it something
+waiting without limit: a request's own limit counts from when it was sent. `DisposeAsync` too, whose `shutdown` is sent before
+the process is killed. It was so before the Kotlin server had Wayfarer's model. The Kotlin server's client stops such a server after a minute (`JvmLanguageClient.LongestSend`);
+Java's was left as it is, as JDT LS may read nothing for a while as it makes its projects, and nobody measured for how long.
+It needs that measurement, and then the same limit.
 
 ## Kotlin server: its index cache grows (2026-12-17)
 

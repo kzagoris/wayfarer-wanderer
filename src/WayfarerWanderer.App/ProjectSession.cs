@@ -37,6 +37,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         Func<RunToolWindow>? runWindow = null, IWorkspaceImporter? evaluates = null, JvmBuild? builds = null, string? cache = null)
     {
         build = builds ?? new JvmBuild();
+        build.Ended += () => OnUi(() => BuildRan?.Invoke());
         launch = new JvmLaunch(build);
         Root = Path.GetFullPath(root);
         this.runWindow = runWindow;
@@ -57,7 +58,12 @@ public sealed partial class ProjectSession : IAsyncDisposable
         CommitMessages = new CommitMessages(GitKept);
         importer = new WorkspaceImportSession(evaluates, cacheFile);
         // Off the thread it is told on: the session tells nothing else meanwhile, and closing it waits.
-        importer.InputsChanged += () => IdeErrors.Observe(Task.Run(ReimportAsync));
+        importer.InputsChanged += () => IdeErrors.Observe(Task.Run(async () =>
+        {
+            try { await ReimportAsync(); }
+            // A build file that is wrong is no fault of the IDE's, and ImportEnded has told of it.
+            catch (ProjectHostFailed) { }
+        }));
         importer.Prepared += snapshot => OnUi(() =>
         {
             if (!lifetime.IsCancellationRequested && ReferenceEquals(snapshot, Snapshot)) AnswersReady?.Invoke(snapshot);
@@ -102,6 +108,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     /// <summary>A build ran to its end, passed (true) or failed: not one cancelled. On the UI thread.</summary>
     public event Action<bool>? BuildEnded;
+
+    /// <summary>The build tool ran and ended, for a build, a run, a debugged or profiled program, tests or a preview, however it did, stopped too: what it made is on the disk. On the UI thread.</summary>
+    internal event Action? BuildRan;
 
     /// <summary>A test run ended, not one cancelled. On the UI thread.</summary>
     public event Action<TestRunResult>? TestsEnded;
@@ -680,7 +689,12 @@ public sealed partial class ProjectSession : IAsyncDisposable
     {
         Interlocked.CompareExchange(ref operation, null, ended);
         ended.Dispose();
+        // A program started by the build tool was built by it too, and no build of its own told of that.
+        OnUi(() => BuildRan?.Invoke());
     }
+
+    /// <summary>Whether a build goes on, whose end <see cref="BuildRan"/> tells: not so of a program that the build tool runs, which was built first and may run for hours.</summary>
+    internal bool IsBuilding => build.IsRunning;
 
     internal CancellationTokenSource BeginOperationForAgent(CancellationToken cancellationToken = default) =>
         BeginOperation(cancellationToken);

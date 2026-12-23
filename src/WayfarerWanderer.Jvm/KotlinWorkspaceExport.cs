@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Passenger.Core;
 
@@ -21,7 +22,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
     /// <summary>The most that is written: a project ten times Elasticsearch's size fits.</summary>
     public const int MostBytes = 64 * 1024 * 1024;
 
-    private const string Closed = "The project was closed.", Newer = "A newer model of the project took its place.",
+    private const string Closed = "The project was closed.", Newer = "A newer model of the project took its place.", Changed = "It is not what was written any more.",
         Old = "The model it was last given, if any, stands and is out of date.", Stale = "The project's build files changed since its model was read, and by that none of its Kotlin can be told to the Kotlin server. " + Old;
 
     private readonly string root;
@@ -53,8 +54,13 @@ internal sealed class KotlinWorkspaceExport : IDisposable
     internal Action<long>? Filling { get; set; }
 
     /// <summary>Makes the workspace of a session's model as the disk is now and puts it in the file, where the session has that model still as it does
-    /// and nothing was asked for since: whatever becomes of a later ask, this one gave way to it. A cancelled one throws <see cref="OperationCanceledException"/>.</summary>
-    public async Task<KotlinWritten> WriteAsync(WorkspaceImportSession.ModelHold hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null, CancellationToken cancel = default)
+    /// and nothing was asked for since: whatever becomes of a later ask, this one gave way to it. A cancelled one throws <see cref="OperationCanceledException"/>.
+    /// <para>The same bytes are written beside, once, to be kept where a server takes them (<see cref="Keep"/>).</para></summary>
+    /// <param name="hold">The model.</param>
+    /// <param name="classes">The folders of classes compiled of other languages, by their source set.</param>
+    /// <param name="whyNot">Asked with all written, right before it takes the file's place, of what is to come of this and what tells its bytes: why it may not, or null.</param>
+    /// <param name="cancel">Gives it up.</param>
+    public async Task<KotlinWritten> WriteAsync(WorkspaceImportSession.ModelHold hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null, Func<KotlinWritten, string, string?>? whyNot = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(hold);
         cancel.ThrowIfCancellationRequested();
@@ -69,7 +75,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
         try
         {
             WorkspaceQueries queries = await JvmLanguageClient.QueriesAsync(hold.Snapshot, cancel).ConfigureAwait(false);
-            return await Task.Run(() => Write(hold, queries, classes, revision, cancel), cancel).ConfigureAwait(false);
+            return await Task.Run(() => Write(hold, queries, classes, revision, whyNot, cancel), cancel).ConfigureAwait(false);
         }
         // What an import says of a build may be anything; the last good file stands.
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException)
@@ -83,7 +89,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
         lock (gate) return new(last, false, why, made);
     }
 
-    private KotlinWritten Write(WorkspaceImportSession.ModelHold hold, WorkspaceQueries queries, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, long revision, CancellationToken cancel)
+    private KotlinWritten Write(WorkspaceImportSession.ModelHold hold, WorkspaceQueries queries, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, long revision, Func<KotlinWritten, string, string?>? whyNot, CancellationToken cancel)
     {
         KotlinProjection made = KotlinWorkspaceModels.Of(queries.Observing(JvmObserved.Read(hold.Snapshot, classes: classes, cancel: cancel), cancel), cancel: cancel);
         if (made.Workspace is not { } workspace)
@@ -94,16 +100,24 @@ internal sealed class KotlinWorkspaceExport : IDisposable
         string? late = Ended(hold.End) ?? folder.WhyNot() ?? (none is not null && hold.IsStale ? Stale : null);
         lock (gate) late ??= WhyNot(revision);
         if (late is not null) return Not(late, made);
+        KotlinWritten written = new(revision, true, none, made);
+        bool isPut = false;
         try
         {
+            string? print = null;
             AtomicFile.Write(File, stream =>
             {
-                using Bounded bounded = new(stream, most, cancel, () => Filling?.Invoke(revision));
-                JsonSerializer.Serialize(bounded, workspace, KotlinWorkspace.Json);
-            }, OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite, AtomicFile.Temporary, (temporary, file) =>
+                using FileStream beside = new(folder.Next, Beside());
+                using SHA256 hash = SHA256.Create();
+                using (CryptoStream hashed = new(beside, hash, CryptoStreamMode.Write))
+                using (Bounded bounded = new(stream, hashed, most, cancel, () => Filling?.Invoke(revision)))
+                    JsonSerializer.Serialize(bounded, workspace, KotlinWorkspace.Json);
+                print = Convert.ToHexString(hash.Hash!);
+            }, Own, AtomicFile.Temporary, (temporary, file) =>
             {
                 Replacing?.Invoke(revision);
-                late = folder.WhyNot();
+                cancel.ThrowIfCancellationRequested();
+                late = Ended(hold.End) ?? folder.WhyNot() ?? whyNot?.Invoke(written, print!);
                 // The session first, then this: nothing here asks the session with its own gate held.
                 late = Ended(hold.Put(() =>
                 {
@@ -113,7 +127,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
                         late = WhyNot(revision) ?? late ?? (none is not null && hold.IsStale ? Stale : null);
                         if (late is not null) return;
                         AtomicFile.Move(temporary, file);
-                        last = revision;
+                        (last, isPut) = (revision, true);
                     }
                 })) ?? late;
                 if (late is not null) throw new LateException();
@@ -124,12 +138,31 @@ internal sealed class KotlinWorkspaceExport : IDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Not("The Kotlin server's workspace could not be written: " + Secrets.WithoutAny(error.Message), made); }
         finally
         {
+            if (!isPut) Forget(folder.Next);
             // Closed while the temporary file was there, the folder could not go.
             bool over;
             lock (gate) over = closed;
             if (over) folder.Dispose();
         }
-        return new(revision, true, none, made);
+        return written;
+    }
+
+    private static UnixFileMode? Own => OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    private static FileStreamOptions Beside()
+    {
+        FileStreamOptions made = new() { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) made.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return made;
+    }
+
+    private static void Forget(string copy)
+    {
+        try { System.IO.File.Delete(copy); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The next write takes its place, or the folder's end.
+        }
     }
 
     /// <summary>Whether all there is of Kotlin is Android modules whose variants were read, none of which has the name asked for: not where any of it
@@ -140,7 +173,8 @@ internal sealed class KotlinWorkspaceExport : IDisposable
     /// <summary>Why a revision may not take the place of the one there, for the export's own part; null where it may. Asked with the gate held.</summary>
     private string? WhyNot(long revision) => closed ? Closed : revision != asked ? Newer : null;
 
-    private static string? Ended(HoldEnd end) => end switch
+    /// <summary>Why nothing of a model may be given any more, in words; null where it may.</summary>
+    internal static string? Ended(HoldEnd end) => end switch
     {
         HoldEnd.None => null,
         HoldEnd.Closed => Closed,
@@ -148,6 +182,99 @@ internal sealed class KotlinWorkspaceExport : IDisposable
         HoldEnd.Left => "Another project was opened since, or the project's trust was taken back.",
         _ => Newer,
     };
+
+    /// <summary>Keeps the bytes that are told by <paramref name="print"/>, in place of those kept before, to be put back later (<see cref="PutBack"/>): the copy written with them, or where
+    /// that is not it any more, the file. Answers why not, in words; null where they are kept. Not beside a write.</summary>
+    public string? Keep(string print) => PrintOf(folder.Kept) == print ? null : Change(() =>
+    {
+        if (PrintOf(folder.Next) == print) AtomicFile.Move(folder.Next, folder.Kept);
+        else Copy(File, folder.Kept, print, AtomicFile.Move);
+    });
+
+    /// <summary>Puts what was kept in the file's place, and keeps it, where it is still what <paramref name="print"/> tells. Answers why not, in words; null where it did. Not beside a write.</summary>
+    public string? PutBack(string print) => Change(() =>
+    {
+        Copy(folder.Kept, File, print, (temporary, file) =>
+        {
+            lock (gate)
+            {
+                if (closed) throw new IOException(Closed);
+                AtomicFile.Move(temporary, file);
+            }
+        });
+        Forget(folder.Next);
+    });
+
+    /// <summary>Told as a copy is about to take its place; for tests.</summary>
+    internal Action? Copied { get; set; }
+
+    private void Copy(string from, string to, string print, Action<string, string> put)
+    {
+        string? copied = null;
+        AtomicFile.Write(to, stream =>
+        {
+            using FileStream read = System.IO.File.OpenRead(from);
+            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buffer = new byte[81920];
+            long all = 0;
+            for (int length; (length = read.Read(buffer)) > 0;)
+            {
+                if ((all += length) > most) throw new IOException(Changed);
+                lock (gate) if (closed) throw new IOException(Closed);
+                hash.AppendData(buffer, 0, length);
+                stream.Write(buffer, 0, length);
+            }
+            copied = Convert.ToHexString(hash.GetHashAndReset());
+        }, Own, AtomicFile.Temporary, (temporary, file) =>
+        {
+            if (copied != print) throw new IOException(Changed);
+            Copied?.Invoke();
+            // It was looked at before the copy too: that took a while.
+            if (folder.WhyNot() is { } why) throw new IOException(why);
+            put(temporary, file);
+        });
+    }
+
+    /// <summary>Takes the file and the copies away: no server is to read any.</summary>
+    public string? Withdraw() => Change(() =>
+    {
+        last = 0;
+        System.IO.File.Delete(File);
+        System.IO.File.Delete(folder.Kept);
+        System.IO.File.Delete(folder.Next);
+    });
+
+    /// <summary>What tells the file's bytes from others; null where there is no file to read, or one larger than is written.</summary>
+    public string? Print() => PrintOf(File);
+
+    private string? PrintOf(string path)
+    {
+        try
+        {
+            using FileStream file = System.IO.File.OpenRead(path);
+            return file.Length > most ? null : Convert.ToHexString(SHA256.HashData(file));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private string? Change(Action change)
+    {
+        lock (gate) if (closed) return Closed;
+        if (folder.WhyNot() is { } why) return why;
+        try
+        {
+            change();
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Secrets.WithoutAny(error.Message); }
+        finally
+        {
+            // Closed meanwhile, the folder could not go.
+            bool over;
+            lock (gate) over = closed;
+            if (over) folder.Dispose();
+        }
+    }
 
     /// <summary>Ends the session: no write after it puts anything there, and what there is goes.</summary>
     public void Dispose()
@@ -165,7 +292,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
     private sealed class TooLargeException : Exception;
 
     /// <summary>What is written through it, up to so many bytes and for as long as it is not cancelled.</summary>
-    private sealed class Bounded(Stream to, int most, CancellationToken cancel, Action filling) : Stream
+    private sealed class Bounded(Stream to, Stream beside, int most, CancellationToken cancel, Action filling) : Stream
     {
         private long written;
 
@@ -176,6 +303,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
             cancel.ThrowIfCancellationRequested();
             if (written + buffer.Length > most) throw new TooLargeException();
             to.Write(buffer);
+            beside.Write(buffer);
             if (written == 0) filling();
             written += buffer.Length;
         }

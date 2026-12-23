@@ -1239,8 +1239,8 @@
       ],
       "additionalVisibleModuleNames": [
         "multiplatform-fixture.shared.jsMain",
-        "multiplatform-fixture.shared.webMain",
-        "multiplatform-fixture.shared.commonMain"
+        "multiplatform-fixture.shared.commonMain",
+        "multiplatform-fixture.shared.webMain"
       ],
       "productionOutputPath": null,
       "testOutputPath": null,
@@ -1313,8 +1313,8 @@
         "multiplatform-fixture.shared.commonTest"
       ],
       "additionalVisibleModuleNames": [
-        "multiplatform-fixture.shared.jvmMain",
-        "multiplatform-fixture.shared.commonMain"
+        "multiplatform-fixture.shared.commonMain",
+        "multiplatform-fixture.shared.jvmMain"
       ],
       "productionOutputPath": null,
       "testOutputPath": null,
@@ -1387,9 +1387,9 @@
         "multiplatform-fixture.shared.commonTest"
       ],
       "additionalVisibleModuleNames": [
+        "multiplatform-fixture.shared.commonMain",
         "multiplatform-fixture.shared.wasmJsMain",
-        "multiplatform-fixture.shared.webMain",
-        "multiplatform-fixture.shared.commonMain"
+        "multiplatform-fixture.shared.webMain"
       ],
       "productionOutputPath": null,
       "testOutputPath": null,
@@ -1458,8 +1458,8 @@
         "multiplatform-fixture.shared.commonTest"
       ],
       "additionalVisibleModuleNames": [
-        "multiplatform-fixture.shared.webMain",
-        "multiplatform-fixture.shared.commonMain"
+        "multiplatform-fixture.shared.commonMain",
+        "multiplatform-fixture.shared.webMain"
       ],
       "productionOutputPath": null,
       "testOutputPath": null,

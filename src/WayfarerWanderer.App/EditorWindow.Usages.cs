@@ -24,7 +24,7 @@ public sealed partial class EditorWindow
     private CancellationTokenSource? explicitHighlightAsk;
 
     /// <summary>The shown file's server, and whether it was ready, when its resting-caret usages were last asked for.</summary>
-    private (JvmLanguageClient? Client, bool Ready) usagesHeard;
+    private (JvmLanguageClient? Client, (bool Ready, long Model) By) usagesHeard;
 
     /// <summary>How long the caret rests on a name before its uses in the file are highlighted.</summary>
     internal static TimeSpan UsageHighlightDelay { get; set; } = TimeSpan.FromMilliseconds(220);
@@ -124,11 +124,11 @@ public sealed partial class EditorWindow
     private void UsagesWhenServerChanged()
     {
         if (SourcePath is not { } path || RunningServerFor(path) is not { } client
-            || usagesHeard == (client, client.IsReady))
+            || usagesHeard == (client, client.AnswersBy))
         {
             return;
         }
-        usagesHeard = (client, client.IsReady);
+        usagesHeard = (client, client.AnswersBy);
         if (!Editor.UsagesKept)
         {
             AskUsageOnceRested();
@@ -329,7 +329,7 @@ public sealed partial class EditorWindow
         {
             if (ReferenceEquals(explicitHighlightAsk, asking) && !asking.IsCancellationRequested)
             {
-                StatusText = "No usages found in this file";
+                StatusText = NotYet(error) ?? "No usages found in this file";
             }
         }
         finally
@@ -438,8 +438,8 @@ public sealed partial class EditorWindow
             && ReferenceEquals(text.Snapshot, snapshot)
             && (expectedCaret is null || Editor.Selections.Primary.Caret == expectedCaret.Value);
 
-        IReadOnlyList<JvmLocation>? found = await ReferencesExcludingDeclarationAsync(path, at, semanticLifetime.Token);
-        if (!StillSame())
+        (bool answered, IReadOnlyList<JvmLocation>? found) = await AnsweredAsync(ReferencesExcludingDeclarationAsync(path, at, semanticLifetime.Token), StillSame);
+        if (!answered || !StillSame())
         {
             return null;
         }
@@ -511,8 +511,8 @@ public sealed partial class EditorWindow
         bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && Shows(editor, text)
             && ReferenceEquals(text.Snapshot, snapshot) && Editor.Selections.Primary.Caret == offset;
 
-        IReadOnlyList<JvmLocation>? found = await ReferencesExcludingDeclarationAsync(path, at, semanticLifetime.Token);
-        if (!StillSame())
+        (bool answered, IReadOnlyList<JvmLocation>? found) = await AnsweredAsync(ReferencesExcludingDeclarationAsync(path, at, semanticLifetime.Token), StillSame);
+        if (!answered || !StillSame())
         {
             return;
         }
@@ -595,8 +595,8 @@ public sealed partial class EditorWindow
             && ReferenceEquals(text.Snapshot, snapshot)
             && (expectedCaret is null || Editor.Selections.Primary.Caret == expectedCaret.Value);
 
-        IReadOnlyList<JvmLocation>? found = await sought.Find(semanticLifetime.Token);
-        if (!StillSame())
+        (bool answered, IReadOnlyList<JvmLocation>? found) = await AnsweredAsync(sought.Find(semanticLifetime.Token), StillSame);
+        if (!answered || !StillSame())
         {
             return;
         }
@@ -646,6 +646,7 @@ public sealed partial class EditorWindow
             }
             return await LanguageSession.ReferencesAsync(path, at.Line, at.Column, includeDeclaration, cancel);
         }
+        catch (KotlinAnswerNotCurrentException) { throw; }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
             return null;
@@ -669,6 +670,8 @@ public sealed partial class EditorWindow
         {
             definitions = await LanguageSession.DefinitionsAsync(path, at.Line, at.Column, cancel);
         }
+        // Without them the declaration would be counted as a usage.
+        catch (KotlinAnswerNotCurrentException) { throw; }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException or OperationCanceledException)
         {
             if (cancel.IsCancellationRequested)
@@ -695,6 +698,7 @@ public sealed partial class EditorWindow
             }
             return await LanguageSession.ImplementationsAsync(path, at.Line, at.Column, cancel);
         }
+        catch (KotlinAnswerNotCurrentException) { throw; }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
             return null;

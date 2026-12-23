@@ -11,7 +11,7 @@ public sealed partial class EditorWindow
 {
     private readonly List<string> missingLanguageServers = [];
     private readonly HashSet<string> dismissedLanguageServers = new(StringComparer.Ordinal);
-    private KotlinLanguageServerExpiredException? expiredKotlinServer;
+    private KotlinLanguageServerUnusableException? expiredKotlinServer;
 
     private CancellationTokenSource? serverDownload;
     private string? downloadingLanguage;
@@ -72,7 +72,7 @@ public sealed partial class EditorWindow
         }
     }
 
-    public void NoteExpiredKotlinLanguageServer(KotlinLanguageServerExpiredException expired)
+    public void NoteExpiredKotlinLanguageServer(KotlinLanguageServerUnusableException expired)
     {
         expiredKotlinServer = expired;
         NoteMissingLanguageServer("kotlin");
@@ -121,7 +121,7 @@ public sealed partial class EditorWindow
         else if (expiredHome is not null)
         {
             string instruction = manual ? $" Update the installation at {expiredHome} or unset {KotlinServerInstalls.Variable}, then reopen Wayfarer." : "";
-            LanguageServerBannerText.Text = $"The installed {server} build has expired.{instruction}{more}";
+            LanguageServerBannerText.Text = (expiredKotlinServer is KotlinLanguageServerExpiredException ? $"The installed {server} build has expired." : expiredKotlinServer!.Message) + instruction + more;
         }
         else
         {

@@ -97,6 +97,8 @@ public sealed partial class EditorWindow
             {
                 UnawaitedWork.Observe(java.FilesChangedAsync(paths, sentSources.ContainsKey, semanticLifetime.Token));
             }
+            // What a program that the build tool runs, or a terminal, has generated: a build of the IDE's own tells of that as it ends.
+            if (Session is { IsBuilding: false }) UnawaitedWork.Observe(TakeKotlinBuiltAsync());
         }));
         Vcs.SaveFirst = SaveAllFirstAsync;
         Vcs.WhyNotRemoveElsewhere = WhyNotRemoveWorktree;

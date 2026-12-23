@@ -242,9 +242,14 @@ public sealed partial class EditorWindow
             snapshotBefore = new TextDocument(disk.Text).Snapshot;
         }
 
+        JvmAnswerMark? mark = null;
         void EnsureStillValid(string actionTitle, bool checkOriginalSnapshot = true)
         {
             cancel.ThrowIfCancellationRequested();
+            if (mark?.WhyNot is { } gone)
+            {
+                throw new KotlinAnswerNotCurrentException($"'{actionTitle}' was not applied: {gone}");
+            }
             if (WorkspaceGeneration != expectedGeneration || !ReferenceEquals(Session, expectedSession))
             {
                 throw new InvalidOperationException($"'{actionTitle}' was not applied: the open folder changed meanwhile");
@@ -266,10 +271,11 @@ public sealed partial class EditorWindow
         {
             string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
             activeClient = await AgentServerAsync(language, say, cancel);
-            rawActions = await AskServerForAgentAsync(full, client =>
+            rawActions = await AskServerForAgentAsync(full, async client =>
             {
                 activeClient = client;
-                return JvmLanguageSession.CodeActionsAsync(client, full,
+                mark = await client.MarkAsync(isNewest: true, cancel);
+                return await JvmLanguageSession.CodeActionsAsync(client, full,
                     snapshotBefore.GetPosition(range.Start).Line, snapshotBefore.GetPosition(range.Start).Column,
                     snapshotBefore.GetPosition(range.End).Line, snapshotBefore.GetPosition(range.End).Column,
                     ServerDiagnostics(full, snapshotBefore, problems), only, cancel);
@@ -306,7 +312,7 @@ public sealed partial class EditorWindow
 
         if (workspaceEdit is null && command is null && chosen.Unresolved is { } unresolved)
         {
-            JsonElement resolved = await ResolveQuickFixAsync(full, unresolved, cancel);
+            JsonElement resolved = await ResolveQuickFixAsync(full, unresolved, mark, cancel);
             EnsureStillValid(chosen.Title);
             workspaceEdit = ExtractWorkspaceEdit(resolved);
             command = ExtractServerCommand(resolved);
@@ -327,7 +333,7 @@ public sealed partial class EditorWindow
         {
             Func<string, JsonElement?, Func<JsonElement, Task<bool>>, CancellationToken, Task<JsonElement>>? runner =
                 activeClient is not null
-                    ? activeClient.ExecuteCommandAsync
+                    ? (name, given, apply, stop) => activeClient.ExecuteCommandAsync(name, given, apply, stop, mark)
                     : null;
             if (runner is null)
             {
@@ -491,10 +497,13 @@ public sealed partial class EditorWindow
         JsonElement? Unresolved,
         (string Command, JsonElement? Arguments)? Command)
     {
+        /// <summary>What the server's answer that it came in is of; null where that is not known.</summary>
+        public JvmAnswerMark? Mark { get; init; }
+
         public string Shown => Kind is { Length: > 0 } k ? $"{Title} [{k}]" : Title;
     }
 
-    private static List<RefactorCandidate> ParseRefactorCandidates(JsonElement answer, string normalized)
+    private static List<RefactorCandidate> ParseRefactorCandidates(JsonElement answer, string normalized, JvmAnswerMark? mark = null)
     {
         if (answer.ValueKind != JsonValueKind.Array)
         {
@@ -527,7 +536,7 @@ public sealed partial class EditorWindow
             {
                 continue;
             }
-            candidates.Add(new RefactorCandidate(title, kind, preferred, edit, unresolved, cmd));
+            candidates.Add(new RefactorCandidate(title, kind, preferred, edit, unresolved, cmd) { Mark = mark });
         }
         return [.. candidates.OrderByDescending(c => c.Preferred).ThenBy(c => c.Title, StringComparer.Ordinal)];
     }

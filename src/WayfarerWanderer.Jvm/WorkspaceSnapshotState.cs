@@ -539,6 +539,17 @@ public sealed class WorkspaceImportSession : IDisposable
     {
         public WorkspaceSnapshot Snapshot => snapshot;
 
+        private (WorkspaceImportSession Session, int Opened, long Revision) Place => (session, opened, revision);
+
+        /// <summary>Whether the session accepted this model before that one, or had this one's folder open before: whichever of the two is asked with later.</summary>
+        public bool IsBefore(ModelHold other) => ReferenceEquals(session, other.Place.Session) && (opened, revision).CompareTo((other.Place.Opened, other.Place.Revision)) < 0;
+
+        /// <summary>Whether that model is this one: taken hold of twice.</summary>
+        public bool IsSame(ModelHold other) => Place == other.Place;
+
+        /// <summary>Whether the session accepted another model since, of the same folder still open. It is so from that very moment, and asks the disk nothing.</summary>
+        public bool IsReplaced { get { lock (session.gate) return !session.disposed && opened == session.epoch && revision != session.accepted; } }
+
         /// <summary>Why nothing of it may be put anywhere any more; <see cref="HoldEnd.None"/> where it may.</summary>
         public HoldEnd End
         {

@@ -78,12 +78,12 @@ public sealed class KotlinWorkspaceModelTests
     /// evaluates the build, and what counts that for the other tests sees it.</summary>
     [Theory(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests), Skip = NoServer)]
     [InlineData("gradle")]
-    [InlineData("maven")]
+    [InlineData("maven", Skip = "kotlin-lsp 271.4960.0 cannot import a Maven project by itself here: docs/todo.md, Kotlin server.")]
     public Task TheServersOwnExportIsTheOneKept(string system) => InAsync(system, async project =>
     {
         KotlinSdk ours = Assert.Single(KotlinWorkspaceModels.Of((await project.ImportAsync()).Snapshot.Queries).Workspace!.Sdks);
         await using KotlinModelServer server = await KotlinModelServer.StartAsync(project.Root, null, project.State, 0, Cancel);
-        await Wait.UntilAsync(() => server.HasImported, "the server's own import", () => server.Said, TimeSpan.FromMinutes(2));
+        await server.ImportsItselfAsync();
         project.Counts(1, "the server's own import");
         (string raw, string text) = await KotlinExportProjects.ExportedAsync(server, project.Root, system, Cancel);
         Tell($"kotlin-lsp {Path.GetFileName(JvmLanguageServers.KotlinHome())}; started: {server.Started}");
@@ -208,8 +208,8 @@ public sealed class KotlinWorkspaceModelTests
         await GenerateAsync();
         await server.ErrsAsync(main, generatedToo, Cancel);
 
-        (int shown, int empty, string[] wrong) = server.Published();
-        Tell($"{system}: of {shown} publications after a model was in force, {shown - empty - wrong.Length} said its errors, {empty} none, and {wrong.Length} others: {string.Join("; ", wrong)}");
+        (int shown, int empty, int late, string[] wrong) = server.Published();
+        Tell($"{system}: of {shown} publications after a model was in force, {shown - empty - late - wrong.Length} said its errors, {empty} none, {late} others that are asked about and not shown, and {wrong.Length} others: {string.Join("; ", wrong)}");
         Assert.True(shown > empty);
         Assert.Empty(wrong);
         project.Counts(0, "all of it");
@@ -236,7 +236,7 @@ public sealed class KotlinWorkspaceModelTests
             try
             {
                 await none.InForceAsync(1);
-                Assert.Contains("noProjectAtConfiguredPath", none.Model.Problem, StringComparison.Ordinal);
+                Assert.Equal("The Kotlin language server found no model to read.", none.Model.Problem);
                 Tell($"no file: {none.Model.Problem} after {none.Clock.Elapsed.TotalSeconds:0.0} s");
             }
             finally
@@ -263,7 +263,7 @@ public sealed class KotlinWorkspaceModelTests
             else await File.WriteAllTextAsync(export.File, body, Cancel);
             (KotlinApplied how, TimeSpan took) = await server.ApplyAsync(++revision, Cancel);
             Assert.Equal((KotlinApplied.Refused, 0L), (how, server.Model.InForce));
-            Assert.StartsWith("The Kotlin language server could not read the project's model: ", server.Model.Problem, StringComparison.Ordinal);
+            Assert.StartsWith("The Kotlin language server could not read the project's model.", server.Model.Problem, StringComparison.Ordinal);
             // What it answers now is shown to no one, whatever it is.
             Assert.False((await server.Model.AskAsync(main, either => server.PullAsync(main, either), Cancel)).IsCurrent);
             Tell($"{what}: {server.Model.Problem} after {took.TotalSeconds:0.00} s; of the file it says {(await server.PullAsync(main, Cancel) is { } now ? $"\"{string.Join(", ", now)}\"" : "nothing")}");

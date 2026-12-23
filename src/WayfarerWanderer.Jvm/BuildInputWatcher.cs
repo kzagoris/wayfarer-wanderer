@@ -11,6 +11,9 @@ public sealed class BuildInputWatcher : IDisposable
 {
     private static readonly string[] RootFiles = ["pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"];
 
+    /// <summary>Whether a folder has a file that Gradle's or Maven's build of it starts at.</summary>
+    internal static bool HasBuildFile(string root) => RootFiles.Any(name => File.Exists(Path.Combine(root, name)));
+
     private readonly List<FileSystemWatcher> watchers = [];
     private readonly Dictionary<string, JvmBuildInput?> watched = new(PathNames.Comparer);
     private readonly TimeSpan debounce;

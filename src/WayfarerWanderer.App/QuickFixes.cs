@@ -35,6 +35,9 @@ public sealed record QuickFix(string Title, string? Kind, bool Preferred, string
     /// <summary>The model it was offered in, which its workspace edit is of; null where that is not known.</summary>
     internal WorkspaceSnapshot? Of { get; init; }
 
+    /// <summary>What the server's answer that it came in is of; null where that is not known. Once that no longer stands the fix changes nothing.</summary>
+    internal JvmAnswerMark? Mark { get; init; }
+
     /// <summary>Whether it fixes a problem, as the card offers, rather than reworks code that is fine.</summary>
     public bool FixesProblem => Kind is null || Kind == "quickfix" || Kind.StartsWith("quickfix.", StringComparison.Ordinal);
 

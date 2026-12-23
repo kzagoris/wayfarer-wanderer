@@ -597,6 +597,26 @@ public sealed partial class JvmBuild
         Func<WorkspaceSnapshot?>? now = null,
         Action? starting = null)
     {
+        Interlocked.Increment(ref running);
+        try { return await RunHereAsync(snapshot, request, output, cancellationToken, now, starting).ConfigureAwait(false); }
+        finally
+        {
+            Interlocked.Decrement(ref running);
+            Ended?.Invoke();
+        }
+    }
+
+    private int running;
+
+    /// <summary>Whether a build goes on, which <see cref="Ended"/> will tell of.</summary>
+    public bool IsRunning => Volatile.Read(ref running) > 0;
+
+    /// <summary>A build ended, on any thread, however it did: one that failed or was stopped has made what it came to before.</summary>
+    public event Action? Ended;
+
+    private async Task<ProcessResult> RunHereAsync(WorkspaceSnapshot snapshot, JvmBuildRequest request, Action<ProcessOutput>? output, CancellationToken cancellationToken,
+        Func<WorkspaceSnapshot?>? now, Action? starting)
+    {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(request);
         WorkspaceTrust.Check(request.WorkspaceRoot);

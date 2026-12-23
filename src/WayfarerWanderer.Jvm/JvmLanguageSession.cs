@@ -7,7 +7,7 @@ namespace WayfarerWanderer.Jvm;
 /// asks of them. It owns the document-sync contract (a request is only made for text the server was sent), the Maven
 /// Kotlin-bridge refresh and its coalescing, and the typed semantic queries, including <c>jdt://</c> materialization.
 /// The transport beneath <see cref="JvmLanguageClient"/> is the seam: a process in production, memory in tests.</summary>
-public sealed class JvmLanguageSession : IAsyncDisposable
+public sealed partial class JvmLanguageSession : IAsyncDisposable
 {
     private readonly string root;
     private readonly string jdtSources;
@@ -26,9 +26,10 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     public JvmLanguageSession(string root, string jdtSources, string? cacheRoot,
         Func<string, CancellationToken, Task<JvmLanguageClient>> clientFor,
         Func<string, JvmLanguageClient?> runningFor,
-        Func<string, (int Version, string Text)?> sentTextFor)
+        Func<string, (int Version, string Text)?> sentTextFor, WorkspaceImportSession? imports = null)
     {
         this.root = root;
+        this.imports = imports;
         this.jdtSources = jdtSources;
         this.cacheRoot = cacheRoot;
         this.clientFor = clientFor;
@@ -482,10 +483,10 @@ public sealed class JvmLanguageSession : IAsyncDisposable
 
     /// <summary>Runs a server command, the edits it asks for meanwhile handed to <paramref name="applyEdit"/>.</summary>
     public async Task<JsonElement> ExecuteCommandAsync(string path, string command, JsonElement? arguments,
-        Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel)
+        Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel, JvmAnswerMark? of = null)
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
-        return await client.ExecuteCommandAsync(command, arguments, applyEdit, cancel).ConfigureAwait(false);
+        return await client.ExecuteCommandAsync(command, arguments, applyEdit, cancel, of).ConfigureAwait(false);
     }
 
     /// <summary>Runs a server command for <paramref name="path"/>'s language (<c>workspace/executeCommand</c>), the edits it
@@ -498,6 +499,14 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     }
 
     // ---- Kotlin class bridge ------------------------------------------------------------------------
+
+    /// <summary>The bridge's builds make what any other makes: the Kotlin server is told after each, and nobody waits for what it makes of that.</summary>
+    private JvmBuild BridgeBuild()
+    {
+        JvmBuild build = new();
+        build.Ended += () => UnawaitedWork.Observe(TakeBuiltAsync(CancellationToken.None));
+        return build;
+    }
 
     /// <summary>Refreshes the Kotlin classes the Java server sees, coalescing saves into one more refresh.
     /// <paramref name="report"/> hears a failure that is not cancellation.</summary>
@@ -513,7 +522,7 @@ public sealed class JvmLanguageSession : IAsyncDisposable
             bridgeJava = java;
             if (bridgeQueued) return;
             bridgeQueued = true;
-            bridge ??= new(cacheRoot: cacheRoot);
+            bridge ??= new(BridgeBuild(), cacheRoot);
             bridgeRefresh = RunAsync(bridgeRefresh, start.Task, bridge);
         }
         start.SetResult();
@@ -580,6 +589,7 @@ public sealed class JvmLanguageSession : IAsyncDisposable
             active = bridge;
             pending = bridgeRefresh;
         }
+        await CloseKotlinModelAsync().ConfigureAwait(false);
         active?.Dispose();
         try { await pending.ConfigureAwait(false); } catch (Exception) { /* its caller reported it */ }
     }

@@ -281,8 +281,9 @@ public sealed partial class EditorWindow
         }
         if (RunningLanguageClient("kotlin") is { } kotlin)
         {
-            await kotlin.ReloadModelAsync(snapshot, token);
+            await ReloadKotlinAsync(kotlin, snapshot, token);
         }
+        StartKotlinWithItsModel();
         RefreshLanguageClasses(forceCompile: true);
         if (LanguageSession.KotlinRefresh is { IsCompleted: false } bridge)
         {
@@ -396,7 +397,7 @@ public sealed partial class EditorWindow
             {
                 continue;
             }
-            ApplyDiagnostics(path, pulled, versionBefore);
+            ApplyDiagnostics(path, pulled, versionBefore, kotlin.DiagnosticsOf(path));
         }
         return true;
     }

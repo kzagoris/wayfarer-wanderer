@@ -41,6 +41,9 @@ public sealed partial class EditorWindow
         IReadOnlyList<CompletionChoice> Choices, bool Incomplete)
     {
         public IFileAssist? Assist { get; init; }
+
+        /// <summary>What the server's answer is of; null for what is none of its.</summary>
+        public JvmAnswerMark? Mark { get; init; }
     }
 
     /// <summary>How long typing a letter waits for the next before asking the server, so a word typed quickly asks once.</summary>
@@ -157,10 +160,12 @@ public sealed partial class EditorWindow
         semanticLifetime.Dispose();
         semanticLifetime = new();
         ForgetJavaOutOfMemory();
-        if (languageClients.Count != 0 || starting.Length != 0)
+        Task letGo = LetKotlinModelGo();
+        if (languageClients.Count != 0 || starting.Length != 0 || !letGo.IsCompleted)
         {
             stoppedLanguageClients = Task.WhenAll(languageClients.Values.Select(server => server.DisposeAsync().AsTask())
                 .Concat(starting.Select(WaitForCancelledStartAsync))
+                .Append(letGo)
                 .Append(stoppedLanguageClients.IsCompleted ? Task.CompletedTask : stoppedLanguageClients));
             UnawaitedWork.Observe(stoppedLanguageClients);
         }
@@ -194,7 +199,7 @@ public sealed partial class EditorWindow
             && (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || java.NeedsRestartFor(snapshot));
         foreach (var (language, client) in languageClients)
             if (!client.HasExited && (language != "java" || reloadJava && !freshJava))
-                UnawaitedWork.Observe(client.ReloadModelAsync(snapshot, token));
+                UnawaitedWork.Observe(language == "kotlin" ? ReloadKotlinAsync(client, snapshot, token) : client.ReloadModelAsync(snapshot, token));
         if (freshJava)
             UnawaitedWork.Observe(RestartJavaAfterImportAsync(token));
         RefreshLanguageClasses(forceCompile: true);
@@ -294,10 +299,10 @@ public sealed partial class EditorWindow
     /// Kotlin bridge and typed queries. Tests set one over an in-memory transport, crossing the same interface.</summary>
     public JvmLanguageSession LanguageSession
     {
-        get => languageSession ??= new JvmLanguageSession(Session?.Root ?? Folder ?? "", JdtSources, WorkspaceCacheRoot(),
+        get => languageSession ??= Following(new JvmLanguageSession(Session?.Root ?? Folder ?? "", JdtSources, WorkspaceCacheRoot(),
             (path, cancel) => LanguageClientAsync(path, cancel),
             language => languageClients.TryGetValue(language, out JvmLanguageClient? client) && !client.HasExited ? client : null,
-            path => sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) ? (sent.Version, sent.Text.ToString()) : null);
+            path => sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) ? (sent.Version, sent.Text.ToString()) : null, Session?.Imports) { KotlinServer = KotlinServer, KotlinModelOptions = KotlinModelOptions });
         set
         {
             languageSession = value;
@@ -318,6 +323,7 @@ public sealed partial class EditorWindow
     /// says nothing here; the first ask tries again and reports why.</summary>
     private void StartLanguageServers()
     {
+        StartKotlinWithItsModel();
         if (!StartsLanguageServersOnOpen || Session is not { IsTrusted: true, Snapshot: { } snapshot } session) return;
         CancellationToken lifetime = semanticLifetime.Token;
         UnawaitedWork.Observe(StartAsync());
@@ -382,8 +388,10 @@ public sealed partial class EditorWindow
     private async Task RunSemanticAsync(Func<Task> action)
     {
         semanticBusy = true;
+        CancellationToken lifetime = semanticLifetime.Token;
         try { await action(); }
         catch (OperationCanceledException) { }
+        catch (KotlinAnswerNotCurrentException none) { if (!lifetime.IsCancellationRequested) StatusText = none.Message; }
         catch (Exception error)
         {
             ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
@@ -463,11 +471,14 @@ public sealed partial class EditorWindow
             return starting;
         if (language == "kotlin" && expiredKotlinServer is { } knownExpired)
         {
-            if (JvmLanguageServers.TryFindHome(language) is { } home && PathNames.Same(knownExpired.Home, home))
+            if ((KotlinServer is { } stands ? stands().Home : JvmLanguageServers.TryFindHome(language)) is { } home && PathNames.Same(knownExpired.Home, home))
                 return Task.FromException<JvmLanguageClient>(knownExpired);
             expiredKotlinServer = null;
             ClearMissingLanguageServer(language);
         }
+        // Tried again once the project is read, and not at each ask until then.
+        if (language == "kotlin" && !restart && kotlinWithoutModel is { } none && Session is { IsImporting: false } unread && ReferenceEquals(unread.Snapshot, none.Of))
+            return Task.FromException<JvmLanguageClient>(none.Why);
         if (language == "java")
         {
             // Asked for by a person (or by an import of a changed project), it is tried anew.
@@ -502,9 +513,8 @@ public sealed partial class EditorWindow
             try
             {
                 // A server that could not take the project at all is followed by one with a fresh workspace.
-                JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot,
-                    language == "java" ? javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart) : WorkspaceCacheRoot(),
-                    language == "java" ? formatterAtStart : null, language == "java" ? javaHeap : null);
+                JvmLanguageClient client = language == "kotlin" ? await LanguageSession.StartKotlinAsync(WorkspaceCacheRoot(), lifetime)
+                    : await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
@@ -534,6 +544,7 @@ public sealed partial class EditorWindow
                         else UnawaitedWork.Observe(client.ReloadModelAsync(latest, lifetime));
                     }
                 }
+                if (language == "kotlin") KotlinStarted(client, lifetime);
                 ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(() =>
                 {
@@ -549,10 +560,15 @@ public sealed partial class EditorWindow
                 if (language == "java") RefreshLanguageClasses();
                 return client;
             }
-            catch (KotlinLanguageServerExpiredException expired)
+            catch (KotlinLanguageServerUnusableException expired)
             {
                 if (!lifetime.IsCancellationRequested)
                     NoteExpiredKotlinLanguageServer(expired);
+                throw;
+            }
+            catch (KotlinAnswerNotCurrentException none)
+            {
+                if (!lifetime.IsCancellationRequested) KotlinNotStarted(none, lifetime);
                 throw;
             }
             catch (LanguageServerHeldTooMuchException held)
@@ -701,6 +717,7 @@ public sealed partial class EditorWindow
                 return;
             }
             var client = await LanguageClientAsync(path, token);
+            JvmAnswerMark mark = await client.MarkAsync(isNewest: false, token);
             int caret = Editor.Selections.Primary.Caret;
             var snapshot = document.Snapshot;
             int wordStart = CompletionModel.WordStart(snapshot, caret);
@@ -717,12 +734,13 @@ public sealed partial class EditorWindow
             IReadOnlyList<CompletionChoice> localChoices = LocalTemplateChoices(document.Snapshot, path, wordStart,
                 Editor.Selections.Primary.Caret, parsed.Count);
             IReadOnlyList<CompletionChoice> choices = [.. parsed, .. localChoices];
-            completing = new(path, document, wordStart, client, choices, incomplete);
+            completing = new(path, document, wordStart, client, choices, incomplete) { Mark = mark };
             NarrowCompletion();
             if (completionPopup is not { IsOpen: true } && explicitly)
                 StatusText = choices.Count == 0 ? EmptyCompletionMessage(client, path) : "No suggestions match.";
         }
         catch (OperationCanceledException) { }
+        catch (KotlinAnswerNotCurrentException none) when (explicitly) { if (!token.IsCancellationRequested) StatusText = none.Message; }
         catch (Exception error) when (explicitly)
         {
             ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
@@ -795,7 +813,7 @@ public sealed partial class EditorWindow
             return;
         }
         JsonElement item = choice.Item;
-        if (!item.TryGetProperty("additionalTextEdits", out _) && item.TryGetProperty("data", out _) && session.Client is not null)
+        if (session.Mark?.WhyNot is null && !item.TryGetProperty("additionalTextEdits", out _) && item.TryGetProperty("data", out _) && session.Client is not null)
         {
             try
             {
@@ -810,6 +828,22 @@ public sealed partial class EditorWindow
         var snapshot = session.Document.Snapshot;
         int caret = Editor.Selections.Primary.Caret;
         if (caret < session.WordStart || CompletionModel.WordStart(snapshot, caret) != session.WordStart) return;
+        // Of another model by now: what a command puts in is left out whole, as the item's own edit then takes text away; else its own text goes in, without the import that model named.
+        bool isOwn = item.TryGetProperty("wayfarerTemplate", out _) || item.TryGetProperty("wayfarerPostfix", out _);
+        if (!isOwn && session.Mark?.WhyNot is { } gone)
+        {
+            if (item.TryGetProperty("command", out JsonElement by) && by.ValueKind == JsonValueKind.Object)
+            {
+                StatusText = $"The suggestion was not inserted: {gone}";
+                Editor.Focus();
+                return;
+            }
+            if (item.TryGetProperty("additionalTextEdits", out _))
+            {
+                StatusText = $"The suggestion was inserted without its import: {gone}";
+                item = JsonSerializer.SerializeToElement(item.EnumerateObject().Where(part => part.Name != "additionalTextEdits").ToDictionary(part => part.Name, part => part.Value));
+            }
+        }
         // A template or postfix item of our own: expanded by Snippet.Parse from its text, not the item's.
         string language = TemplateLanguage(session.Path) ?? string.Empty;
         if (item.TryGetProperty("wayfarerTemplate", out JsonElement templateKey) && templateKey.GetString() is { } key)
@@ -880,7 +914,7 @@ public sealed partial class EditorWindow
         try
         {
             await client.ExecuteCommandAsync(name, arguments,
-                edit => Dispatcher.UIThread.InvokeAsync(() => ApplyCompletionEdit(editor, session, item, edit)).GetTask(), running.Token);
+                edit => Dispatcher.UIThread.InvokeAsync(() => ApplyCompletionEdit(editor, session, item, edit)).GetTask(), running.Token, session.Mark);
         }
         catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
         {
@@ -896,7 +930,7 @@ public sealed partial class EditorWindow
     /// refused for another file, or where the text is no longer what the server last read.</summary>
     private bool ApplyCompletionEdit(CodeEditor editor, CompletionSession session, JsonElement item, JsonElement edit)
     {
-        if (SourcePath != session.Path || !Shows(editor, session.Document) || Session?.Snapshot is not { } snapshot ||
+        if (SourcePath != session.Path || !Shows(editor, session.Document) || session.Mark?.WhyNot is not null || Session?.Snapshot is not { } snapshot ||
             !sentSources.TryGetValue(session.Path, out var sent) || sent.Text.ToString() != session.Document.Snapshot.ToString())
             return false;
         Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(edit, snapshot.Root, path => sentSources.TryGetValue(path, out var known) ? known.Version : null);
@@ -960,8 +994,10 @@ public sealed partial class EditorWindow
         var snapshot = Session!.Snapshot;
         string root = Session.Root;
         var versions = OpenSourcePaths.ToDictionary(p => p, p => FindOpenDocument(p)!.Version, PathNames.Comparer);
+        List<JvmAnswerMark> marks = [];
         Validate();
         var client = await LanguageClientAsync(path, token);
+        marks.Add(await client.MarkAsync(isNewest: true, token));
         var result = await client.RequestAsync("textDocument/rename", new { textDocument = DocumentId(path), position = Point(caret), newName }, token);
         Validate();
         // What is open is read here, and the files and what becomes of them off the window's thread: none is changed before Validate, which is asked again.
@@ -988,7 +1024,7 @@ public sealed partial class EditorWindow
         {
             // What was found is added where all of it was.
             Dictionary<string, List<TextEdit>> found = files.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), PathNames.Comparer);
-            (bool coordinated, string? note, bool whole) = await CoordinateMixedRenameAsync(snapshot, root, found, texts, newName, token);
+            (bool coordinated, string? note, bool whole) = await CoordinateMixedRenameAsync(snapshot, root, found, texts, newName, marks, token);
             if (coordinated)
             {
                 files = found;
@@ -1054,6 +1090,8 @@ public sealed partial class EditorWindow
             WorkspaceTrust.Check(root);
             if (Session?.WhyNotWhole() is { } older)
                 throw new InvalidOperationException($"Nothing was renamed. {older}.");
+            if (Gone(marks) is { } gone)
+                throw new KotlinAnswerNotCurrentException($"Nothing was renamed. {gone}");
             if (!ReferenceEquals(Session?.Snapshot, snapshot) || SourcePath != path || !Shows(origin, document) ||
                 OpenSourcePaths.Count != versions.Count ||
                 versions.Any(kv => FindOpenDocument(kv.Key)?.Version != kv.Value))
@@ -1068,11 +1106,12 @@ public sealed partial class EditorWindow
     /// <param name="edits">The edits of each file, to which those found are added.</param>
     /// <param name="texts">The text of each file that its edits are of, to which those of the files found are added.</param>
     /// <param name="newName">The new name.</param>
+    /// <param name="marks">What the answers the rename is made of are of, to which those had here are added: each is to stand still as it is applied (<see cref="Gone"/>).</param>
     /// <param name="token">Stops it.</param>
     /// <returns>Whether the edits are whole now, what could not be told where they may not be, and whether every source was looked at; no note for a project
     /// known to be of one language.</returns>
     private async Task<(bool Coordinated, string? Note, bool Whole)> CoordinateMixedRenameAsync(WorkspaceSnapshot snapshot, string root, Dictionary<string, List<TextEdit>> edits,
-        Dictionary<string, string> texts, string newName, CancellationToken token)
+        Dictionary<string, string> texts, string newName, List<JvmAnswerMark> marks, CancellationToken token)
     {
         const string Unseen = "Not every source of the project could be looked at, so a use of the name in the other language may be left.";
         (IReadOnlyList<string> languages, bool all) = await SourceLanguagesAsync(snapshot, token);
@@ -1091,6 +1130,8 @@ public sealed partial class EditorWindow
                     note = await coordinator.CoordinateAsync(edits, newName, (file, at) => Dispatcher.UIThread.InvokeAsync(async () =>
                     {
                         JvmLanguageClient client = await LanguageClientAsync(file, token);
+                        // Where the name is used is asked as for navigation, but it is to change files.
+                        marks.Add(await client.MarkAsync(isNewest: true, token));
                         return await client.RequestAsync("textDocument/definition", new { textDocument = DocumentId(file), position = Point(at) }, token);
                     }));
                 }
@@ -1102,11 +1143,16 @@ public sealed partial class EditorWindow
                 return (note is null, note, true);
             }, token);
         }
+        // Which uses the other language has is not known: a rename without them would leave them as they are.
+        catch (KotlinAnswerNotCurrentException) { throw; }
         catch (Exception error) when (error is IOException or InvalidOperationException)
         {
             return (false, error.Message, true);
         }
     }
+
+    /// <summary>Why a change made of these answers is not to be applied any more; null while each stands.</summary>
+    private static string? Gone(List<JvmAnswerMark> marks) => marks.Select(mark => mark.WhyNot).FirstOrDefault(why => why is not null);
 
     /// <summary>Called as a rename's changes are worked out: a seam for tests.</summary>
     internal Action? RenamePlanning { get; set; }

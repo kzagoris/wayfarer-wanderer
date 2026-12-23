@@ -17,10 +17,7 @@ public sealed class LanguageServerHeldTooMuchException(HelperOverMemory over, Ex
 }
 
 public sealed class KotlinLanguageServerExpiredException(string home, Exception inner)
-    : IOException("The JetBrains Kotlin language server build has expired. Update it to start Kotlin code intelligence.", inner)
-{
-    public string Home { get; } = home;
-}
+    : KotlinLanguageServerUnusableException(home, "The JetBrains Kotlin language server build has expired. Update it to start Kotlin code intelligence.", inner);
 
 /// <summary>Uses user-installed or user-downloaded servers. No language-server binary or license is redistributed.</summary>
 public static class JvmLanguageServers
@@ -105,11 +102,11 @@ public static class JvmLanguageServers
 
     /// <param name="heap">The Java server's heap in MB; what its project needs (<see cref="JavaServerHeap"/>) when null.</param>
     public static ProcessStartInfo Command(string language, string root, string state, JdkEnvironment? environment = null,
-        WorkspaceSnapshot? snapshot = null, int? heap = null)
+        WorkspaceSnapshot? snapshot = null, int? heap = null, string? kotlinHome = null)
     {
         if (language == "kotlin")
         {
-            return ChildProcesses.Command(KotlinServerInstalls.Launcher(KotlinHome()), ["--stdio", "--system-path", state], root);
+            return ChildProcesses.Command(KotlinServerInstalls.Launcher(kotlinHome ?? KotlinHome()), ["--stdio", "--system-path", state], root);
         }
 
         string jdt = JdtHome();

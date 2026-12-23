@@ -290,7 +290,7 @@ internal static class KotlinExportProjects
                 Add(of, "platform", [kotlin["targetPlatform"]?.GetValue<string>() ?? "-"]);
                 Add(of, "arguments", [kotlin["additionalArguments"]?.GetValue<string>() ?? "-"]);
                 Add(of, "is of tests", [kotlin["isTestModule"]!.ToJsonString()]);
-                Add(of, "sees the internals of", Of(kotlin, "additionalVisibleModuleNames").Select(friend => Named(Text(friend))));
+                Add(of, "sees the internals of", Of(kotlin, "additionalVisibleModuleNames").Select(friend => Named(Text(friend))).Order(StringComparer.Ordinal)); // Who they are counts, and in no order: the server's is another in each version.
                 Add(of, "Kotlin", kotlin.AsObject().Where(pair => !Told.Contains(pair.Key)).OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {Inside(pair.Value)}"));
             }
         }

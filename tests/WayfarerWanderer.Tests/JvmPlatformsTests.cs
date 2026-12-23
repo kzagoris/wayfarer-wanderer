@@ -243,7 +243,7 @@ public sealed class JvmPlatformsTests
             Assert.Null(Kept(Of(Shared(), Android("debug", new HostDependencyModule("classes\0.jar", null, null, null)))));
             Assert.NotNull(Kept(plain));
             JsonNode old = JsonNode.Parse(File.ReadAllText(cache))!;
-            Assert.Equal(12, (int)old["version"]!);
+            Assert.Equal(13, (int)old["version"]!);
             old["version"] = 11;
             File.WriteAllText(cache, old.ToJsonString());
             Assert.Null(WorkspaceModelCache.Read(cache, root));
@@ -374,7 +374,7 @@ public sealed class JvmPlatformsTests
         }
     }
 
-    /// <summary>What version 11 kept is no model of this one's: the next open imports, and leaves one of version 12.</summary>
+    /// <summary>What version 11 kept is no model of this one's: the next open imports, and leaves one of version 13.</summary>
     [Fact]
     public async Task AWarmOpenOnAnOlderCacheImportsAndLeavesANewOne()
     {
@@ -401,7 +401,7 @@ public sealed class JvmPlatformsTests
             old["version"] = 11;
             await File.WriteAllTextAsync(cache, old.ToJsonString(), TestContext.Current.CancellationToken);
             Assert.Equal(1, await OpenAsync());
-            Assert.Equal(12, (int)JsonNode.Parse(await File.ReadAllTextAsync(cache, TestContext.Current.CancellationToken))!["version"]!);
+            Assert.Equal(13, (int)JsonNode.Parse(await File.ReadAllTextAsync(cache, TestContext.Current.CancellationToken))!["version"]!);
             Assert.Equal(0, await OpenAsync());
         }
         finally

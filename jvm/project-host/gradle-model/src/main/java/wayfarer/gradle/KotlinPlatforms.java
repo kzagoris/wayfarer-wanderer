@@ -485,14 +485,16 @@ final class KotlinPlatforms {
         roots.unwritten(unread, name);
         // The classes of the resources, which the plugin compiles against as a file and tells of no library.
         read(unread, name, "made", null, () -> {
-            String links = taskName(component, "process", "Resources");
-            Task link = project.getTasks().getNames().contains(links) ? project.getTasks().getByName(links) : null;
-            // A library's has none.
-            Object jar = link == null || KotlinCompiles.method(link, "getRClassOutputJar") == null ? null : ((Provider<?>) KotlinCompiles.get(link, "getRClassOutputJar")).getOrNull();
-            if (jar != null) {
-                String path = ((FileSystemLocation) jar).getAsFile().getAbsolutePath();
-                entries.add(WayfarerModelBuilder.entry(path, null, null, null));
-                made.add(generator(path, Collections.singletonList(WayfarerModelBuilder.taskPath(project, links))));
+            // An application's are linked, and a library's own only listed: another task writes them.
+            for (String links : new String[] {taskName(component, "process", "Resources"), taskName(component, "generate", "RFile")}) {
+                Task link = project.getTasks().getNames().contains(links) ? project.getTasks().getByName(links) : null;
+                Object jar = link == null || KotlinCompiles.method(link, "getRClassOutputJar") == null ? null : ((Provider<?>) KotlinCompiles.get(link, "getRClassOutputJar")).getOrNull();
+                if (jar != null) {
+                    String path = ((FileSystemLocation) jar).getAsFile().getAbsolutePath();
+                    entries.add(WayfarerModelBuilder.entry(path, null, null, null));
+                    made.add(generator(path, Collections.singletonList(WayfarerModelBuilder.taskPath(project, links))));
+                    break;
+                }
             }
             return null;
         });

@@ -126,6 +126,9 @@ public sealed partial class EditorWindow
         quickDocCard?.Close();
     }
 
+    /// <summary>Why the documentation asked for last has no answer yet.</summary>
+    private string? quickDocNotYet;
+
     /// <summary>Quick Documentation (<c>Ctrl+Q</c>): shows the IDEA-style documentation card at the caret in sticky mode.</summary>
     public async Task QuickDocumentationAsync()
     {
@@ -147,10 +150,11 @@ public sealed partial class EditorWindow
             quickDocCard.TakeKeys();
             return;
         }
+        quickDocNotYet = null;
         bool shown = await ShowQuickDocAtAsync(caret, Editor.PointOf(caret), sticky: true, startServer: true);
         if (!shown && SourcePath == path)
         {
-            StatusText = Language(path) is null && AssistFor(path) is null
+            StatusText = quickDocNotYet is { } notYet ? notYet : Language(path) is null && AssistFor(path) is null
                 ? $"No documentation available for {Path.GetFileName(path)}"
                 : AssistFor(path) is null && !SemanticAvailable()
                     ? "Documentation is available once the folder is trusted and its project read"
@@ -248,6 +252,7 @@ public sealed partial class EditorWindow
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
         {
+            if (sticky) quickDocNotYet = NotYet(error);
             return false;
         }
         finally
@@ -397,7 +402,8 @@ public sealed partial class EditorWindow
             await GoToDeclarationAsync();
             return;
         }
-        (string Path, TextPosition At)? found = await DeclarationAsync(target.Path, target.Position, startServer: true, semanticLifetime.Token);
+        (bool answered, (string Path, TextPosition At)? found) = await AnsweredAsync(DeclarationAsync(target.Path, target.Position, startServer: true, semanticLifetime.Token), () => true);
+        if (!answered) return;
         if (found is { } declared)
         {
             NavigateTo(declared.Path, declared.At);

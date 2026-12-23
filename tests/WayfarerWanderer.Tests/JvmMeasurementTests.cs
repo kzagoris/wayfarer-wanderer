@@ -96,7 +96,7 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
                     else EffectiveContexts.Same(projects, made);
                     projects = made;
                 }
-                foreach (Place place in trial.Places) await GoAsync(trial, root, snapshot, place, opening, report, cancel);
+                foreach (Place place in trial.Places) await GoAsync(trial, root, session, snapshot, place, opening, report, cancel);
                 // The host is asked for its memory while it still runs; a warm opening starts none.
                 foreach (JvmProjectHost host in ProjectHosts.Current) report["hostPeakMiB"] = PeakMiB(host.ProcessId);
                 await ProjectHosts.ReleaseAsync(root);
@@ -146,13 +146,16 @@ public sealed class JvmMeasurementTests(ITestOutputHelper said)
 
     /// <summary>Starts a language's server and asks for a declaration until it is the right one; of the Java server's first
     /// start, its errors too once it is done, before and after a build.</summary>
-    private static async Task GoAsync(Trial trial, string root, WorkspaceSnapshot snapshot, Place place, string opening, Dictionary<string, object?> report, CancellationToken cancel)
+    private static async Task GoAsync(Trial trial, string root, WorkspaceImportSession imports, WorkspaceSnapshot snapshot, Place place, string opening, Dictionary<string, object?> report, CancellationToken cancel)
     {
         string name = opening + char.ToUpperInvariant(place.Language[0]) + place.Language[1..], file = Path.Combine(root, place.File), declaration = PathNames.Canonical(Path.Combine(root, place.Declaration));
         Assert.True(File.Exists(declaration) && PathNames.Within(declaration, root), declaration + " is not a file of the copy.");
         int before = Evaluations(trial);
         Stopwatch clock = Stopwatch.StartNew();
-        await using JvmLanguageClient server = await JvmLanguageClient.StartAsync(root, place.Language, cancel, snapshot, trial.State);
+        // As the window starts each.
+        await using KotlinOfSession kotlin = new(root, imports);
+        await using JvmLanguageClient server = place.Language == "kotlin" ? await kotlin.StartAsync(trial.State, cancel)
+            : await JvmLanguageClient.StartAsync(root, place.Language, cancel, snapshot, trial.State);
         Assert.True(server.BundleProblem is null, server.BundleProblem);
         await server.NotifyAsync("textDocument/didOpen",
             new { textDocument = new { uri = new Uri(file).AbsoluteUri, languageId = place.Language, version = 1, text = await File.ReadAllTextAsync(file, cancel) } }, cancel);

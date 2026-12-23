@@ -85,6 +85,9 @@ public sealed partial class EditorWindow
     public string LanguageShown => javaImportButton.IsVisible
         ? ((TextBlock)javaImportButton.Content!).Text ?? string.Empty : languageText.Text ?? string.Empty;
 
+    /// <summary>What the language's tip says of its server.</summary>
+    internal string LanguageTip => ToolTip.GetTip(languageText) as string ?? string.Empty;
+
     /// <summary>The shown file's problems summary in the status bar ("✓", "2E  1W"); empty for non-JVM files.</summary>
     public string ProblemsShown => problemsText.Text ?? string.Empty;
 
@@ -383,8 +386,9 @@ public sealed partial class EditorWindow
         {
             if (language == "kotlin" && expiredKotlinServer is { } expired)
             {
-                return ("Expired", expired.Message);
+                return (expired is Jvm.KotlinLanguageServerExpiredException ? "Expired" : "Too old", expired.Message);
             }
+            if (language == "kotlin" && kotlinWithoutModel is { } none) return ("No model", $"{name}: {none.Why.Message}");
             if (missingLanguageServers.Contains(language))
             {
                 return ("Not installed", $"{name}: {Jvm.LanguageServerCatalogue.DisplayName(language)} is not installed");
@@ -396,11 +400,11 @@ public sealed partial class EditorWindow
             if (language == "java" && javaOutOfMemory is { } ran) return ("Out of memory", $"{name}: {ran.Message}");
             return ("Stopped", $"{name}: the language server stopped; the next completion or rename starts it again");
         }
-        if (!client.IsReady)
+        if (!client.IsReady && !(language == "kotlin" && LanguageSession.KotlinState is { IsWorking: false }))
         {
             return ("Importing…", $"{name}: {client.Status ?? "the language server is importing the project"}");
         }
-        return (null, $"{name}: the language server is ready");
+        return (language == "kotlin" ? KotlinServerState(name) : null) ?? (null, $"{name}: the language server is ready");
     }
 
     /// <summary>A language server started, said something of its state, or stopped: the language widget follows, and the
@@ -413,6 +417,7 @@ public sealed partial class EditorWindow
         UsagesWhenServerChanged();
         SignpostsWhenServerChanged();
         LightBulbWhenServerChanged();
+        FoldsWhenModelChanged();
         FollowActionButtons();
         FollowChecking();
     }

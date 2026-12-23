@@ -6,7 +6,7 @@ using Passenger.Core;
 namespace WayfarerWanderer.Jvm;
 
 /// <summary>The folder one session's <c>workspace.json</c> lies in: made by it, new, in a folder of the user's own that has nothing to do with the
-/// project, and removed by it. It is <c>PARENT/PID-ID/model</c>, and beside <c>model</c> a file that says which folder it is of, held open for as
+/// project, and removed by it. It is <c>PARENT/PID-ID/model</c>, and beside <c>model</c> the copies of the workspace that is to be put back (<see cref="Kept"/>) and of the one there (<see cref="Next"/>), and a file that says which folder it is of, held open for as
 /// long as the session lives: that tells one that lives from one that died, whatever process has its number now.
 /// <para>Nothing is ever removed with all that is in it: the files an export writes are, by their names, and then the folders where that left them
 /// empty. So whatever another put there stays, and the folder with it.</para></summary>
@@ -14,7 +14,7 @@ internal sealed partial class KotlinExportFolder : IDisposable
 {
     public const string FileName = "workspace.json";
 
-    private const string ModelName = "model", OwnerName = "owner";
+    private const string ModelName = "model", OwnerName = "owner", KeptName = "kept.json", NextName = "next.json";
 
     private readonly string root, own;
     private readonly FileStream held;
@@ -61,6 +61,12 @@ internal sealed partial class KotlinExportFolder : IDisposable
 
     /// <summary>The folder the server is told of, which has <see cref="FileName"/> alone.</summary>
     public string Folder { get; }
+
+    /// <summary>Where a copy of the file is kept that is to be put back: beside the server's folder, not in it.</summary>
+    public string Kept => Path.Combine(own, KeptName);
+
+    /// <summary>Where a copy is written of what is put in the file, with it: it becomes <see cref="Kept"/> once a server took that.</summary>
+    public string Next => Path.Combine(own, NextName);
 
     /// <summary>Why nothing may be written to the folder now: it is no longer the one that was made. Null where it may.</summary>
     public string? WhyNot()
@@ -119,7 +125,9 @@ internal sealed partial class KotlinExportFolder : IDisposable
             foreach (string file in Directory.EnumerateFiles(model).Where(file => Path.GetFileName(file) == FileName || Unfinished().IsMatch(Path.GetFileName(file)))) File.Delete(file);
             Directory.Delete(model);
         }
-        if (Directory.EnumerateFileSystemEntries(folder).Any(entry => Path.GetFileName(entry) != OwnerName)) return;
+        if (Directory.EnumerateFileSystemEntries(folder).Any(entry => Path.GetFileName(entry) is not (OwnerName or KeptName or NextName))) return;
+        File.Delete(Path.Combine(folder, KeptName));
+        File.Delete(Path.Combine(folder, NextName));
         File.Delete(Path.Combine(folder, OwnerName));
         Directory.Delete(folder);
     }

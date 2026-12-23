@@ -120,7 +120,7 @@ public sealed partial class EditorWindow
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
-            return string.Empty;
+            return NotYet(error) ?? string.Empty;
         }
     }
 

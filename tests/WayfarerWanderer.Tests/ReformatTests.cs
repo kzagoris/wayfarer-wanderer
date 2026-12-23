@@ -428,6 +428,7 @@ public sealed class ReformatTests
         string root = WorkspaceImportTests.Copy("maven");
         WorkspaceTrust.Trust(root);
         using WorkspaceImportSession session = new(new ProjectHostImporter());
+        await using KotlinOfSession kotlin = new(root, session);
         JvmLanguageClient? server = null;
         try
         {
@@ -436,7 +437,7 @@ public sealed class ReformatTests
                 ? (Path.Combine(root, "library/src/main/java/example/Messy.java"), JavaMessy, JavaLaid)
                 : (Path.Combine(root, "library/src/main/kotlin/example/Messy.kt"), KotlinMessy, KotlinLaid);
             await File.WriteAllTextAsync(file, source, cancel);
-            server = await JvmLanguageClient.StartAsync(root, language, cancel, snapshot);
+            server = language == "kotlin" ? await kotlin.StartAsync(null, cancel) : await JvmLanguageClient.StartAsync(root, language, cancel, snapshot);
             Assert.True(server.Formats, $"The {language} server offers no formatting");
             if (language == "java")
             {

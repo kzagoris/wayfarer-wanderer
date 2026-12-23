@@ -415,6 +415,7 @@ public sealed partial class EditorWindow
             ask.Answered(server, serverPath);
             return outline.ValueKind == JsonValueKind.Array ? outline : null;
         }
+        catch (KotlinAnswerNotCurrentException) { throw; }
         catch (InvalidOperationException)
         {
             // A place the server keeps no outline of (a JDK's compiled class): its members are not found there.

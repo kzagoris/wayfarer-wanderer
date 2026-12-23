@@ -29,6 +29,16 @@ public sealed partial class EditorWindow
         foldsPause.Restart();
     }
 
+    private (JvmLanguageClient? Client, long Model) foldsHeard;
+
+    /// <summary>The Kotlin server took a model of the project: what folds in the shown file is asked again, once for each, as an ask before it may have had no answer.</summary>
+    private void FoldsWhenModelChanged()
+    {
+        if (SourcePath is not { } path || RunningServerFor(path) is not { AnswersBy.Model: > 0 } client || foldsHeard == (client, client.AnswersBy.Model)) return;
+        foldsHeard = (client, client.AnswersBy.Model);
+        Shell.IdeErrors.Observe(AskServerFoldsAsync());
+    }
+
     /// <summary>Asks the shown file's server what folds in it as it stands, bound to that exact file and text.</summary>
     private Task AskServerFoldsAsync()
     {

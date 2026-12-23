@@ -126,8 +126,13 @@ public sealed class JvmLanguageConfiguration
 
     /// <summary>The initialization options: Wayfarer's extension, and, for Java, the settings document the
     /// server reads at startup. The Kotlin server reads its settings only through <see cref="Section"/>.</summary>
-    public object Init(string[] bundles) => language == "kotlin"
-        ? new { bundles }
+    /// <param name="bundles">Wayfarer's extensions of the server.</param>
+    /// <param name="modelFolder">The folder of Wayfarer's model that the Kotlin server is to read in place of the build (<see cref="KotlinModelRoute"/>). Of a project that is
+    /// given one there are no options without it: with none named the server would evaluate the build again.</param>
+    public object Init(string[] bundles, string? modelFolder = null) => language == "kotlin"
+        ? modelFolder is not null ? new { bundles, projects = new[] { new { type = "json", path = new Uri(modelFolder).AbsoluteUri } } }
+        : snapshot is not null && KotlinModelRoute.Of(snapshot, snapshot.Root).IsGiven ? throw new InvalidOperationException("The Kotlin language server is not to import a Gradle or Maven project itself.")
+        : new { bundles }
         // Wayfarer's extension makes the projects. Left to itself the server imports what it finds, and should the extension
         // not load that is a repository's own .project: it would be rewritten, and compiled into the folder it names.
         // Without classFileContentsSupport it answers a library's class with no place at all: Go to Declaration did nothing.

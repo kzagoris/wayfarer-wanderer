@@ -54,13 +54,15 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The server's edits for an action it offered without them, asked of <paramref name="path"/>'s running server.</summary>
-    private async Task<JsonElement> ResolveQuickFixAsync(string path, JsonElement action, CancellationToken cancel)
+    private async Task<JsonElement> ResolveQuickFixAsync(string path, JsonElement action, JvmAnswerMark? of, CancellationToken cancel)
     {
+        if (of?.WhyNot is { } gone) throw new KotlinAnswerNotCurrentException(gone);
         if (Language(path) is null || RunningServerFor(path) is null)
         {
             throw new InvalidOperationException("its language server is not running");
         }
-        return await LanguageSession.ResolveCodeActionAsync(path, action, cancel);
+        JsonElement resolved = await LanguageSession.ResolveCodeActionAsync(path, action, cancel);
+        return of?.WhyNot is { } since ? throw new KotlinAnswerNotCurrentException(since) : resolved;
     }
 
     /// <summary>The workspace root edits for <paramref name="path"/> must stay inside: the open folder's, else the
@@ -134,6 +136,7 @@ public sealed partial class EditorWindow
             return null;
         }
         JvmLanguageClient client = await LanguageClientAsync(path, cancel);
+        JvmAnswerMark mark = await client.MarkAsync(isNewest: true, cancel);
         if (LanguageSession.SentText(path) is not { } sent || sent.Text != text.ToString())
         {
             return null;
@@ -153,7 +156,7 @@ public sealed partial class EditorWindow
         string root = WorkspaceRootFor(path);
         FilesNow files = FilesAsTheyStand();
         IReadOnlyList<QuickFix> fixes = await Task.Run(() => QuickFixes.Parse(answer, path, text, root, files.TextOf, files.StoredOf, files.VersionOf), cancel);
-        return ReferenceEquals(document.Snapshot, text) ? [.. fixes.Select(fix => fix with { Of = of })] : null;
+        return ReferenceEquals(document.Snapshot, text) ? [.. fixes.Select(fix => fix with { Of = of, Mark = mark })] : null;
     }
 
     /// <summary>The problems as the server published them, where they are in <paramref name="text"/> now, with what the
@@ -281,7 +284,7 @@ public sealed partial class EditorWindow
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
         {
-            StatusText = "No context actions: " + error.Message;
+            StatusText = NotYet(error) ?? "No context actions: " + error.Message;
             return;
         }
         if (SourcePath != path || !Shows(editor, document) || Editor.Selections.Primary.Caret != caret)
@@ -355,6 +358,11 @@ public sealed partial class EditorWindow
         }
         CodeEditor editor = Editor;
         TextDocument document = editor.Document;
+        if (fix.Mark?.WhyNot is { } gone)
+        {
+            StatusText = $"{fix.Title} was not applied: {gone}";
+            return false;
+        }
         bool carriesEdit = fix.WorkspaceEdit is not null || fix.Edits.Count > 0;
         if (carriesEdit && !ReferenceEquals(document.Snapshot, fix.Text))
         {
@@ -371,7 +379,7 @@ public sealed partial class EditorWindow
             JsonElement answer;
             try
             {
-                answer = await ResolveQuickFixAsync(path, action, semanticLifetime.Token);
+                answer = await ResolveQuickFixAsync(path, action, fix.Mark, semanticLifetime.Token);
             }
             catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
             {
@@ -399,7 +407,7 @@ public sealed partial class EditorWindow
         bool appliedEdit = false;
         if (fix.WorkspaceEdit is { } workspaceEdit)
         {
-            (bool applied, string? failure) = await ApplyWorkspaceEditWithPreviewAsync(workspaceEdit, fix.Title, path, semanticLifetime.Token, fix.Of);
+            (bool applied, string? failure) = await ApplyWorkspaceEditWithPreviewAsync(workspaceEdit, fix.Title, path, semanticLifetime.Token, fix.Of, fix.Mark);
             if (!applied)
             {
                 StatusText = failure == "Cancelled by user" ? $"{fix.Title} cancelled" : $"{fix.Title} was not applied: {failure}";
@@ -456,7 +464,7 @@ public sealed partial class EditorWindow
                     Interlocked.Increment(ref tracker.Applied);
                 }
                 return applied;
-            }, commandCancel.Token);
+            }, commandCancel.Token, fix.Mark);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
         {
@@ -470,7 +478,7 @@ public sealed partial class EditorWindow
         }
         if (LooksLikeWorkspaceEdit(result))
         {
-            (bool applied, string? failure) = await ApplyWorkspaceEditWithPreviewAsync(result, fix.Title, path, semanticLifetime.Token);
+            (bool applied, string? failure) = await ApplyWorkspaceEditWithPreviewAsync(result, fix.Title, path, semanticLifetime.Token, null, fix.Mark);
             if (!applied)
             {
                 StatusText = failure == "Cancelled by user" ? $"{fix.Title} cancelled" : $"{fix.Title} was not applied: {failure}";
@@ -529,7 +537,7 @@ public sealed partial class EditorWindow
     /// command Undo takes back whole. Refused, with why, where it leaves the workspace root, no longer fits, or the
     /// person cancels.</summary>
     private async Task<(bool Applied, string? FailureReason)> ApplyWorkspaceEditWithPreviewAsync(JsonElement edit, string title, string contextPath, CancellationToken cancel,
-        WorkspaceSnapshot? of = null)
+        WorkspaceSnapshot? of = null, JvmAnswerMark? mark = null)
     {
         UiThread.Check();
         string root = WorkspaceRootFor(contextPath);
@@ -550,6 +558,10 @@ public sealed partial class EditorWindow
         if (!StillInFolder(session, generation) || cancel.IsCancellationRequested)
         {
             return (false, "The workspace changed");
+        }
+        if (mark?.WhyNot is { } gone)
+        {
+            return (false, gone);
         }
         // Verify every modified open buffer matches the text last sent to the language server, so secondary
         // buffers edited after the server computed its ranges are never silently patched at stale offsets.
@@ -609,6 +621,10 @@ public sealed partial class EditorWindow
         if (!StillInFolder(session, generation) || cancel.IsCancellationRequested)
         {
             return (false, "The workspace changed");
+        }
+        if (mark?.WhyNot is { } since)
+        {
+            return (false, since);
         }
         if (several && session?.WhyNotWhole() is { } meanwhile)
         {

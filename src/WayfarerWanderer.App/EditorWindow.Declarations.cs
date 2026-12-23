@@ -102,8 +102,9 @@ public sealed partial class EditorWindow
             }
             return;
         }
-        (string Path, TextPosition At)? found = await DeclarationAsync(path, Editor.CaretPosition, startServer: true, semanticLifetime.Token);
-        if (SourcePath != path || !Shows(editor, text) || Editor.Selections.Primary.Caret != offset)
+        (bool answered, (string Path, TextPosition At)? found) = await AnsweredAsync(DeclarationAsync(path, Editor.CaretPosition, startServer: true, semanticLifetime.Token),
+            () => SourcePath == path && Shows(editor, text) && Editor.Selections.Primary.Caret == offset);
+        if (!answered || SourcePath != path || !Shows(editor, text) || Editor.Selections.Primary.Caret != offset)
         {
             // The person moved on while the server answered.
             return;
@@ -190,6 +191,8 @@ public sealed partial class EditorWindow
                 address => UiThread.InvokeAsync(() => KotlinSourceAsync(path, at, address, cancel))) is { } declared
                 ? (declared.Path, new TextPosition(declared.Line, declared.Column)) : null;
         }
+        // One asked for by hovering shows no link and is asked again as the pointer moves.
+        catch (KotlinAnswerNotCurrentException) when (startServer) { throw; }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
             return null;

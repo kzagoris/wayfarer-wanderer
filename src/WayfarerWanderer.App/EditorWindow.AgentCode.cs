@@ -533,14 +533,30 @@ public sealed partial class EditorWindow
         if (!documents.TryGetValue(full, out OpenDocument? open))
         {
             await OutlineForAgentAsync(full, say, cancel);
+            // Its outline is of its text alone, its problems are not. The Kotlin server answers for a closed file too, but by the text it read of it last: one written a moment ago is given to it
+            // for the question, as for any other. The model is waited for before, as nothing else is sent while the file is open so.
+            if (LanguageSession.Running(Language(full)!) is not { HasGivenModel: true } running) return;
+            await running.MarkAsync(isNewest: true, cancel);
+            if (await AskServerForAgentAsync(full, client => client.SureDiagnosticsAsync(full, cancel), say, cancel) is not { } problems) return;
+            JvmAnswerMark? of = documents.ContainsKey(full) ? running.DiagnosticsOf(full) : running.StillSaidOf(full);
+            if (of is not { WhyNot: null }) throw new KotlinAnswerNotCurrentException(of?.WhyNot ?? $"The Kotlin language server did not say what problems {Path.GetFileName(full)} has.");
+            ApplyDiagnostics(full, problems, null, of);
             return;
         }
         string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
         (int? publishedVersion, long beforeSeq) = DiagnosticsState(full);
+        // A file with none and one of which nothing is known would look the same.
+        async Task<bool> SureProblemsAsync(JvmLanguageClient client)
+        {
+            if (await client.SureDiagnosticsAsync(full, cancel) is not { } list) return false;
+            if (client.DiagnosticsOf(full) is { WhyNot: { } gone }) throw new KotlinAnswerNotCurrentException(gone);
+            ApplyDiagnostics(full, list, FindOpenDocument(full)?.Version, client.DiagnosticsOf(full));
+            return true;
+        }
         int targetVersion = open.Document.Version;
         bool wasSynced = sentSources.TryGetValue(full, out (int Version, TextSnapshot Text) sent) && ReferenceEquals(sent.Text, open.Document.Snapshot);
-        await AgentServerAsync(language, say, cancel);
-        await LanguageClientAsync(full, cancel);
+        await (await AgentServerAsync(language, say, cancel)).WaitForModelAsync(cancel);
+        if (await SureProblemsAsync(await LanguageClientAsync(full, cancel))) return;
         if (wasSynced && publishedVersion is int v && v >= targetVersion)
         {
             return;
@@ -678,13 +694,17 @@ public sealed partial class EditorWindow
         }
         if (chosen.Unresolved is { } unresolved)
         {
-            JsonElement resolved = await ResolveQuickFixAsync(full, unresolved, cancel);
+            JsonElement resolved = await ResolveQuickFixAsync(full, unresolved, chosen.Mark, cancel);
             if (!ReferenceEquals(open.Text.Snapshot, chosen.Text))
             {
                 throw new InvalidOperationException($"'{title}' was not applied: {open.Name} changed meanwhile");
             }
             chosen = QuickFixes.Resolved(chosen, resolved)
                 ?? throw new InvalidOperationException($"'{title}' changes more than {open.Name}; only fixes within the file are applied");
+        }
+        if (chosen.Mark?.WhyNot is { } gone)
+        {
+            throw new KotlinAnswerNotCurrentException($"'{title}' was not applied: {gone}");
         }
         ApplyEditsAsOneUndo(open, chosen.Edits);
         (string? refused, string? converted) = SaveDocumentForAgent(open);
@@ -721,6 +741,7 @@ public sealed partial class EditorWindow
         WorkspaceSnapshot? of = session.Snapshot;
         Dictionary<string, TextSnapshot> texts = new(PathNames.Comparer);
         foreach (string source in OpenSourcePaths) texts[PathNames.Canonical(source)] = FindOpenDocument(source)!.Snapshot;
+        List<JvmAnswerMark> marks = [await (await LanguageClientAsync(full, cancel)).MarkAsync(isNewest: true, cancel)];
         result = await LanguageSession.RenameAsync(full, at.Line, at.Column, newName, cancel);
         Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(result, root, p => sentSources.TryGetValue(p, out (int Version, TextSnapshot Text) v) ? v.Version : null);
         Dictionary<string, List<TextEdit>> rawEdits = new(PathNames.Comparer);
@@ -743,7 +764,7 @@ public sealed partial class EditorWindow
         if (Session?.Snapshot is { } snapshot)
         {
             Dictionary<string, string> read = rawEdits.Keys.ToDictionary(file => file, file => texts[file].ToString(), PathNames.Comparer);
-            (_, note, bool whole) = await CoordinateMixedRenameAsync(snapshot, snapshot.Root, rawEdits, read, newName, cancel);
+            (_, note, bool whole) = await CoordinateMixedRenameAsync(snapshot, snapshot.Root, rawEdits, read, newName, marks, cancel);
             foreach ((string file, string text) in read) texts.TryAdd(file, TextSnapshot.From(text));
             if (!whole)
             {
@@ -757,6 +778,10 @@ public sealed partial class EditorWindow
         if (!ReferenceEquals(session.Snapshot, of))
         {
             throw new InvalidOperationException("Rename was not applied: the project was read again meanwhile. Rename again");
+        }
+        if (Gone(marks) is { } gone)
+        {
+            throw new KotlinAnswerNotCurrentException($"Rename was not applied: {gone}");
         }
         // Validate every target file before changing any, so a refusal leaves nothing half-renamed.
         List<(OpenDocument Document, TextEdit[] Edits)> planned = [];

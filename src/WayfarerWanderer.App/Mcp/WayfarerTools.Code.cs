@@ -246,10 +246,16 @@ public sealed partial class WayfarerTools
                 throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
             }
         }
-        bool oneFile = within is not null && File.Exists(within);
+        bool oneFile = within is not null && File.Exists(within), isAnyOld = false;
+        bool IsOld(string file)
+        {
+            bool isOld = window.AreDiagnosticsOld(file);
+            isAnyOld |= isOld;
+            return isOld;
+        }
         IEnumerable<JvmDiagnostic> source = oneFile
             ? window.AgentDiagnosticsFor(within!)
-            : window.AgentProblems.Where(p => within is null || PathNames.Within(p.Key, within)).SelectMany(p => p.Value);
+            : window.AgentProblems.Where(p => (within is null || PathNames.Within(p.Key, within)) && !IsOld(p.Key)).SelectMany(p => p.Value);
         // A file's by place, as the editor marks them; the Problems window's severest first, then by file and place.
         List<Finding> found = [.. source
             .Where(d => most is null || (int)d.Severity <= most)
@@ -258,7 +264,10 @@ public sealed partial class WayfarerTools
             .Select(d => new Finding(SeverityOf(d.Severity), d.Code, d.Message, Relative(d.Path), d.StartLine + 1, d.StartColumn + 1))];
         (IReadOnlyList<Finding> kept, string? more) = AgentAnswers.Listed(found, AgentAnswers.MostFindings, "problem", "path or severity narrows them");
         (kept, string? cut) = AgentAnswers.Within(kept, Size, AgentAnswers.MostCharacters - WordsRoom, "problem", "path or severity narrows them");
-        return (more ?? cut) is { } left ? new { Findings = kept, More = left } : kept;
+        // The folder's problems where the Kotlin server has none to say, or an older model's: not that its files have none.
+        string? unread = oneFile ? null : window.WhyKotlinProblemsAreLeftOut is { } why ? $"{why} Problems of Kotlin files are not in this list."
+            : isAnyOld ? "The project was read again since. Problems of Kotlin files that were not looked at since are not in this list." : null;
+        return (unread is null ? more ?? cut : $"{unread} {more ?? cut}".TrimEnd()) is { } left ? new { Findings = kept, More = left } : kept;
     });
 
     private static int? Rank(string severity) => severity.ToLowerInvariant() switch

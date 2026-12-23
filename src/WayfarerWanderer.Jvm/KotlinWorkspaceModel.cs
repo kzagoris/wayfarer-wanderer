@@ -7,8 +7,7 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
-// An experiment (docs/todo.md, "Kotlin server"): what the Kotlin server would be given in place of importing the build again. Nothing of the
-// IDE makes or writes one yet, and what the server is started with has none of it.
+// What the Kotlin server is given of a Gradle or Maven project in place of importing the build again (KotlinModelRoute).
 
 /// <summary>A workspace in kotlin-lsp's own format (<c>workspace.json</c>), as its importer reads it: a key it does not know is an error there,
 /// and one of those it needs that is not there is too.</summary>
@@ -131,7 +130,55 @@ internal sealed record KotlinJavaSettings(string Module, IReadOnlyList<string> C
 /// sets (null for the module whole), and why, in words that have no value that may be a secret.</summary>
 internal sealed record KotlinGap(JvmModuleKey Module, string? Of, string Why)
 {
+    /// <summary>Set where the server is not told of some Kotlin for it: what a person is told of, as the code of it has no answers. Null for the small ones, and where the server has the code all the same.</summary>
+    public KotlinLeftOut? LeavesOut { get; init; }
+
+    /// <summary>The other modules that it is so of; null for none.</summary>
+    public IReadOnlyList<JvmModuleKey>? Others { get; init; }
+
     public override string ToString() => $"{Secrets.WithoutAny(Module.Path)}{(Of is null ? "" : " " + Of)}: {Why}";
+}
+
+/// <summary>Why the Kotlin server has not all of a module's Kotlin.</summary>
+internal enum KotlinLeftOut
+{
+    /// <summary>It is for Kotlin/Native alone.</summary>
+    NativeAlone,
+
+    /// <summary>No variant of an Android module is selected.</summary>
+    NoVariant,
+
+    /// <summary>What it is compiled for is not known.</summary>
+    NoKnownTarget,
+
+    /// <summary>What it is compiled for could not be read, and the server has none of the module.</summary>
+    NotRead,
+}
+
+/// <summary>What of the project's Kotlin the server does not have, in words for a person.</summary>
+internal static class KotlinLeftOutWords
+{
+    private const int MostModules = 3, MostName = 80;
+
+    /// <summary>The first modules, each with the first reason of its own, and how many more there are; null where nothing is left out.</summary>
+    public static string? Of(IReadOnlyList<KotlinGap> gaps)
+    {
+        (JvmModuleKey Module, KotlinGap Gap)[] modules = [.. gaps.Where(gap => gap.LeavesOut is not null).SelectMany(gap => (gap.Others ?? []).Prepend(gap.Module).Select(module => (module, gap))).DistinctBy(one => one.module)];
+        if (modules.Length == 0) return null;
+        IEnumerable<string> named = modules.Take(MostModules).Select(one => $"{Name(one.Module.Path)} ({Why(one.Gap)})");
+        string more = modules.Length > MostModules ? $", and {modules.Length - MostModules} more" : "";
+        return $"The Kotlin language server does not have all of the Kotlin of {string.Join(", ", named)}{more}.";
+    }
+
+    private static string Why(KotlinGap gap) => gap.LeavesOut switch
+    {
+        KotlinLeftOut.NativeAlone => $"{Name(gap.Of ?? "its code")} is for Kotlin/Native alone",
+        KotlinLeftOut.NoVariant => "no Android variant is selected",
+        KotlinLeftOut.NoKnownTarget => $"what {Name(gap.Of ?? "it")} is compiled for is not known",
+        _ => "what it is compiled for could not be read",
+    };
+
+    private static string Name(string name) => TextCuts.To(Secrets.WithoutAny(name), MostName);
 }
 
 /// <summary>What a snapshot is to the Kotlin server.</summary>
@@ -359,13 +406,15 @@ internal static partial class KotlinWorkspaceModels
             string[] users = android.Asked is not null ? [] : [.. queries.Snapshot.Modules.Where(user => user.Key != module.Key
                 && user.SourceSets.Any(set => set.CompileClasspath.Any(entry => (entry.Module ?? entry.Target?.Module) == module.Key))).Select(user => user.Key.Path).Distinct().Order(StringComparer.Ordinal)];
             Say(module, null, "no variant of it is selected" + (same.Length == 1 ? ", so the server has none of it" : $", nor of {string.Join(", ", same.Skip(1).Select(one => one.Key.Path))}, so the server has none of them")
-                + (users.Length == 0 ? "" : $", though {string.Join(", ", users)} {(users.Length == 1 ? "is" : "are")} compiled with it") + $": {android.Unselected ?? NoReason}");
+                + (users.Length == 0 ? "" : $", though {string.Join(", ", users)} {(users.Length == 1 ? "is" : "are")} compiled with it") + $": {android.Unselected ?? NoReason}", KotlinLeftOut.NoVariant, same[1..]);
         }
 
         /// <summary>Says what the import could not read of a module's platforms, but for what a gap of its own has said already.</summary>
         private void Problems(JvmModule module)
         {
             if (module.Platforms is not { Problems.Count: > 0 } platforms) return;
+            // The server has the module, though what it is told of it may be less than there is.
+            bool isThere = parts.Values.Any(part => part.Module.Key == module.Key);
             HashSet<string?> said = [platforms.Android?.Unselected, $"the boot classpath of Android is not known: {platforms.Android?.Unknown}"];
             foreach (Part part in parts.Values.Where(part => part.For is not null && part.Module.Key == module.Key))
             {
@@ -373,11 +422,12 @@ internal static partial class KotlinWorkspaceModels
                 said.UnionWith(part.Set.Unresolved.Select(one => one.Coordinates is { } name ? $"{name}: {one.Why}" : one.Why));
                 said.UnionWith([part.Set.Kotlin.Unknown, part.Kotlin?.Unknown]);
             }
-            foreach (string problem in platforms.Problems.Where(said.Add)) Say(module, null, "not all of what its Kotlin is compiled for could be read: " + problem);
+            foreach (string problem in platforms.Problems.Where(said.Add)) Say(module, null, "not all of what its Kotlin is compiled for could be read: " + problem, isThere ? null : KotlinLeftOut.NotRead);
         }
 
         /// <summary>Everything that is said of the build, whoever wrote the words: what may be a secret in it is not.</summary>
-        private void Say(JvmModule module, string? of, string why) => gaps.Add(new(module.Key, of is null ? null : Secrets.WithoutAny(of), Secrets.WithoutAny(why)));
+        private void Say(JvmModule module, string? of, string why, KotlinLeftOut? leavesOut = null, JvmModule[]? others = null) =>
+            gaps.Add(new(module.Key, of is null ? null : Secrets.WithoutAny(of), Secrets.WithoutAny(why)) { LeavesOut = leavesOut, Others = others is { Length: > 0 } ? [.. others.Select(one => one.Key)] : null });
 
         private void Withheld(JvmModule module, string of, int count, string what)
         {
@@ -449,7 +499,7 @@ internal static partial class KotlinWorkspaceModels
             JvmCompilationKey? own = set.Kotlin!.Compile;
             SortedSet<string> words = new(StringComparer.Ordinal);
             IReadOnlyList<JvmKotlinTarget> targets = platforms.TargetsOf(set.Key);
-            if (targets.Count == 0) Say(module, set.Id, "no compilation that is known has it, so what it is for is not known, and the server has none of it");
+            if (targets.Count == 0) Say(module, set.Id, "no compilation that is known has it, so what it is for is not known, and the server has none of it", KotlinLeftOut.NoKnownTarget);
             foreach (JvmKotlinTarget target in targets)
             {
                 string? word = (target.Platform, target.Wasm) switch
@@ -469,7 +519,7 @@ internal static partial class KotlinWorkspaceModels
             bool isJvm = targets.All(target => target.Platform is "jvm" or "androidJvm");
             if (!isJvm && words.All(word => word == Native))
             {
-                Say(module, set.Id, words.Count == 0 ? "nothing it is for can be told, so the server has none of it" : "it is for Kotlin/Native alone, which the server is not told of, so it has none of it");
+                Say(module, set.Id, words.Count == 0 ? "nothing it is for can be told, so the server has none of it" : "it is for Kotlin/Native alone, which the server is not told of, so it has none of it", words.Count == 0 ? KotlinLeftOut.NoKnownTarget : KotlinLeftOut.NativeAlone);
                 return null;
             }
             // Whose arguments the settings are: the compiler's of its own compilation, or for a set that several share the one that writes metadata.

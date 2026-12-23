@@ -375,13 +375,20 @@ public sealed partial class EditorWindow
         {
             throw new SearchFailed("Symbols are found once the folder is trusted");
         }
+        // Whoever asked may have files to show all the same: that symbols of Kotlin are missing is said beside them.
+        void SayUnread(string words)
+        {
+            if (Session == session && !cancel.IsCancellationRequested) StatusText = words;
+        }
         List<JvmLanguageClient> clients = [.. languageClients.Values.Where(c => !c.HasExited)];
         if (clients.Count == 0)
         {
-            throw new SearchFailed(session.Snapshot is null ? "Symbols are found once the project is read" : "No language server is running yet");
+            if (kotlinWithoutModel is { } none) SayUnread(none.Why.Message);
+            throw new SearchFailed(kotlinWithoutModel is { } unstarted ? unstarted.Why.Message : session.Snapshot is null ? "Symbols are found once the project is read" : "No language server is running yet");
         }
         List<SymbolRow> rows = [];
-        string? failed = null;
+        // One that has no model to start with is not among them, and its files hold symbols all the same.
+        string? failed = null, unread = kotlinWithoutModel?.Why.Message;
         foreach (JvmLanguageClient client in clients)
         {
             try
@@ -389,10 +396,16 @@ public sealed partial class EditorWindow
                 JsonElement answer = await client.OwnSymbolsAsync(query.Trim(), cancel);
                 rows.AddRange(WorkspaceSymbols(answer, session.Root));
             }
+            catch (KotlinAnswerNotCurrentException none) { unread = none.Message; }
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 failed = $"the language server could not search: {error.Message}";
             }
+        }
+        if (unread is not null)
+        {
+            SayUnread(unread);
+            if (rows.Count == 0) throw new SearchFailed(unread);
         }
         if (rows.Count == 0 && failed is not null)
         {

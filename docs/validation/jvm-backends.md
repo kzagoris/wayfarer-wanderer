@@ -431,6 +431,16 @@ start by the server's own import took twice the others' time, for a reason not f
 A warm start is slower to its declaration than a cold one because the import is waited for, not the model kept from before, which may answer sooner.
 
 Evaluations of the build, counted in each trial: none by the server with Wayfarer's model, cold or warm, on all three; by itself one at each start on Gradle and jadx, and one at each on Maven.
+**Again on 2026-12-23 with kotlin-lsp 271.4960.0,** the switch made, on the Gradle project alone, as that version cannot import the Maven one by itself here ([to do](../todo.md#kotlin-server-give-it-wayfarers-model-2026-12-17)); another median of three paired trials:
+
+| | Its own import, declaration / problems | Wayfarer's model |
+| --- | --- | --- |
+| cold | 12.0 (11.3–15.4) / 31.1 (30.0–37.7) | 7.8 (7.1–8.8) / 25.6 (24.7–25.9) |
+| warm | 21.9 (20.6–23.4) / 24.0 (23.9–26.1) | 13.8 (12.2–16.7) / 25.4 (24.1–28.1) |
+
+The first problems of a warm start are the one figure where Wayfarer's model was not the faster, by 6 % and with ranges that overlap. The server looks through the whole project again at each start, whoever imports it,
+and that decides it. Peak memory was not measured.
+
 An earlier table here had only the new copies imported first, and other figures (jadx, its own import: 23.0 and 39.3). Raw figures: `artifacts/workspace-model/kotlin-model-<name>.json`.
 
 ## Classes of other languages for Java

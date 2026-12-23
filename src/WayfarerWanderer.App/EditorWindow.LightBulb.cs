@@ -91,7 +91,7 @@ public sealed partial class EditorWindow
     private FixesMarked bulbMarked = FixesMarked.FixesAndRefactorings;
 
     /// <summary>The shown file's server, and whether it was ready, when the bulb last heard of it.</summary>
-    private (JvmLanguageClient? Client, bool Ready) bulbHeard;
+    private (JvmLanguageClient? Client, (bool Ready, long Model) By) bulbHeard;
 
     private void AddLightBulb()
     {
@@ -256,7 +256,7 @@ public sealed partial class EditorWindow
     private void LightBulbWhenServerChanged()
     {
         JvmLanguageClient? client = SourcePath is { } path ? RunningServerFor(path) : null;
-        (JvmLanguageClient?, bool) now = (client, client is { IsReady: true });
+        (JvmLanguageClient?, (bool, long)) now = (client, client?.AnswersBy ?? default);
         if (bulbHeard == now)
         {
             return;

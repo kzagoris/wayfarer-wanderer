@@ -60,7 +60,8 @@ internal static partial class ProductionView
     {
         string state = TestFolders.Create("wayfarer-production-");
         object[] folders = [new { uri = new Uri(snapshot.Root).AbsoluteUri, name = "project" }];
-        foreach (string language in new[] { "kotlin", "java" })
+        await KotlinAsync(lines, snapshot, cancel);
+        foreach (string language in new[] { "java" })
         {
             JsonNode start = JsonSerializer.SerializeToNode(JvmLanguageClient.InitializeParameters(snapshot.Root, folders, new JvmLanguageConfiguration(snapshot, language, state).Init(["bundle"])))!;
             start["processId"] = 0;
@@ -83,6 +84,35 @@ internal static partial class ProductionView
             }
         }
         TestFolders.Delete(state);
+    }
+
+    /// <summary>What the Kotlin server is told by the session that starts it and has it read a later import: its model's folder, and no build.</summary>
+    private static async Task KotlinAsync(List<string> lines, WorkspaceSnapshot snapshot, CancellationToken cancel)
+    {
+        KotlinStandIn stand = new();
+        using WorkspaceImportSession imports = new(new Known(snapshot));
+        await using JvmLanguageSession session = new(snapshot.Root, "", null, (_, _) => throw new InvalidOperationException(), _ => null, _ => null, imports) { KotlinServer = stand.Install };
+        await imports.RefreshAsync(snapshot.Root, cancel);
+        await using (JvmLanguageClient client = await session.StartKotlinAsync(null, cancel))
+            Assert.False(await session.ReloadKotlinAsync(client, (await imports.RefreshAsync(snapshot.Root, cancel))!, cancel));
+        string folder = new Uri(KotlinStandIn.FolderIn(stand.Options(0)[0])!).AbsoluteUri;
+        foreach (JsonElement said in stand.Server(0).Sent.Where(said => said.TryGetProperty("method", out _)))
+        {
+            JsonNode told = JsonNode.Parse(said.GetRawText())!;
+            bool starts = told["method"]!.GetValue<string>() == "initialize";
+            if (starts)
+            {
+                told = told["params"]!;
+                told["processId"] = 0;
+                told["workspaceFolders"]![0]!["name"] = "project";
+            }
+            lines.Add($"server kotlin {(starts ? "start" : "reload")}: {told.ToJsonString().Replace(folder, "<model>", StringComparison.Ordinal)}");
+        }
+    }
+
+    private sealed class Known(WorkspaceSnapshot snapshot) : IWorkspaceImporter
+    {
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) => Task.FromResult(new WorkspaceCandidate(snapshot with { Generation = generation }));
     }
 
     private static string Clean(string line, WorkspaceSnapshot snapshot)

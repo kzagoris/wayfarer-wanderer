@@ -178,8 +178,17 @@ public sealed partial class EditorWindow
             return Task.CompletedTask;
         }
         Func<JvmMethodSourceResolver> resolver = CaptureProfileSourceResolver(asked);
+        string? notYet = null;
         return openingProfiled.Start(
-            cancel => Task.Run(() => resolver().ResolveAsync(location, cancel), cancel),
+            cancel => Task.Run(async () =>
+            {
+                try { return await resolver().ResolveAsync(location, cancel); }
+                catch (KotlinAnswerNotCurrentException none)
+                {
+                    notYet = none.Message;
+                    return null;
+                }
+            }, cancel),
             hit =>
             {
                 if (Session != asked)
@@ -188,7 +197,7 @@ public sealed partial class EditorWindow
                 }
                 if (hit is null)
                 {
-                    StatusText = $"No source file was found for this {what}.";
+                    StatusText = notYet ?? $"No source file was found for this {what}.";
                 }
                 else if (hit.Ambiguous)
                 {
@@ -262,6 +271,7 @@ public sealed partial class EditorWindow
     private static async Task<IReadOnlyList<JvmSymbolHit>> ProfileSymbolsAsync(JvmLanguageClient[] clients, string root, string query, CancellationToken cancel)
     {
         List<JvmSymbolHit> hits = [];
+        KotlinAnswerNotCurrentException? notYet = null;
         foreach (JvmLanguageClient client in clients.Where(client => !client.HasExited))
         {
             try
@@ -272,11 +282,12 @@ public sealed partial class EditorWindow
                     hits.Add(new JvmSymbolHit(row.Name, row.Detail, row.Path, row.Position.Line + 1));
                 }
             }
+            catch (KotlinAnswerNotCurrentException none) { notYet = none; }
             catch (Exception) when (!cancel.IsCancellationRequested)
             {
                 // One server that cannot answer leaves the others' answers.
             }
         }
-        return hits;
+        return hits.Count == 0 && notYet is not null ? throw notYet : hits;
     }
 }

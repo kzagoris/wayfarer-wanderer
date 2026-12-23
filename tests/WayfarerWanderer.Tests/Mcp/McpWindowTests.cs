@@ -456,7 +456,8 @@ public class McpWindowTests
             CallToolResult importing = await Refused(agent, McpTools.Outline, new() { ["path"] = "Main.kt" });
             string message = Text(importing);
             Assert.Contains("Kotlin is still importing", message, StringComparison.Ordinal);
-            Assert.Contains("Importing with Gradle", message, StringComparison.Ordinal);
+            // The log has a build's own words, which may be an address or an argument of it: they are not repeated.
+            Assert.DoesNotContain("Importing with Gradle", message, StringComparison.Ordinal);
             Assert.DoesNotContain("took longer than", message, StringComparison.Ordinal);
 
             transport.Raise(TestLanguageSession.Json("""

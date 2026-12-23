@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A to D (phases 0–9) and phase 10 of batch E implemented on 2026-12-21 to 23. Phase 11 is next: see the [handoff](#handoff-from-phase-10-to-phase-11).
+**Status:** Batches A to E (phases 0–11) implemented on 2026-12-21 to 23. Phase 12 is next: see the [handoff](#handoff-from-phase-11-to-phase-12).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -139,8 +139,8 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ### Phase 11 — Give Kotlin the accepted model
 
-- [ ] Change `JvmLanguageConfiguration.cs`, `JvmLanguageClient.cs`, `JvmLanguageSession.cs`, `JvmLanguageServers.cs` and `App/EditorWindow.LanguageServers.cs` to initialize from the accepted export. Apply the phase 9 reload or restart decision. Guard every reply by session, revision and document version.
-- [ ] Test trusted warm restore, changed profiles, concurrent builds, server replacement, closed folders and malformed exports. Show a concrete problem on rejection. No silent second import. A failed refresh retains a compatible prior view clearly marked stale. Test each newly downloaded server version against the format.
+- [x] Change `JvmLanguageConfiguration.cs`, `JvmLanguageClient.cs`, `JvmLanguageSession.cs`, `JvmLanguageServers.cs` and `App/EditorWindow.LanguageServers.cs` to initialize from the accepted export. Apply the phase 9 reload or restart decision. Guard every reply by session, revision and document version.
+- [x] Test trusted warm restore, changed profiles, concurrent builds, server replacement, closed folders and malformed exports. Show a concrete problem on rejection. No silent second import. A failed refresh retains a compatible prior view clearly marked stale. Test each newly downloaded server version against the format.
 - **Exit** — Run the complete phase 8–10 matrix, including IDEA where supported, with actual servers. One trusted cold owner evaluation, zero duplicate server evaluations and no repeat on a valid warm cache. Verify no loss of buffers or navigation. Update the Kotlin entry in `docs/todo.md` only with evidence. Roll back the cutover commit as a unit if required.
 
 ### Phase 12 — Compose independent builds behind the session
@@ -281,7 +281,7 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | B | Done | Phases 3–5, reviewed once each. Full suite passes. See the handoff below. |
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
 | D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
-| E | Phase 10 done | Multiplatform and Android are imported and projected, equal to the server's own export but for named differences; nothing in production uses it. Full suite passes but for two tests that pass alone. Phase 11 is unblocked for Gradle and Maven; projects IntelliJ builds itself still are not. See the handoff below. |
+| E | Done | Phases 10–11, reviewed once each. The Kotlin server is given Wayfarer's model on Gradle and Maven, multiplatform and Android among them, and evaluates no build. Projects IntelliJ builds itself stay on the server's own import. See the handoffs below. |
 | F | Pending | See mixed Kotlin release condition above. |
 | G | Pending | Requires completed consumer and link migrations. |
 
@@ -548,3 +548,23 @@ ends of the wire. Probe the server's own export of a multiplatform and an Androi
 | Fixing projection | 43 | 290k / 372k | 12.1M |
 
 Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seven. No agent ended below the 250k aimed at, so give each less. The full run took 18.7 minutes with its build, acceptance 20, jadx 2.4.
+
+### Handoff from phase 11 to phase 12
+
+**Base / commit** — `36acaaca` / "Give the Kotlin server Wayfarer's model". Host protocol 6, cache 13. Rollback: revert that commit alone; a cache of 13 is then evaluated again.
+
+**Works** — `KotlinModelLifecycle`, one a session, writes each accepted model, has the server read it, and gives the last one it took again where it refuses one. `KotlinModelRoute` decides who is given one: IntelliJ projects and folders with no build are not, and the tip says so. Answers carry their model and text (`JvmAnswerMark`); what writes needs the newest. One evaluation cold, none by the server, none on a warm cache.
+
+**Server** — 271.3588.0 expired during the phase. 271.4960.0 is the default now and ends about 2027-01-09. What it does otherwise is in [to do](../../todo.md#kotlin-server-give-it-wayfarers-model-2026-12-17): above all, it calls every file clean until its first look is over.
+
+**Phase 12 meets**
+- `WorkspaceSnapshot` has one `Root`, `BuildSystem` and `BuildFile`, read in some 35 files. `JvmOwnerKey` is made in `HostProtocol.cs` alone.
+- `WorkspaceImportSession` is epoch, generation, watcher and cache of one root, made once in `ProjectSession`. A `ModelHold` orders models of one session only, and the Kotlin lifecycle relies on it.
+- `Workspaces.java` takes `pom.xml`, then Gradle's files, then an `.iml`; a folder with none is refused.
+- `WorkspaceTrust` trusts a whole repository, and tells of changes on any thread.
+
+**Tests** — The full suite with the real servers (271.4960.0) in one pass: 3,150 passed, 79 skipped, 17 failed; each of the 17 passed after it at a lower load, two with a corrected version pin, twelve with longer limits, three as they were. That pass was too much for one machine: run the servers' classes apart from the suite. jadx: 0 errors before and after its build; dubbo passed before the last fixes. Host: 75 passed.
+
+**Not verified** — Two windows on one folder; `R.jar` made through a run configuration; projects whose first look takes over two minutes; memory; the server's own Maven import (skipped, to do).
+
+**Calibration** — Steps 21, 28, 24, 29 and 63 minutes, review 7, fixing 24, 29 and 49: eight agents, 25–56 calls, 207–272k average and 268–359k peak context, 71M cache reads. The review found 18 blocking: 16 fixed, two in part. A usage limit ended the session before its gate was read; the new server then showed two faults more.

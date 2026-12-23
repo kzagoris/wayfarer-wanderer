@@ -91,20 +91,34 @@ public sealed partial class EditorWindow
     private string? typedPath;
 
     /// <summary>The shown file's latest diagnostics, while some of them wait for typing to pause.</summary>
-    private (string Path, int? Version, IReadOnlyList<JvmDiagnostic> List)? heldDiagnostics;
+    private (string Path, int? Version, IReadOnlyList<JvmDiagnostic> List, JvmAnswerMark? Mark)? heldDiagnostics;
+
+    /// <summary>What the last diagnostics of each file are of, where their server says so: those of a model that is gone are the window's still, and no agent's.</summary>
+    private readonly Dictionary<string, JvmAnswerMark> diagnosticsOf = new(PathNames.Comparer);
+
+    /// <summary>Whether a file's diagnostics are of an earlier model or text than its server has, or of an older model than the project's.</summary>
+    internal bool AreDiagnosticsOld(string path) => Language(path) == "kotlin" && WhyKotlinProblemsAreLeftOut is not null
+        || diagnosticsOf.GetValueOrDefault(PathNames.Canonical(path))?.WhyNot is not null;
 
     private void FollowDiagnostics(JvmLanguageClient client)
     {
-        client.DiagnosticsChanged += (path, version, list) => UiThread.Post(() =>
+        client.DiagnosticsSaid += (path, version, list, mark) => UiThread.Post(() =>
         {
-            if (IsActiveLanguageClient(client)) ApplyDiagnostics(path, list, version);
+            if (!IsActiveLanguageClient(client)) return;
+            // The model or the text is another by now: what is so of that is asked.
+            if (mark.WhyNot is not null) client.AskDiagnosticsAgain(path);
+            else ApplyDiagnostics(path, list, version, mark);
         });
         client.CheckingChanged += () => UiThread.Post(() =>
         {
             if (IsActiveLanguageClient(client)) FollowChecking();
         });
         // What it published while it started, before anyone listened.
-        foreach ((string path, IReadOnlyList<JvmDiagnostic> list) in client.Diagnostics) ApplyDiagnostics(path, list, null);
+        foreach ((string path, IReadOnlyList<JvmDiagnostic> list) in client.Diagnostics)
+        {
+            if (client.DiagnosticsOf(path) is { WhyNot: not null }) client.AskDiagnosticsAgain(path);
+            else ApplyDiagnostics(path, list, null, client.DiagnosticsOf(path));
+        }
         FollowChecking();
     }
 
@@ -473,7 +487,12 @@ public sealed partial class EditorWindow
         if (heldDiagnostics is { } held)
         {
             heldDiagnostics = null;
-            ApplyDiagnostics(held.Path, held.List, held.Version);
+            if (held.Mark is { } mark && !mark.IsOfItsModel)
+            {
+                if (Language(held.Path) is { } language) RunningLanguageClient(language)?.AskDiagnosticsAgain(held.Path);
+                return;
+            }
+            ApplyDiagnostics(held.Path, held.List, held.Version, held.Mark);
         }
     }
 
@@ -532,7 +551,13 @@ public sealed partial class EditorWindow
 
     /// <summary>Updates diagnostics for a single workspace file and refreshes editor markers, Problems, and the status bar.
     /// <paramref name="version"/> is the version of the file's text they were found in, where the server says.</summary>
-    public void ApplyDiagnostics(string path, IReadOnlyList<JvmDiagnostic> list, int? version = null)
+    public void ApplyDiagnostics(string path, IReadOnlyList<JvmDiagnostic> list, int? version = null) => ApplyDiagnostics(path, list, version, null);
+
+    /// <param name="path">The file.</param>
+    /// <param name="list">All that was found in it.</param>
+    /// <param name="version">The version of its text they were found in; null where that is not said.</param>
+    /// <param name="mark">What the server's answer is of; null where that is not known.</param>
+    private void ApplyDiagnostics(string path, IReadOnlyList<JvmDiagnostic> list, int? version, JvmAnswerMark? mark)
     {
         string canonical = PathNames.Canonical(path);
         if (version is { } found && sentTexts.TryGetValue(canonical, out ChangeTracker? sent) && found < sent.Version)
@@ -540,6 +565,8 @@ public sealed partial class EditorWindow
             return;
         }
         publishedDiagnostics[canonical] = (version, ++diagnosticsSequence);
+        if (mark is null) diagnosticsOf.Remove(canonical);
+        else diagnosticsOf[canonical] = mark;
         DiagnosticsPublished?.Invoke(canonical, version);
         list = WithGoodWarnings(canonical, WithoutFormBoundWarnings(canonical, list), version);
         bool typing = TypingIn(canonical);
@@ -559,7 +586,7 @@ public sealed partial class EditorWindow
                 List<JvmDiagnostic> loud = [.. shown.Where(d => !heldMessages.Contains(d))];
                 quiet.UnionWith(Unsaid(StillFound(loud, list), list).Where(d => !waiting.Contains(d) && Held(d)));
             }
-            heldDiagnostics = waiting.Count > 0 || quiet.Count > 0 ? (canonical, version, list) : null;
+            heldDiagnostics = waiting.Count > 0 || quiet.Count > 0 ? (canonical, version, list, mark) : null;
             list = waiting.Count > 0 ? [.. list.Where(d => !waiting.Contains(d))] : list;
         }
         else if (heldDiagnostics is { } held && PathNames.Same(held.Path, canonical))
@@ -654,6 +681,7 @@ public sealed partial class EditorWindow
         heldDiagnostics = null;
         heldMessages = new(ReferenceEqualityComparer.Instance);
         goodWarnings.Clear();
+        diagnosticsOf.Clear();
         foreach (string path in workspaceDiagnostics.Keys.ToArray())
         {
             if (documents.TryGetValue(path, out OpenDocument? open) && AssistFor(open.Path) is null)

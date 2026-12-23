@@ -16,7 +16,7 @@ public sealed class KotlinExportWritingTests
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     /// <summary>An importer that answers with a module that uses the libraries it was told.</summary>
-    private sealed class Models : IWorkspaceImporter
+    internal sealed class Models : IWorkspaceImporter
     {
         public string[] Libraries { get; set; } = [];
 
@@ -33,7 +33,7 @@ public sealed class KotlinExportWritingTests
     }
 
     /// <summary>A trusted project with its session, and a folder for exports beside it.</summary>
-    private sealed record Project(string Root, string Exports, Models Models, WorkspaceImportSession Session)
+    internal sealed record Project(string Root, string Exports, Models Models, WorkspaceImportSession Session)
     {
         public async Task<WorkspaceImportSession.ModelHold> ImportAsync(params string[] libraries)
         {
@@ -43,7 +43,7 @@ public sealed class KotlinExportWritingTests
         }
     }
 
-    private static async Task InAsync(Func<Project, Task> check)
+    internal static async Task InAsync(Func<Project, Task> check)
     {
         string root = TestFolders.Create("wayfarer kotlin ü "), exports = TestFolders.Create("wayfarer-exports-");
         Models models = new();
@@ -372,6 +372,32 @@ public sealed class KotlinExportWritingTests
         Directory.Delete(moved.Folder);
     });
 
+    /// <summary>The model's folder is another's by the time a copy of the good file is made: it is not put there. Left alone, it is.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task WhatIsPutBackIsNotPutInAnothersFolder(bool isMoved) => InAsync(async project =>
+    {
+        using KotlinWorkspaceExport export = new(project.Root, project.Exports);
+        Assert.True((await export.WriteAsync(await project.ImportAsync("good"), cancel: Cancel)).Written);
+        string print = export.Print()!, foreign = TestFolders.Create("wayfarer-foreign-"), away = Path.Combine(TestFolders.Create("wayfarer-away-"), "model");
+        Assert.Null(export.Keep(print));
+        File.WriteAllText(export.File, "altered");
+        export.Copied = () =>
+        {
+            if (!isMoved) return;
+            Directory.Move(export.Folder, away);
+            MakeLink(export.Folder, foreign);
+            // The copy is where the next step looks for it: only the last look at the folder keeps it from there.
+            foreach (string copy in Directory.GetFiles(away, "*.tmp")) File.Copy(copy, Path.Combine(foreign, Path.GetFileName(copy)));
+        };
+        string? why = export.PutBack(print);
+        Assert.Equal(isMoved ? "The folder for the Kotlin server's workspace is not the one that was made for it." : null, why);
+        Assert.Equal(isMoved, !File.Exists(Path.Combine(isMoved ? foreign : export.Folder, KotlinWorkspaceExport.FileName)));
+        if (isMoved) Directory.Delete(export.Folder);
+        else Assert.Equal(["good"], Libraries(export).Select(name => name.Split(':')[1]));
+    });
+
     /// <summary>What the exports of sessions that died left goes as the next is made: not a living one's, whatever process has the number in its name, and nothing
     /// that is no export's, whatever it is called.</summary>
     [Fact]
@@ -432,7 +458,12 @@ public sealed class KotlinExportWritingTests
             """)!;
         string Start(string options) => $$"""{"processId":{{Environment.ProcessId}},"rootUri":"{{uri}}","rootPath":{{JsonSerializer.Serialize(project.Root)}},"workspaceFolders":[{"uri":"{{uri}}","name":{{JsonSerializer.Serialize(name)}}}],"initializationOptions":{{options}},"capabilities":{{capabilities.ToJsonString()}}}""";
         object[] folders = [new { uri, name }];
-        Is(Start("""{"bundles":["a"]}"""), Of(JvmLanguageClient.InitializeParameters(project.Root, folders, new JvmLanguageConfiguration(snapshot, "kotlin").Init(["a"]))));
+        // The Kotlin server of a Gradle project is given the folder of its model, and there are no options of it without that; of one that IntelliJ builds it is told what it was.
+        string model0 = Path.Combine(project.Exports, "model"), given = $$$"""{"bundles":["a"],"projects":[{"type":"json","path":"{{{new Uri(model0).AbsoluteUri}}}"}]}""";
+        Is(Start(given), Of(JvmLanguageClient.InitializeParameters(project.Root, folders, new JvmLanguageConfiguration(snapshot, "kotlin").Init(["a"], model0))));
+        Assert.Throws<InvalidOperationException>(() => new JvmLanguageConfiguration(snapshot, "kotlin").Init(["a"]));
+        WorkspaceSnapshot idea = snapshot with { BuildSystem = JvmBuildSystem.Idea };
+        Is(Start("""{"bundles":["a"]}"""), Of(JvmLanguageClient.InitializeParameters(project.Root, folders, new JvmLanguageConfiguration(idea, "kotlin").Init(["a"]))));
         JsonNode java = Of(JvmLanguageClient.InitializeParameters(project.Root, folders, new JvmLanguageConfiguration(snapshot, "java", cache).Init(["a"])));
         JsonObject formatter = java["initializationOptions"]!["settings"]!["java"]!["format"]!["settings"]!.AsObject();
         Assert.StartsWith(new Uri(cache).AbsoluteUri, formatter["url"]!.GetValue<string>(), StringComparison.Ordinal);
@@ -443,11 +474,19 @@ public sealed class KotlinExportWritingTests
             "extendedClientCapabilities":{"skipProjectConfiguration":true,"classFileContentsSupport":true}}
             """), java);
 
-        // A build that changed: the Kotlin server is told to import again, and Java's is given its projects anew.
+        // A build that changed: the Kotlin server of IntelliJ's project is told to import again, that of Gradle's to read its model again, and Java's is given its projects anew.
         WorkspaceSnapshot next = (await project.ImportAsync("better")).Snapshot;
         InMemoryLanguageTransport kotlins = new(), javas = new();
-        await using (JvmLanguageClient client = JvmLanguageClient.Attach(kotlins, "kotlin", project.Root, snapshot)) await client.ReloadModelAsync(next, Cancel);
+        await using (JvmLanguageClient client = JvmLanguageClient.Attach(kotlins, "kotlin", project.Root, idea)) await client.ReloadModelAsync(next with { BuildSystem = JvmBuildSystem.Idea }, Cancel);
         Is("""{"jsonrpc":"2.0","id":1,"method":"intellij/reloadWorkspace","params":{"initializationOptions":{"bundles":[]}}}""", Of(kotlins.Sent[0]));
+        KotlinStandIn stand = new();
+        await using (JvmLanguageSession session = new(project.Root, "", null, (_, _) => throw new InvalidOperationException(), _ => null, _ => null, project.Session) { KotlinServer = stand.Install })
+        await using (JvmLanguageClient client = await session.StartKotlinAsync(null, Cancel))
+        {
+            Assert.False(await session.ReloadKotlinAsync(client, next, Cancel));
+            string folder = new Uri(KotlinStandIn.FolderIn(stand.Options(0)[0])!).AbsoluteUri;
+            Is($$$$"""{"jsonrpc":"2.0","id":2,"method":"intellij/reloadWorkspace","params":{"initializationOptions":{"bundles":[],"projects":[{"type":"json","path":"{{{{folder}}}}"}]}}}""", Of(stand.Server(0).Sent[2]));
+        }
         string state = TestFolders.Create("wayfarer-java-state-");
         await using (JvmLanguageClient client = JvmLanguageClient.Attach(javas, "java", project.Root, snapshot, state: state)) await client.ReloadModelAsync(next, Cancel);
         string file = Path.Combine(state, "wayfarer-model.json");
@@ -459,7 +498,7 @@ public sealed class KotlinExportWritingTests
             {"revision":1,"session":"session","projects":[{"name":"app.main","set":"app:main","module":"app","moduleRoot":"ROOT","test":false,"roots":[{"path":"ROOT/src","includes":[],"excludes":[],"generated":false,"shared":false}],
             "entries":[],"jdk":null,"level":17,"release":true,"preview":false,"parameters":false,"encoding":null,"modular":false,"addExports":[],"addReads":[],"processing":null}]}
             """.Replace("ROOT", PathNames.Slashed(project.Root), StringComparison.Ordinal), JsonNode.Parse(model.ToJsonString().Replace("\\\\", "/", StringComparison.Ordinal))!);
-        // Neither has a word of the experiment.
+        // Neither has a word of the model's file.
         Assert.DoesNotContain(kotlins.Sent.Concat(javas.Sent), said => said.GetRawText().Contains(KotlinWorkspaceExport.FileName, StringComparison.Ordinal));
     });
 }

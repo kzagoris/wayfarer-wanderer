@@ -39,12 +39,13 @@ public sealed class LanguageServerModelTests
         string kotlinSource = Path.Combine(root, kotlinFile);
         await File.AppendAllTextAsync(kotlinSource, Environment.NewLine + ProbeLine + Environment.NewLine, cancel);
         using WorkspaceImportSession session = new(new ProjectHostImporter());
+        await using KotlinOfSession kotlin = new(root, session);
         JvmLanguageClient? server = null;
         try
         {
             WorkspaceSnapshot before = (await session.RefreshAsync(root, cancel))!;
             Assert.DoesNotContain(before.Module("service")!.Classpath.Runtime, path => path.EndsWith(Library, StringComparison.Ordinal));
-            server = await JvmLanguageClient.StartAsync(root, language, cancel, before);
+            server = language == "kotlin" ? await kotlin.StartAsync(null, cancel) : await JvmLanguageClient.StartAsync(root, language, cancel, before);
             if (language == "java")
             {
                 await server.WaitUntilReadyAsync(cancel);
@@ -63,13 +64,13 @@ public sealed class LanguageServerModelTests
             WorkspaceSnapshot added = (await session.RefreshAsync(root, cancel))!;
             Assert.Contains(added.Module(Id(added, kotlinModule))!.Classpath.Compile, path => path.EndsWith(Library, StringComparison.Ordinal));
             Assert.Contains(added.Module("service")!.Classpath.Runtime, path => path.EndsWith(Library, StringComparison.Ordinal));
-            await server.ReloadModelAsync(added, cancel);
+            await (language == "kotlin" ? kotlin.ReloadAsync(server, added, cancel) : server.ReloadModelAsync(added, cancel));
             await (language == "java" ? AgreesAsync(server, added, "service", cancel) : KotlinResolvesAsync(server, kotlinSource, expected: true, cancel));
 
             await File.WriteAllTextAsync(build, original, cancel);
             WorkspaceSnapshot removed = (await session.RefreshAsync(root, cancel))!;
             Assert.DoesNotContain(removed.Module("service")!.Classpath.Runtime, path => path.EndsWith(Library, StringComparison.Ordinal));
-            await server.ReloadModelAsync(removed, cancel);
+            await (language == "kotlin" ? kotlin.ReloadAsync(server, removed, cancel) : server.ReloadModelAsync(removed, cancel));
             await (language == "java" ? AgreesAsync(server, removed, "service", cancel) : KotlinResolvesAsync(server, kotlinSource, expected: false, cancel));
         }
         finally
@@ -153,10 +154,13 @@ public sealed class LanguageServerModelTests
         Directory.CreateDirectory(Path.GetDirectoryName(test)!);
         await File.WriteAllTextAsync(test, "package example.probe\n\n" + ProbeLine + "\n", cancel);
         WorkspaceTrust.Trust(root);
+        using WorkspaceImportSession session = new(new ProjectHostImporter());
+        await using KotlinOfSession starts = new(root, session);
         JvmLanguageClient? kotlin = null;
         try
         {
-            kotlin = await JvmLanguageClient.StartAsync(root, "kotlin", cancel);
+            Assert.NotNull(await session.RefreshAsync(root, cancel));
+            kotlin = await starts.StartAsync(null, cancel);
             foreach (string file in new[] { main, test })
                 await kotlin.NotifyAsync("textDocument/didOpen", new { textDocument = new { uri = new Uri(file).AbsoluteUri, languageId = "kotlin", version = 1, text = await File.ReadAllTextAsync(file, cancel) } }, cancel);
             // Once the tests resolve it the import is done, and its absence from the main code is no server still at work.

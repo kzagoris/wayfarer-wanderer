@@ -19,7 +19,7 @@ Every use in `src` of `JvmModule.SourceRoots`, `JvmModule.Classpath`, `SourceSet
 | `EditorWindow.Tests` `HasTests` | `SourceRoots` | modules made by hand without sets | 16 |
 | `EditorWindow.Breakpoints` `ExceptionNamesAsync` | `Modules.First` runtime JDK | the exceptions of the JDK are offered for the whole project, once a folder; no file is asked of | 13 |
 | `EditorWindow.FindInFiles` `KeptScope` | first module | the Module scope's box needs a choice where the shown file is in none | stays: a chooser's default |
-| `EditorWindow.AgentCode` `KotlinFoundAsync` | all `SourceRoots` of Kotlin | looks for a class by name in every module, main's before tests'; the caller knows a class, not a file | 11 |
+| `EditorWindow.AgentCode` `KotlinFoundAsync` | all `SourceRoots` of Kotlin | looks for a class by name in every module, main's before tests'; the caller knows a class, not a file | 13 (by the model's owner) |
 | `EditorWindow.ConsoleLinks` `ConsoleSourceRoots` | all `SourceRoots` | a stack frame names a class, not a module; paths only, resolved off the window's thread | 13 (by the run's own target) |
 | `EditorWindow.FormBoundClass` `FormsBinding` | the owner's `SourceRoots` | forms of any set may bind the class: a search in the owner's module | stays |
 | `EditorWindow.Explorer` `FxmlViewFolders` | `SourceRoots` | modules without sets | 16 |
@@ -50,15 +50,15 @@ Every use in `src` of `JvmModule.SourceRoots`, `JvmModule.Classpath`, `SourceSet
 | `JvmBuild` (IntelliJ's javac, compile order, resources, 286–546) | `Classpath`, `SourceRoots`, `SourceSet("main")` | IntelliJ modules have one main set, and Wayfarer compiles that alone; phase 6 | 16 |
 | `FormCompiler` | `Classpath.Compile`, `SourceRoots` | the IntelliJ form compiler's own, of the same main set; its kinds leave tests out, a set beside main would be flattened (IntelliJ has none) | 16 |
 | `ComposeHotReload` | `Classpath`, `SourceRoots` | whether a module uses Compose or is multiplatform at all | 10 |
-| `LanguageClassBridge.Parts` | `SourceRoots` | modules without sets | 11 |
+| `LanguageClassBridge.Parts` | `SourceRoots` | modules without sets | 16 |
 | `JvmDebugSession` | all `SourceRoots` | an attach with no target | 13 |
-| `JvmLanguageClient.Model` 102, 276 | `SourceRoots` | which folders to watch; the look before the answers are made, which reads no disk | 11, 15 |
+| `JvmLanguageClient.Model` 102, 276 | `SourceRoots` | which folders to watch; the look before the answers are made, which reads no disk | 15 |
 | `JvmLanguageClient.Model` `NameOf` | `Modules.First` by root | the name in a problem of a Java project, which knows its module's folder alone; of two modules of one folder it may name the other | 13 (`JdtProject.Module`) |
 | `JavaServerHeap`, `MavenProfiles`, `JdkEnvironment` | every module | of the whole project | stays |
 | `JdtlsLombok` | `Classpath.Compile`, every set's | one agent for the whole server, taken as it starts: the newest of the project on purpose | stays |
 | `Profiling/JvmMethodSourceResolver` | all `SourceRoots` | a recording names a class, not a module; the target's folders come first | 13 |
 | `Profiling/JvmProfilingLaunch`, `Profiling/JcmdClient`, `GeneratedSources` | by key | by key; tools of any module's JDK | stays |
-| `JvmCompilation.Kotlin` (`JvmKotlinSettings`, phase 8) | the Kotlin compilations' settings | nothing in the app: the tests and the `EffectiveContexts` dump alone | 9 projects it for the Kotlin server, 11 gives it |
+| `JvmCompilation.Kotlin` (`JvmKotlinSettings`, phase 8) | the Kotlin compilations' settings | `KotlinWorkspaceModel` for the Kotlin server, the tests and the `EffectiveContexts` dump | stays |
 
 ## Looked at and changed
 

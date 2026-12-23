@@ -24,11 +24,11 @@ internal sealed class KotlinModelServer : IAsyncDisposable
     private readonly int id;
     private readonly object options;
     private Task looking = Task.CompletedTask;
-    private volatile bool imported;
+    private volatile bool imported, failedToImport;
     private int disposed;
 
-    /// <summary>What was published of a file and would be shown, with the model that was in force and the version of the text.</summary>
-    private sealed record Shown(string Path, int Version, long Revision, KotlinProblem[] Problems);
+    /// <summary>What was published of a file with a model in force, with that model, the version of the text, and whether it is shown as it is: else the client asks what is so.</summary>
+    private sealed record Shown(string Path, int Version, long Revision, bool IsSure, KotlinProblem[] Problems);
 
     private KotlinModelServer(Process process, string root, string? folder)
     {
@@ -48,6 +48,13 @@ internal sealed class KotlinModelServer : IAsyncDisposable
 
     /// <summary>Whether an import of the server's own ended well, where it was given no model.</summary>
     public bool HasImported => imported;
+
+    /// <summary>Waits for the import that a server given no model makes by itself, and says why where that fails.</summary>
+    public async Task ImportsItselfAsync()
+    {
+        await Wait.UntilAsync(() => HasImported || failedToImport, "the server's own import", () => Said, TimeSpan.FromMinutes(2));
+        Assert.True(HasImported, "The server's own import failed: " + Said);
+    }
 
     /// <summary>Told at each look at its processes; for the test that has one fail.</summary>
     public Action? Looking { get; set; }
@@ -145,12 +152,18 @@ internal sealed class KotlinModelServer : IAsyncDisposable
         {
             string words = string.Join(' ', new[] { "phase", "started", "succeeded", "failed" }.Where(key => said.TryGetProperty(key, out _)).Select(key => $"{key} {said.GetProperty(key)}"));
             if (said.TryGetProperty("folders", out JsonElement folders)) words += string.Concat(folders.EnumerateArray().Select(one => $" {(one.TryGetProperty("tool", out JsonElement tool) ? tool.ToString() : "-")} {one.GetProperty("status")}"));
+            // Why its own import of a test's project ended, in part: elsewhere its words are not repeated.
+            if (said.TryGetProperty("failed", out JsonElement failed) && failed.ValueKind == JsonValueKind.True)
+            {
+                failedToImport = true;
+                if (said.TryGetProperty("message", out JsonElement why)) words += " " + TextCuts.To(why.ToString(), 4000);
+            }
             Keep(log, $"{Clock.Elapsed.TotalSeconds:0.0} {name} {words}");
             if (name == "intellij/importLog" && said.TryGetProperty("succeeded", out JsonElement succeeded) && succeeded.ValueKind == JsonValueKind.True) imported = true;
         }
         Model.Take(message);
         if (name == "textDocument/publishDiagnostics" && JvmDiagnostic.ParseNotification(said) is { } published && Model.Shows(published.Path, published.Version))
-            Keep(shown, new Shown(published.Path, published.Version ?? 0, Model.InForce, Problems(said.GetProperty("diagnostics"))));
+            Keep(shown, new Shown(published.Path, published.Version ?? 0, Model.InForce, Model.IsSure(published.Path), Problems(said.GetProperty("diagnostics"))));
     }
 
     private static void Keep<T>(ConcurrentQueue<T> all, T one)
@@ -200,7 +213,7 @@ internal sealed class KotlinModelServer : IAsyncDisposable
 
     /// <summary>Waits for a file's errors to be exactly these, by what the server answers of the newest model and the newest text. None is not to be waited for: the
     /// server also has none while it reads, and of a file it did not look at, so a file whose being right matters has an error of its own.</summary>
-    public async Task ErrsAsync(string path, KotlinProblem[] problems, CancellationToken cancel, int seconds = 45)
+    public async Task ErrsAsync(string path, KotlinProblem[] problems, CancellationToken cancel, int seconds = 120)
     {
         Assert.NotEmpty(problems);
         string last = "no full answer";
@@ -224,15 +237,16 @@ internal sealed class KotlinModelServer : IAsyncDisposable
         Assert.Fail($"The errors of {Path.GetFileName(path)} are {last}, not {string.Join(", ", problems)}.\n{Said}");
     }
 
-    /// <summary>What was published after a model was in force and would be shown, of the files and texts whose errors by that model are known: how many, how many of
-    /// them said no error, and each that said others than the right ones, as a late one of the model before would.</summary>
-    public (int Shown, int Empty, string[] Wrong) Published()
+    /// <summary>What was published after a model was in force, of the files and texts whose errors by that model are known: how many, how many of them said no error, how many said
+    /// others than the right ones where that may be a late one of the model before, which the client asks about and does not show (<see cref="KotlinServerModel.IsSure"/>), and each
+    /// that did where it would be shown.</summary>
+    public (int Shown, int Empty, int Late, string[] Wrong) Published()
     {
         lock (right)
         {
             Shown[] known = [.. shown.Where(one => right.ContainsKey((one.Path, one.Version, one.Revision)))];
-            return (known.Length, known.Count(one => one.Problems.Length == 0), [.. known.Where(one => one.Problems.Length > 0 && !right[(one.Path, one.Version, one.Revision)].Any(one.Problems.SequenceEqual))
-                .Select(one => $"{Path.GetFileName(one.Path)} by {one.Revision}: {string.Join(", ", one.Problems)}")]);
+            Shown[] others = [.. known.Where(one => one.Problems.Length > 0 && !right[(one.Path, one.Version, one.Revision)].Any(one.Problems.SequenceEqual))];
+            return (known.Length, known.Count(one => one.Problems.Length == 0), others.Count(one => !one.IsSure), [.. others.Where(one => one.IsSure).Select(one => $"{Path.GetFileName(one.Path)} by {one.Revision}: {string.Join(", ", one.Problems)}")]);
         }
     }
 

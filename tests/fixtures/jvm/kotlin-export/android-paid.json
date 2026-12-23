@@ -182,6 +182,11 @@
         },
         {
           "type": "library",
+          "name": "Gradle: android:r:null",
+          "scope": "provided"
+        },
+        {
+          "type": "library",
           "name": "Gradle: org.jetbrains.kotlin:kotlin-stdlib:2.2.10",
           "scope": "provided"
         },
@@ -362,6 +367,9 @@
       "roots": [
         {
           "path": "<WORKSPACE>/app/build/intermediates/compile_and_runtime_r_class_jar/paidRelease/processPaidReleaseResources/R.jar"
+        },
+        {
+          "path": "<WORKSPACE>/library/build/intermediates/compile_r_class_jar/debug/generateDebugRFile/R.jar"
         }
       ],
       "properties": {

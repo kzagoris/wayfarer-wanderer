@@ -199,6 +199,11 @@ public sealed class KotlinVariantImportTests
             JvmGenerator resources = Assert.Single(main.Kotlin!.Made);
             Assert.Equal(("R.jar", ":app:processFreeDebugResources"), (Path.GetFileName(resources.Path), Assert.Single(resources.Producers)));
             Assert.Contains(main.CompileClasspath, entry => PathNames.Same(entry.Path, resources.Path));
+            // A library has the classes of its own resources too, by another task.
+            JvmSourceSet mainOfLibrary = Set(library, "debug");
+            JvmGenerator listed = Assert.Single(mainOfLibrary.Kotlin!.Made);
+            Assert.Equal(("R.jar", ":library:generateDebugRFile"), (Path.GetFileName(listed.Path), Assert.Single(listed.Producers)));
+            Assert.Contains(mainOfLibrary.CompileClasspath, entry => PathNames.Same(entry.Path, listed.Path));
             Assert.Contains(main.Generators, generator => generator.Producers.Contains(":app:generateFreeDebugBuildConfig"));
             foreach (string folder in new[] { "main", "free", "debug", "freeDebug" })
                 Assert.Contains(main.Roots, at => at.Kind == JvmSourceKind.MainKotlin && PathNames.Same(at.Path, Path.Combine(root, "app", "src", folder, "kotlin")));

@@ -117,6 +117,8 @@ public sealed class JvmMethodSourceResolver
             {
                 hits.AddRange(await symbols(query, cancel).ConfigureAwait(false));
             }
+            // Not that there is none: the caller says so.
+            catch (KotlinAnswerNotCurrentException) { throw; }
             catch (Exception) when (!cancel.IsCancellationRequested)
             {
                 return null;

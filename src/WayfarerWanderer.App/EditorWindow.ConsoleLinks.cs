@@ -54,7 +54,7 @@ public sealed partial class EditorWindow
             SourceRoots = ConsoleSourceRoots,
             Folders = () => panel?.ActiveTab?.Elsewhere == true ? [] : ConsoleFolders(panel),
             TrustedFolders = WorkspaceFolders,
-            ResolveClass = ResolveConsoleClassAsync,
+            ResolveClass = (name, file, cancel) => ResolveConsoleClassAsync(name, file, cancel),
         };
         consoleLinksAttached.Add(links);
         return links;
@@ -207,7 +207,9 @@ public sealed partial class EditorWindow
         }
     }
 
-    private async Task<LinkTarget?> ResolveConsoleClassAsync(string className, string file, CancellationToken cancel)
+    /// <summary>The source of a class a console names, as the running servers know it; null where none does. One a person <paramref name="isAsked"/> for throws instead where the Kotlin
+    /// server has no answer yet.</summary>
+    private async Task<LinkTarget?> ResolveConsoleClassAsync(string className, string file, CancellationToken cancel, bool isAsked = false)
     {
         (List<JvmLanguageClient> clients, _, CancellationToken lifetime) = await CaptureConsoleClientsAsync();
         if (clients.Count == 0 || lifetime.IsCancellationRequested || cancel.IsCancellationRequested)
@@ -240,6 +242,7 @@ public sealed partial class EditorWindow
         using CancellationTokenSource limit = both.Limit;
         using CancellationTokenSource linked = both.Linked;
         LibraryLink? library = null;
+        KotlinAnswerNotCurrentException? notYet = null;
         foreach (string query in queries)
         {
             foreach (JvmLanguageClient client in clients)
@@ -257,6 +260,7 @@ public sealed partial class EditorWindow
                     {
                         return library;
                     }
+                    notYet ??= error as KotlinAnswerNotCurrentException;
                     continue;
                 }
                 LinkTarget? found = ConsoleClassTarget(answer, className, file);
@@ -271,7 +275,7 @@ public sealed partial class EditorWindow
                 return library;
             }
         }
-        return library;
+        return isAsked && notYet is not null ? throw notYet : library;
     }
 
     /// <summary>A <c>workspace/symbol</c> answer's place for <paramref name="className"/>: a file on disk as a
@@ -466,7 +470,7 @@ public sealed partial class EditorWindow
                 }
                 using CancellationTokenSource limit = limitBoth.Limit;
                 using CancellationTokenSource linked = limitBoth.Linked;
-                switch (await ResolveConsoleClassAsync(link.ClassName, link.FileName, linked.Token))
+                switch (await ResolveConsoleClassAsync(link.ClassName, link.FileName, linked.Token, isAsked: true))
                 {
                     case FileLink file:
                         if (!lifetime.IsCancellationRequested)
@@ -524,7 +528,7 @@ public sealed partial class EditorWindow
         {
             if (!lifetime.IsCancellationRequested)
             {
-                StatusText = $"No source found for {link.ClassName}";
+                StatusText = NotYet(error) ?? $"No source found for {link.ClassName}";
             }
         }
     }

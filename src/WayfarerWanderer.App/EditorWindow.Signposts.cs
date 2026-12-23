@@ -55,7 +55,7 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The shown file's server, and whether it was ready, when its signposts were last asked for.</summary>
-    private (JvmLanguageClient? Client, bool Ready) signpostsHeard;
+    private (JvmLanguageClient? Client, (bool Ready, long Model) By) signpostsHeard;
 
     private void AddSignposts()
     {
@@ -117,11 +117,11 @@ public sealed partial class EditorWindow
     internal void SignpostsWhenServerChanged()
     {
         if (SourcePath is not { } path || RunningServerFor(path) is not { } client
-            || signpostsHeard == (client, client.IsReady))
+            || signpostsHeard == (client, client.AnswersBy))
         {
             return;
         }
-        signpostsHeard = (client, client.IsReady);
+        signpostsHeard = (client, client.AnswersBy);
         InvalidateSignposts();
         SignpostsSoon();
     }
@@ -321,6 +321,8 @@ public sealed partial class EditorWindow
         {
             definitions = await client.DefinitionLocationsAsync(path, at.Line, at.Column, cancel);
         }
+        // Without them the declaration would be counted as a usage.
+        catch (KotlinAnswerNotCurrentException) { throw; }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or InvalidDataException)
         {
             // No definition answer: what the server left out on includeDeclaration: false stands.

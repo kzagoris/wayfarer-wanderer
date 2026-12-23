@@ -92,7 +92,7 @@ public sealed class KotlinVariantTests
     {
         if (kept == Paid) await File.AppendAllTextAsync(project.At("gradle.properties"), Preferred, Cancel);
         await using KotlinModelServer server = await KotlinModelServer.StartAsync(project.Root, null, project.State, 0, Cancel);
-        await Wait.UntilAsync(() => server.HasImported, "the server's own import", () => server.Said, TimeSpan.FromMinutes(2));
+        await server.ImportsItselfAsync();
         project.Counts(1, "the server's own import");
         (_, string text) = await KotlinExportProjects.ExportedAsync(server, project.Root, kept, Cancel);
         Assert.Equal(await File.ReadAllTextAsync(KotlinExportProjects.Kept(kept), Cancel), text);
@@ -274,6 +274,8 @@ public sealed class KotlinVariantTests
     {
         string main = project.At(Main), probe = project.At(Probed);
         KotlinVariantImportTests.Write(project.Root, Probed, Probe(Variants, Types));
+        const string Own = "library/src/main/kotlin/example/library/Own.kt";
+        KotlinVariantImportTests.Write(project.Root, Own, "package example.library\n\nval own = R.string.library_title\n");
         using KotlinWorkspaceExport export = new(project.Root);
         await project.ImportAsync();
         KotlinWritten first = await WriteAsync(project, export);
@@ -319,6 +321,8 @@ public sealed class KotlinVariantTests
             foreach ((string library, string word) in new[] { ("io", "FilenameUtils"), ("lang3", "StringUtils"), ("codec", "DigestUtils") })
                 Assert.Equal(seen.Split(' ').Contains(library), (await ProbedAsync(library, word)).Contains("commons-" + library, StringComparison.Ordinal));
             Assert.Contains("R.jar", await ProbedAsync("R", "title"), StringComparison.Ordinal);
+            // The library's own, which another task writes.
+            Assert.Contains($"library/build/intermediates/compile_r_class_jar/{kind}/", await server.DeclaredAsync(project.At(Own), 3, "R", Cancel), StringComparison.Ordinal);
             Assert.Contains("android.jar", await ProbedAsync("Activity", "Activity"), StringComparison.Ordinal);
             await GoesAsync(Line("library"), "LibraryBuild", $"library/src/{kind}/kotlin/example/library/LibraryBuild.kt", probe);
             Assert.Contains("android.jar", await server.DeclaredAsync(main, 10, "Activity", Cancel), StringComparison.Ordinal);
@@ -573,6 +577,8 @@ public sealed class KotlinVariantTests
             Assert.Contains(made.Gaps, gap => gap.Of == "shared:jsMain" && gap.Why.Contains(says, StringComparison.Ordinal));
             Assert.Equal(word is null ? "JVM [17]" : "JVM [17]/" + word, Settings(made, "shared.commonMain").TargetPlatform);
             Assert.Equal(word is null, made.Gaps.Any(gap => gap.Of == "shared:commonMain"));
+            // Left out is what the server has none of, and not what it has with less said of it.
+            Assert.Equal(["shared:jsMain"], made.Gaps.Where(gap => gap.LeavesOut is not null).Select(gap => gap.Of));
         }
         KotlinProjection wasi = Of(Module("shared", Two with { Targets = [new("jvm", "jvm"), new("js", "wasm", "wasi")] }));
         Assert.Empty(wasi.Gaps);
@@ -580,6 +586,7 @@ public sealed class KotlinVariantTests
         // The Java of the JVM's is not known: no version is made up, of it or of what is shared.
         KotlinProjection java = Of(Module("shared", Two with { Compilations = [Compiled("compileKotlinJvm", "jvm", Kotlin(), "jvmMain", "commonMain"), Two.Compilations[1]] }));
         Assert.Equal(["shared:commonMain", "shared:jvmMain"], java.Gaps.Where(gap => gap.Why == "the Java that its target jvm is compiled for is not known").Select(gap => gap.Of).Order(StringComparer.Ordinal));
+        Assert.All(java.Gaps, gap => Assert.Null(gap.LeavesOut));
         Assert.Equal((null, "JS []"), (Settings(java, "shared.jvmMain").TargetPlatform, Settings(java, "shared.commonMain").TargetPlatform));
     }
 
@@ -699,6 +706,10 @@ public sealed class KotlinVariantTests
         Assert.DoesNotContain("hunter2", Gap(made, "could be read: the SDK of Android: ").Why, StringComparison.Ordinal);
         Assert.Equal(4, made.Gaps.Count);
         Assert.Equal(["shared.commonMain", "shared.jsMain", "shared.jvmMain"], Names(made));
+        // All of it is there, and that is said of nothing but a module that is not.
+        Assert.Null(KotlinLeftOutWords.Of(made.Gaps));
+        KotlinProjection beside = Of(Module("shared", Two), Module("lost", new JvmPlatforms([], [], []) { Problems = [Why] }));
+        Assert.Equal((3, "The Kotlin language server does not have all of the Kotlin of :lost (what it is compiled for could not be read)."), (Names(beside).Length, KotlinLeftOutWords.Of(beside.Gaps)));
     }
 
     /// <summary>What the host says of an application, and of a library it is compiled with, as it comes over the wire and is kept.</summary>

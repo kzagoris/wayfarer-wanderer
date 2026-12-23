@@ -46,7 +46,9 @@ public sealed class KotlinServerModelTests
 
         public void Answers(int reload) { lock (asked) asked[reload - 1].TrySetResult(); }
 
-        public void Fails(int reload, string why) { lock (asked) asked[reload - 1].TrySetException(new InvalidOperationException(why)); }
+        public void Fails(int reload, string why) => Fails(reload, new InvalidOperationException(why));
+
+        public void Fails(int reload, Exception why) { lock (asked) asked[reload - 1].TrySetException(why); }
 
         public void Says(string method, object said) => Model.Take(JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", method, @params = said }));
 
@@ -191,10 +193,10 @@ public sealed class KotlinServerModelTests
             Assert.Equal((KotlinApplied.Refused, 0L, false), (await asked, server.Model.InForce, server.Model.IsCurrent));
             return server.Model.Problem;
         }
-        Assert.Equal("The Kotlin language server could not read the project's model: Error at (withheld) of it", await RefusedAsync(2, at => { server.Begins(); server.Ends("FAILED", message: "Error at https://me:hunter2@host/x of it"); server.Answers(at); }));
+        Assert.Equal("The Kotlin language server could not read the project's model.", await RefusedAsync(2, at => { server.Begins(); server.Ends("FAILED", message: "Error at https://me:hunter2@host/x of it"); server.Answers(at); }));
         Assert.Contains("something else", await RefusedAsync(3, at => { server.Begins(); server.Ends(tool: "gradle"); server.Answers(at); }), StringComparison.Ordinal);
-        Assert.Equal("The Kotlin language server found no model to read (noProjectAtConfiguredPath).", await RefusedAsync(4, at => { server.Ends("BLOCKED", message: "noProjectAtConfiguredPath"); server.Answers(at); }));
-        Assert.Equal("The Kotlin language server did not take the project's model: no such method", await RefusedAsync(5, at => server.Fails(at, "no such method")));
+        Assert.Equal("The Kotlin language server found no model to read.", await RefusedAsync(4, at => { server.Ends("BLOCKED", message: "noProjectAtConfiguredPath"); server.Answers(at); }));
+        Assert.Equal("The Kotlin language server did not take the project's model.", await RefusedAsync(5, at => server.Fails(at, "no such method")));
         Task<KotlinApplied> good = server.ApplyAsync(6, Cancel);
         await server.AskedAsync(5);
         server.Begins();
@@ -204,7 +206,66 @@ public sealed class KotlinServerModelTests
         // It imports again with nobody asking, and loses it.
         server.Begins();
         server.Ends("FAILED", message: "gone");
-        Assert.Equal((false, "The Kotlin language server could not read the project's model: gone"), (server.Model.IsCurrent, server.Model.Problem));
+        Assert.Equal((false, "The Kotlin language server could not read the project's model."), (server.Model.IsCurrent, server.Model.Problem));
+    }
+
+    /// <summary>Let go while it is asked for a model, it is not waited for any more; one that is not let go goes on being asked.</summary>
+    [Fact]
+    public async Task WhatIsStillAskedForIsGivenUpWithTheServer()
+    {
+        List<CancellationToken> asked = [];
+        KotlinServerModel Asked() => new(Folder, async cancel =>
+        {
+            lock (asked) asked.Add(cancel);
+            await new TaskCompletionSource().Task.WaitAsync(cancel);
+        });
+        KotlinServerModel gone = Asked(), stays = Asked();
+        Task<KotlinApplied> first = gone.ApplyAsync(1, Cancel), second = stays.ApplyAsync(1, Cancel);
+        await Wait.UntilAsync(() => { lock (asked) return asked.Count == 2; }, "both to be asked");
+        gone.Close();
+        Assert.Equal(KotlinApplied.Superseded, await first);
+        Assert.Equal([true, false], asked.Select(one => one.IsCancellationRequested));
+        Assert.False(second.IsCompleted);
+        stays.Close();
+    }
+
+    /// <summary>From when its file is about to be another until it is asked for that, nothing it says tells which of the two it has.</summary>
+    [Fact]
+    public async Task WhatItReadsAsItsFileChangesTellsNothing()
+    {
+        Server server = await Server.StartedAsync();
+        // The same file read again by itself.
+        server.Begins();
+        server.Ends();
+        Assert.True(server.Model.IsCurrent);
+        TaskCompletionSource<string> late = new();
+        Task<(bool, string?)> asked = server.AskAsync(File, given => late.Task.WaitAsync(given), Cancel);
+        server.Begins();
+        server.Model.Changing();
+        Assert.Equal((false, null), await asked);
+        Assert.Equal((false, false), (server.Model.IsCurrent, server.Model.Shows(File, null)));
+        server.Ends();
+        server.Begins();
+        server.Ends();
+        server.Begins();
+        Assert.False(server.Model.IsCurrent);
+        Task<KotlinApplied> second = server.ApplyAsync(2, Cancel);
+        await server.AskedAsync(1);
+        server.Answers(1);
+        // The end of the one that began before.
+        server.Ends();
+        Assert.False(second.IsCompleted);
+        server.Begins();
+        server.Ends();
+        Assert.Equal((KotlinApplied.InForce, 2L), (await second, server.Model.InForce));
+    }
+
+    [Fact]
+    public async Task AServerThatWasLetGoIsNotStarted()
+    {
+        Server server = new();
+        server.Model.Close();
+        Assert.Equal(KotlinApplied.Superseded, await server.StartAsync());
     }
 
     /// <summary>A server that never says how an import ended is given no other: a late word of that one would be taken for the next's.</summary>
@@ -220,6 +281,46 @@ public sealed class KotlinServerModelTests
         server.Begins();
         server.Ends();
         Assert.Equal((KotlinApplied.Refused, 1, Silent, false), (await server.ApplyAsync(4, Cancel), server.Asked, server.Model.Problem, server.Model.IsCurrent));
+    }
+
+    /// <summary>What became of a model is told by how its import ended, also where the request failed once that had begun.</summary>
+    [Fact]
+    public async Task ARequestThatFailedAsItsImportGoesOnTellsNothing()
+    {
+        Server server = await Server.StartedAsync();
+        foreach ((int reload, string status, KotlinApplied how) in new[] { (1, "SUCCESS", KotlinApplied.InForce), (2, "FAILED", KotlinApplied.Refused) })
+        {
+            Task<KotlinApplied> next = server.ApplyAsync(reload + 1, Cancel);
+            await server.AskedAsync(reload);
+            server.Begins();
+            server.Fails(reload, "internal error");
+            await Assert.ThrowsAsync<TimeoutException>(() => next.WaitAsync(TimeSpan.FromMilliseconds(200), Cancel));
+            server.Ends(status);
+            Assert.Equal(how, await next);
+        }
+    }
+
+    /// <summary>A request that had no answer in time, whose import begins later: the next is asked for once that has ended, or its beginning and end would be taken for the
+    /// next one's, and the problems by the first be shown as those by the second.</summary>
+    [Fact]
+    public async Task ARequestWithNoAnswerInTimeIsWaitedFor()
+    {
+        Server server = await Server.StartedAsync();
+        Task<KotlinApplied> second = server.ApplyAsync(2, Cancel);
+        await server.AskedAsync(1);
+        server.Fails(1, new TimeoutException("late"));
+        Task<KotlinApplied> third = server.ApplyAsync(3, Cancel);
+        await Assert.ThrowsAsync<TimeoutException>(() => second.WaitAsync(TimeSpan.FromMilliseconds(200), Cancel));
+        Assert.Equal(1, server.Asked);
+        server.Begins();
+        server.Ends();
+        Assert.Equal(KotlinApplied.Superseded, await second);
+        await server.AskedAsync(2);
+        Assert.False(server.Model.Shows(File, null));
+        server.Answers(2);
+        server.Begins();
+        server.Ends();
+        Assert.Equal((KotlinApplied.InForce, true), (await third, server.Model.Shows(File, null)));
     }
 
     /// <summary>What a server says of a file is shown where it is of the text the file has and of the model last asked for, as far as what it says can tell.</summary>
@@ -250,9 +351,15 @@ public sealed class KotlinServerModelTests
         await second;
         // Said late, of the text before, it is told from what is new.
         Assert.False(server.Model.Shows(File, 1));
-        // The open point (docs/todo.md, "To see before the cutover"): one of the model before that comes after the end of the import, of the same text, has nothing that
-        // tells it from one of the new. It is shown, until the next.
-        Assert.True(server.Model.Shows(File, 2));
+        // One of the model before that comes after the end of the import, of the same text, has nothing that tells it from one of the new. So it is not sure
+        // (JvmLanguageClient asks the server then), as one of a text given since is.
+        Assert.Equal((true, false), (server.Model.Shows(File, 2), server.Model.IsSure(File)));
+        server.Model.Edited(File, 3);
+        Assert.Equal((true, true), (server.Model.Shows(File, 3), server.Model.IsSure(File)));
+        // Closed, it has no version.
+        server.Model.Closed(File);
+        Assert.Equal((false, true), (server.Model.Shows(File, 3), server.Model.Shows(File, null)));
+        server.Model.Edited(File, 2);
         server.Model.Close();
         Assert.False(server.Model.Shows(File, 2));
     }

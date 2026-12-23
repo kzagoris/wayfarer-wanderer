@@ -393,7 +393,7 @@ public sealed partial class EditorWindow
         IReadOnlyList<RefactorCandidate> candidates;
         try
         {
-            await LanguageClientAsync(path, semanticLifetime.Token);
+            JvmAnswerMark mark = await (await LanguageClientAsync(path, semanticLifetime.Token)).MarkAsync(isNewest: true, semanticLifetime.Token);
             if (LanguageSession.SentText(path) is not { } sent || sent.Text != snapshot.ToString())
             {
                 StatusText = $"{label}: the file changed while it was sent to its language server";
@@ -407,11 +407,11 @@ public sealed partial class EditorWindow
             {
                 return;
             }
-            candidates = ParseRefactorCandidates(raw, normalized);
+            candidates = ParseRefactorCandidates(raw, normalized, mark);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException or InvalidDataException)
         {
-            StatusText = $"No {label} refactoring is available here: {error.Message}";
+            StatusText = NotYet(error) ?? $"No {label} refactoring is available here: {error.Message}";
             return;
         }
         if (candidates.Count == 0)
@@ -447,7 +447,7 @@ public sealed partial class EditorWindow
         List<RefactorCandidate> candidates;
         try
         {
-            await LanguageClientAsync(path, semanticLifetime.Token);
+            JvmAnswerMark mark = await (await LanguageClientAsync(path, semanticLifetime.Token)).MarkAsync(isNewest: true, semanticLifetime.Token);
             if (LanguageSession.SentText(path) is not { } sent || sent.Text != snapshot.ToString())
             {
                 StatusText = $"{Label}: the file changed while it was sent to its language server";
@@ -461,11 +461,11 @@ public sealed partial class EditorWindow
             {
                 return;
             }
-            candidates = ParseRefactorCandidates(raw, "refactor_this");
+            candidates = ParseRefactorCandidates(raw, "refactor_this", mark);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException or InvalidDataException)
         {
-            StatusText = $"No {Label} refactoring is available here: {error.Message}";
+            StatusText = NotYet(error) ?? $"No {Label} refactoring is available here: {error.Message}";
             return;
         }
         List<RefactorChoice> choices = [];
@@ -549,7 +549,7 @@ public sealed partial class EditorWindow
         {
             if (edit is null && command is null && candidate.Unresolved is { } unresolved)
             {
-                JsonElement resolved = await ResolveQuickFixAsync(path, unresolved, semanticLifetime.Token);
+                JsonElement resolved = await ResolveQuickFixAsync(path, unresolved, candidate.Mark, semanticLifetime.Token);
                 sources.Add(resolved);
                 edit = ExtractWorkspaceEdit(resolved);
                 command = ExtractServerCommand(resolved);
@@ -575,6 +575,12 @@ public sealed partial class EditorWindow
             return;
         }
 
+        if (candidate.Mark?.WhyNot is { } gone)
+        {
+            StatusText = $"{candidate.Title} was not applied: {gone}";
+            return;
+        }
+
         List<TextEdit> appliedEdits = [];
         bool applied = false;
         bool madeChanges = false;
@@ -588,7 +594,7 @@ public sealed partial class EditorWindow
         {
             if (edit is { } direct)
             {
-                (applied, madeChanges) = await ApplyRefactorEditAsync(direct, candidate.Title, path, document, appliedEdits, expectedModel);
+                (applied, madeChanges) = await ApplyRefactorEditAsync(direct, candidate.Title, path, document, appliedEdits, expectedModel, candidate.Mark);
                 if (!applied)
                 {
                     applyFailure = "its edit was not applied";
@@ -613,7 +619,7 @@ public sealed partial class EditorWindow
                                 return;
                             }
                             sources.Add(incoming);
-                            (ok, bool changed) = await ApplyRefactorEditAsync(incoming, candidate.Title, path, document, appliedEdits, expectedModel);
+                            (ok, bool changed) = await ApplyRefactorEditAsync(incoming, candidate.Title, path, document, appliedEdits, expectedModel, candidate.Mark);
                             if (!ok)
                             {
                                 applyFailure ??= "its edit was not applied";
@@ -622,7 +628,7 @@ public sealed partial class EditorWindow
                             expectedSnapshot = document.Snapshot;
                         });
                         return ok;
-                    }, semanticLifetime.Token);
+                    }, semanticLifetime.Token, candidate.Mark);
                 sources.Add(result);
                 if (!ReferenceEquals(document.Snapshot, expectedSnapshot)
                     || WorkspaceGeneration != expectedGeneration || !ReferenceEquals(Session, expectedSession))
@@ -631,7 +637,7 @@ public sealed partial class EditorWindow
                 }
                 else if (LooksLikeWorkspaceEdit(result))
                 {
-                    (bool resultApplied, bool resultChanged) = await ApplyRefactorEditAsync(result, candidate.Title, path, document, appliedEdits, expectedModel);
+                    (bool resultApplied, bool resultChanged) = await ApplyRefactorEditAsync(result, candidate.Title, path, document, appliedEdits, expectedModel, candidate.Mark);
                     if (resultApplied && resultChanged)
                     {
                         applied = true;
@@ -679,8 +685,9 @@ public sealed partial class EditorWindow
     /// Sent-snapshot verification is never disabled on this path. Whether it applied, and whether it
     /// changed anything.</summary>
     private async Task<(bool Applied, bool Changed)> ApplyRefactorEditAsync(JsonElement edit, string title, string path, TextDocument document,
-        List<TextEdit> appliedEdits, WorkspaceSnapshot? of)
+        List<TextEdit> appliedEdits, WorkspaceSnapshot? of, JvmAnswerMark? mark)
     {
+        if (mark?.WhyNot is not null) return (false, false);
         TextSnapshot current = document.Snapshot;
         if (QuickFixes.Edits(edit, path, current) is { } edits)
         {
@@ -695,7 +702,7 @@ public sealed partial class EditorWindow
             appliedEdits.AddRange(edits);
             return (true, true);
         }
-        (bool applied, _) = await ApplyWorkspaceEditWithPreviewAsync(edit, title, path, semanticLifetime.Token, of);
+        (bool applied, _) = await ApplyWorkspaceEditWithPreviewAsync(edit, title, path, semanticLifetime.Token, of, mark);
         return applied ? (true, true) : (false, false);
     }
 

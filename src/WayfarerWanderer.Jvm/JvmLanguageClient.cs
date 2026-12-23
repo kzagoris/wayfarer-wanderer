@@ -72,11 +72,33 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         return client;
     }
 
-    public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
+    /// <summary>Starts a server. The Kotlin server of a project it is given the model of is started by its session (<see cref="JvmLanguageSession.StartKotlinAsync"/>): here it is refused.</summary>
+    public static Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null) =>
+        StartAsync(root, language, null, cancel, snapshot, cacheRoot, formatterChoice, heap);
+
+    /// <param name="root">The project's folder.</param>
+    /// <param name="language">The server's language.</param>
+    /// <param name="kotlin">For the Kotlin server, by which route it comes by the project's model: never guessed where the project is not known.</param>
+    /// <param name="cancel">Gives it up.</param>
+    /// <param name="snapshot">The project's model.</param>
+    /// <param name="cacheRoot">Where the server keeps what it makes of the project.</param>
+    /// <param name="formatterChoice">The Java formatter.</param>
+    /// <param name="heap">The Java server's memory.</param>
+    internal static async Task<JvmLanguageClient> StartAsync(string root, string language, KotlinStart? kotlin, CancellationToken cancel,
         WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
+        if (language == "kotlin")
+        {
+            kotlin ??= snapshot is null ? throw new InvalidOperationException("The Kotlin language server is started for a project that was read, or by a route that is named.")
+                : new(KotlinServerInstall.Find(), KotlinModelRoute.Of(snapshot, root), null);
+            if (snapshot is not null && KotlinModelRoute.Of(snapshot, root).IsGiven != kotlin.Route.IsGiven || kotlin.Route.IsGiven != kotlin.Models is not null)
+                throw new InvalidOperationException("The Kotlin language server is not to import a Gradle or Maven project itself.");
+            if (kotlin.Route.IsGiven && KotlinWorkspaceFormat.Refusal(kotlin.Install.Version) is { } refusal) throw new KotlinLanguageServerUnusableException(kotlin.Install.Home, refusal);
+            if (kotlin.Models is { } given && await given.WhyNoneAsync(cancel).ConfigureAwait(false) is { } none) throw new KotlinAnswerNotCurrentException(none);
+        }
         await ShellReady.Landed.WaitAsync(cancel).ConfigureAwait(false);
         (string state, bool ownsState, FileStream? stateLock) = AcquireState(cacheRoot, language);
         JvmLanguageClient? client = null;
@@ -89,8 +111,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 DropWorkspaceFromBefore(state);
             }
             int memory = heap ?? JavaServerHeap.For(snapshot);
-            ProcessStartInfo start = JvmLanguageServers.Command(language, root, state, snapshot: snapshot, heap: memory);
-            if (language == "kotlin") kotlinHome = Directory.GetParent(start.FileName)!.Parent!.FullName;
+            kotlinHome = kotlin?.Install.Home;
+            ProcessStartInfo? start = kotlin?.Install.Connect is null ? JvmLanguageServers.Command(language, root, state, snapshot: snapshot, heap: memory, kotlinHome: kotlinHome) : null;
             // JDT LS loads Wayfarer's extension, which makes its projects. Without it a Java file is still read by itself.
             string[] bundles = [];
             string? bundleProblem = null;
@@ -102,17 +124,26 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                     bundleProblem = error.Message;
                 }
             }
-            start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
-            Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
-            ChildProcesses.HoldFamily(process);
-            ProcessLanguageTransport transport = new(process, language == "kotlin" ? "Kotlin language server" : "Java language server");
+            ILanguageTransport? transport = kotlin?.Install.Connect?.Invoke();
+            if (transport is null)
+            {
+                if (kotlin is not null) WorkspaceTrust.Check(root);
+                start!.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+                Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
+                ChildProcesses.HoldFamily(process);
+                transport = new ProcessLanguageTransport(process, language == "kotlin" ? "Kotlin language server" : "Java language server");
+            }
+            kotlin?.Install.Reached?.Invoke(transport);
             client = new(transport, state, ownsState, stateLock, root, language, snapshot, formatterChoice)
             {
                 BundleProblem = bundleProblem, bundles = bundles, Heap = memory,
                 lombok = language == "java" ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : null,
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
-            object initializationOptions = client.configuration.Init(bundles);
+            // Before it is told anything: what it says of the model from its first word on is heard.
+            if (kotlin?.Models is { } models && await client.FollowModelAsync(models, kotlin.Install.Version, cancel, kotlin.Install.Settling, kotlin.Install.FirstLook).ConfigureAwait(false) is { } why) throw new KotlinAnswerNotCurrentException(why);
+            if (kotlin is not null) WorkspaceTrust.Check(root);
+            object initializationOptions = client.HasGivenModel ? client.ModelOptions() : client.configuration.Init(bundles);
             JsonElement initialized = await client.RequestAsync("initialize", InitializeParameters(root, client.folders, initializationOptions), cancel).ConfigureAwait(false);
             JsonElement capabilities = initialized.ValueKind == JsonValueKind.Object && initialized.TryGetProperty("capabilities", out JsonElement caps) ? caps : default;
             JsonElement hints = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("inlayHintProvider", out JsonElement provider) ? provider : default;
@@ -491,7 +522,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>
     /// Tells the server the build model changed after a reimport. The Java server's projects are made of it again. The Kotlin
     /// server watches no build file itself: it imports again on <c>intellij/reloadWorkspace</c>, as JetBrains' own editor
-    /// extension asks when a build file is saved, and the request ends once the new workspace is loaded.
+    /// extension asks when a build file is saved. Its answer does not say what became of that: the end of its import does
+    /// (<see cref="ImportEnded"/>). One that was given Wayfarer's model is asked by the session alone
+    /// (<see cref="JvmLanguageSession.ReloadKotlinAsync"/>), and its <c>intellij/workspaceImportState</c> tells (<see cref="KotlinServerModel"/>).
     /// </summary>
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
@@ -502,10 +535,12 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         // next reformat (RefreshFormatterAsync).
         configuration = new(next, language, formatterChoice: formatterChoice);
         if (language == "java") await PublishModelAsync(cancel).ConfigureAwait(false);
-        else
+        // One that has Wayfarer's model is given it by the session (KotlinModelLifecycle), never told to import.
+        else if (models is null)
         {
+            object options = configuration.Init(bundles);
             using IDisposable checking = BeginChecking();
-            await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
+            await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = options }, cancel).ConfigureAwait(false);
             MarkKotlinReady();
         }
     }
@@ -572,31 +607,48 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         return now.FellBack;
     }
 
-    public Task NotifyAsync(string method, object parameters, CancellationToken cancel) =>
-        SendAsync(new { jsonrpc = "2.0", method, @params = parameters }, cancel);
+    public Task NotifyAsync(string method, object parameters, CancellationToken cancel)
+    {
+        if (answering is { } server) NoteText(server, method, parameters);
+        return SendAsync(new { jsonrpc = "2.0", method, @params = parameters }, cancel);
+    }
 
     private readonly SemaphoreSlim commands = new(1);
     private volatile Func<JsonElement, Task<bool>>? commandEdits;
+    private volatile JvmAnswerMark? commandOf;
 
     /// <summary>Runs a server's command (<c>workspace/executeCommand</c>) whose edits come back as <c>workspace/applyEdit</c>
     /// while it runs, as kotlin-lsp's completion does: each edit asked for then is handed to <paramref name="applyEdit"/>,
     /// which says whether it was applied. An edit asked for at any other time or after cancellation is refused.</summary>
-    public Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel) =>
-        ExecuteCoreAsync(command, arguments, applyEdit, cancel);
+    /// <param name="command">Its name.</param>
+    /// <param name="arguments">What it is given.</param>
+    /// <param name="applyEdit">Applies an edit.</param>
+    /// <param name="cancel">Gives it up.</param>
+    /// <param name="of">What it was offered by; what the server has now where null. Where that no longer stands nothing is run, and <see cref="KotlinAnswerNotCurrentException"/> says why:
+    /// it is never run again by itself, as it may write. An edit that comes once it no longer stands is refused.</param>
+    public Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel, JvmAnswerMark? of = null) =>
+        ExecuteCoreAsync(command, arguments, applyEdit, cancel, of);
 
     /// <summary>Runs a server's command (<c>workspace/executeCommand</c>) whose edits come back as <c>workspace/applyEdit</c>
     /// while it runs, handed to <see cref="ApplyEditHandler"/> (the window's reviewed preview and apply) rather than to a
     /// caller-supplied function: for a code action that is only a server command, such as JDT LS's <c>java.action.*</c>.</summary>
     public Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, CancellationToken cancel) =>
-        ExecuteCoreAsync(command, arguments, null, cancel);
+        ExecuteCoreAsync(command, arguments, null, cancel, null);
 
-    private async Task<JsonElement> ExecuteCoreAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>>? applyEdit, CancellationToken cancel)
+    private async Task<JsonElement> ExecuteCoreAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>>? applyEdit, CancellationToken cancel, JvmAnswerMark? of)
     {
         await commands.WaitAsync(cancel).ConfigureAwait(false);
+        of ??= Mark();
+        if (of.WhyNot is { } gone)
+        {
+            commands.Release();
+            throw new KotlinAnswerNotCurrentException(gone);
+        }
         using CancellationTokenSource? active = applyEdit is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancel);
         Func<JsonElement, Task<bool>>? scoped = applyEdit is null || active is null ? null
             : edit => active.IsCancellationRequested ? Task.FromResult(false) : applyEdit(edit);
         commandEdits = scoped;
+        commandOf = of;
         try
         {
             return await RequestAsync("workspace/executeCommand", arguments is { ValueKind: JsonValueKind.Array } given
@@ -605,6 +657,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         finally
         {
             active?.Cancel();
+            commandOf = null;
             if (ReferenceEquals(commandEdits, scoped))
             {
                 commandEdits = null;
@@ -613,8 +666,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         }
     }
 
-    public Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken cancel) =>
-        RequestAsync(method, parameters, cancel, TimeSpan.FromMinutes(3));
+    /// <summary>Asks the server. One that has Wayfarer's model answers by the newest of it and of the file's text, or that it does not is thrown
+    /// (<see cref="KotlinAnswerNotCurrentException"/>).</summary>
+    public Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken cancel) => answering is { } server && IsOfModel(method)
+        ? AskByModelAsync(server, method, parameters, cancel) : RequestAsync(method, parameters, cancel, LongestAnswer);
 
     private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken cancel, TimeSpan limit)
     {
@@ -623,7 +678,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         pending[id] = answer;
         try
         {
-            if (HasExited) throw new IOException("Language server exited. " + lastError);
+            if (HasExited) throw new IOException("Language server exited. " + LastWords);
             await SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, cancel).ConfigureAwait(false);
             JsonElement result = await answer.Task.WaitAsync(limit, cancel).ConfigureAwait(false);
             if (language == "kotlin" && !IsReady && UsefulKotlinAnswer(method, result)) MarkKotlinReady();
@@ -640,7 +695,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     /// <summary>Pulls fresh diagnostics for <paramref name="path"/> via <c>textDocument/diagnostic</c> when the server
-    /// supports pull diagnostics (such as kotlin-lsp). Returns null when unsupported or unchanged.</summary>
+    /// supports pull diagnostics (such as kotlin-lsp). Returns null when unsupported or unchanged, and where the text changed
+    /// meanwhile, of which it will publish some.</summary>
     public async Task<IReadOnlyList<JvmDiagnostic>?> PullDiagnosticsAsync(string path, CancellationToken cancel)
     {
         if (!HasDocumentDiagnostics || HasExited)
@@ -648,26 +704,25 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             return null;
         }
         using IDisposable checking = BeginChecking();
-        JsonElement answer = await RequestAsync("textDocument/diagnostic", new
-        {
-            textDocument = new { uri = new Uri(path).AbsoluteUri },
-        }, cancel).ConfigureAwait(false);
-        IReadOnlyList<JvmDiagnostic>? list = JvmDiagnostic.ParseDocumentReport(path, answer);
-        if (list is null)
+        long text = answering?.ChangeOf(path) ?? 0;
+        JvmAnswerMark of = Mark(path);
+        IReadOnlyList<JvmDiagnostic>? list;
+        try { list = await PullAsync(path, cancel).ConfigureAwait(false); }
+        catch (KotlinAnswerNotCurrentException) when (answering?.ChangeOf(path) != text) { return null; }
+        if (list is null || (answering?.ChangeOf(path) ?? 0) != text)
         {
             return null;
         }
-        string canonical = PathNames.Canonical(path);
-        if (list.Count == 0)
-        {
-            diagnostics.TryRemove(canonical, out _);
-        }
-        else
-        {
-            diagnostics[canonical] = list;
-        }
+        // Asked again of a newer model meanwhile: what it said is of that.
+        Keep(PathNames.Canonical(path), list, of.WhyNot is null ? of : Mark(path));
         return list;
     }
+
+    private async Task<IReadOnlyList<JvmDiagnostic>?> PullAsync(string path, CancellationToken cancel) =>
+        JvmDiagnostic.ParseDocumentReport(path, await RequestAsync("textDocument/diagnostic", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+        }, cancel).ConfigureAwait(false));
 
     /// <summary>The project's own classes and members <paramref name="query"/> names, as <c>workspace/symbol</c> answers.
     /// JDT LS answers that with the JDK's and libraries' too, and may cut the list short, so it is asked for the sources'
@@ -812,8 +867,14 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         return JvmNavigation.ParseCallItems(answer, incoming: false);
     }
 
-    private Task SendAsync(object message, CancellationToken cancel) =>
-        transport.SendAsync(JsonSerializer.SerializeToElement(message), cancel);
+    private Task SendAsync(object message, CancellationToken cancel)
+    {
+        Task sending = transport.SendAsync(JsonSerializer.SerializeToElement(message), cancel);
+        return language == "kotlin" && !sending.IsCompleted ? SentAsync(sending, cancel) : sending;
+    }
+
+    /// <summary>What the server said last, for the words of its end. The Kotlin server's own words may be a build's, and are not repeated.</summary>
+    private string LastWords => language != "kotlin" ? lastError : OverMemory is { } over ? over.Message + ", and was stopped." : "";
 
     private void OnErrorLine(string line)
     {
@@ -824,12 +885,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     private void OnEnded() =>
-        Fail(new IOException("Language server connection ended. " + lastError));
+        Fail(new IOException("Language server connection ended. " + LastWords));
 
     /// <summary>Ends the conversation: readiness and every waiting request fail once, and the UI hears of it.</summary>
     private void Fail(Exception error)
     {
         if (Interlocked.Exchange(ref ended, 1) != 0) return;
+        LetModelGo("The Kotlin language server ended.");
         ready.TrySetException(error);
         serving.TrySetException(error);
         if (Interlocked.Exchange(ref checkingDepth, 0) > 0)
@@ -847,7 +909,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         {
             if (!message.TryGetProperty("id", out var id))
             {
-                if (ImportEnded(message))
+                if (answering is { } server)
+                {
+                    if (message.TryGetProperty("method", out JsonElement says) && says.ValueEquals("intellij/ready-for-test")) looked.TrySetResult();
+                    models!.Take(server, message);
+                }
+                // Of one that has Wayfarer's model the import's log is not the end: OnModelChanged says these.
+                else if (ImportEnded(message))
                 {
                     if (language == "kotlin") MarkKotlinReady();
                     HintsChanged?.Invoke();
@@ -855,15 +923,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 if (message.TryGetProperty("method", out var notice))
                 {
                     string? name = notice.GetString();
-                    if (name == "intellij/importLog" && language == "kotlin" && !IsReady && message.TryGetProperty("params", out var importLog))
-                    {
-                        if (Text(importLog, "message") is { Length: > 0 } text)
-                        {
-                            Status = text;
-                            StatusChanged?.Invoke();
-                        }
-                    }
-                    else if (name == "language/status" && message.TryGetProperty("params", out var said))
+                    // The Kotlin server's import log is not repeated: it has a build's own words.
+                    if (name == "language/status" && message.TryGetProperty("params", out var said))
                     {
                         if (Text(said, "message") is { Length: > 0 } text)
                             Status = text;
@@ -875,11 +936,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                         && JvmDiagnostic.ParseNotification(diagParams) is { } published)
                     {
                         if (TakeProjectProblems(published.Path, published.Diagnostics)) return;
-                        if (published.Diagnostics.Count == 0)
-                            diagnostics.TryRemove(published.Path, out _);
-                        else
-                            diagnostics[published.Path] = published.Diagnostics;
-                        DiagnosticsChanged?.Invoke(published.Path, published.Version, published.Diagnostics);
+                        JvmAnswerMark of = Mark(published.Path);
+                        if (answering is { } by && !TakesPublished(by, published.Path, published.Version, published.Diagnostics)) return;
+                        Say(published.Path, published.Version, published.Diagnostics, of);
                     }
                 }
                 return;
@@ -891,12 +950,12 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 return;
             }
             if (!id.TryGetInt32(out int number) || !pending.TryRemove(number, out var answer)) return;
-            if (message.TryGetProperty("error", out var error)) answer.TrySetException(new InvalidOperationException(error.ToString()));
+            if (message.TryGetProperty("error", out var error)) answer.TrySetException(new InvalidOperationException(language == "kotlin" ? KotlinFailure(error) : error.ToString()));
             else answer.TrySetResult(message.GetProperty("result").Clone());
         }
         catch (Exception error)
         {
-            Fail(new IOException("Language server connection ended. " + lastError, error));
+            Fail(new IOException("Language server connection ended. " + LastWords, error));
         }
     }
 
@@ -929,6 +988,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         object? result;
         switch (method)
         {
+            // By a model that is gone, or once its command was given up: nobody waits for it any more.
+            case "workspace/applyEdit" when answering is not null && (commandOf is not { } by || by.WhyNot is not null):
+                result = new { applied = false, failureReason = "It is not of the project's model any more, or of no command that runs." };
+                break;
             case "workspace/applyEdit" when commandEdits is { } apply && message.TryGetProperty("params", out JsonElement asked)
                 && asked.TryGetProperty("edit", out JsonElement edit):
                 bool applied;
@@ -974,6 +1037,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         lifetime.Cancel();
+        LetModelGo(null);
         if (!transport.HasExited)
         {
             try

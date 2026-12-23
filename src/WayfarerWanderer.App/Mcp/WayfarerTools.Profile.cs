@@ -333,7 +333,10 @@ public sealed partial class WayfarerTools
             {
                 continue;
             }
-            JvmSourceHit? hit = await resolver.ResolveAsync(location, cancel).ConfigureAwait(false);
+            JvmSourceHit? hit;
+            try { hit = await resolver.ResolveAsync(location, cancel).ConfigureAwait(false); }
+            // The spot is one without its file, as any whose source is not known.
+            catch (KotlinAnswerNotCurrentException) { continue; }
             if (hit is null)
             {
                 continue;
