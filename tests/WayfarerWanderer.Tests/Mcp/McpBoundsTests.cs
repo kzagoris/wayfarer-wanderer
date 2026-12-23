@@ -325,4 +325,18 @@ public sealed class McpBoundsTests
         window.OpenSource(file);
         return window;
     }
+
+    /// <summary>Claude Code cuts a server's instructions, so an agent reads each mode's to its end: what a person's window asks
+    /// and refuses, and what holds for every tool.</summary>
+    [Fact]
+    public void AnAgentReadsTheInstructionsWhole()
+    {
+        string attached = McpHost.Instructions(attached: true);
+        string own = McpHost.Instructions(attached: false);
+        Assert.InRange(attached.Length, 1, McpHost.MostInstructions);
+        Assert.InRange(own.Length, 1, McpHost.MostInstructions);
+        Assert.Contains(McpTools.RequestFullAccess, attached, StringComparison.Ordinal);
+        Assert.All(McpTools.Untrusted.Keys, tool => Assert.Contains(tool, attached, StringComparison.Ordinal));
+        Assert.DoesNotContain(McpTools.RequestFullAccess, own, StringComparison.Ordinal);
+    }
 }

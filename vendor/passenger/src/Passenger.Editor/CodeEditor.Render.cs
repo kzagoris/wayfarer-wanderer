@@ -79,25 +79,72 @@ public sealed partial class CodeEditor
     /// <summary>The lines with a caret on them on screen, found again for each frame.</summary>
     private readonly HashSet<int> caretLines = [];
 
-    /// <summary>The lines with a caret on them between two offsets: those on screen, a caret after a placeholder on its line.</summary>
+    /// <summary>The lines with a caret on them between two offsets: those on screen, a caret after a placeholder on its line;
+    /// in visual mode its cursors' lines, where its selections end past them.</summary>
     private HashSet<int> CaretLines(TextSnapshot text, int start, int end)
     {
         HashSet<int> lines = caretLines;
         lines.Clear();
+        IReadOnlyList<int> cursors = VisualCursors;
+        if (cursors.Count > 0)
+        {
+            foreach (int cursor in cursors)
+            {
+                if (cursor >= start && cursor <= end)
+                {
+                    AddCaretLine(text, cursor);
+                }
+            }
+            return lines;
+        }
         IReadOnlyList<Selection> items = selections.Items;
         for (int i = FirstCaretFrom(start); i < items.Count && items[i].Caret <= end; i++)
         {
-            int line = text.GetLineFromOffset(items[i].Caret);
-            lines.Add(IsHidden(line) && FoldBefore(text, items[i].Caret) is int shown ? shown : line);
+            AddCaretLine(text, items[i].Caret);
         }
         return lines;
     }
+
+    /// <summary>Whether the frame shown marks a line as a caret's, its number and its ground.</summary>
+    internal bool ShowsCaretLine(int line) => caretLines.Contains(line);
+
+    private void AddCaretLine(TextSnapshot text, int caret)
+    {
+        int line = text.GetLineFromOffset(caret);
+        caretLines.Add(IsHidden(line) && FoldBefore(text, caret) is int shown ? shown : line);
+    }
+
+    /// <summary>The shapes a caret is drawn in: a bar before its character, a block over it, a line under it.</summary>
+    internal enum CaretShape
+    {
+        Bar,
+        Block,
+        Underline,
+    }
+
+    /// <summary>The shape the last frame drew the carets in.</summary>
+    internal CaretShape CaretDrawn { get; private set; }
+
+    /// <summary>How many times the overlay, the carets' layer, has been drawn.</summary>
+    internal long OverlaysDrawn { get; private set; }
+
+    /// <summary>The shape an empty caret takes, as Neovim's default 'guicursor' gives Vim's modes: a block in normal and
+    /// visual mode, an underline in replace mode and while an operator waits for its motion, a bar in insert mode;
+    /// overwrite's block with Vim mode off.</summary>
+    private CaretShape ShapeNow => vim switch
+    {
+        null => overwrite ? CaretShape.Block : CaretShape.Bar,
+        { Mode: VimMode.Replace } or { Mode: VimMode.Normal, AwaitsMotion: true } => CaretShape.Underline,
+        { Mode: VimMode.Insert } => CaretShape.Bar,
+        _ => CaretShape.Block,
+    };
 
     /// <summary>The carets on rows <paramref name="first"/> to <paramref name="last"/>, each on the row it stands on.</summary>
     private void DrawCarets(DrawingContext context, TextSnapshot text, int start, int end, int first, int last, double left)
     {
         IReadOnlyList<Selection> items = selections.Items;
         IReadOnlyList<int> cursors = VisualCursors;
+        CaretDrawn = cursors.Count > 0 ? CaretShape.Block : ShapeNow;
         if (cursors.Count > 0)
         {
             // Visual mode's cursors are blocks inside what it selects, as normal mode's caret is.
@@ -106,7 +153,7 @@ public sealed partial class CodeEditor
                 (int cursorRow, double cursorX) = CaretPlace(text, cursor);
                 if (cursor >= start && cursor <= end && cursorRow >= first && cursorRow <= last)
                 {
-                    DrawBlockCaret(context, text, cursor, cursorRow, cursorX, (cursorRow * metrics.LineHeight) - scroll.Y, left);
+                    DrawCellCaret(context, text, cursor, cursorRow, cursorX, (cursorRow * metrics.LineHeight) - scroll.Y, left, CaretShape.Block);
                 }
             }
             return;
@@ -119,9 +166,9 @@ public sealed partial class CodeEditor
                 continue;
             }
             double y = (row * metrics.LineHeight) - scroll.Y;
-            if ((vim is { Mode: VimMode.Normal } || (overwrite && vim is null)) && items[i].IsEmpty)
+            if (CaretDrawn != CaretShape.Bar && items[i].IsEmpty)
             {
-                DrawBlockCaret(context, text, items[i].Caret, row, x, y, left);
+                DrawCellCaret(context, text, items[i].Caret, row, x, y, left, CaretDrawn);
                 continue;
             }
             context.FillRectangle(palette.Caret, new Rect(Math.Round(left + x), y, CaretWidth, metrics.LineHeight));

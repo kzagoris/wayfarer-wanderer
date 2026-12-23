@@ -8,7 +8,7 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 
 | Field | Value |
 |---|---|
-| Vendored copy (`vendor/passenger.json`) | `873631443bc4a9caeb828b3a589fa985c67ae390` |
+| Vendored copy (`vendor/passenger.json`) | `32c967849db0276f3a747be89519fbb65e3e63ab` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
 | Last commit triage | `32c967849` (2026-12-23, v0.5.9 + 11 commits; 413 commits after `d346150f2`, from messages and touched files, the main candidates checked against Wayfarer’s code) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
@@ -19,6 +19,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 ---
 
 ## 1. Ported & Adapted Milestones
+
+- **Vendor update to `32c967849` (2026-12-23)** — Brings two-byte Windows code pages (`ab245f6ee`), the system’s wheel lines (`8536bd722`), a scrollbar and ruler that fit at once (`622e14086`), the caret kept in sight as a view shrinks (`fa3a140d9`, `292d1bc0d`), cheaper signpost scrolling (`442c2345e`), no layout in a closed window (`fce794da1`), Windows screen reader order (`bef709bef`), nearest-answer trust rules (`eacaad6f0`) and the Vim engine work. `Git.CommitIndexAsync`, which upstream dropped (`501166c35`), stays in `vendor/passenger` as Wayfarer’s own: the Staged group commits with it.
+
+- **MCP instructions an agent reads whole (`49f741a6d`, 2026-12-23)** — Claude Code cuts a server’s instructions at 4,096 characters and Wayfarer’s attached ones ran to about 5,200, so the consent and trust rules were lost. They now go by task, with what a tool’s own description says left there, and `McpBoundsTests` holds both modes to the limit.
 
 - **Frozen memory table columns (`873631443`, #3309, 2026-12-20)** — Ported `ColumnTitles.Across` (`Sideways`, `FrozenCells`) into `src/WayfarerWanderer.App/Shell/ColumnTitles.cs` and wired all six `MemoryView` tables (including snapshot comparison) to it. When wider than the viewport and the first column takes at most half the width, the first column, its title and the chosen row's mark stay pinned at the left edge; scrolled-past number columns drop whole only once the frozen edge reaches their words; the last column clears the vertical scrollbar; and keyboard navigation leaves horizontal scroll unchanged. Left out Code Metrics (declined .NET feature).
 
@@ -107,7 +111,6 @@ Suggested for the next sync, not yet approved. Compare each diff with Wayfarer�
 | `--mcp-attach` joins the right window, brings none forward and keeps live connections | `1f938cdb2`, `b3d6ff421` |
 | Tabs that don’t fit go behind Hidden Tabs instead of being cut | `d784f1f97`, `51228c005`, `5a36eca93`, `9d9a8016f` |
 | Long Markdown paragraphs scroll and edit faster, with selection and accessibility kept | `9eec3b3c5`, `f5aa10f95` |
-| Windows files in two-byte code pages (GBK, Big5, Shift_JIS, 949) open and save correctly | `ab245f6ee` |
 | Windows program input uses the encoding the program writes (Wayfarer does not call `ChildEncoding` yet, so this needs wiring) | `667a31c16` |
 | Cubicle’s bottom tool windows share one place | `4a7f8882d` |
 
@@ -115,20 +118,13 @@ Needs a product decision:
 - **Commit window model** (`fcdc6ee3f`, `872a04ae2`, `6802a515e`, `192739eb0`, `501166c35`) — remembers unticked files in a Held Back group and drops the Staged/Unstaged split Wayfarer has now. Plan it on its own.
 - **Agent tool permissions** (`8259e5ec1`, `3c62e77db`) — Allow Once, Allow until Close and Allow Always, with questions in plain words.
 
-Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) mostly arrives with the next vendor update and shows nothing until Vim mode is wired. Expect overlap in `CodeEditor.Input.cs` and `CodeEditor.Rows.cs`, which Wayfarer changed for gutter hover (`d03991b`).
+Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 
 ### Queued from `d346150f2..32c967849` (2026-12-23)
 Suggested, not yet approved.
 
-**Vendor update to `32c967849`.** A trial merge had no conflicts (97 files taken, 14 merged) and the solution built with no warnings after two fixes; tests were not run. The fixes:
-- `Git.CommitIndexAsync` is gone upstream (`501166c35`), but `VcsController` commits the Staged group with it. Keep it in `vendor/passenger` as Wayfarer’s own until the commit window model is decided.
-- `GitAttribute.From` is `Words` now: `GitAttributesAssist` needs `a.From.Shown`.
-
-It brings the two-byte code pages above (`ab245f6ee`), the system’s wheel lines (`8536bd722`), a scrollbar and ruler that fit at once (`622e14086`), the caret kept in sight as a view shrinks (`fa3a140d9`, `292d1bc0d`), cheaper signpost scrolling (`442c2345e`), no layout in a closed window (`fce794da1`), Windows screen reader order (`bef709bef`) and the trust rules (`eacaad6f0`).
-
 | Shell change | Commits |
 |---|---|
-| MCP instructions under 4,096 characters, where Claude Code cuts them: Wayfarer’s attached ones are about 5,200 | `49f741a6d` |
 | A headless Wayfarer that is ended leaves no socket; its server exits with 0 on SIGTERM | `715b26ac8`, `a6911abfd` |
 | SIGTERM saves and closes the window as Quit does (macOS, Linux); Wayfarer handles it in MCP modes alone | `9e747248c` |
 | Stop asks the program to end first, so JVM shutdown hooks run; `JvmProgramHost.Stop` kills at once | `ef8e91df7` |

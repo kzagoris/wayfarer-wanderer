@@ -94,6 +94,7 @@ public sealed partial class CodeEditor : Control
         activeGuide = new Painted(DrawActiveGuide);
         rulerBelow = new Painted(DrawRulerBelow);
         prepareFrame = _ => PrepareFrame();
+        WheelZoom.Over(this, () => ZoomsWithWheel, points => ZoomRequested?.Invoke(this, points));
         AddLayers();
         VisualChildren.Add(vertical);
         VisualChildren.Add(horizontal);
@@ -282,6 +283,7 @@ public sealed partial class CodeEditor : Control
         switch (kind)
         {
             case DecorationKind.RowsAbove:
+                rowShape++;
                 KeepPlace();
                 FollowInputMethod();
                 break;
@@ -737,14 +739,14 @@ public sealed partial class CodeEditor : Control
             ? RowOfOffset(document.Snapshot, jumped.Caret, LeansBack(jumped.Caret)).Row : -1;
         if (placed is not { } at || row < 0 || row == at.Row || at.Caret != selections.Primary.Caret || at.Top != scroll.Y)
         {
-            KeepTopLine(() => { });
+            KeepTopLine(() => { }, onlyMoved: true);
             return;
         }
         double y = Math.Clamp(at.Still ? PlaceFor(at.Caret, at.From).Top : Fits ? 0 : ThirdDown(at.Caret), 0, MaxScrollY);
         placed = at with { Top = y, Row = row };
         scroll = new Vector(scroll.X, y);
         UpdateScrollBars();
-        Redraw();
+        RedrawChanged();
         TellRowsMoved();
     }
 
@@ -932,7 +934,7 @@ public sealed partial class CodeEditor : Control
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == FontSizeProperty || change.Property == LineSpacingProperty || change.Property == FontFamilyProperty)
+        if (change.Property == FontSizeProperty || change.Property == LineSpacingProperty || change.Property == FontFamilyProperty || change.Property == LetterForms.LanguageProperty)
         {
             // A zoom keeps the line at the top of the view there.
             KeepTopLine(() =>

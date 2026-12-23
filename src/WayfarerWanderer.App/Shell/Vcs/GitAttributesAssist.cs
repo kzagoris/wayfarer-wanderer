@@ -40,7 +40,7 @@ public sealed class GitAttributesAssist(Func<Git?> repository) : IFileAssist
         }
         else
         {
-            items.AddRange(GitAttributeNames.All.Select(a => new AssistItem(a.Name, 10, a.From, a.Said.Shown)));
+            items.AddRange(GitAttributeNames.All.Select(a => new AssistItem(a.Name, 10, a.From.Shown, a.Said.Shown)));
             items.AddRange(MacrosIn(text).Select(m => new AssistItem(m, 10, "this file's macro", $"A macro this file defines ([attr]{m})")));
         }
         return items;
