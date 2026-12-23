@@ -104,8 +104,8 @@ public sealed class JcmdClientTests
                 Assert.True(redacted.Length <= CommandLineSecrets.MostShown + 1);
             }
         }
-        // 66 MB in all: quadratic work over any one of them would take hours.
-        Assert.True(time.Elapsed < TimeSpan.FromSeconds(30), time.Elapsed.ToString());
+        // 66 MB in all: quadratic work over any one of them would take hours. Linear work took 36 s beside six other test processes.
+        Assert.True(time.Elapsed < TimeSpan.FromMinutes(3), time.Elapsed.ToString());
 
         string cut = CommandLineSecrets.Redact(new string('x', 5000) + " --password hunter2");
         Assert.Equal(new string('x', CommandLineSecrets.MostShown) + "…", cut);
