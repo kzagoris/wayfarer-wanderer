@@ -167,7 +167,7 @@ public sealed class LinkedListTests : IAsyncLifetime
         Task again = two.Imports.ReloadAsync(two.Kept(In("b")), Cancel);
         await two.AnswerAsync(In("b"), "three");
         await again.WaitAsync(Soon, Cancel);
-        await Wait.UntilAsync(() => two.At(In("b"))!.Snapshot!.Modules[0].Tasks.Contains("three") && File.ReadAllText(Caches[0]) != before);
+        await Wait.UntilAsync(() => two.At(In("b"))!.Snapshot!.Modules[0].Tasks.Contains("three") && Wait.TextOf(Caches[0]) is { } text && text != before);
     }
 
     /// <summary>Of two links with a build in common the first in the list has it. Linked in the other order by one window, it is the other's in both.</summary>

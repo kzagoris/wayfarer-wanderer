@@ -271,8 +271,8 @@ public sealed partial class KotlinCutoverTests
         Assert.Equal((1, Declares, Calls), (Asked(), await File.ReadAllTextAsync(java, Cancel), await File.ReadAllTextAsync(kotlin, Cancel)));
         await TakeAsync(on, "better");
         string? said = await RenameAsync();
-        await Wait.UntilAsync(() => File.ReadAllText(kotlin) != Calls, "the Kotlin file to be changed", now: () => $"{said} {window.StatusText}", cancel: Cancel);
-        Assert.Equal((Declares.Replace("first", "second", StringComparison.Ordinal), Calls.Replace("first", "second", StringComparison.Ordinal)), (await File.ReadAllTextAsync(java, Cancel), await File.ReadAllTextAsync(kotlin, Cancel)));
+        await Wait.UntilAsync(() => Wait.TextOf(kotlin) is { } text && text != Calls, "the Kotlin file to be changed", now: () => $"{said} {window.StatusText}", cancel: Cancel);
+        Assert.Equal((Declares.Replace("first", "second", StringComparison.Ordinal), Calls.Replace("first", "second", StringComparison.Ordinal)), (Wait.TextOf(java), Wait.TextOf(kotlin)));
     }
 
     /// <summary>A refactoring an agent asks for: an error with the reason, whether it is to be listed or done, and the file as it was; then the change.</summary>

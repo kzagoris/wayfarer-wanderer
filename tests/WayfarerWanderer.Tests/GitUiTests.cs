@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Avalonia.Headless.XUnit;
 using Passenger.Core;
@@ -250,6 +251,40 @@ public sealed class GitUiTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text);
         return path;
+    }
+
+    /// <summary>In a folder not trusted, git is asked for the repository's settings before it is asked anything else. A lookup
+    /// left meanwhile (its window closed) ends that git and starts no other, however slow each is to start.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALookupThatIsLeftStartsNoMoreGits(bool begun)
+    {
+        Assert.False(WorkspaceTrust.Trusts(root));
+        using CancellationTokenSource left = new();
+        ConcurrentQueue<string> gits = [];
+        EventHandler<ChildStart> started = (_, start) =>
+        {
+            if (PathNames.Same(start.Folder, root))
+            {
+                gits.Enqueue(start.Command);
+                left.Cancel();
+            }
+        };
+        ChildProcesses.Started += started;
+        try
+        {
+            if (!begun)
+            {
+                await left.CancelAsync();
+            }
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Passenger.Vcs.Git.OpenAsync(root, left.Token));
+        }
+        finally
+        {
+            ChildProcesses.Started -= started;
+        }
+        Assert.Equal(begun ? 1 : 0, gits.Count);
     }
 
     private string Git(params string[] args)

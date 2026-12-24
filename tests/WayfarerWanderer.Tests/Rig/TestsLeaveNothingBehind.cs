@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using Avalonia.Controls;
@@ -36,6 +37,14 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
     private static readonly HashSet<Window> Open = [];
     private static bool watched;
 
+    /// <summary>The tests running that have no window, by their ids. They run beside the window test, and the background work
+    /// counted is the process's: work of theirs would be waited for as that test's own, and fail it where theirs goes on for
+    /// longer than <see cref="LongestWork"/>, as a test that runs one git after another on a busy machine does.</summary>
+    private static readonly ConcurrentDictionary<string, bool> Windowless = new(StringComparer.Ordinal);
+
+    static TestsLeaveNothingBehindAttribute() =>
+        BackgroundWork.Waited = () => TestContext.Current.Test?.UniqueID is not { } test || !Windowless.ContainsKey(test);
+
     public override void Before(MethodInfo methodUnderTest, IXunitTest test)
     {
         TestFolders.Begin(test.UniqueID);
@@ -55,11 +64,16 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
             BackgroundWork.Forget();
             IdeErrors.Clear();
         }
+        else
+        {
+            Windowless[test.UniqueID] = true;
+        }
     }
 
     public override void After(MethodInfo methodUnderTest, IXunitTest test)
     {
         List<string> wrong = [];
+        Windowless.TryRemove(test.UniqueID, out _);
         if (IsWindowTest(methodUnderTest))
         {
             if (!CloseWindows(out string? left))

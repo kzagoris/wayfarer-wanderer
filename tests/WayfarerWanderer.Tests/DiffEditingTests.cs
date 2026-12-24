@@ -89,12 +89,10 @@ public sealed class DiffEditingTests : IDisposable
         Type(view);
         view.Right.Focus();
         Press(view, Key.S, Command);
-        await Wait.UntilAsync(() => File.ReadAllText(main).StartsWith(Typed, StringComparison.Ordinal));
-        Assert.StartsWith(Typed, File.ReadAllText(main), StringComparison.Ordinal);
+        await Wait.UntilAsync(() => Wait.TextOf(main)?.StartsWith(Typed, StringComparison.Ordinal) == true);
         Assert.Equal("other\n", File.ReadAllText(other));
         Press(view, Key.S, Command | KeyModifiers.Shift);
-        await Wait.UntilAsync(() => File.ReadAllText(other).StartsWith("unsaved ", StringComparison.Ordinal));
-        Assert.Equal("unsaved other\n", File.ReadAllText(other));
+        await Wait.UntilAsync(() => Wait.TextOf(other) == "unsaved other\n");
     });
 
     [AvaloniaTheory]

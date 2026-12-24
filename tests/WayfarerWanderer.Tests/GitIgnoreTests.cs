@@ -168,8 +168,7 @@ public sealed class GitIgnoreTests : IDisposable
             ActionContext context = window.Actions.Registry.Context();
             Assert.Null(window.Actions.Registry.WhyNot(A.AddToGitIgnore, context));
             Assert.Null(window.Actions.Registry.Run(A.AddToGitIgnore, context));
-            await Wait.UntilAsync(() => File.ReadAllText(Path.Combine(root, ".gitignore")).Contains("/notes/a.txt"));
-            Assert.Equal("*.log\n*.tmp\n/notes/a.txt\n", File.ReadAllText(Path.Combine(root, ".gitignore")));
+            await Wait.UntilAsync(() => Wait.TextOf(Path.Combine(root, ".gitignore")) == "*.log\n*.tmp\n/notes/a.txt\n");
 
             await window.GoToIgnoringLineAsync(Path.Combine(root, "app.log"));
             Assert.True(PathNames.SameFile(Path.Combine(root, ".gitignore"), window.SourcePath!));

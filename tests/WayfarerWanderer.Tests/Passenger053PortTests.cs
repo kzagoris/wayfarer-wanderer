@@ -218,7 +218,7 @@ public sealed class Passenger053PortTests : IDisposable
             window.KeyPress(Key.Z, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.Z, null);
             Control askedRedo = Assert.IsAssignableFrom<Control>(window.Asking);
             Click(Buttons(askedRedo).First(btn => Equals(btn.Content, "Redo")));
-            await Wait.UntilAsync(() => File.ReadAllText(b).Contains("bye", StringComparison.Ordinal));
+            await Wait.UntilAsync(() => Wait.TextOf(b)?.Contains("bye", StringComparison.Ordinal) == true);
             Assert.Contains("bye", Standing(window, a), StringComparison.Ordinal);
 
             // Declined in C: its own step goes instead, the replace stands, and C passes the command over from then on.
@@ -346,7 +346,7 @@ public sealed class Passenger053PortTests : IDisposable
             Assert.Contains(Words(asked), w => w.Contains("Replace in Files", StringComparison.Ordinal));
             Click(Buttons(asked).First(btn => Equals(btn.Content, "Undo")));
             await Wait.UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
-                && File.ReadAllText(b).Contains("hello", StringComparison.Ordinal));
+                && Wait.TextOf(b)?.Contains("hello", StringComparison.Ordinal) == true);
         }
         finally
         {
@@ -422,7 +422,7 @@ public sealed class Passenger053PortTests : IDisposable
             Control askedAgain = Assert.IsAssignableFrom<Control>(window.Asking);
             Click(Buttons(askedAgain).First(btn => Equals(btn.Content, "Undo")));
             await Wait.UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
-                && File.ReadAllText(b).Contains("hello", StringComparison.Ordinal));
+                && Wait.TextOf(b)?.Contains("hello", StringComparison.Ordinal) == true);
         }
         finally
         {

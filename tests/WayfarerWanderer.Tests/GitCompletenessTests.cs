@@ -642,17 +642,7 @@ public sealed class GitCompletenessTests : IDisposable
     private string Git(params string[] args) => GitIn(root, args);
 
     /// <summary>A file's text, or null while git has it away (an unstash writes it anew).</summary>
-    private static string? Read(string path)
-    {
-        try
-        {
-            return File.ReadAllText(path);
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-    }
+    private static string? Read(string path) => Wait.TextOf(path);
 
     private static string GitIn(string folder, params string[] args)
     {

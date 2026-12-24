@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Threading.Channels;
 using Passenger.Core;
 using WayfarerWanderer.Jvm;
@@ -49,10 +50,11 @@ public sealed class LinkedWorkspaceTests : IAsyncLifetime
 
     private string[] Caches => [.. Directory.EnumerateFiles(state, LinkedImports.CachePrefix + "*").Order(StringComparer.Ordinal)];
 
+    /// <summary>A file put whole, as one change: written in place it is empty for a moment, which is a change of its own to a watcher this quick.</summary>
     private static void Put(string folder, string file, string text = "<project/>")
     {
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, file), text);
+        AtomicFile.Write(Path.Combine(folder, file), Encoding.UTF8.GetBytes(text));
     }
 
     private LinkedImports Imports(TimeSpan? patience = null)

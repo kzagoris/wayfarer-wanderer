@@ -264,11 +264,14 @@ What the tests share is in `Rig/`:
   `wayfarer-run-<process id>-…` under the temporary folder (`TestRun`), never in your own Wayfarer's, and removes it as it
   ends; the next run removes what a killed one left. Make a folder with `TestFolders.Create`: it goes with its test.
 - **Waits.** Wait for what the test checks with `Wait.UntilAsync`, which fails naming the condition. Time that must pass
-  is `Wait.ForAsync`, with why. `Task.Delay` and `Thread.Sleep` fail the build (`BannedSymbols.txt`). On a slow machine
+  is `Wait.ForAsync`, with why. `Task.Delay` and `Thread.Sleep` fail the build (`BannedSymbols.txt`). A condition reads a
+  file that the IDE writes with `Wait.TextOf`: on Windows `File.ReadAllText` fails while the file is written, and can get
+  in the way of the save. On a slow machine
   set `WAYFARER_TEST_TIME_SCALE=2.5` to lengthen every limit; where tests are expected to fail, `0.2` has each say so in a
   fifth of the time.
 - **After each test.** Its windows close and their background work lands before the next begins
-  (`TestsLeaveNothingBehind`), or it fails. A window test also fails where the IDE caught an error, unless
+  (`TestsLeaveNothingBehind`), or it fails. Work of tests with no window, which run beside it, is not waited for. A window
+  test also fails where the IDE caught an error, unless
   `[ExpectsIdeError("words of it")]` says the test means it to, and any test fails where something it started still
   holds its folder.
 - **A hang** ends the run after ten minutes in which no test began or ended, naming the test (`tests.runsettings`).

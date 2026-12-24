@@ -30,6 +30,11 @@ public static class BackgroundWork
 
     public static int Pending => (int)Volatile.Read(ref state);
 
+    /// <summary>Asked, on the thread and in the context that takes a <see cref="Scope"/>, whether anyone may wait for it: one it
+    /// says no of holds nothing. Null, as in the IDE, every scope is waited for. For a test run, whose tests with no window run
+    /// beside the one that has the UI thread, and whose work is not that test's to wait for.</summary>
+    public static Func<bool>? Waited { get; set; }
+
     public static void Begin([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         Interlocked.Increment(ref state);
@@ -112,6 +117,10 @@ public static class BackgroundWork
     /// <summary>Work held until the scope is disposed, once however often it is, and not at all once forgotten.</summary>
     public static IDisposable Scope([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
+        if (Waited is { } waited && !waited())
+        {
+            return InFlight.None;
+        }
         Hold held = new(Interlocked.Increment(ref state) >> 32, file, line);
         if (InFlight.Watched)
         {

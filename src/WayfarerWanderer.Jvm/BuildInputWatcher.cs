@@ -5,7 +5,8 @@ namespace WayfarerWanderer.Jvm;
 /// <summary>
 /// Watches the files a workspace's evaluation read (<see cref="WorkspaceSnapshot.BuildInputs"/>), plus the root build
 /// files, and says once, a debounce after the last change, that the model may no longer stand. A file that comes, goes
-/// or is written counts; one only touched (written with the same stamp) does not.
+/// or is written counts; one only touched (written with the same stamp) does not, nor one told of again as it was last said:
+/// the system tells of one write more than once, on a busy machine long after the first.
 /// </summary>
 public sealed class BuildInputWatcher : IDisposable
 {
@@ -19,6 +20,10 @@ public sealed class BuildInputWatcher : IDisposable
     private readonly TimeSpan debounce;
     private readonly object gate = new();
     private readonly HashSet<string> pending = new(PathNames.Comparer);
+
+    /// <summary>Each changed file as it stood when it was last said. Guarded by itself, as two bursts may be judged at once.</summary>
+    private readonly Dictionary<string, (long Written, long Length)> said = new(PathNames.Comparer);
+
     private Timer? timer;
     private bool disposed;
 
@@ -122,7 +127,8 @@ public sealed class BuildInputWatcher : IDisposable
         watchers.Add(watcher);
     }
 
-    private void Seen(string path)
+    /// <summary>The system told of a file; a test tells of one again, as a busy system does.</summary>
+    internal void Seen(string path)
     {
         string full = Path.GetFullPath(path);
         if (!watched.ContainsKey(full))
@@ -155,11 +161,27 @@ public sealed class BuildInputWatcher : IDisposable
         }
         // Judged once the burst is over: an editor that saves the same bytes, or a touch put back, leaves every stamp
         // the evaluation read. A root build file the evaluation did not read always counts.
-        if (seen.All(path => watched[path] is { } input && WorkspaceModelCache.Stands(input)))
+        // Nor does a file that stands as when it was last said: whoever heard read it since.
+        bool changed = false;
+        lock (said)
         {
-            return;
+            foreach (string path in seen)
+            {
+                if (watched[path] is { } input && WorkspaceModelCache.Stands(input))
+                {
+                    said.Remove(path);
+                    continue;
+                }
+                FileInfo file = new(path);
+                (long Written, long Length) now = file.Exists ? (file.LastWriteTimeUtc.Ticks, file.Length) : (0, -1);
+                changed |= !said.TryGetValue(path, out (long Written, long Length) last) || last != now;
+                said[path] = now;
+            }
         }
-        Changed?.Invoke();
+        if (changed)
+        {
+            Changed?.Invoke();
+        }
     }
 
     public void Dispose()
