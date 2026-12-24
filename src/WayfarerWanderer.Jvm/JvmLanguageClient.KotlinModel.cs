@@ -28,7 +28,7 @@ public sealed partial class JvmLanguageClient
     /// <summary>How long the Kotlin server may take to read one message: one that reads nothing for so long is stopped, as whoever sends it something would wait for ever.</summary>
     internal TimeSpan LongestSend { get; set; } = TimeSpan.FromMinutes(1);
 
-    private async Task SentAsync(Task sending, CancellationToken cancel)
+    private async Task SentToKotlinAsync(Task sending, CancellationToken cancel)
     {
         Task<bool> sent = SentInTimeAsync(sending);
         // Given up by its sender, a message that was begun is finished all the same, or the server is stopped.

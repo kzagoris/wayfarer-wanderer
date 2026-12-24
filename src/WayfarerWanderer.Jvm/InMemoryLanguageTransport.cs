@@ -14,6 +14,10 @@ public sealed class InMemoryLanguageTransport : ILanguageTransport
     /// JSON (null for a null result). Left null, every request answers null.</summary>
     public Func<string, JsonElement, CancellationToken, Task<JsonElement?>>? Responder { get; set; }
 
+    /// <summary>Whether a request of this method is sent and left without an answer, as a server still working at one leaves
+    /// it, until a test raises one.</summary>
+    public Func<string, bool>? Unanswered { get; set; }
+
     /// <summary>Every message the client sent, requests, notifications and responses alike, in order.</summary>
     public IReadOnlyList<JsonElement> Sent
     {
@@ -40,6 +44,7 @@ public sealed class InMemoryLanguageTransport : ILanguageTransport
             Notification?.Invoke(method, message.Clone());
             return;
         }
+        if (Unanswered?.Invoke(method) == true) return;
         JsonElement? result = Responder is null ? null : await Responder(method, message, cancel).ConfigureAwait(false);
         JsonElement response = result is { } value
             ? JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = id.Clone(), result = value })

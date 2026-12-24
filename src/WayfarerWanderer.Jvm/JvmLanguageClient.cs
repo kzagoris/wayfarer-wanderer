@@ -15,6 +15,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private readonly FileStream? stateLock;
     private readonly object[] folders;
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> pending = new();
+
+    /// <summary>The commands given up on that the server has not answered yet, each done as it does: it may still be working
+    /// at one, and send its edit, which says nothing of the command it is of.</summary>
+    private readonly ConcurrentDictionary<int, TaskCompletionSource> givenUp = new();
+
+    /// <summary>How long a command waits for the server to answer one given up on before it.</summary>
+    internal TimeSpan LongestGivenUp { get; set; } = TimeSpan.FromSeconds(10);
     private readonly ConcurrentDictionary<string, IReadOnlyList<JvmDiagnostic>> diagnostics = new(PathNames.Comparer);
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkspaceSnapshot? snapshot;
@@ -638,6 +645,17 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private async Task<JsonElement> ExecuteCoreAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>>? applyEdit, CancellationToken cancel, JvmAnswerMark? of)
     {
         await commands.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            // An edit of the one before, coming while this one runs, would be taken for this one's.
+            await Task.WhenAll(givenUp.Values.Select(command => command.Task)).WaitAsync(LongestGivenUp, cancel).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            commands.Release();
+            if (error is not TimeoutException) throw;
+            throw new InvalidOperationException("The language server is still working at a command that was cancelled: try again in a while.");
+        }
         of ??= Mark();
         if (of.WhyNot is { } gone)
         {
@@ -676,22 +694,39 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         int id = Interlocked.Increment(ref nextId);
         TaskCompletionSource<JsonElement> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         pending[id] = answer;
+        Task? written = null;
         try
         {
             if (HasExited) throw new IOException("Language server exited. " + LastWords);
-            await SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, cancel).ConfigureAwait(false);
+            written = transport.SendAsync(JsonSerializer.SerializeToElement<object>(new { jsonrpc = "2.0", id, method, @params = parameters }), cancel);
+            await SentAsync(written, cancel).ConfigureAwait(false);
             JsonElement result = await answer.Task.WaitAsync(limit, cancel).ConfigureAwait(false);
             if (language == "kotlin" && !IsReady && UsefulKotlinAnswer(method, result)) MarkKotlinReady();
             return result;
         }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested && !HasExited)
+        catch (Exception error) when (!HasExited && (error is TimeoutException || (error is OperationCanceledException && cancel.IsCancellationRequested)))
         {
+            if (method == "workspace/executeCommand" && written is not null)
+            {
+                givenUp[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                // Answered at the same moment, or given up on before a word of it was written, which is never answered:
+                // nothing of it is to come. One whose writing has begun is finished, and answered.
+                if (answer.Task.IsCompleted) Answered(id);
+                _ = written.ContinueWith(_ => Answered(id), CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnCanceled | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
             // The server is told too, so an ask given up on stops taking its time.
             _ = NotifyAsync("$/cancelRequest", new { id }, CancellationToken.None)
                 .ContinueWith(sent => _ = sent.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             throw;
         }
         finally { pending.TryRemove(id, out _); }
+    }
+
+    /// <summary>Nothing more is to come of a command given up on.</summary>
+    private void Answered(int command)
+    {
+        if (givenUp.TryRemove(command, out TaskCompletionSource? waited)) waited.TrySetResult();
     }
 
     /// <summary>Pulls fresh diagnostics for <paramref name="path"/> via <c>textDocument/diagnostic</c> when the server
@@ -869,9 +904,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     private Task SendAsync(object message, CancellationToken cancel)
     {
-        Task sending = transport.SendAsync(JsonSerializer.SerializeToElement(message), cancel);
-        return language == "kotlin" && !sending.IsCompleted ? SentAsync(sending, cancel) : sending;
+        return SentAsync(transport.SendAsync(JsonSerializer.SerializeToElement(message), cancel), cancel);
     }
+
+    private Task SentAsync(Task sending, CancellationToken cancel) =>
+        language == "kotlin" && !sending.IsCompleted ? SentToKotlinAsync(sending, cancel) : sending;
 
     /// <summary>What the server said last, for the words of its end. The Kotlin server's own words may be a build's, and are not repeated.</summary>
     private string LastWords => language != "kotlin" ? lastError : OverMemory is { } over ? over.Message + ", and was stopped." : "";
@@ -892,6 +929,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref ended, 1) != 0) return;
         LetModelGo("The Kotlin language server ended.");
+        foreach (int command in givenUp.Keys) Answered(command);
         ready.TrySetException(error);
         serving.TrySetException(error);
         if (Interlocked.Exchange(ref checkingDepth, 0) > 0)
@@ -949,9 +987,15 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                     .ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
                 return;
             }
-            if (!id.TryGetInt32(out int number) || !pending.TryRemove(number, out var answer)) return;
+            if (!id.TryGetInt32(out int number)) return;
+            if (!pending.TryRemove(number, out var answer))
+            {
+                Answered(number);
+                return;
+            }
             if (message.TryGetProperty("error", out var error)) answer.TrySetException(new InvalidOperationException(language == "kotlin" ? KotlinFailure(error) : error.ToString()));
             else answer.TrySetResult(message.GetProperty("result").Clone());
+            Answered(number);
         }
         catch (Exception error)
         {
@@ -991,6 +1035,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             // By a model that is gone, or once its command was given up: nobody waits for it any more.
             case "workspace/applyEdit" when answering is not null && (commandOf is not { } by || by.WhyNot is not null):
                 result = new { applied = false, failureReason = "It is not of the project's model any more, or of no command that runs." };
+                break;
+            // Of a command given up on, which the server has not answered (none other runs until it has): applied, it would
+            // change files after the cancel.
+            case "workspace/applyEdit" when !givenUp.IsEmpty:
+                result = new { applied = false, failureReason = "The command it is of was cancelled." };
                 break;
             case "workspace/applyEdit" when commandEdits is { } apply && message.TryGetProperty("params", out JsonElement asked)
                 && asked.TryGetProperty("edit", out JsonElement edit):

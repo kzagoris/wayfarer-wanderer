@@ -466,24 +466,34 @@ public sealed class McpPhase4Tests
                   }
                 }
                 """).RootElement.Clone();
-            transport.Responder = (method, request, _) =>
+            transport.Responder = (method, request, _) => Task.FromResult<JsonElement?>(method == "textDocument/codeAction" ? actions(request) : null);
+            // The server works on until the agent's cancellation has come all the way to it, and sends its edit then: one sent
+            // before it was heard of is applied as any other.
+            transport.Unanswered = method =>
             {
-                if (method == "workspace/executeCommand")
+                if (method != "workspace/executeCommand") return false;
+                cancelCall.Cancel();
+                return true;
+            };
+            transport.Notification += (method, _) =>
+            {
+                if (method == "$/cancelRequest")
                 {
-                    cancelCall.Cancel();
                     transport.Raise(JsonSerializer.SerializeToElement(new
                     {
                         jsonrpc = "2.0", id = 99, method = "workspace/applyEdit", @params = new { edit },
                     }));
-                    return Task.FromResult<JsonElement?>(null);
                 }
-                return Task.FromResult<JsonElement?>(method == "textDocument/codeAction" ? actions(request) : null);
             };
             await Assert.ThrowsAnyAsync<Exception>(() => McpWindowTests.Until(agent.CallToolAsync(McpTools.Refactor, new Dictionary<string, object?>
             {
                 ["kind"] = "optimize_imports",
                 ["path"] = "Calc.java",
             }, cancellationToken: cancelCall.Token).AsTask()));
+            JsonElement? refused = null;
+            await Wait.UntilAsync(() => (refused = transport.Sent.Where(m => m.TryGetProperty("id", out JsonElement of) && of.ValueKind == JsonValueKind.Number
+                && of.GetInt32() == 99 && m.TryGetProperty("result", out _)).Select(m => (JsonElement?)m).FirstOrDefault()) is not null, "the edit to be answered");
+            Assert.False(refused!.Value.GetProperty("result").GetProperty("applied").GetBoolean());
             Assert.Equal(beforeCancel, File.ReadAllText(targetFile));
 
             // Unknown refactoring kind is refused.

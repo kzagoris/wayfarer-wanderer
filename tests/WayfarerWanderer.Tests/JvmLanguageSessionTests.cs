@@ -100,6 +100,148 @@ public sealed class JvmLanguageSessionTests : IDisposable
         Assert.Equal("public final class String {}", File.ReadAllText(declared.Value.Path));
     }
 
+    /// <summary>A command given up on may still be worked at by its server, whose edit nobody waits for any more: it is
+    /// refused until the server has answered the command, and one sent of the server's own accord is taken again then. One
+    /// given up on before it was sent has nothing to come.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEditOfACommandGivenUpOnIsRefusedUntilTheServerAnswersIt(bool sent)
+    {
+        InMemoryLanguageTransport transport = new()
+        {
+            Unanswered = method => sent && method == "workspace/executeCommand",
+            // Held at the write, which the token ends.
+            Responder = async (_, _, cancel) =>
+            {
+                await new TaskCompletionSource().Task.WaitAsync(cancel);
+                return null;
+            },
+        };
+        await using JvmLanguageClient client = JvmLanguageClient.Attach(transport, "java", root);
+        int commands = 0, unasked = 0;
+        client.ApplyEditHandler = (_, _) =>
+        {
+            unasked++;
+            return Task.FromResult<(bool, string?)>((true, null));
+        };
+        using CancellationTokenSource giveUp = new();
+        Task running = client.ExecuteCommandAsync("java.action.organizeImports", null, _ =>
+        {
+            commands++;
+            return Task.FromResult(true);
+        }, giveUp.Token);
+        int command = transport.Sent.Single(m => m.TryGetProperty("method", out JsonElement of) && of.GetString() == "workspace/executeCommand").GetProperty("id").GetInt32();
+        await giveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+
+        Assert.Equal(!sent, Applied(501));
+        if (sent)
+        {
+            transport.Raise(JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = command, error = new { code = -32800, message = "cancelled" } }));
+            Assert.True(Applied(502));
+        }
+        Assert.Equal((0, 1), (commands, unasked));
+
+        bool Applied(int id)
+        {
+            transport.Raise(JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id, method = "workspace/applyEdit", @params = new { edit = new { changes = new { } } } }));
+            return transport.Sent.Single(m => m.TryGetProperty("id", out JsonElement of) && of.GetInt32() == id && m.TryGetProperty("result", out _))
+                .GetProperty("result").GetProperty("applied").GetBoolean();
+        }
+    }
+
+    /// <summary>An edit says nothing of the command it is of: another runs only once the server has answered the one given up
+    /// on, so the late edit is never taken for its own.</summary>
+    [Fact]
+    public async Task ACommandWaitsForTheOneGivenUpOnBeforeIt()
+    {
+        InMemoryLanguageTransport transport = new() { Unanswered = method => method == "workspace/executeCommand" };
+        await using JvmLanguageClient client = JvmLanguageClient.Attach(transport, "java", root);
+        int edits = 0;
+        Task<bool> Apply(JsonElement _)
+        {
+            edits++;
+            return Task.FromResult(true);
+        }
+        int[] Commands() => [.. transport.Sent.Where(m => m.TryGetProperty("method", out JsonElement of) && of.GetString() == "workspace/executeCommand")
+            .Select(m => m.GetProperty("id").GetInt32())];
+        void Edit(int id) => transport.Raise(JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id, method = "workspace/applyEdit", @params = new { edit = new { changes = new { } } } }));
+
+        using CancellationTokenSource giveUp = new();
+        Task first = client.ExecuteCommandAsync("first", null, Apply, giveUp.Token);
+        await giveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+        // Never answered: the next says why it was not run.
+        client.LongestGivenUp = TimeSpan.FromMilliseconds(50);
+        InvalidOperationException busy = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => client.ExecuteCommandAsync("second", null, Apply, TestContext.Current.CancellationToken));
+        Assert.Contains("still working at a command that was cancelled", busy.Message, StringComparison.Ordinal);
+
+        client.LongestGivenUp = TimeSpan.FromMinutes(5);
+        Task<JsonElement> third = client.ExecuteCommandAsync("third", null, Apply, TestContext.Current.CancellationToken);
+        int given = Assert.Single(Commands());
+        Edit(601);
+        Assert.Equal(0, edits);
+        transport.Raise(JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = given, result = (object?)null }));
+        await Wait.UntilAsync(() => Commands().Length == 2, "the third to be sent");
+        Edit(602);
+        Assert.Equal(1, edits);
+        transport.Raise(JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = Commands()[1], result = (object?)null }));
+        await third;
+    }
+
+    /// <summary>A message to the Kotlin server that is being written is finished though its sender gives it up, so the
+    /// command reaches the server all the same.</summary>
+    [Fact]
+    public async Task ACommandGivenUpOnWhileItIsWrittenIsStillTheServers()
+    {
+        SlowTransport transport = new();
+        await using JvmLanguageClient client = JvmLanguageClient.Attach(transport, "kotlin", root);
+        int unasked = 0;
+        client.ApplyEditHandler = (_, _) =>
+        {
+            unasked++;
+            return Task.FromResult<(bool, string?)>((true, null));
+        };
+        using CancellationTokenSource giveUp = new();
+        Task running = client.ExecuteCommandAsync("command", null, _ => Task.FromResult(true), giveUp.Token);
+        await giveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        transport.Written.SetResult();
+        transport.Raise(JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = 701, method = "workspace/applyEdit", @params = new { edit = new { changes = new { } } } }));
+        Assert.Equal(0, unasked);
+    }
+
+    /// <summary>A server whose messages are being written until a test says they are, whatever their sender's token.</summary>
+    private sealed class SlowTransport : ILanguageTransport
+    {
+        public TaskCompletionSource Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public event Action<JsonElement>? Received;
+        public event Action<string>? ErrorLine { add { } remove { } }
+        public event Action? Ended { add { } remove { } }
+
+        public bool HasExited { get; private set; }
+
+        public string LastError => "";
+
+        public Task SendAsync(JsonElement message, CancellationToken cancel) => Written.Task;
+
+        public void Raise(JsonElement message) => Received?.Invoke(message);
+
+        public Task WaitForExitAsync(CancellationToken cancel = default) => Task.CompletedTask;
+
+        public void Kill() => HasExited = true;
+
+        public ValueTask DisposeAsync()
+        {
+            Kill();
+            return ValueTask.CompletedTask;
+        }
+    }
+
     [Fact]
     public async Task FormattingAsksForTheRangeOnlyWhenLinesAreGiven()
     {
