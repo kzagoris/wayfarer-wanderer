@@ -70,7 +70,7 @@ public static class McpHost
         Use an app's UI
         - {McpTools.AppTree} lists the elements of a Swing or JavaFX app (app run or debug) or of {Product.Name} itself (ide), {McpTools.AppScreenshot} shows it, and {McpTools.AppClick}, {McpTools.AppType}, {McpTools.AppKey} and {McpTools.AppScroll} use it.
 
-        Also: git (vcs_), {McpTools.LibrarySearch} and {McpTools.LibraryAdd}, {McpTools.Jdks}, {McpTools.ProjectStructure}, a shell ({McpTools.TerminalRun}), {McpTools.Settings} ({McpTools.SettingsSet} refuses mcpServer, agentFolders, checkForUpdates and those naming a program), and other IDE commands ({McpTools.IdeAction}, listed by {McpTools.IdeActions}).
+        Also: git (vcs_), {McpTools.LibrarySearch} and {McpTools.LibraryAdd}, {McpTools.Jdks}, {McpTools.ProjectStructure}, databases, read only ({McpTools.Database}), a shell ({McpTools.TerminalRun}), {McpTools.Settings} ({McpTools.SettingsSet} refuses mcpServer, agentFolders, checkForUpdates and those naming a program), and other IDE commands ({McpTools.IdeAction}, listed by {McpTools.IdeActions}).
         """;
 
     /// <summary>What a person's window asks them, and what it refuses while its folder is not trusted.</summary>

@@ -8,7 +8,7 @@ public abstract partial class NpgsqlEngine : SqlEngine
     public override bool SpeaksPostgres => true;
 
     /// <summary>PostgreSQL's functions that do what no read-only transaction holds away: end other sessions, read and write the
-    /// server's files, run SQL elsewhere, move its log, its slots and its statistics, and lock or notify.</summary>
+    /// server's files, run SQL elsewhere or out of a text, move its log, its slots and its statistics, and lock or notify.</summary>
     private static readonly Dictionary<string, SqlEffect> Doing = new[]
     {
         "DBLINK", "DBLINK_EXEC", "DBLINK_SEND_QUERY", "DBLINK_CONNECT", "DBLINK_CONNECT_U", "DBLINK_OPEN", "LO_IMPORT", "LO_EXPORT", "LO_CREAT", "LO_CREATE", "LO_UNLINK",
@@ -22,6 +22,9 @@ public abstract partial class NpgsqlEngine : SqlEngine
         "PG_LOG_STANDBY_SNAPSHOT", "PG_SYNC_REPLICATION_SLOTS", "PG_ADVISORY_LOCK", "PG_ADVISORY_LOCK_SHARED", "PG_TRY_ADVISORY_LOCK", "PG_TRY_ADVISORY_LOCK_SHARED",
         "PG_RESTORE_RELATION_STATS", "PG_RESTORE_ATTRIBUTE_STATS", "PG_CLEAR_RELATION_STATS", "PG_CLEAR_ATTRIBUTE_STATS", "BRIN_SUMMARIZE_NEW_VALUES",
         "BRIN_SUMMARIZE_RANGE", "BRIN_DESUMMARIZE_RANGE", "GIN_CLEAN_PENDING_LIST", "PG_READ_FILE", "PG_READ_BINARY_FILE", "PG_LS_DIR", "PG_STAT_FILE",
+        // Those that run a text as SQL, whose own calls no reading of the statement sees.
+        "QUERY_TO_XML", "QUERY_TO_XMLSCHEMA", "QUERY_TO_XML_AND_XMLSCHEMA", "CURSOR_TO_XML", "CURSOR_TO_XMLSCHEMA", "TS_STAT", "TS_REWRITE", "CROSSTAB", "CROSSTAB2",
+        "CROSSTAB3", "CROSSTAB4", "CROSSTAB_HASH", "CONNECTBY", "XPATH_TABLE",
     }.ToDictionary(name => name, _ => SqlEffect.ChangesData).Append(new("SET_CONFIG", SqlEffect.Session)).ToDictionary();
 
     public override bool NestsComments => true;

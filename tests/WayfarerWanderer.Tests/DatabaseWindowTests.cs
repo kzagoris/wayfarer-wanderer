@@ -80,6 +80,8 @@ public sealed class DatabaseWindowTests : IDisposable
             grid.Focus();
             await Wait.UntilAsync(() => !tab.Edits.IsEmpty, "the change to wait");
             Assert.True(tab.Document.HasPending);
+            // An agent may not leave the folder over it.
+            Assert.Contains("customers", window.UnsavedForAgent("elsewhere"), StringComparison.Ordinal);
             Assert.Null(Scalar("SELECT city FROM customers WHERE id = 3"));
             Assert.True(window.RunFromMenu(AppActions.DatabaseSubmit));
             await Wait.UntilAsync(() => tab.Edits.IsEmpty && !tab.Reading, "the change to be written", () => tab.Said);
@@ -287,6 +289,16 @@ public sealed class DatabaseWindowTests : IDisposable
         {
             await CloseAsync(window);
         }
+    }
+
+    /// <summary>A command of the person's ssh configuration runs in their home, its program theirs: never one of that name in
+    /// the folder the IDE was started in.</summary>
+    [Fact]
+    public void AnSshCommandsProgramIsNeverTheWorkingFolders()
+    {
+        System.Diagnostics.ProcessStartInfo start = SshFiles.Shell("wayfarer-test-no-such-program -W host:22");
+        Assert.True(Path.IsPathFullyQualified(start.FileName), start.FileName);
+        Assert.Equal(SshFiles.Home, start.WorkingDirectory);
     }
 
     [Fact]

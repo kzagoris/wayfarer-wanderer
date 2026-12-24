@@ -131,8 +131,8 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
 }
 
 /// <summary>A found connection's string as written where it was read, before Wayfarer read it into its own, and the files
-/// it was read from by canonical path, a folder for every file in it: a project's settings file, launch profiles' file or
-/// code, a running compose application's files, an AppHost's own. Equal where both are, as a connection found again is.</summary>
+/// it was read from by canonical path: an application's settings file. Equal where both are, as a connection found again
+/// is.</summary>
 internal sealed record FoundString(string Value, IReadOnlyList<string> Files)
 {
     public bool Equals(FoundString? other) => other is not null && Value == other.Value && Files.SequenceEqual(other.Files, PathNames.Comparer);

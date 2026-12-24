@@ -335,13 +335,30 @@ module in the project tree opens it here.
 
 Wayfarer colours GraphQL operations and schemas in `.graphql`, `.gql` and `.graphqls` files and opens `.graphqlrc` as YAML.
 
+### Databases
+
+The **DB Deck** tool window lists the databases your project already names: the URLs in Spring Boot, Quarkus and Micronaut
+`application` files, and SQLite and DuckDB files in the folder. Add others by hand; their passwords go to the system's
+credential store where there is one. It opens PostgreSQL, MySQL and MariaDB, SQL Server, SQLite, DuckDB, ClickHouse,
+Snowflake, Redshift, Netezza, Cassandra, MongoDB, Cosmos DB, DynamoDB and Redis, directly or through an SSH tunnel. H2,
+Oracle and Derby are not supported yet.
+
+- Browse a table's rows, change them in place, and submit or revert the changes together.
+- Run statements in a query console with completion from the live schema, results, history, manual transactions and
+  **Explain Plan**.
+- Show an object's DDL, draw a schema as a diagram, compare two schemas, and import or export CSV and JSON.
+- Mark a connection read-only, or production so that changes ask first.
+
+Nothing connects until you open a connection, and one the project's files name waits until you trust the project.
+
 ### SQL, web files and Dockerfiles
 
 The files next to a JVM project's code open coloured: Flyway and Liquibase `.sql` migrations, HTML templates with their
 `<style>` and `<script>`, CSS, SCSS and Less stylesheets, JavaScript and TypeScript (JSX and TSX too), and Dockerfiles and
 Containerfiles. **Comment with Line Comment** and **Comment with Block Comment** use each language's own marks, and Markdown's
-fenced blocks in these languages are coloured as well. This is colouring only: no language server reads these files, so there
-is no completion, navigation or error checking in them, and they do not fold.
+fenced blocks in these languages are coloured as well. No language server reads these files, so they do not
+fold and have no navigation. SQL files get completion and **Reformat Code** from DB Deck, and error marks once they run
+against an open connection. The others are coloured only.
 
 ### Git files
 
@@ -413,7 +430,7 @@ the window.
 - **JVM and UI tools:** agents get semantic Java and Kotlin navigation (`definition`, `usages`, `hierarchy`,
   `find_symbol`, `outline`, `symbol_info`, `diagnostics`), refactoring (`rename`, `refactor`, `format`,
   `code_actions`), Maven/Gradle builds, JUnit runs, JDWP debugging (launching via `debug_start` or attaching to
-  an existing JVM via `debug_attach`), Compose Hot Reload, Maven Central search and dependency edits, JDK and
+  an existing JVM via `debug_attach`), Compose Hot Reload, Maven Central search and dependency edits, read-only database queries, JDK and
   Project Structure management, Git, terminal commands, and UI inspection (`app_*`) for Wayfarer's own windows
   (`app: "ide"`) and launched Java 17+ Swing or JavaFX applications (`app: "run"` for direct and default Gradle
   runs without a custom build task, and `app: "debug"` for debugger launches started by Wayfarer; external JDWP

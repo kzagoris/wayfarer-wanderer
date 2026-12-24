@@ -264,7 +264,10 @@ public sealed class Passenger054PortTests
             int runnable = rows.ToList().FindIndex(a => a.Id == "test.zuluRunnable");
             Assert.True(runnable >= 0 && greyed >= 0 && runnable < greyed, $"runnable at {runnable}, greyed at {greyed}");
             // And "log" finds the Git window by its Log tab, ranked after its own names.
-            Assert.Contains(A.ShowGit, window.Actions.Registry.Find("log").Select(a => a.Id).Take(3));
+            List<IdeAction> found = [.. window.Actions.Registry.Find("log")];
+            int git = found.FindIndex(a => a.Id == A.ShowGit);
+            Assert.True(git >= 0, "\"log\" does not find the Git window");
+            Assert.All(found.Take(git), before => Assert.Contains(before.Words.Prepend(before.Title), name => name.Contains("log", StringComparison.OrdinalIgnoreCase)));
         }
         finally
         {
