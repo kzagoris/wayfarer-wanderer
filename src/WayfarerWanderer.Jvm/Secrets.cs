@@ -31,14 +31,39 @@ internal static partial class Secrets
     internal const int LongestMessage = 500;
 
     /// <summary>Why something of a module's platforms is not known, without what may be a secret: the host has said it so already (its
-    /// <c>Redaction</c>, the same rules), and what is kept was written by whoever wrote it. An address loses its user and query, <c>-P</c> and
-    /// <c>-D</c> their value, and whatever is called a password, token, secret, key or credential its own.</summary>
+    /// <c>Redaction.of</c>, the same rules), and what is kept was written by whoever wrote it. An address loses its user and query, <c>-P</c> and
+    /// <c>-D</c> their value, whatever is called a password, token, secret, key or credential its own, and all of it what surely is one (<see cref="WithoutSure"/>).</summary>
     public static string Redacted(string said)
     {
-        string left = QueryOfAddress().Replace(WholeUserOfAddress().Replace(said.Length > 8 * LongestMessage ? said[..(8 * LongestMessage)] : said, "://"), "$1");
-        left = NamedValue().Replace(PropertyValue().Replace(left, "$1(withheld)"), "$1(withheld)");
+        string left = WithoutSure(ByName(said.Length > 8 * LongestMessage ? said[..(8 * LongestMessage)] : said));
         return left.Length > LongestMessage ? left[..(LongestMessage - 1)] + "…" : left;
     }
+
+    /// <summary>What a linked build's tool or the project host said of it, without what may be a secret: besides what <see cref="Redacted"/> leaves out, whatever
+    /// follows an option called one (<c>--auth-token …</c>) or <c>Bearer</c>. Ordinary words may go with it (<c>key: …</c>).</summary>
+    public static string Withheld(string said) => WithoutSure(OptionValue().Replace(ByName(said), "$1(withheld)"));
+
+    /// <summary>What a build tool or the project host said, without what surely is a secret, and every other word as it was, by the rules of the host's own
+    /// <c>Redaction.sure</c>: the password of an address, a query with a value called one, <c>-Dpassword=…</c>, <c>Authorization: Bearer …</c>, what has a digit in
+    /// it and six characters or more after <c>--auth-token</c>, <c>password=</c> or the like, and a token of a well-known make (GitHub's, GitLab's, Slack's, npm's, AWS's, a JWT).</summary>
+    public static string WithoutSure(string said)
+    {
+        string left = SureQuery().Replace(SureUser().Replace(said, "://"), "");
+        left = SureHeader().Replace(SureProperty().Replace(left, "$1(withheld)"), "$1(withheld)");
+        left = SureOption().Replace(SureNamed().Replace(left, "$1(withheld)"), "$1(withheld)");
+        return KnownToken().Replace(left, "(withheld)");
+    }
+
+    private static string ByName(string said)
+    {
+        string left = QueryOfAddress().Replace(WholeUserOfAddress().Replace(said, "://"), "$1");
+        // Each is gone past whole, with a value or without: a long line of them is looked through once.
+        left = PropertyValue().Replace(left, one => one.Groups[2].Success ? one.Groups[1].Value + "=(withheld)" : one.Value);
+        return NamedValue().Replace(left, "$1(withheld)");
+    }
+
+    /// <summary>The same, less each word that looks like a token of any make. A commit's digest looks like one.</summary>
+    public static string WithoutTokens(string said) => Word().Replace(Withheld(said), one => IsToken(one.Value.Trim('"', '\'', '(', ')', ',', ';', '.', ':')) ? "(withheld)" : one.Value);
 
     /// <summary>Words to be shown or logged that a build may have had a part in: each that may be a secret, or is the value of what is one
     /// by its name (<c>--auth-token …</c>, <c>password: …</c>), is said to be withheld.</summary>
@@ -129,14 +154,38 @@ internal static partial class Secrets
     [GeneratedRegex(@"://[^/\s'""]*@", RegexOptions.CultureInvariant)]
     private static partial Regex WholeUserOfAddress();
 
-    [GeneratedRegex(@"(://[^\s'""?#]*)[?#][^\s'""]*", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(://[^\s'""?#]*)(?:[?#][^\s'""]*)?", RegexOptions.CultureInvariant)]
     private static partial Regex QueryOfAddress();
 
-    [GeneratedRegex(@"(?<![\w-])((?:-[PD]|--(?:project|system)-prop[= ])\s?[\w.\-]+=)(?!\(withheld\))" + Value, RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w-])((?:-[PD]|--(?:project|system)-prop[= ])\s?(?!--(?:project|system)-prop[= ])(?>[\w.\-]+))(=(?!\(withheld\))" + Value + ")?", RegexOptions.CultureInvariant)]
     private static partial Regex PropertyValue();
 
-    [GeneratedRegex(@"([\w.\-]*(?:passw(?:or)?d|passphrase|token|secret|key|credential|authorization)[\w.\-]*[""']?\s*[=:]\s*)(?:(?:bearer|basic)\s+)?(?!//|\(withheld\))" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w.\-])(?=[\w.\-]*(?:passw(?:or)?d|passphrase|token|secret|key|credential|authorization))((?>[\w.\-]+)[""']?\s*[=:]\s*)(?!(?:bearer|basic)\s+\(withheld\))(?:(?:bearer|basic)\s+)?(?!//|\(withheld\))" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NamedValue();
+
+    [GeneratedRegex(@"((?<![\w.\-])--?[\w.\-]*(?:passw(?:or)?d|passphrase|token|secret|credential|api-?key)\s+|\bbearer\s+)(?![-(]|\S*\(withheld\)|(?:is|was|must|and|or|not|has|needs|requires|option|to|in|for)\b)" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OptionValue();
+
+    [GeneratedRegex(@"://[^/\s'""@:]*:[^/\s'""]*@", RegexOptions.CultureInvariant)]
+    private static partial Regex SureUser();
+
+    [GeneratedRegex(@"(?<=[\w/.\-])\?(?=[^\s'""?]*(?:passw(?:or)?d|pwd|token|secret|key|sig|signature|auth|credential)=[^\s'""?&])[^\s'""?]*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SureQuery();
+
+    [GeneratedRegex(@"(?<![\w.\-])((?>-{1,2}[\w.\-]+)(?<=(?:passw(?:or)?d|pwd|passphrase|passcode|secret|token|credentials?|auth|authorization|(?:api|access|private|signing|encryption)[-_.]?key))=)(?!\(withheld\)|[""']?(?:[<$%{]|(?:true|false|none|null)\b))" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SureProperty();
+
+    [GeneratedRegex(@"\b(authorization[""']?\s*[=:]\s*[""']?(?:bearer|basic)\s+)(?!\(withheld\)|auth)" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SureHeader();
+
+    [GeneratedRegex(@"(?<![\w.\-])(?!token(?:\s*:|\s+=))((?>[\w.\-]+)(?<=(?:passw(?:or)?d|pwd|passphrase|passcode|secret|token|credentials?|auth|authorization|(?:api|access|private|signing|encryption)[-_.]?key))(?:[""']?\s*=\s*|[""']\s*:\s*|:\s+))(?!\(withheld\))(?=[""']?[^\s""']{6})(?=[""']?[^\s""'\d]*\d)" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SureNamed();
+
+    [GeneratedRegex(@"((?<![\w.\-])(?>-{1,2}[\w.\-]+)(?<=(?:passw(?:or)?d|pwd|passphrase|passcode|secret|token|credentials?|auth|authorization|(?:api|access|private|signing|encryption)[-_.]?key))\s+|\bbearer\s+)(?!\(withheld\))(?=[""']?[^\s""']{6})(?=[""']?[^\s""'\d]*\d)" + Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SureOption();
+
+    [GeneratedRegex(@"\b(?:gh[oprsu]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|glpat-[\w\-]{16,}|xox[abeoprs]-[\w\-]{10,}|npm_[A-Za-z0-9]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?<!-)eyJ[\w\-]{8,}\.[\w\-]{8,}\.[\w\-]*)", RegexOptions.CultureInvariant)]
+    private static partial Regex KnownToken();
 
     [GeneratedRegex(@"\S+", RegexOptions.CultureInvariant)]
     private static partial Regex Word();

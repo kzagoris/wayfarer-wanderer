@@ -35,6 +35,44 @@ public static partial class WorkspaceTrust
     /// the thread that changed it.</summary>
     public static event EventHandler? Changed;
 
+    /// <summary>Follows folders from now on: trust in one that is taken back is noted as it is, though it be given again before anyone hears of
+    /// it (<see cref="Changed"/> says only that something changed). Canonical paths; given up once disposed.</summary>
+    public static TrustWatch Watch(params string[] watched)
+    {
+        TrustWatch watch = new([.. watched.Select(folder => (folder, PathNames.Canonical(folder)))]);
+        lock (Gate)
+        {
+            watch.Note(folders);
+            Watches.Add(watch);
+        }
+        return watch;
+    }
+
+    /// <summary>The folders followed (<see cref="Watch"/>), read and changed under the gate.</summary>
+    private static readonly List<TrustWatch> Watches = [];
+
+    /// <summary>Whether folders were trusted all the while since they were followed (<see cref="Watch"/>).</summary>
+    public sealed class TrustWatch : IDisposable
+    {
+        private readonly (string Given, string Canonical)[] watched;
+        private volatile bool isLost;
+
+        internal TrustWatch((string Given, string Canonical)[] watched) => this.watched = watched;
+
+        /// <summary>Whether one of them was not trusted at some moment, trusted again since or not.</summary>
+        public bool IsLost => isLost;
+
+        internal void Note(TrustedFolders now) => isLost |= !watched.All(folder => now.TrustsAsGiven(folder.Given) || now.TrustsAsGiven(folder.Canonical));
+
+        public void Dispose()
+        {
+            lock (Gate)
+            {
+                Watches.Remove(this);
+            }
+        }
+    }
+
     /// <summary>Every folder trusted from now on, but one held to the person's answer: a Passenger nobody sees (an agent's
     /// own, a screenshot's) and a test run, where whoever started it chose the folder; none more in one that trusts one
     /// folder alone (<see cref="TrustOnly"/>).</summary>
@@ -177,6 +215,10 @@ public static partial class WorkspaceTrust
                 return;
             }
             Volatile.Write(ref folders, next);
+            foreach (TrustWatch watch in Watches)
+            {
+                watch.Note(next);
+            }
         }
         Changed?.Invoke(null, EventArgs.Empty);
     }
@@ -331,7 +373,7 @@ public sealed record TrustedFolders
     }
 
     /// <summary>Whether a path as given is trusted: by the person's nearest answer, a no among them, whatever a workspace lends.</summary>
-    private bool TrustsAsGiven(string path) => (Roots.Any(r => PathNames.Within(path, r)) || Lent.Any(l => PathNames.Within(path, l.Folder))) && !Declines(path)
+    internal bool TrustsAsGiven(string path) => (Roots.Any(r => PathNames.Within(path, r)) || Lent.Any(l => PathNames.Within(path, l.Folder))) && !Declines(path)
         || Everything && !Asked.Any(a => PathNames.Within(path, a));
 
     public bool Equals(TrustedFolders? other) => other is not null && Everything == other.Everything && Only == other.Only && Declined.SequenceEqual(other.Declined)

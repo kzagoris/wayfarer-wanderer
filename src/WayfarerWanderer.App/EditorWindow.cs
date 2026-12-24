@@ -67,8 +67,11 @@ public sealed partial class EditorWindow : Window
     /// failed import.</summary>
     public NoticeStack Notices { get; } = new();
 
-    /// <summary>Optional workspace importer replacing the default JVM project host in headless tests.</summary>
-    internal IWorkspaceImporter? WorkspaceImporter { get; set; }
+    /// <summary>Makes the importers, one an owner, in place of the JVM project host's, in headless tests.</summary>
+    internal Func<IWorkspaceImporter>? WorkspaceImporter { get; set; }
+
+    /// <summary>For tests: the file the folder's model is kept in, and its links beside; the one in the IDE's state when null.</summary>
+    internal string? WorkspaceCache { get; set; }
 
     public EditorWindow(TextDocument? document) : this(document, null)
     {
@@ -336,7 +339,7 @@ public sealed partial class EditorWindow : Window
         findTool?.Reset();
         CloseInlineDiff();
         lastLaunch = null;
-        ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool, evaluates: WorkspaceImporter);
+        ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool, evaluates: WorkspaceImporter, cache: WorkspaceCache);
         opened.DebuggerSettingsProvider = () => SettingsKept.Value;
         Session = opened;
         Commands.Clear();
@@ -382,6 +385,7 @@ public sealed partial class EditorWindow : Window
         {
             if (Session != opened) return;
             ForgetConsoleLinks();
+            PutImportProblemAway(opened);
             IdeErrors.Observe(Explorer.UpdateAsync(opened.Snapshot));
             ShowMissingJdks();
             // The running language servers learn the new model; a failed import leaves them on the last good one.
@@ -683,12 +687,12 @@ public sealed partial class EditorWindow : Window
     private void AddProjectActions()
     {
         AddBuildActions();
-        Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsRunning: false }, TestCurrent)
+        Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => WhyNotTests() is null, TestCurrent)
         {
             WhyNot = WhyNotTests,
             TitleNow = () => RunTestsTitleNow(debug: false),
         });
-        Actions.Add(new EditorAction(EditorActions.DebugTests, "Debug Tests", () => Session is { IsRunning: false }, () => StartCaretTarget(LaunchMode.Debug))
+        Actions.Add(new EditorAction(EditorActions.DebugTests, "Debug Tests", () => WhyNotTests() is null, () => StartCaretTarget(LaunchMode.Debug))
         {
             WhyNot = WhyNotTests,
             TitleNow = () => RunTestsTitleNow(debug: true),
@@ -747,7 +751,7 @@ public sealed partial class EditorWindow : Window
         }
         if (CurrentLaunch() is not { } launch)
         {
-            StatusText = "No main class was found in this workspace.";
+            StatusText = $"{session.WhyNoBuild ?? "No main class was found in this workspace"}.";
             return;
         }
         // A launch that compiles first shows Build until the program starts; a build tool's own run (Gradle's

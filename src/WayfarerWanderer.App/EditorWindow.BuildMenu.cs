@@ -77,7 +77,7 @@ public sealed partial class EditorWindow
     private string? WhyNotBuild() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning ? "A build or run is under way"
-        : null;
+        : session.WhyNoBuild;
 
     private string? WhyNotBuildModule() =>
         WhyNotBuild()

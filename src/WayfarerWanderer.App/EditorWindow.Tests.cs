@@ -448,7 +448,7 @@ public sealed partial class EditorWindow
     private string? WhyNotTests() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning ? "A build or run is under way"
-        : null;
+        : session.WhyNoBuild;
 
     private CancellationTokenSource? runUntilFailureCancel;
 
@@ -517,6 +517,7 @@ public sealed partial class EditorWindow
     private string? WhyNotRunUntilFailure() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning || session.IsTestRunActive ? "A build or run is under way"
+        : session.WhyNoBuild is { } none ? none
         : session.LastTestSelector is null && ResolveCaretTarget() is var target && target?.Selector is null
             ? target?.WhyNot?.TrimEnd('.') ?? "Run a test first, or place the caret in a test"
         : null;

@@ -150,6 +150,23 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 - [ ] Discovery only proposes candidates. A link never grants trust. Recheck canonical paths and trust on restore, evaluation and every execution. For the first release limit links to roots within the opened trusted workspace. Keep external source/library references read-only under existing rules. Revocation cancels work and detaches projections.
 - **Exit** — New `LinkedBuildTests`, `WorkspaceImportTests` and `ProjectTrustTests` run the two-core example, independent refresh failures, nested composites, alias duplication, symlink escape, simultaneous refresh completion, restart, unlink during import and close. A broken owner never erases a healthy one.
 
+#### Phase 12 decisions (written before its code)
+
+**What `Root`, `BuildSystem` and `BuildFile` mean.** A `WorkspaceSnapshot` stays the model of *one* import owner, and the three are that owner's. Some 90 places read them so (wrapper, working directory, trust, selectors, exports), and each is right as it stands. The workspace of several owners is a record above it, `LinkedWorkspace`: a revision, the canonical opened folder, and a slice per owner (`JvmOwnerKey`, its snapshot or none, its health). It has no `Root`, `BuildSystem` or `BuildFile`, so none can be read by mistake; what differs by owner is asked of a slice. Slices of owners that did not change are the same objects from one revision to the next. This departs from "evolve `WorkspaceSnapshot`" on purpose: a snapshot of several owners would make each of those readers wrong without a compiler error.
+
+- `ProjectSession.Snapshot` is the opened root's own snapshot, the very object its `WorkspaceImportSession` accepted. A reader takes that or the `LinkedWorkspace`, never both for one answer.
+- With no link there is no registry file, second session, watcher, cache file or evaluation; the `LinkedWorkspace` has the opened root's slice alone.
+- **Container folder**: one with none of the files `Workspaces.java` takes, and at least one link. It has no slice of its own, `Snapshot` is null as for a folder with no build today, and the host is never asked for it. Work that needs a model says that the folder has no build of its own. Without a link such a folder is refused in the host's words, as today. Whether the folder has a build is looked at again on each open and reload.
+
+**What reads the links until phase 13.** The Java and Kotlin servers, run, debug, profile, tests, project tree and MCP get the opened root's own model alone; tests alone read the links' part, through internal members. A link's import raises none of the window's import events: it writes log lines and its slice's health. `ModelHold` stays the opened root's session's, so the order `KotlinModelLifecycle` relies on is untouched.
+
+**Rules that follow.**
+- One `WorkspaceImportSession` an owner, unchanged in what it does. A coordinator above them gives owners turns to evaluate; evaluations of one owner may still overlap as a newer takes the older's place. Merges are ordered by each owner's own accepted order and numbered by the workspace revision; the two are never compared.
+- An owner's canonical root may be claimed once, whatever its type or entry file. A link to a build that an accepted model already has (an included build, buildSrc, a Maven module) is refused. Where a later import of the opened root comes to have it, the opened root wins, and the link's slice leaves with the reason in its health. Between links, the one registered first wins.
+- The type of a link is stored and is the one the order of `Workspaces.java` finds. Another type for the same folder is refused in words, and an evaluation that answers with another is not accepted. Choosing Gradle where a `pom.xml` lies beside it needs a host parameter: left out, so host protocol 6 and cache 13 stay.
+- The registry is one versioned file in the IDE's state of the opened folder. An unknown version or a damaged file gives no links and a reason, and is never written over. Each link's cache file lies in that state folder too, by a digest of its owner key.
+- A host is held by leases, one an owner and session. It ends when the last lease of the last folder goes.
+
 ### Phase 13 — Route linked builds end to end
 
 - [ ] Carry owner identity into saved run and task configurations, test discovery, profile selection, debug, MCP target lookup, project tree and dependency edits. Preserve older unique selectors on load. Reject ambiguous legacy selections with the candidate builds listed. No implicit cross-build dependency by matching coordinates or names.
@@ -282,7 +299,7 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
 | D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
 | E | Done | Phases 10–11, reviewed once each. The Kotlin server is given Wayfarer's model on Gradle and Maven, multiplatform and Android among them, and evaluates no build. Projects IntelliJ builds itself stay on the server's own import. See the handoffs below. |
-| F | Pending | See mixed Kotlin release condition above. |
+| F | Phase 12 written | Reviewed once, 15 findings fixed. Links have no UI and nothing reads them but tests. Two failures and dubbo are open: see the handoff below. Next: phase 13. |
 | G | Pending | Requires completed consumer and link migrations. |
 
 ### Handoff from batch A to batch B
@@ -568,3 +585,23 @@ Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seve
 **Not verified** — Two windows on one folder; `R.jar` made through a run configuration; projects whose first look takes over two minutes; memory; the server's own Maven import (skipped, to do).
 
 **Calibration** — Steps 21, 28, 24, 29 and 63 minutes, review 7, fixing 24, 29 and 49: eight agents, 25–56 calls, 207–272k average and 268–359k peak context, 71M cache reads. The review found 18 blocking: 16 fixed, two in part. A usage limit ended the session before its gate was read; the new server then showed two faults more.
+
+### Handoff from phase 12 to phase 13
+
+**Base / commit** — on `a530929e`, "Compose independent builds behind the session". Host protocol 6, cache 13. Rollback: revert that commit alone.
+
+**Works** — `LinkedImports` (`ProjectSession.Linked`) has the opened root's `WorkspaceImportSession` (`Own`) and one a link, gives them turns, and publishes one `LinkedWorkspace` with a `WorkspaceSlice` an owner: key, snapshot, health. Nothing in production links anything.
+
+**Phase 13 meets**
+- Every reader has the opened root's snapshot alone (`ProjectSession.Snapshot`; null for a container, `WhyNoBuild` says why).
+- `ModelHold` orders one session's models; the Kotlin lifecycle relies on it. A slice's `Key` is null where the build is unknown.
+- `TestSelector`, `JvmLaunchConfiguration`, `JvmBuildRequest` and `TestCaretTarget` name a module by id.
+- Two links whose models share a third build conflict, the later one losing.
+
+**Limits** — A link's type is the one `Workspaces.java` would take. Closing with links waits up to 15 s. What stays as it was without links, and two windows on one list: [to do](../../todo.md).
+
+**Tests** — Full suite: 3,341 passed, 146 skipped, 1 failed (`KotlinVariantImportTests.TheConfigurationCacheAndParallelProjectsChangeNothing`, multiplatform). Real servers apart: 555 passed, 3 skipped, 1 failed (`RelatedSymbolsTests`, too late an answer). jadx: 0 errors. dubbo was cut off beside another session's run. **Open:** alone, that test passed and `AMultiplatformModuleIsReadBySourceSetAndTarget` of the same class failed: its Gradle daemon disappeared. Cause unknown. The other failure and dubbo were not judged again.
+
+**Not verified** — Two evaluations that both await their merge (turns forbid it); a folder swapped between the last look and the build tool's own read; Linux and macOS.
+
+**Calibration** — Steps 11, 35, 21, 26 and 52 minutes, review 5, fixing 30, 26, 34 and 23, gate 83: nine agents, 21–36 calls, 172–276k average and 227–360k peak context, 68M cache reads. The review found 15 blocking: all fixed.

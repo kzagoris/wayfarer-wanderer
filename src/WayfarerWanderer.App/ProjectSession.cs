@@ -13,10 +13,14 @@ public sealed partial class ProjectSession : IAsyncDisposable
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? operation;
     private Task? disposal;
-    private readonly WorkspaceImportSession importer;
+    /// <summary>The imports of the folder's own build, whose events are the window's, and of the builds linked in it, which leave lines in the log alone.</summary>
+    private readonly LinkedImports linked;
 
-    /// <summary>For tests, which hold its writes.</summary>
-    internal WorkspaceImportSession Imports => importer;
+    /// <summary>The imports of the folder's own build.</summary>
+    internal WorkspaceImportSession Imports => linked.Own;
+
+    /// <summary>The builds linked in the folder: for tests alone so far, as nothing shows them.</summary>
+    internal LinkedImports Linked => linked;
 
     private readonly JvmBuild build;
     private readonly JvmLaunch launch;
@@ -34,7 +38,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     }
 
     internal ProjectSession(string root, Func<BuildToolWindow> buildWindow, Func<TestToolWindow> testWindow, Func<DebugToolWindow> debugWindow,
-        Func<RunToolWindow>? runWindow = null, IWorkspaceImporter? evaluates = null, JvmBuild? builds = null, string? cache = null)
+        Func<RunToolWindow>? runWindow = null, Func<IWorkspaceImporter>? evaluates = null, JvmBuild? builds = null, string? cache = null)
     {
         build = builds ?? new JvmBuild();
         build.Ended += () => OnUi(() => BuildRan?.Invoke());
@@ -56,7 +60,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
         GitKept = new KeptFile<GitKept>(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "git-kept.json"), () => new GitKept());
         CommitMessages = new CommitMessages(GitKept);
-        importer = new WorkspaceImportSession(evaluates, cacheFile);
+        linked = new LinkedImports(Root, evaluates ?? (() => new ProjectHostImporter()), cacheFile);
+        linked.Said += line => IdeLog.Write(IdeLog.Ide, line);
+        WorkspaceImportSession importer = linked.Own;
         // Off the thread it is told on: the session tells nothing else meanwhile, and closing it waits.
         importer.InputsChanged += () => IdeErrors.Observe(Task.Run(async () =>
         {
@@ -64,6 +70,16 @@ public sealed partial class ProjectSession : IAsyncDisposable
             // A build file that is wrong is no fault of the IDE's, and ImportEnded has told of it.
             catch (ProjectHostFailed) { }
         }));
+        linked.OwnAgain += () => IdeErrors.Observe(Task.Run(async () =>
+        {
+            try { await ReimportAsync(); }
+            // The folder has no build: it is refused as any such folder is, and ImportEnded has told of it.
+            catch (ProjectHostFailed) { }
+        }));
+        linked.OwnGone += () => OnUi(() =>
+        {
+            if (!lifetime.IsCancellationRequested && WhyNoBuild is not null) SnapshotChanged?.Invoke();
+        });
         importer.Prepared += snapshot => OnUi(() =>
         {
             if (!lifetime.IsCancellationRequested && ReferenceEquals(snapshot, Snapshot)) AnswersReady?.Invoke(snapshot);
@@ -96,10 +112,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
     public event Action<ImportEnding>? ImportEnded;
 
     /// <summary>Whether an import of the folder is running now.</summary>
-    public bool IsImporting => importer.IsImporting;
+    public bool IsImporting => Imports.IsImporting;
 
     /// <summary>Raised on the UI thread, once, when an import the window did not ask for (a build file changed) gave the session
-    /// the model it has. One that failed leaves the model as it was, now stale, and <see cref="ImportEnded"/> says why.</summary>
+    /// the model it has, or the folder was found to have no build of its own any more (<see cref="WhyNoBuild"/>), whoever asked. One that failed leaves the model as it was, now stale, and <see cref="ImportEnded"/> says why.</summary>
     public event Action? SnapshotChanged;
 
     /// <summary>The answers of the session's model are made (<see cref="WorkspaceSnapshot.ReadyQueries"/>), on the UI thread, while it is still that model:
@@ -115,8 +131,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>A test run ended, not one cancelled. On the UI thread.</summary>
     public event Action<TestRunResult>? TestsEnded;
 
-    /// <summary>Whether the model shown is older than the build files: an import failed or is running.</summary>
-    public bool IsStale => importer.State.IsStale;
+    /// <summary>Whether the model shown is older than the build files: an import failed or is running. It is of the folder's own build, as
+    /// <see cref="IsImporting"/> and <see cref="IsWhole"/> are, whatever becomes of a build linked in it.</summary>
+    public bool IsStale => !linked.IsContainer && Imports.State.IsStale;
 
     /// <summary>Whether all of the model is of the last import that read the build files: what edits files all over the project
     /// (a rename) waits until it is.</summary>
@@ -132,17 +149,17 @@ public sealed partial class ProjectSession : IAsyncDisposable
     {
         using CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(
             lifetime.Token, cancellationToken);
-        return await importer.OpenAsync(Root, combined.Token);
+        return await linked.OpenAsync(combined.Token);
     }
 
     /// <summary>Imports again unasked and tells the window of the model that comes of it, if it is still the session's by then. Of an
     /// import that gives none <see cref="ImportEnded"/> tells: a newer one, asked for since, has its own model told of.</summary>
     internal async Task ReimportAsync()
     {
-        WorkspaceSnapshot snapshot;
+        WorkspaceSnapshot? snapshot;
         try
         {
-            snapshot = await ImportAsync();
+            snapshot = await ImportOwnAsync();
         }
         catch (Exception ended) when (ended is OperationCanceledException || ended is ObjectDisposedException && lifetime.IsCancellationRequested)
         {
@@ -150,7 +167,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         OnUi(() =>
         {
-            if (!lifetime.IsCancellationRequested && IsTrusted && ReferenceEquals(snapshot, Snapshot)) SnapshotChanged?.Invoke();
+            // That there is none was told as it was found.
+            if (!lifetime.IsCancellationRequested && IsTrusted && snapshot is not null && ReferenceEquals(snapshot, Snapshot)) SnapshotChanged?.Invoke();
         });
     }
 
@@ -168,6 +186,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         await WaitForImportAsync(cancel);
         if (Volatile.Read(ref stops) != before) await running.CancelAsync();
         cancel.ThrowIfCancellationRequested();
+        // A folder without a build of its own is looked at anew each time, and is not imported.
         return Snapshot ?? await ImportAsync(cancel);
     }
 
@@ -190,7 +209,14 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     public string Root { get; }
 
-    public WorkspaceSnapshot? Snapshot => importer.State.Current;
+    /// <summary>The model of the folder's own build; null before there is one, and where the folder has none (<see cref="WhyNoBuild"/>).</summary>
+    public WorkspaceSnapshot? Snapshot => linked.Snapshot;
+
+    /// <summary>Why the trusted folder has no model and is to have none, in words: it has no build of its own, but builds linked in it. Null for
+    /// any other folder, which has a model or is to be imported for one. The folder is looked at as it is opened and reloaded.</summary>
+    internal string? WhyNoBuild => linked.IsContainer && IsTrusted ? NoBuild : null;
+
+    private const string NoBuild = "The folder has no build of its own, only builds linked in it";
 
     public BuildToolWindow BuildWindow => buildWindow();
 
@@ -211,15 +237,19 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     public bool IsTrusted => WorkspaceTrust.Trusts(Root);
 
-    internal Task WaitForImportAsync(CancellationToken cancellationToken) => importer.WhenIdleAsync(cancellationToken);
+    internal Task WaitForImportAsync(CancellationToken cancellationToken) => Imports.WhenIdleAsync(cancellationToken);
 
-    public async Task<WorkspaceSnapshot> ImportAsync(CancellationToken cancellationToken = default)
+    /// <summary>Imports the folder's own build, for what needs its model: throws, saying so, where the folder has none (<see cref="WhyNoBuild"/>).</summary>
+    public async Task<WorkspaceSnapshot> ImportAsync(CancellationToken cancellationToken = default) =>
+        await ImportOwnAsync(cancellationToken) ?? throw new InvalidOperationException(NoBuild + ".");
+
+    /// <summary>Imports the folder's own build, for a reload; null, and nothing imported, where the folder has none (<see cref="WhyNoBuild"/>).</summary>
+    internal async Task<WorkspaceSnapshot?> ImportOwnAsync(CancellationToken cancellationToken = default)
     {
         using CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(
             lifetime.Token, cancellationToken);
-        WorkspaceSnapshot snapshot = await importer.RefreshAsync(Root, combined.Token)
-            ?? throw new OperationCanceledException(combined.Token);
-        return snapshot;
+        return await linked.ImportAsync(combined.Token)
+            ?? (linked.IsContainer ? null : throw new OperationCanceledException(combined.Token));
     }
 
     /// <summary>The project's name, as the window's title shows it.</summary>
@@ -622,7 +652,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     private async Task CancelAsync(string why)
     {
         Interlocked.Increment(ref stops);
-        await importer.CancelAsync(why);
+        await linked.CancelAsync(why);
         CancellationTokenSource? current = operation;
         if (current is not null)
         {
@@ -675,11 +705,15 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     public ValueTask DisposeAsync() => new(disposal ??= DisposeSessionAsync());
 
+    /// <summary>Has the close of a folder with linked builds wait for them no longer than the system leaves the process as it ends it (<see cref="SystemEnd.Limit"/>):
+    /// what they started is ended before the process is.</summary>
+    internal void ClosesInHaste() => linked.ClosesWithin = SystemEnd.Limit / 2;
+
     private async Task DisposeSessionAsync()
     {
         await LetGoOfMarksAsync();
         // The reason first, so the import's ending says what ended it.
-        await importer.CancelAsync(FolderClosed);
+        await linked.LeaveAsync();
         await lifetime.CancelAsync();
         await CancelAsync(FolderClosed);
         // One attached to goes on running, its recording ended.
@@ -691,11 +725,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         if (memory is not null) await EndsAsync(memory, BuildStopLimit);
         RetryHeapDumpCleanup();
-        // The window lets its folder go: a project host that serves no other window's folder ends with it.
-        importer.Dispose();
-        // A model being written is not put in the cache's place any more: its file is let go of and taken away.
-        await importer.WhenWrittenAsync();
-        await ProjectHosts.ReleaseAsync(Root);
+        // A model being written is not put in the cache's place any more: its file is let go of and taken away. The window lets its
+        // folder go with it: a project host that serves no other window's folder ends.
+        await linked.DisposeAsync();
         lifetime.Dispose();
     }
 

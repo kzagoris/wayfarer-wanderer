@@ -10,7 +10,7 @@ using WayfarerWanderer.Jvm;
 namespace WayfarerWanderer.Tests;
 
 [Collection(JvmTrustCollection.Name)]
-public sealed class ProjectTrustTests
+public sealed partial class ProjectTrustTests
 {
     [Fact]
     public void BroadLocationGuardRejectsHomeAncestorsDiskRootsAndRelativePaths()
@@ -259,7 +259,7 @@ public sealed class ProjectTrustTests
         BuildToolWindow build = new();
         TestToolWindow tests = new();
         DebugToolWindow debug = new();
-        ProjectSession session = new(root, () => build, () => tests, () => debug, null, importer);
+        ProjectSession session = new(root, () => build, () => tests, () => debug, null, () => importer);
         List<string> told = [];
         session.ImportStarted += _ => told.Add("started");
         session.ImportEnded += ending => told.Add($"{ending.Outcome}: {ending.Reason}");
@@ -296,7 +296,7 @@ public sealed class ProjectTrustTests
         BuildToolWindow build = new();
         TestToolWindow tests = new();
         DebugToolWindow debug = new();
-        ProjectSession session = new(root, () => build, () => tests, () => debug, null, importer, null, Path.Combine(state, WorkspaceModelCache.FileName));
+        ProjectSession session = new(root, () => build, () => tests, () => debug, null, () => importer, null, Path.Combine(state, WorkspaceModelCache.FileName));
         List<long> changes = [];
         List<string> ended = [];
         session.SnapshotChanged += () => changes.Add(session.Snapshot!.Generation);

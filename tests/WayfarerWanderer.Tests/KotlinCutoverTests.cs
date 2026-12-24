@@ -24,7 +24,7 @@ public sealed partial class KotlinCutoverTests
             if (isTrusted) WorkspaceTrust.Trust(Root);
             Window = EditorApplication.CreateWindow(null);
             Models = new() { Setting = this };
-            Window.WorkspaceImporter = Models;
+            Window.WorkspaceImporter = () => Models;
             Window.KotlinServer = Stand.Install;
             Window.Show();
         }

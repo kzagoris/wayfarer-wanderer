@@ -168,7 +168,10 @@ public sealed partial class EditorWindow
         CancellationToken lifetime = semanticLifetime.Token;
         try
         {
-            await session.ImportAsync();
+            await session.ImportOwnAsync();
+            PutImportProblemAway(session);
+            // Where that let the language servers go, the rest of this is of the ones after them.
+            if (Session == session && session.WhyNoBuild is not null) lifetime = semanticLifetime.Token;
             ShowToolingJvmMissing(false);
         }
         catch (OperationCanceledException) when (retryJava && !lifetime.IsCancellationRequested

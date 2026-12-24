@@ -477,7 +477,7 @@ public sealed partial class EditorWindow
             ClearMissingLanguageServer(language);
         }
         // Tried again once the project is read, and not at each ask until then.
-        if (language == "kotlin" && !restart && kotlinWithoutModel is { } none && Session is { IsImporting: false } unread && ReferenceEquals(unread.Snapshot, none.Of))
+        if (language == "kotlin" && !restart && kotlinWithoutModel is { } none && Session is { IsImporting: false } unread && ReferenceEquals(unread.Imports.State.Current, none.Of))
             return Task.FromException<JvmLanguageClient>(none.Why);
         if (language == "java")
         {

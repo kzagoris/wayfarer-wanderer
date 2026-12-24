@@ -11,7 +11,8 @@ public final class Problems {
         String said = null;
         for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof Problem problem) {
-                return problem.getMessage();
+                // The window's words, but a wrapper's last lines may be in them.
+                return Redaction.sure(problem.getMessage());
             }
             String message = cause.getMessage();
             if (said == null && message != null && !message.isBlank()) {

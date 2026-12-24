@@ -78,7 +78,7 @@ public sealed partial class WayfarerTools
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         ProjectSession session = await WithServerAsync((say, withinLimit) => window.AgentSessionAsync(say, withinLimit), cancel);
-        WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
+        WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException(session.WhyNoBuild ?? $"{session.Name}'s project has not been imported yet");
         string root = session.Root;
         DependencyAddition addition = JvmProjectStructure.PlanDependencyAddition(snapshot, coordinates, module, scope, transitive, sources, javadoc);
 

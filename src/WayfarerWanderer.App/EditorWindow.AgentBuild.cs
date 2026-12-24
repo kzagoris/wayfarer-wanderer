@@ -21,7 +21,7 @@ public sealed partial class EditorWindow
         UiThread.Check();
         await ShellReady.Landed.WaitAsync(cancel);
         ProjectSession session = Session ?? throw new InvalidOperationException(Refusals.NoFolder);
-        WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
+        WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException(session.WhyNoBuild ?? $"{session.Name}'s project has not been imported yet");
         IReadOnlyList<string>? parsedArgs = arguments is null ? null : VmOptionsLine.Split(arguments);
         GradleRunConfigurations.Contents? gradleRuns = snapshot.BuildSystem == JvmBuildSystem.Gradle ? session.GradleRuns.Read() : null;
 
@@ -213,7 +213,7 @@ public sealed partial class EditorWindow
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, semanticLifetime.Token);
         while (true)
         {
-            WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
+            WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException(session.WhyNoBuild ?? $"{session.Name}'s project has not been imported yet");
             string? folder = Folder;
             Func<string, string?> open = OpenSourcesNow();
             IReadOnlyList<JunitTestSource> found = [];

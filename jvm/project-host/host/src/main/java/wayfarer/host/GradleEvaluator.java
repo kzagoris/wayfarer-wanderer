@@ -81,7 +81,7 @@ final class GradleEvaluator {
                     .setStandardOutput(output)
                     .setStandardError(output);
             reports.listenTo(asked);
-            BuildEnvironment environment = asked.get();
+            BuildEnvironment environment = context.cancellation().outwait(asked::get);
             GradleVersion version = GradleVersion.version(environment.getGradle().getGradleVersion());
             refuseOld(version);
             Protocol.Jvm importJvm = Jvms.at(environment.getJava().getJavaHome().toPath());
@@ -119,7 +119,7 @@ final class GradleEvaluator {
                 }
                 reports.listenTo(action);
                 try {
-                    models = action.run();
+                    models = context.cancellation().outwait(action::run);
                 } catch (GradleConnectionException failure) {
                     context.cancellation().throwIfCancelled();
                     String project = failure.getClass().getSimpleName().contains("Cancel") ? null : failedProject(failure);

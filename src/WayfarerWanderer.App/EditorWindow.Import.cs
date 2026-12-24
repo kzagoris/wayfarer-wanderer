@@ -131,6 +131,8 @@ public sealed partial class EditorWindow
         switch (ending.Outcome)
         {
             case ImportOutcome.Succeeded:
+                // It has a build again, whoever asked for it: what becomes of that is seen anew.
+                withoutBuild = null;
                 ImportBanner.IsVisible = false;
                 work?.Tell(true, $"Imported {name} in {ImportClock.Say(ending.Elapsed)}");
                 break;
@@ -147,7 +149,7 @@ public sealed partial class EditorWindow
                 ShowImportProblem($"Wayfarer could not import {name}", ending.Reason ?? "The build tool gave no reason.");
                 work?.Tell(false, $"Import of {name} failed");
                 break;
-            case ImportOutcome.Cancelled when ending.Reason == ProjectSession.FolderClosed || closing:
+            case ImportOutcome.Cancelled when ending.Reason == ProjectSession.FolderClosed || closing || Session?.WhyNoBuild is not null:
                 break;
             case ImportOutcome.Cancelled:
                 ShowImportProblem($"The import of {name} was stopped after {ImportClock.Say(ending.Elapsed)}",
@@ -158,6 +160,26 @@ public sealed partial class EditorWindow
         ShowMissingJdks();
         work?.Dispose();
         UpdateToolbar();
+    }
+
+    /// <summary>The session last found to have no build of its own, whose language servers were let go of then.</summary>
+    private ProjectSession? withoutBuild;
+
+    /// <summary>What an earlier import of the folder's own build failed for is of no build any more where the folder has none, and
+    /// its language servers are of a model that is no more: they are let go of once, as a folder without a build has none.</summary>
+    private void PutImportProblemAway(ProjectSession session)
+    {
+        if (Session != session) return;
+        if (session.WhyNoBuild is null)
+        {
+            withoutBuild = null;
+            return;
+        }
+        ImportBanner.IsVisible = false;
+        importMissing = null;
+        if (withoutBuild == session) return;
+        withoutBuild = session;
+        ResetSemanticSession();
     }
 
     private void ShowImportProblem(string title, string detail)

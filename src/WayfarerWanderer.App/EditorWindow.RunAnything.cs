@@ -81,7 +81,7 @@ public sealed partial class EditorWindow
     {
         JvmLaunchConfiguration? launch = CurrentLaunch();
         yield return new RunOffer("Current File", launch is not null && session.Snapshot is { } snapshot ? FormatLaunchLabel(snapshot, launch) : "Run configuration",
-            Configuration: CurrentFileOffer, Refused: launch is null ? "No main class to run: open a file with a main method" : null);
+            Configuration: CurrentFileOffer, Refused: launch is null ? session.WhyNoBuild ?? "No main class to run: open a file with a main method" : null);
         if (session.Snapshot?.BuildSystem != JvmBuildSystem.Gradle)
         {
             yield break;

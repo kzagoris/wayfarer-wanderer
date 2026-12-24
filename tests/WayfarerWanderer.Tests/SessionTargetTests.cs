@@ -89,7 +89,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
     private async Task OpenAsync(JvmBuildSystem system, bool console, params JvmModule[] modules)
     {
         models.System = system;
-        open = new(root, () => buildWindow, () => testWindow, () => debugWindow, console ? () => runWindow : null, models, new JvmBuild(runs))
+        open = new(root, () => buildWindow, () => testWindow, () => debugWindow, console ? () => runWindow : null, () => models, new JvmBuild(runs))
         {
             DebugTransports = adapter,
             ProfilerState = Path.Combine(root, "state"),

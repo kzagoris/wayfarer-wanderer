@@ -73,6 +73,16 @@ public sealed class WorkspaceSnapshotState
         }
     }
 
+    /// <summary>Lets the model go: it is of a build that is no more.</summary>
+    internal void Clear()
+    {
+        lock (gate)
+        {
+            current = null;
+            stale = false;
+        }
+    }
+
     public bool Reject(long generation)
     {
         lock (gate)
@@ -101,7 +111,7 @@ public sealed class WorkspaceImportSession : IDisposable
     public const string Closed = "the folder was closed";
 
     private readonly IWorkspaceImporter importer;
-    private readonly string? cacheFile;
+    private string? cacheFile;
     private readonly TimeSpan? debounce;
     private readonly object gate = new();
     /// <summary>Held as an event is raised, and never waited for with <see cref="gate"/> held. A handler may call the session.</summary>
@@ -182,10 +192,46 @@ public sealed class WorkspaceImportSession : IDisposable
     /// stand, and whoever owns the session reimports.</summary>
     public event Action? InputsChanged;
 
+    /// <summary>For tests: told of an import that ended, before anyone hears of it and with nothing held.</summary>
+    internal Action<ImportEnding>? Ending { get; set; }
+
     /// <summary>Told of a model written and about to be put in the cache's place, and of each watcher made; for tests.</summary>
     internal Action<WorkspaceSnapshot>? Replacing { get; set; }
 
     internal Action<BuildInputWatcher>? Watching { get; set; }
+
+    /// <summary>Where the models accepted from now on are kept; what is where they were kept before is left there. For an owner whose
+    /// key changed, as each has a file of its own.</summary>
+    internal void KeepIn(string? file)
+    {
+        lock (gate)
+        {
+            cacheFile = file;
+        }
+    }
+
+    /// <summary>The folder a linked build is opened in, which must be trusted as well as its own; null for the opened folder itself.</summary>
+    internal string? OpenedIn { get; init; }
+
+    /// <summary>Follows the trust a linked build has, from before it was judged: once that was taken back the session is over, though it be given
+    /// again before anyone hears of it. Null for the opened folder itself, which goes by the trust there is. It is the session's to give up.</summary>
+    internal WorkspaceTrust.TrustWatch? Trust { get; init; }
+
+    /// <summary>Whether a kept model is the owner's it is to be shown for, asked before anything is made of it; null where any of the folder is.</summary>
+    internal Func<WorkspaceSnapshot, bool>? Takes { get; init; }
+
+    /// <summary>Puts a written model in the cache's place, if it is to be kept still: a linked build's only while it is linked, whoever unlinks it. Null
+    /// where nobody else has a say.</summary>
+    internal Action<Action>? Keeps { get; init; }
+
+    private bool Trusts(string folder) => WorkspaceTrust.Trusts(folder) && (OpenedIn is null || WorkspaceTrust.Trusts(OpenedIn)) && Trust is not { IsLost: true };
+
+    private void CheckTrust(string folder)
+    {
+        WorkspaceTrust.Check(folder);
+        if (OpenedIn is not null) WorkspaceTrust.Check(OpenedIn);
+        if (Trust is { IsLost: true }) throw new UntrustedFolderException(folder);
+    }
 
     internal long LastBegun => Interlocked.Read(ref begun);
 
@@ -198,23 +244,23 @@ public sealed class WorkspaceImportSession : IDisposable
     public async Task<WorkspaceSnapshot?> OpenAsync(string workspaceRoot, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
-        WorkspaceTrust.Check(workspaceRoot);
+        CheckTrust(workspaceRoot);
         Place place;
         lock (gate)
         {
             place = new(Enter(workspaceRoot, cancellationToken), begun);
         }
-        if (cacheFile is not null && File.Exists(cacheFile))
+        if (Volatile.Read(ref this.cacheFile) is { } cacheFile && File.Exists(cacheFile))
         {
             // Where IntelliJ's settings are, and the JDKs looked for where the model lacks one, are the shell's to say.
             await ShellReady.Landed.WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (Holds(place) && WorkspaceModelCache.Read(cacheFile, workspaceRoot, system => importer.SettingsOf(workspaceRoot, system)) is { } read)
+            if (Holds(place) && WorkspaceModelCache.Read(cacheFile, workspaceRoot, system => importer.SettingsOf(workspaceRoot, system)) is { } read && Takes?.Invoke(read.Snapshot) != false)
             {
                 BuildInputWatcher? made = Watch(read.Snapshot);
                 bool restored;
                 lock (gate)
                 {
-                    restored = Holds(place) && !cancellationToken.IsCancellationRequested && WorkspaceTrust.Trusts(workspaceRoot) && State.Restore(read.Snapshot, read.Current);
+                    restored = Holds(place) && !cancellationToken.IsCancellationRequested && Trusts(workspaceRoot) && State.Restore(read.Snapshot, read.Current);
                     if (restored)
                     {
                         held = read.Payload;
@@ -313,7 +359,7 @@ public sealed class WorkspaceImportSession : IDisposable
                 {
                     throw new OperationCanceledException(run.Cancellation.Token);
                 }
-                WorkspaceTrust.Check(workspaceRoot);
+                CheckTrust(workspaceRoot);
                 if (!State.Accept(snapshot))
                 {
                     throw new InvalidOperationException($"The importer answered for generation {snapshot.Generation} when asked for {run.Generation}.");
@@ -347,7 +393,7 @@ public sealed class WorkspaceImportSession : IDisposable
             }
             else
             {
-                End(run, ImportOutcome.Failed, Secrets.WithoutUsers(failure.Message), failure);
+                End(run, ImportOutcome.Failed, Secrets.WithoutSure(Secrets.WithoutUsers(failure.Message)), failure);
             }
             throw;
         }
@@ -447,6 +493,7 @@ public sealed class WorkspaceImportSession : IDisposable
         }
         Stop(stopping);
         WorkspaceTrust.Changed -= OnTrustChanged;
+        Trust?.Dispose();
         last?.Dispose();
         foreach (Run run in ending)
         {
@@ -465,10 +512,30 @@ public sealed class WorkspaceImportSession : IDisposable
     /// not it is trusted again by then.</summary>
     private void OnTrustChanged(object? sender, EventArgs e)
     {
-        if (Volatile.Read(ref root) is not { } open || WorkspaceTrust.Trusts(open))
+        if (Volatile.Read(ref root) is { } open && !Trusts(open))
         {
-            return;
+            Revoke(open);
         }
+    }
+
+    /// <summary>What is to be done once the folder's trust was taken back, though it may be trusted again by now.</summary>
+    internal void Revoke()
+    {
+        if (Volatile.Read(ref root) is { } open)
+        {
+            Revoke(open);
+        }
+    }
+
+    private void Revoke(string open) => LetModelGo(open, "trust in the folder was taken back", clear: false);
+
+    /// <summary>Lets go of the model of a build that is no more, with what holds of it there are and what watches it, and of what is being
+    /// evaluated. The folder may be imported again. Whether there was anything to let go of.</summary>
+    internal bool Forget(string reason) => Volatile.Read(ref root) is { } open && LetModelGo(open, reason, clear: true);
+
+    private bool LetModelGo(string open, string reason, bool clear)
+    {
+        bool had;
         Run? stopping;
         BuildInputWatcher? last;
         CancellationTokenSource? preparation;
@@ -476,13 +543,19 @@ public sealed class WorkspaceImportSession : IDisposable
         {
             if (disposed || root != open)
             {
-                return;
+                return false;
             }
+            had = State.Current is not null || begun != 0;
             epoch++;
             stopping = current;
             if (stopping is not null)
             {
-                stopping.Reason ??= "trust in the folder was taken back";
+                stopping.Reason ??= reason;
+            }
+            if (clear)
+            {
+                State.Clear();
+                held = null;
             }
             (last, watcher) = (watcher, null);
             (preparation, preparing) = (preparing, null);
@@ -490,6 +563,7 @@ public sealed class WorkspaceImportSession : IDisposable
         Stop(preparation);
         last?.Dispose();
         _ = stopping?.StopAsync();
+        return had;
     }
 
     /// <summary>The epoch of work on a folder begun now: a new one where another folder was open, which is watched no more.</summary>
@@ -558,7 +632,7 @@ public sealed class WorkspaceImportSession : IDisposable
                 lock (session.gate)
                 {
                     return session.disposed ? HoldEnd.Closed
-                        : !WorkspaceTrust.Trusts(snapshot.Root) ? HoldEnd.Untrusted
+                        : !session.Trusts(snapshot.Root) ? HoldEnd.Untrusted
                         : opened != session.epoch ? HoldEnd.Left
                         : revision != session.accepted ? HoldEnd.Replaced
                         : HoldEnd.None;
@@ -614,6 +688,7 @@ public sealed class WorkspaceImportSession : IDisposable
             }
         }
         run.Done.TrySetResult();
+        Ending?.Invoke(run.Ending);
         lock (telling)
         {
             if (run.Ends())
@@ -666,7 +741,8 @@ public sealed class WorkspaceImportSession : IDisposable
         Task write = Task.Run(() => WorkspaceModelCache.Write(file, payload, replace =>
         {
             Replacing?.Invoke(snapshot);
-            hold.Put(replace);
+            if (Keeps is null) hold.Put(replace);
+            else Keeps(() => hold.Put(replace));
         }));
         writes = Task.WhenAll(writes, write);
         return write;

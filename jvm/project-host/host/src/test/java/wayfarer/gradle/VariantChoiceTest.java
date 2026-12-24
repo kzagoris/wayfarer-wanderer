@@ -3,8 +3,10 @@ package wayfarer.gradle;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -182,6 +184,20 @@ class VariantChoiceTest {
     void wordsLoseWhatMayBeASecret() {
         assertEquals("Could not GET 'https://host/x' with -Ppassword=(withheld) -Dnpm.auth=(withheld) and api.key: (withheld)",
                 Redaction.of("Could not GET 'https://me:hunter2@host/x?token=hunter2' with -Ppassword=hunter2 -Dnpm.auth=hunter2 and api.key: hunter2"));
+        assertEquals("curl --auth-token (withheld) -v with (withheld) as Bearer (withheld)",
+                Redaction.of("curl --auth-token hunter2 -v with ghp_hunter2ABCDEFGH01234 as Bearer hunter2"));
+        String plain = "a missing key: name2, token recognition error at: '#1a2b3c4', KeyStore: store1.jks, task ':signingKey' of com.auth0:java-jwt:4.4.0, "
+                + "primary key = customer_id2, --tests Login2Test, password: must have 8 characters, https://docs.example.org/guide.html#sec, -Drevision=3.1.42";
+        assertEquals(plain, Redaction.sure(plain));
+        assertEquals("-Dpassword=(withheld) --db-password=(withheld) Authorization: Basic (withheld) https://host/x api-key = (withheld)",
+                Redaction.sure("-Dpassword=hunter --db-password='hunter two' Authorization: Basic hunter https://me:hunter2@host/x?sig=hunter2 api-key = hunter2"));
+        // As they were before a token or an option's value was looked for, but for the secret.
+        assertEquals("primary key = (withheld), --tests Login2Test, the bearer scheme, --password is missing", Redaction.of("primary key = id, --tests Login2Test, the bearer scheme, --password is missing"));
+        for (String part : new String[] {"x", "key", "-token", "a://", "://a:", "-P.", "a?token", "eyJabcdefgh-"}) {
+            String all = part.repeat(200_000 / part.length()) + " password=";
+            assertTimeout(Duration.ofSeconds(5), () -> assertEquals(true, Redaction.of(all + "hunter2").endsWith(" password=(withheld)")));
+        }
+        assertEquals("--password is missing; --token-file is too", Redaction.of("--password is missing; --token-file is too"));
         assertEquals("Configure project :app, commons-io:commons-io:2.16.1 at 12:30", Redaction.of("Configure project :app, commons-io:commons-io:2.16.1 at 12:30"));
         assertEquals(Redaction.LONGEST, Redaction.message("x".repeat(100_000)).length());
     }

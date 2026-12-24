@@ -39,15 +39,23 @@ public sealed class ProjectHostTests
             () => host.RequestAsync("test.fail", new { reason = "no build here" }, cancel: cancel));
         Assert.Equal("no build here", failed.Reason);
         Assert.False(failed.HostEnded);
+        // Of its own words only what surely is a secret is withheld.
+        const string words = "primary key = customer_id2, a missing key: name2, see https://docs.example.org/guide.html#sec and -Drevision=3";
+        failed = await Assert.ThrowsAsync<ProjectHostFailed>(() => host.RequestAsync("test.fail", new { reason = words + " -Dpassword=hunter2" }, cancel: cancel));
+        Assert.Equal(words + " -Dpassword=(withheld)", failed.Reason);
         Assert.Equal(0, (await host.RequestAsync("test.partials", new { count = 0 }, cancel: cancel)).GetInt32());
 
         using (CancellationTokenSource cancelling = CancellationTokenSource.CreateLinkedTokenSource(cancel))
         {
             TaskCompletionSource waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<JsonElement> request = host.RequestAsync("test.wait", null, _ => waiting.TrySetResult(), cancelling.Token);
+            Task? outlasting = null;
+            Task<JsonElement> request = host.RequestAsync("test.wait", null, _ => waiting.TrySetResult(), cancelling.Token, over => outlasting = over);
             await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
             await cancelling.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+            // The wait ended with the cancel; the host says a moment later that the work has.
+            Assert.NotNull(outlasting);
+            await outlasting.WaitAsync(TimeSpan.FromSeconds(30), cancel);
         }
         Assert.Equal(1, (await host.RequestAsync("test.partials", new { count = 1 }, cancel: cancel)).GetInt32());
         Assert.False(host.HasExited);

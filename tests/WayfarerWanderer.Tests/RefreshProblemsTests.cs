@@ -181,7 +181,7 @@ public sealed class RefreshProblemsTests : IDisposable
             // Trusted folder without a running language server -> greyed with concrete WhyNot.
             string trustedRoot = NewFolder("wayfarer-refresh-trusted-", trust: true);
             string pom = WriteFile(trustedRoot, "pom.xml", "<project/>");
-            window.WorkspaceImporter = new CountingImporter(pom, Path.Combine(trustedRoot, "src/main/java"));
+            window.WorkspaceImporter = () => new CountingImporter(pom, Path.Combine(trustedRoot, "src/main/java"));
             await window.OpenWorkspaceAsync(trustedRoot, TestContext.Current.CancellationToken);
             Settle(window);
             Assert.Equal("No Java or Kotlin language server is running", window.Actions.Registry.WhyNot(AppActions.RefreshProblems, window.Actions.Registry.Context()));
@@ -213,7 +213,7 @@ public sealed class RefreshProblemsTests : IDisposable
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1000;
         window.Height = 700;
-        window.WorkspaceImporter = new CountingImporter(pom, Path.Combine(root, "src/main/java"));
+        window.WorkspaceImporter = () => new CountingImporter(pom, Path.Combine(root, "src/main/java"));
         window.Show();
         try
         {
@@ -316,7 +316,7 @@ public sealed class RefreshProblemsTests : IDisposable
         CountingImporter importer = new(pom, Path.Combine(root, "src/main/java"));
 
         EditorWindow window = EditorApplication.CreateWindow(null);
-        window.WorkspaceImporter = importer;
+        window.WorkspaceImporter = () => importer;
         window.Show();
         try
         {
@@ -373,7 +373,7 @@ public sealed class RefreshProblemsTests : IDisposable
         string deletedKt = PathNames.Canonical(Path.Combine(root, "src/main/kotlin/Deleted.kt"));
 
         EditorWindow window = EditorApplication.CreateWindow(null);
-        window.WorkspaceImporter = new CountingImporter(pom, Path.Combine(root, "src/main/kotlin"));
+        window.WorkspaceImporter = () => new CountingImporter(pom, Path.Combine(root, "src/main/kotlin"));
         window.Show();
         try
         {
@@ -430,7 +430,7 @@ public sealed class RefreshProblemsTests : IDisposable
         string root = NewFolder("wayfarer-refresh-nostack-", trust: true);
         string pom = WriteFile(root, "pom.xml", "<project/>");
         EditorWindow window = EditorApplication.CreateWindow(null);
-        window.WorkspaceImporter = new CountingImporter(pom, Path.Combine(root, "src/main/java"));
+        window.WorkspaceImporter = () => new CountingImporter(pom, Path.Combine(root, "src/main/java"));
         window.Show();
         try
         {
@@ -487,7 +487,7 @@ public sealed class RefreshProblemsTests : IDisposable
 
         // Part A: Switching workspace cancels in-flight Refresh Problems.
         EditorWindow window = EditorApplication.CreateWindow(null);
-        window.WorkspaceImporter = new CountingImporter(pom1, Path.Combine(root1, "src/main/java"));
+        window.WorkspaceImporter = () => new CountingImporter(pom1, Path.Combine(root1, "src/main/java"));
         window.Show();
         try
         {
@@ -516,7 +516,7 @@ public sealed class RefreshProblemsTests : IDisposable
             Task refreshTask = window.RefreshProblemsAsync();
             await entered1.Task.WaitAsync(step, cancel);
 
-            window.WorkspaceImporter = new CountingImporter(pom2, Path.Combine(root2, "src/main/java"));
+            window.WorkspaceImporter = () => new CountingImporter(pom2, Path.Combine(root2, "src/main/java"));
             await window.OpenWorkspaceAsync(root2, cancel).WaitAsync(step, cancel);
             await cancelled1.Task.WaitAsync(step, cancel);
             await refreshTask.WaitAsync(step, cancel);
@@ -529,7 +529,7 @@ public sealed class RefreshProblemsTests : IDisposable
 
         // Part B: Closing the window cancels in-flight Refresh Problems.
         EditorWindow closingWindow = EditorApplication.CreateWindow(null);
-        closingWindow.WorkspaceImporter = new CountingImporter(pom1, Path.Combine(root1, "src/main/java"));
+        closingWindow.WorkspaceImporter = () => new CountingImporter(pom1, Path.Combine(root1, "src/main/java"));
         closingWindow.Show();
         await closingWindow.OpenWorkspaceAsync(root1, cancel);
         TaskCompletionSource entered2 = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -569,7 +569,7 @@ public sealed class RefreshProblemsTests : IDisposable
         CountingImporter importer = new(pom, Path.Combine(root, "src/main/java"));
 
         EditorWindow window = EditorApplication.CreateWindow(null);
-        window.WorkspaceImporter = importer;
+        window.WorkspaceImporter = () => importer;
         window.Show();
         try
         {
@@ -601,7 +601,7 @@ public sealed class RefreshProblemsTests : IDisposable
         string kt = WriteFile(root, "src/main/kotlin/Sample.kt", "fun main() {}\n");
         TimeSpan originalDelay = EditorWindow.CheckingRingDelay;
         EditorWindow window = EditorApplication.CreateWindow(null);
-        window.WorkspaceImporter = new CountingImporter(pom, Path.Combine(root, "src/main/kotlin"));
+        window.WorkspaceImporter = () => new CountingImporter(pom, Path.Combine(root, "src/main/kotlin"));
         window.Show();
         try
         {

@@ -68,7 +68,7 @@ internal sealed class ModelWindow : IAsyncDisposable
         made.Window = EditorApplication.CreateWindow(null);
         made.Window.AgentsUnattended = unattended;
         (made.Window.Width, made.Window.Height) = (1200, 800);
-        made.Window.WorkspaceImporter = made.importer;
+        made.Window.WorkspaceImporter = () => made.importer;
         made.Window.Show();
         await made.Window.OpenWorkspaceAsync(made.Root, Cancel);
         if (!held) await made.AnsweredAsync();

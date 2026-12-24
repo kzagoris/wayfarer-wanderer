@@ -1,0 +1,1413 @@
+using System.Security.Cryptography;
+using System.Text;
+using Passenger.Core;
+
+namespace WayfarerWanderer.Jvm;
+
+/// <summary>A link that is not evaluated, or whose answer is not taken.</summary>
+internal sealed class LinkRefused(LinkRefusal refusal) : Exception(refusal.Reason)
+{
+    public LinkRefusal Refusal => refusal;
+}
+
+/// <summary>
+/// The imports of an opened folder and of the builds linked in it: a <see cref="WorkspaceImportSession"/> an owner, each with its own
+/// watcher and cache file, whose accepted models are merged into one <see cref="LinkedWorkspace"/>. Evaluations of different owners
+/// follow one another (<see cref="ImportTurns"/>). With no link there is the opened folder's session alone.
+/// <para>Locks are taken in this order, and never the other way round: a session's lock for telling, <see cref="gate"/>, a session's
+/// gate. The turns' lock is taken with any of them held and takes none. A merge takes what a session has at that moment, with both gates
+/// held, so whichever of two imports is heard of first the later model is the one shown, and what an older import has to say after a newer
+/// one spoke is left out (<see cref="IsNext"/>). <see cref="Changed"/> and <see cref="Said"/> are raised with none held, each on a pool thread and one at
+/// a time: nothing here waits for whoever hears them, but a close, and that within its limit.
+/// <see cref="changing"/> is waited for with none held, and has the list of links changed by one at a time.</para>
+/// </summary>
+public sealed class LinkedImports : IAsyncDisposable
+{
+    /// <summary>What the cache files of links are called, before a digest of whose each is.</summary>
+    internal const string CachePrefix = "linked-model-";
+
+    private const string NotTrusted = "The folder is not trusted, so its build is not read.";
+
+    /// <summary>The place in the turns an open of the folder keeps before its import begins: no import has this generation.</summary>
+    private const long Opening = 0;
+
+    private const int LongestReason = 1000;
+
+    /// <summary>How many cache files are looked at at a time.</summary>
+    internal const int SweptAtOnce = 64;
+
+    /// <summary>The most lines that wait for whoever hears them; further ones are left out.</summary>
+    private const int MostLines = 1000;
+
+    /// <summary>How long a cancelled evaluation keeps the others waiting. Gradle ends its daemon itself where a build has not stopped after ten seconds.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    private readonly string root;
+    private readonly Func<IWorkspaceImporter> importers;
+    private readonly string? state;
+    private readonly TimeSpan? debounce;
+    private readonly TimeSpan patience;
+    private readonly LinkedBuildRegistry? registry;
+    private readonly LinkScope scope;
+    private readonly ImportTurns turns = new();
+    private readonly ImportTurns.Party ownTurn;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly SemaphoreSlim changing = new(1, 1);
+    private readonly object gate = new();
+    /// <summary>Held as the list of links is read and what it says is taken, so that an older reading is never taken after a newer one. It is
+    /// taken with nothing held.</summary>
+    private readonly Lock reading = new();
+    private readonly List<Link> links = [];
+    /// <summary>What was wrong with the list as it was last read, which is not said again.</summary>
+    private HashSet<string> wrong = [];
+    private int lastPlace = LinkedWorkspace.OwnPlace;
+    private LinkedWorkspace view;
+    private LinkedWorkspace told;
+    private Task telling = Task.CompletedTask;
+    private bool isTelling;
+    /// <summary>Done once the sessions that no owner has any more write nothing.</summary>
+    private Task leaving = Task.CompletedTask;
+    /// <summary>Done as the folder closes, once no evaluation goes on or the close waits for none any more; and whether one was left then.</summary>
+    private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool outlasted;
+    /// <summary>The lines still to be said, held while they are read or changed, and who says them.</summary>
+    private readonly Queue<string> lines = [];
+    private Task saying = Task.CompletedTask;
+    private bool isSaying, isSilent;
+    /// <summary>The last import of the opened folder's own whose word is in the view, as <see cref="Link.Told"/> is a link's.</summary>
+    private long ownTold;
+    private volatile bool isContainer;
+    private bool left;
+    /// <summary>Whether the opened folder's trust was taken back: its links come back as it is opened or imported again, after its own build.</summary>
+    private bool folderLost;
+    private bool closed;
+    private ProjectHosts.HostLease? ownLease;
+    private Task? disposal;
+
+    /// <summary>A build linked in the folder, for as long as it is linked and the folder open. All of it is read and changed with the gate held.</summary>
+    private sealed class Link(KeptLink kept, int place, ProjectHosts.HostLease lease)
+    {
+        /// <summary>Its entry in the list as that was last read, which is of the same build always.</summary>
+        public KeptLink Kept { get; set; } = kept;
+
+        public string Root => Kept.Build!.Root;
+
+        /// <summary>Another where the links' order in the list changed; none is given twice.</summary>
+        public int Place { get; set; } = place;
+
+        public ProjectHosts.HostLease Lease => lease;
+
+        public JvmOwnerKey Key { get; set; } = kept.Build!.Key;
+
+        /// <summary>None before it is first admitted, and once its trust was taken back.</summary>
+        public WorkspaceImportSession? Session
+        {
+            get => session;
+            set => (session, Told) = (value, 0);
+        }
+
+        private WorkspaceImportSession? session;
+
+        /// <summary>The last import of its session whose word is in the view.</summary>
+        public long Told { get; set; }
+
+        /// <summary>The place in the turns of the last session made for it.</summary>
+        public ImportTurns.Party? Turn { get; set; }
+
+        /// <summary>Whether it was not imported for being a part of another owner's model, and is to be once it is that no more.</summary>
+        public bool IsCovered { get; set; }
+
+        /// <summary>Whether it is to be imported once it is trusted again.</summary>
+        public bool IsUntrusted { get; set; }
+
+        /// <summary>Done once its session writes nothing more; null while it is linked.</summary>
+        public Task? Gone { get; set; }
+
+        /// <summary>The keys it had before, whose cache files go once a model of the one it has is accepted.</summary>
+        public HashSet<JvmOwnerKey> Former { get; } = [];
+    }
+
+    /// <param name="root">The opened folder.</param>
+    /// <param name="importers">Makes what evaluates, one an owner.</param>
+    /// <param name="cacheFile">Where the opened folder's model is kept; the links' list and models are kept beside it. With null nothing is kept, and nothing can be linked.</param>
+    /// <param name="debounce">How long build inputs must be quiet before their owner is imported again.</param>
+    /// <param name="patience">How long a cancelled evaluation that does not end keeps the other owners waiting; 30 seconds where null.</param>
+    public LinkedImports(string root, Func<IWorkspaceImporter> importers, string? cacheFile, TimeSpan? debounce = null, TimeSpan? patience = null)
+    {
+        this.patience = patience ?? Patience;
+        this.root = Path.GetFullPath(root);
+        this.importers = importers;
+        this.debounce = debounce;
+        if (cacheFile is not null)
+        {
+            state = Path.GetDirectoryName(Path.GetFullPath(cacheFile))!;
+            registry = new(Path.Combine(state, LinkedBuildRegistry.FileName));
+        }
+        view = told = LinkedWorkspace.Of(this.root);
+        scope = new(this.root, WorkspaceTrust.Trusts, () => [.. View.Slices.Select(slice => slice.Snapshot).OfType<WorkspaceSnapshot>()]);
+        ownTurn = new(turns, first: true);
+        Own = new(new TurnedImporter(importers(), ownTurn, new(this.patience, generation => GivenUp(null, Own!, generation), lifetime.Token), before: Readable, isLinked: () => Links.Count > 0), cacheFile, debounce);
+        Own.Started += generation => Began(null, Own, ownTurn, generation);
+        Own.Ended += ending => Ended(null, Own, ownTurn, ending);
+        WorkspaceTrust.Changed += OnTrustChanged;
+    }
+
+    /// <summary>The opened folder's own imports, whose events are its alone. They are asked for here (<see cref="OpenAsync"/>, <see cref="ImportAsync"/>), its inputs' among them.</summary>
+    public WorkspaceImportSession Own { get; }
+
+    /// <summary>The model of the opened folder's own build, the very one <see cref="Own"/> accepted; null where it has none, as for a container.</summary>
+    public WorkspaceSnapshot? Snapshot => isContainer ? null : Own.State.Current;
+
+    /// <summary>Whether the folder has no build of its own but builds linked in it, as the last open or import found it.</summary>
+    public bool IsContainer => isContainer;
+
+    /// <summary>The workspace as it stands.</summary>
+    internal LinkedWorkspace View
+    {
+        get
+        {
+            lock (gate)
+            {
+                return view;
+            }
+        }
+    }
+
+    /// <summary>The links that read, as they were linked. They are the registry's as it was last read here: as the folder is opened or imported, and before
+    /// each import of a link, with its answer and before its model is kept.</summary>
+    internal IReadOnlyList<KeptLink> Links
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. links.Select(link => link.Kept)];
+            }
+        }
+    }
+
+    /// <summary>The workspace is another: raised on a pool thread, one at a time, with the newest there is, so some revisions are passed
+    /// over. Nothing is raised once closed.</summary>
+    internal event Action<LinkedWorkspace>? Changed;
+
+    /// <summary>A line for the log about a link: raised on a pool thread, one at a time and in order. Nothing is raised once closed.</summary>
+    public event Action<string>? Said;
+
+    /// <summary>The folder is a container no more, its last link gone: whoever has it imports it again, as a folder like any other. Raised on
+    /// any thread with no lock held.</summary>
+    public event Action? OwnAgain;
+
+    /// <summary>The folder has become a container, and what it had of a build of its own is gone: its model, the holds of that, its watcher and its
+    /// import. Raised once for each time it does, on any thread with no lock held; not as it is opened, where there was none yet.</summary>
+    public event Action? OwnGone;
+
+    /// <summary>For tests: told of each session made for a link, and just before a merge of an owner's model, with its place.</summary>
+    internal Action<WorkspaceImportSession>? Made { get; set; }
+
+    internal Action<int>? Merging { get; set; }
+
+    /// <summary>How long a close waits for evaluations to stop where builds are linked, and then for whoever hears of them, in place of
+    /// <see cref="ProjectHostOptions.StopLimit"/>: for one that is given less time itself.</summary>
+    public TimeSpan? ClosesWithin { get; set; }
+
+    /// <summary>Whether a build is or was linked while the folder was open, asked with the gate held. A folder that never had one closes as it did before there were links.</summary>
+    private bool HadLinks => lastPlace > LinkedWorkspace.OwnPlace;
+
+    internal bool IsClosed
+    {
+        get
+        {
+            lock (gate)
+            {
+                return closed;
+            }
+        }
+    }
+
+    /// <summary>Opens the folder and the builds linked in it. Answers for the folder's own build, as <see cref="WorkspaceImportSession.OpenAsync"/>
+    /// does; null, and nothing asked, for a container. The links are opened after it, unwaited.</summary>
+    public async Task<WorkspaceSnapshot?> OpenAsync(CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<Link> opening = [];
+        FolderTrusted();
+        // The list is the IDE's own, but what it names is looked at only in a folder that is trusted.
+        if (registry is not null && WorkspaceTrust.Trusts(root))
+        {
+            await changing.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                opening = Listed().Without;
+                Sweep();
+            }
+            finally
+            {
+                changing.Release();
+            }
+        }
+        if (DecideContainer())
+        {
+            Import(opening);
+            return null;
+        }
+        if (opening.Count == 0)
+        {
+            return await OpenOwnAsync(cancellationToken).ConfigureAwait(false);
+        }
+        ownTurn.Want(Opening);
+        try
+        {
+            Task<WorkspaceSnapshot?> own = OpenOwnAsync(cancellationToken);
+            Import(opening);
+            return await own.ConfigureAwait(false);
+        }
+        finally
+        {
+            ownTurn.End(Opening);
+        }
+    }
+
+    /// <summary>Imports the opened folder's own build, as <see cref="WorkspaceImportSession.RefreshAsync(string, CancellationToken)"/> does. Null,
+    /// and nothing asked, for a container (<see cref="IsContainer"/>), which is looked at anew.</summary>
+    public async Task<WorkspaceSnapshot?> ImportAsync(CancellationToken cancellationToken = default)
+    {
+        bool returned = FolderTrusted();
+        // Another window may have changed the list. With no link in either there is none to read.
+        IReadOnlyList<Link> added = registry is not null && WorkspaceTrust.Trusts(root) && (Links.Count > 0 || registry.Exists) ? Listed().Added : [];
+        if (DecideContainer())
+        {
+            Import(added);
+            ComeBack();
+            return null;
+        }
+        LeaseOwn();
+        Task<WorkspaceSnapshot?> own = Own.RefreshAsync(root, cancellationToken);
+        Import(added);
+        if (returned)
+        {
+            ComeBack();
+        }
+        return await own.ConfigureAwait(false);
+    }
+
+    /// <summary>Links a folder and begins its import, or says why not.</summary>
+    internal async Task<LinkDecision> LinkAsync(string folder, JvmBuildSystem? stated = null, CancellationToken cancellationToken = default)
+    {
+        if (registry is null)
+        {
+            return new(null, new(LinkRefusalKind.Registry, "Nothing is kept of this folder, so no build can be linked in it."));
+        }
+        LinkDecision decision;
+        await changing.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(IsClosed, this);
+            using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+            CancellationToken stop = either.Token;
+            decision = await Task.Run(() => registry.Add(scope, folder, stated, stop), stop).ConfigureAwait(false);
+            if (decision.Link is { } made)
+            {
+                // The others are as they were: a link refused before is not tried again for this one.
+                (IReadOnlyList<Link> without, IReadOnlyList<Link> added) = Listed();
+                Import([.. without.Where(link => PathNames.Same(link.Root, made.Root) || added.Contains(link))]);
+            }
+        }
+        finally
+        {
+            changing.Release();
+        }
+        if (decision.Link is not null && !isContainer)
+        {
+            // A folder that has no build is a container from its first link on.
+            DecideContainer();
+        }
+        return decision;
+    }
+
+    /// <summary>Takes a link away with its imports, watcher, slice and cache file, and leaves its folder as it is. The reason where the
+    /// list could not be written, and the link stays then; null once it is gone.</summary>
+    internal async Task<string?> UnlinkAsync(KeptLink kept, CancellationToken cancellationToken = default)
+    {
+        if (registry is null)
+        {
+            return null;
+        }
+        await changing.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(IsClosed, this);
+            Link? gone;
+            lock (gate)
+            {
+                // Before the list is changed: an import that reads it then may be the one that lets the link go.
+                gone = links.Find(link => kept.Build is { } build && PathNames.Same(link.Root, build.Root));
+            }
+            using (CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken))
+            {
+                CancellationToken stop = either.Token;
+                if (await Task.Run(() => registry.Remove(kept, stop), stop).ConfigureAwait(false) is { } problem)
+                {
+                    return problem;
+                }
+            }
+            if (gone is null)
+            {
+                return null;
+            }
+            Removed?.Invoke();
+            lock (gate)
+            {
+                if (links.Contains(gone))
+                {
+                    LetGo(gone);
+                }
+            }
+            Settle();
+            await gone.Gone!.ConfigureAwait(false);
+            Forget([gone.Key, .. gone.Former]);
+        }
+        finally
+        {
+            changing.Release();
+        }
+        OwnMayReturn();
+        return null;
+    }
+
+    /// <summary>For tests: run once a link is out of the list, and before its session is let go of.</summary>
+    internal Action? Removed { get; set; }
+
+    /// <summary>For tests: the list, as this window reads and changes it.</summary>
+    internal LinkedBuildRegistry? Registry => registry;
+
+    /// <summary>After links went: a container that has none left is a folder like any other, and whoever has it is told.</summary>
+    private void OwnMayReturn()
+    {
+        if (isContainer && !IsClosed && !DecideContainer() && WorkspaceTrust.Trusts(root) && !IsClosed)
+        {
+            OwnAgain?.Invoke();
+        }
+    }
+
+    /// <summary>Imports one link again, and no other owner. Done once that ended, however it did: its slice says how.</summary>
+    internal async Task ReloadAsync(KeptLink kept, CancellationToken cancellationToken = default)
+    {
+        Link? link;
+        lock (gate)
+        {
+            link = closed ? null : links.Find(one => kept.Build is { } build && PathNames.Same(one.Root, build.Root));
+        }
+        if (link is null)
+        {
+            return;
+        }
+        using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        CancellationToken stop = either.Token;
+        await Task.Run(() => ImportedAsync(link, again: true, stop), CancellationToken.None).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Cancels every import, running or waiting for its turn: none of those begins as the one before it ends.</summary>
+    public async Task CancelAsync(string reason)
+    {
+        using IDisposable held = turns.Hold();
+        await Own.CancelAsync(reason).ConfigureAwait(false);
+        foreach (WorkspaceImportSession session in Sessions())
+        {
+            await session.CancelAsync(reason).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Cancels every import as the folder is let go of, and begins none of a link from here on. What is held is given up by <see cref="DisposeAsync"/>.</summary>
+    public async Task LeaveAsync()
+    {
+        lock (gate)
+        {
+            if (left)
+            {
+                return;
+            }
+            left = true;
+        }
+        // Never given back: nobody has a turn any more.
+        _ = turns.Hold();
+        await CancelAsync(WorkspaceImportSession.Closed).ConfigureAwait(false);
+        await lifetime.CancelAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Ends it all: done once nothing is imported, watched, written or said any more, and no host is held. Where builds are linked no evaluation
+    /// goes on either: one that has not stopped in time (<see cref="ClosesWithin"/>) is ended with its host and what that started, unless
+    /// the host works for another window. Asked again, it is the same end. The caller's thread is not kept.</summary>
+    public ValueTask DisposeAsync()
+    {
+        TaskCompletionSource ending;
+        bool linked;
+        lock (gate)
+        {
+            linked = HadLinks;
+            if (disposal is not null)
+            {
+                return new(disposal);
+            }
+            closed = true;
+            ending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            disposal = ending.Task;
+        }
+        // With the gate given back, as sessions tell of their end.
+        _ = linked ? Task.Run(EndAsync) : EndAsync();
+        return new(ending.Task);
+
+        async Task EndAsync()
+        {
+            try
+            {
+                await CloseAsync().ConfigureAwait(false);
+                ending.SetResult();
+            }
+            catch (Exception failed)
+            {
+                ending.SetException(failed);
+            }
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        WorkspaceTrust.Changed -= OnTrustChanged;
+        await LeaveAsync().ConfigureAwait(false);
+        TimeSpan limit = ClosesWithin ?? (patience < ProjectHosts.Options.StopLimit ? patience : ProjectHosts.Options.StopLimit);
+        WorkspaceImportSession[] sessions = [Own, .. Sessions()];
+        foreach (WorkspaceImportSession session in sessions)
+        {
+            session.Dispose();
+        }
+        foreach (WorkspaceImportSession session in sessions)
+        {
+            await session.WhenWrittenAsync().ConfigureAwait(false);
+        }
+        // A change of the links under way was cancelled with the rest, and begins nothing; what it lets go of is waited for below.
+        if (await changing.WaitAsync(limit).ConfigureAwait(false))
+        {
+            changing.Release();
+        }
+        bool linked;
+        lock (gate)
+        {
+            linked = HadLinks;
+        }
+        if (linked && !await EndsAsync(turns.WhenQuiet, limit).ConfigureAwait(false))
+        {
+            outlasted = true;
+            Say($"A build in {root} did not stop as the folder was closed.");
+        }
+        drained.SetResult();
+        ProjectHosts.HostLease?[] leases;
+        Task others, heard;
+        lock (gate)
+        {
+            others = leaving;
+        }
+        while (true)
+        {
+            await others.ConfigureAwait(false);
+            lock (gate)
+            {
+                // What leaves may have had more to let go of.
+                if (ReferenceEquals(others, leaving))
+                {
+                    leases = [ownLease, .. links.Select(link => link.Lease)];
+                    heard = telling;
+                    break;
+                }
+                others = leaving;
+            }
+        }
+        foreach (ProjectHosts.HostLease? lease in leases)
+        {
+            if (lease is not null)
+            {
+                await lease.GiveUpAsync(outlasted).ConfigureAwait(false);
+            }
+        }
+        lock (lines)
+        {
+            heard = Task.WhenAll(heard, saying);
+        }
+        // Whoever hears of links may wait for the very one that closes them.
+        await EndsAsync(heard, limit).ConfigureAwait(false);
+        lock (lines)
+        {
+            isSilent = true;
+        }
+    }
+
+    private static async Task<bool> EndsAsync(Task work, TimeSpan limit)
+    {
+        try
+        {
+            await work.WaitAsync(limit).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Has a line said, by nobody who waits for it.</summary>
+    private void Say(string line)
+    {
+        lock (lines)
+        {
+            if (isSilent || lines.Count == MostLines)
+            {
+                return;
+            }
+            lines.Enqueue(line);
+            if (!isSaying)
+            {
+                isSaying = true;
+                saying = Task.Run(SayAll);
+            }
+        }
+    }
+
+    private void SayAll()
+    {
+        while (true)
+        {
+            string line;
+            lock (lines)
+            {
+                if (isSilent || lines.Count == 0)
+                {
+                    isSaying = false;
+                    return;
+                }
+                line = lines.Dequeue();
+            }
+            try
+            {
+                Said?.Invoke(line);
+            }
+            catch (Exception)
+            {
+                // The log itself failed, so there is nowhere to say it; the next line has its chance.
+            }
+        }
+    }
+
+    private WorkspaceImportSession[] Sessions()
+    {
+        lock (gate)
+        {
+            return [.. links.Select(link => link.Session).OfType<WorkspaceImportSession>()];
+        }
+    }
+
+    /// <summary>Ends a session that is no longer any owner's, and waits until it writes nothing.</summary>
+    private Task LetGo(WorkspaceImportSession session, string reason)
+    {
+        // On another thread: the end of a session waits until what it is telling is told, which may wait for whoever asks this.
+        Task letting = Task.Run(LetGoAsync);
+        lock (gate)
+        {
+            leaving = Task.WhenAll(leaving, letting);
+        }
+        return letting;
+
+        async Task LetGoAsync()
+        {
+            await session.CancelAsync(reason).ConfigureAwait(false);
+            session.Dispose();
+            await session.WhenWrittenAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Takes a link out, with the gate held, and in the same step has a close wait for the end of its session and its hold on the host.</summary>
+    private void LetGo(Link gone)
+    {
+        links.Remove(gone);
+        WorkspaceImportSession? session = gone.Session;
+        gone.Session = null;
+        view = view.Without(gone.Place);
+        Task quiet = session is null ? Task.CompletedTask : LetGo(session, "the build was unlinked");
+        gone.Gone = Task.Run(async () =>
+        {
+            await quiet.ConfigureAwait(false);
+            await LetHostGo(gone).ConfigureAwait(false);
+        });
+        leaving = Task.WhenAll(leaving, gone.Gone);
+    }
+
+    /// <summary>Gives up the hold on the host of a link that is no more. Where an evaluation of it still goes on the host is kept until that has
+    /// stopped or the folder closes and waits for it no more, unwaited: ended before, it could not say when its build tool has.</summary>
+    private Task LetHostGo(Link gone)
+    {
+        Task stopped = gone.Turn?.WhenStopped ?? Task.CompletedTask;
+        if (stopped.IsCompleted)
+        {
+            return gone.Lease.DisposeAsync().AsTask();
+        }
+        Task letting = LetGoAsync();
+        lock (gate)
+        {
+            leaving = Task.WhenAll(leaving, letting);
+        }
+        return Task.CompletedTask;
+
+        async Task LetGoAsync()
+        {
+            await Task.WhenAny(stopped, drained.Task).ConfigureAwait(false);
+            await gone.Lease.GiveUpAsync(outlasted).ConfigureAwait(false);
+        }
+    }
+
+    private void LeaseOwn()
+    {
+        lock (gate)
+        {
+            if (!closed)
+            {
+                ownLease ??= ProjectHosts.Lease(root);
+            }
+        }
+    }
+
+    private async Task<WorkspaceSnapshot?> OpenOwnAsync(CancellationToken cancellationToken)
+    {
+        LeaseOwn();
+        WorkspaceSnapshot? opened = await Own.OpenAsync(root, cancellationToken).ConfigureAwait(false);
+        Restored(null, Own);
+        return opened;
+    }
+
+    /// <summary>What the opened folder's build is, by its files. One that is not there cannot be read: it is none that has no build.</summary>
+    private FolderBuild Found() => Directory.Exists(root) ? FolderBuild.Of(root) : FolderBuild.Unreadable;
+
+    /// <summary>Refuses to have the opened folder evaluated where builds are linked in it and it cannot be read. The build tool would say it has no build, and it
+    /// is not known whether it has: its last model stays, older than its files. With no link the build tool is asked, as it was before there were links.</summary>
+    private void Readable()
+    {
+        if (Links.Count > 0 && WorkspaceTrust.Trusts(root) && Found() is { IsUnreadable: true, Problem: { } problem })
+        {
+            throw new ProjectHostFailed($"The folder {LinkAdmission.Shown(Path.GetFileName(Path.TrimEndingDirectorySeparator(root)))} {problem}, so its build is not known.");
+        }
+    }
+
+    /// <summary>Looks at whether the folder is a container, as each open, import and first link does: it has none of the files the project host takes, and a link.
+    /// One that cannot be read is none.</summary>
+    private bool DecideContainer()
+    {
+        bool has;
+        lock (gate)
+        {
+            has = links.Count > 0;
+        }
+        bool container = has && WorkspaceTrust.Trusts(root) && Found() is { System: null, Problem: null };
+        bool changed;
+        lock (gate)
+        {
+            changed = container != isContainer;
+            isContainer = container;
+            if (container)
+            {
+                view = view.Without(LinkedWorkspace.OwnPlace);
+            }
+        }
+        if (changed && container)
+        {
+            bool had = Own.Forget("the folder has no build of its own any more");
+            Settle();
+            if (had)
+            {
+                OwnGone?.Invoke();
+            }
+        }
+        return container;
+    }
+
+    /// <summary>Reads the list of links and has those there are be the ones it has, in its order: one that another window took out goes with its session,
+    /// watcher and slice, and one that names another build now is a new link. A list that does not read has none, which the workspace says,
+    /// and takes nothing from the opened folder's own build. Answers with the links that have no session, and those new among them.</summary>
+    private (IReadOnlyList<Link> Without, IReadOnlyList<Link> Added) Listed()
+    {
+        List<string> said = [];
+        List<Link> without, added = [], went;
+        lock (reading)
+        {
+            KeptLinks kept = registry!.Read();
+            HashSet<string> now = [.. kept.Links.Where(one => one.Build is null).Select(one => $"The linked build {one.Name} {one.Problem}.")];
+            if (kept.Problem is { } problem)
+            {
+                now.Add(problem);
+            }
+            KeptLink[] read = [.. kept.Links.Where(one => one.Build is not null).DistinctBy(one => one.Build!.Root, PathNames.Comparer)];
+            lock (gate)
+            {
+                if (closed)
+                {
+                    return ([], []);
+                }
+                said.AddRange(now.Where(one => !wrong.Contains(one)));
+                wrong = now;
+                went = [.. links.Where(link => !read.Any(one => one.Build == link.Kept.Build))];
+                foreach (Link gone in went)
+                {
+                    LetGo(gone);
+                    said.Add($"{gone.Root} is not linked any more.");
+                }
+                List<Link> order = [];
+                foreach (KeptLink one in read)
+                {
+                    Link? link = links.Find(there => there.Kept.Build == one.Build);
+                    if (link is null)
+                    {
+                        added.Add(link = new(one, ++lastPlace, ProjectHosts.Lease(one.Build!.Root, linkedIn: root)));
+                    }
+                    link.Kept = one;
+                    order.Add(link);
+                }
+                if (order.Zip(order.Skip(1)).Any(two => two.First.Place > two.Second.Place))
+                {
+                    Dictionary<int, int> places = [];
+                    foreach (Link link in order)
+                    {
+                        places[link.Place] = ++lastPlace;
+                        link.Place = lastPlace;
+                    }
+                    view = view.Moved(places);
+                }
+                links.Clear();
+                links.AddRange(order);
+                view = view.WithList(kept.Problem);
+                without = [.. links.Where(link => link.Session is null)];
+            }
+        }
+        said.ForEach(Say);
+        Settle();
+        return (without, added);
+    }
+
+    /// <summary>Reads the list again on behalf of a link's import, as another window may have changed it.</summary>
+    private void Relisted()
+    {
+        if (IsClosed || registry is null || !WorkspaceTrust.Trusts(root))
+        {
+            return;
+        }
+        Import(Listed().Added);
+        OwnMayReturn();
+    }
+
+    /// <summary>Begins the imports of links in their order, off the caller's thread.</summary>
+    private void Import(IReadOnlyList<Link> opening, bool again = false)
+    {
+        if (opening.Count > 0)
+        {
+            _ = Task.Run(() =>
+            {
+                foreach (Link link in opening)
+                {
+                    // To where it waits for its turn, so that they wait in this order.
+                    _ = ImportedAsync(link, again, lifetime.Token);
+                }
+            });
+        }
+    }
+
+    /// <summary>Opens a link that has no session, or imports again one that has. Never fails: what ended it is in its slice and the log.</summary>
+    private async Task ImportedAsync(Link link, bool again, CancellationToken stop)
+    {
+        try
+        {
+            stop.ThrowIfCancellationRequested();
+            Relisted();
+            WorkspaceImportSession? session;
+            lock (gate)
+            {
+                if (!links.Contains(link))
+                {
+                    return;
+                }
+                session = link.Session;
+            }
+            if (session is not null)
+            {
+                if (again)
+                {
+                    await session.RefreshAsync(link.Root, stop).ConfigureAwait(false);
+                }
+                return;
+            }
+            // From before it is judged: trust taken back from here on is the end of the session that comes of it.
+            WorkspaceTrust.TrustWatch? trust = WorkspaceTrust.Watch(root, link.Root);
+            try
+            {
+                RestoredLink judged = Judged(link);
+                LinkRefusal? refusal = judged.Refusal;
+                lock (gate)
+                {
+                    if (closed || left || !links.Contains(link) || link.Session is not null)
+                    {
+                        return;
+                    }
+                    if (refusal is null && trust.IsLost)
+                    {
+                        // Whoever took it back may have been heard of already, and has found no session to end.
+                        refusal = new(LinkRefusalKind.Untrusted, NotTrusted);
+                    }
+                    if (refusal is null)
+                    {
+                        Take(link, judged.Link!);
+                        session = link.Session = Session(link, trust);
+                        trust = null;
+                        link.IsUntrusted = false;
+                    }
+                }
+                if (refusal is not null)
+                {
+                    Say(refusal.Reason);
+                    Refused(link, null, refusal);
+                    return;
+                }
+            }
+            finally
+            {
+                trust?.Dispose();
+            }
+            await session!.OpenAsync(link.Root, stop).ConfigureAwait(false);
+            Restored(link, session);
+        }
+        catch (Exception ended) when (ended is OperationCanceledException or ObjectDisposedException or LinkRefused or ProjectHostFailed or UntrustedFolderException)
+        {
+            // Told of as its import ended, or of a link that is no more.
+        }
+        catch (Exception failed)
+        {
+            Say(Bounded($"The linked build {link.Kept.Name} was not imported: {Secrets.WithoutTokens(failed.Message)}"));
+        }
+    }
+
+    private WorkspaceImportSession Session(Link link, WorkspaceTrust.TrustWatch trust)
+    {
+        // The session's own, as its generations are: a late end of the one before it ends nothing of this one.
+        ImportTurns.Party turn = new(turns, first: false);
+        link.Turn = turn;
+        WorkspaceImportSession? made = null;
+        made = new(new TurnedImporter(importers(), turn, new(patience, generation => GivenUp(link, made!, generation), lifetime.Token), () => Admitted(link, made!), answer => Answered(link, made!, answer)), CacheOf(link.Key), debounce) { OpenedIn = root, Trust = trust, Takes = kept => IsOf(kept, link), Keeps = replace => registry!.While(link.Kept.Build!, replace, lifetime.Token) };
+        made.Started += generation =>
+        {
+            Say($"Importing {link.Root} (generation {generation})");
+            Began(link, made, turn, generation);
+        };
+        made.Ended += ending =>
+        {
+            Say(Secrets.WithoutTokens(ending.Said));
+            Ended(link, made, turn, ending);
+        };
+        // Off the thread it is told on: the session tells nothing else meanwhile, and closing it waits.
+        made.InputsChanged += () => _ = Task.Run(() => ImportedAsync(link, again: true, lifetime.Token));
+        Made?.Invoke(made);
+        return made;
+    }
+
+    /// <summary>A link as it is now: whether it may be read, and the file it starts at. Reads the disk.</summary>
+    private RestoredLink Judged(Link link) => LinkAdmission.Restore(scope, Links) is { } all && all.FirstOrDefault(one => one.Kept.Build == link.Kept.Build) is { } found
+        ? found : throw new OperationCanceledException("The build was unlinked.");
+
+    /// <summary>Whether a model has the whole key a link has now.</summary>
+    private bool IsOf(WorkspaceSnapshot model, Link link)
+    {
+        lock (gate)
+        {
+            return IsSame(KeyOf(model), link.Key);
+        }
+    }
+
+    private static bool IsSame(JvmOwnerKey one, JvmOwnerKey other) => one.System == other.System && PathNames.Same(one.Root, other.Root) && PathNames.Same(one.EntryFile, other.EntryFile);
+
+    /// <summary>Looks at a link again as its turn to be evaluated comes, and once more as the host stands and is about to be asked.</summary>
+    private void Admitted(Link link, WorkspaceImportSession session)
+    {
+        Relisted();
+        RestoredLink judged = Judged(link);
+        if (judged.Refusal is { } refusal)
+        {
+            throw new LinkRefused(refusal);
+        }
+        lock (gate)
+        {
+            if (!Stands(link, session))
+            {
+                throw new OperationCanceledException("The build was unlinked.");
+            }
+            if (session.Trust is { IsLost: true })
+            {
+                throw new LinkRefused(new(LinkRefusalKind.Untrusted, NotTrusted));
+            }
+            Take(link, judged.Link!);
+            session.KeepIn(CacheOf(link.Key));
+        }
+    }
+
+    /// <summary>Refuses an answer that is of another build than the link's, one of a folder that is not where the link was any more, and one that
+    /// came after trust was taken back.</summary>
+    private void Answered(Link link, WorkspaceImportSession session, WorkspaceSnapshot answer)
+    {
+        JvmOwnerKey key = KeyOf(answer), wanted;
+        Relisted();
+        lock (gate)
+        {
+            // A close or an unlink comes to the session a moment after it is asked for.
+            if (!Stands(link, session))
+            {
+                throw new OperationCanceledException("The build was unlinked, or its folder closed.");
+            }
+            wanted = link.Key;
+        }
+        if (Judged(link).Refusal is { Kind: LinkRefusalKind.Outside or LinkRefusalKind.Moved or LinkRefusalKind.Missing or LinkRefusalKind.WrapperOutside } elsewhere)
+        {
+            throw new LinkRefused(elsewhere);
+        }
+        if (!IsSame(key, wanted))
+        {
+            throw new LinkRefused(new(LinkRefusalKind.OtherSystem, $"{link.Kept.Name} was read as another build than the one linked: by {LinkAdmission.Shown(key.EntryFile)} ({key.System}), not by {LinkAdmission.Shown(wanted.EntryFile)} ({wanted.System})."));
+        }
+        if (!Trusts(link))
+        {
+            throw new LinkRefused(new(LinkRefusalKind.Untrusted, NotTrusted));
+        }
+    }
+
+    /// <summary>Has a link be as it was judged, with the gate held.</summary>
+    private static void Take(Link link, LinkedBuild build)
+    {
+        if (link.Key != build.Key)
+        {
+            link.Former.Add(link.Key);
+            link.Key = build.Key;
+        }
+        link.Former.Remove(link.Key);
+    }
+
+    private string CacheOf(JvmOwnerKey key) =>
+        Path.Combine(state!, CachePrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', key.System, key.Root, key.EntryFile))))[..32] + ".json");
+
+    private void Forget(IEnumerable<JvmOwnerKey> keys)
+    {
+        foreach (JvmOwnerKey key in keys)
+        {
+            Delete(CacheOf(key), LinkAdmission.Shown(key.Root));
+        }
+    }
+
+    private void Delete(string file, string whose)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception held) when (held is IOException or UnauthorizedAccessException)
+        {
+            Say($"The kept model of {whose} could not be deleted ({held.GetType().Name}).");
+        }
+    }
+
+    /// <summary>The files there are of links' models, by the names given here (<see cref="CacheOf"/>) and no other.</summary>
+    private IEnumerable<string> CacheFiles() => Directory.EnumerateFiles(state!, CachePrefix + "*.json").Where(file => Path.GetFileName(file) is var name
+        && name.StartsWith(CachePrefix, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal)
+        && name[CachePrefix.Length..^".json".Length] is { Length: 32 } digest && digest.All(char.IsAsciiHexDigitLower));
+
+    /// <summary>Takes away the files of links' models that are no registered link's: of one that came to start at other files more than once
+    /// while the folder was closed, the key in between is known to nobody. None goes where it cannot be told whose each is. However many there
+    /// are, some are looked at at a time, and the list is read after those were found: what another window links meanwhile has its file later.</summary>
+    private void Sweep()
+    {
+        try
+        {
+            foreach (string[] files in CacheFiles().Chunk(SweptAtOnce))
+            {
+                if (Wanted(registry!.Read()) is not { } wanted)
+                {
+                    return;
+                }
+                foreach (string file in files.Where(file => !wanted.Contains(file)))
+                {
+                    Delete(file, "a build that is not linked any more");
+                }
+            }
+        }
+        catch (Exception none) when (none is IOException or UnauthorizedAccessException)
+        {
+            // They go another time.
+        }
+    }
+
+    /// <summary>The files of the models of registered links; null where that cannot be told of each.</summary>
+    private HashSet<string>? Wanted(KeptLinks kept)
+    {
+        if (kept.Problem is not null)
+        {
+            return null;
+        }
+        HashSet<string> wanted = new(PathNames.Comparer);
+        foreach (KeptLink one in kept.Links)
+        {
+            if (one.Build is not { } build || !WorkspaceTrust.Trusts(build.Root) || FolderBuild.Of(build.Root) is not { Problem: null } now)
+            {
+                return null;
+            }
+            wanted.Add(CacheOf(build.Key));
+            if (now is { System: { } system, EntryFile: { } entry })
+            {
+                wanted.Add(CacheOf(new(system, build.Root, entry)));
+            }
+        }
+        return wanted;
+    }
+
+    /// <summary>Whose a model is, as its own keys say.</summary>
+    private static JvmOwnerKey KeyOf(WorkspaceSnapshot model) => model.Builds.Count > 0 ? model.Builds[0].Key.Owner
+        : new(model.BuildSystem, LinkAdmission.Folder(model.Root), PathNames.Slashed(Path.GetRelativePath(model.Root, model.BuildFile)));
+
+    /// <summary>Whether an owner is trusted, and a link's session was all the while: trust taken back and given again ends it too. The opened folder's own goes by the trust there is.</summary>
+    private bool Trusts(Link? link) => WorkspaceTrust.Trusts(root) && (link is null || WorkspaceTrust.Trusts(link.Root) && link.Session?.Trust is not { IsLost: true });
+
+    /// <summary>Whether what a session has is still an owner's to show, with the gate held.</summary>
+    private bool Stands(Link? link, WorkspaceImportSession? session) => !closed && (link is null ? !isContainer : links.Contains(link) && ReferenceEquals(link.Session, session));
+
+    private void Began(Link? link, WorkspaceImportSession session, ImportTurns.Party turn, long generation)
+    {
+        turn.Want(generation);
+        if (link is null)
+        {
+            // The place kept for the open is this import's now, and goes with it, or with the time it has once it is cancelled.
+            turn.End(Opening);
+        }
+        // Before its first import a session has a model only where it was kept. One that is shown stood as the folder was opened, and is only asked for again.
+        if (generation == 1 && session.Hold() is { Snapshot: var kept } && !ReferenceEquals(View.At(link?.Place ?? LinkedWorkspace.OwnPlace)?.Own.Snapshot, kept))
+        {
+            Publish(link, session, "It was kept from an earlier run, and its build files or settings changed since.", generation);
+        }
+    }
+
+    private void Ended(Link? link, WorkspaceImportSession session, ImportTurns.Party turn, ImportEnding ending)
+    {
+        try
+        {
+            if (ending.Outcome == ImportOutcome.Succeeded)
+            {
+                Publish(link, session, null, ending.Generation);
+            }
+            // The end of an import that a newer one took the place of says nothing of the model.
+            else if (ending.Outcome != ImportOutcome.Superseded && ending.Generation == session.LastBegun)
+            {
+                if (link is not null && ending.Failure is LinkRefused { Refusal: var refusal })
+                {
+                    Refused(link, session, refusal, ending.Generation);
+                }
+                else
+                {
+                    Publish(link, session, ending.Reason is { } said ? Secrets.WithoutTokens(said) : "The import failed.", ending.Generation);
+                }
+            }
+        }
+        finally
+        {
+            // Only now: the next owner is judged by the models there are.
+            turn.End(ending.Generation);
+        }
+    }
+
+    /// <summary>Says that an evaluation goes on though it was cancelled, and that nobody waits for it any more. With no link nobody did.</summary>
+    private void GivenUp(Link? link, WorkspaceImportSession session, long generation)
+    {
+        lock (gate)
+        {
+            if (closed || left || link is null && links.Count == 0)
+            {
+                return;
+            }
+        }
+        string reason = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Its import was cancelled and did not end within {patience.TotalSeconds:0.###} s. Other builds are read meanwhile.");
+        Say($"{link?.Root ?? root} (generation {generation}): {reason}");
+        Publish(link, session, reason, generation, onlyLast: true);
+    }
+
+    /// <summary>Shows a kept model that stands, for which no import began.</summary>
+    private void Restored(Link? link, WorkspaceImportSession session)
+    {
+        if (session.LastBegun == 0 && session.Hold() is not null)
+        {
+            Publish(link, session, null, 0);
+        }
+    }
+
+    private void Refused(Link link, WorkspaceImportSession? session, LinkRefusal refusal, long generation = 0)
+    {
+        if (refusal.Kind != LinkRefusalKind.Covered)
+        {
+            Publish(link, session, refusal.Reason, generation, refused: refusal.Kind == LinkRefusalKind.Untrusted);
+            if (refusal.Kind == LinkRefusalKind.Untrusted)
+            {
+                lock (gate)
+                {
+                    link.IsUntrusted = true;
+                }
+                // Trust given back before this was noted is told of no more.
+                ComeBack();
+            }
+            return;
+        }
+        lock (gate)
+        {
+            if (!Stands(link, session) || !IsNext(link, generation))
+            {
+                return;
+            }
+            // A model it has stays withheld for as long as the other stands (LinkedWorkspace.With).
+            link.IsCovered = true;
+            if (view.At(link.Place)?.Own is null or { Health.State: SliceState.Untrusted })
+            {
+                view = view.With(new(link.Place, link.Key, null, new(SliceState.Conflict, Bounded(refusal.Reason))));
+            }
+        }
+        Settle();
+    }
+
+    /// <summary>Merges what an owner has now into the workspace as it is now.</summary>
+    /// <param name="link">The owner; null for the opened folder's own build.</param>
+    /// <param name="session">Its session; null for a link that has none.</param>
+    /// <param name="problem">Why the model is older than the build files, or there is none; null where it is not.</param>
+    /// <param name="generation">The import this is said of; 0 for what was so before the session's first.</param>
+    /// <param name="refused">Whether it was refused for want of trust.</param>
+    /// <param name="onlyLast">Whether a newer import that began has a word of its own to say.</param>
+    private void Publish(Link? link, WorkspaceImportSession? session, string? problem, long generation, bool refused = false, bool onlyLast = false)
+    {
+        lock (gate)
+        {
+            if (!Stands(link, session))
+            {
+                return;
+            }
+        }
+        int place = link?.Place ?? LinkedWorkspace.OwnPlace;
+        WorkspaceImportSession.ModelHold? hold = session?.Hold();
+        WorkspaceSlice? given = null, before = View.At(place)?.Own;
+        bool trusted = !refused && Trusts(link);
+        if (!trusted)
+        {
+            hold = null;
+            // Nothing is read of the opened folder to say whose it would be.
+            given = before is not null || link is not null ? new(place, before?.Key ?? link?.Key, null, new(SliceState.Untrusted, NotTrusted), root: before?.Root) : null;
+        }
+        else if (hold?.Snapshot is { } model)
+        {
+            LinkAdmission.Holders claims = before is { Claims: { } made } && ReferenceEquals(before.Snapshot, model) ? made : new([model]);
+            if (Links.Count > 0)
+            {
+                // The folders are found by the disk, so before the gate is taken.
+                claims.Find();
+            }
+            given = new(place, KeyOf(model), model, new(problem is not null ? SliceState.Stale : model.IsPartlyOld ? SliceState.Retained : SliceState.Current,
+                problem is not null ? Bounded(problem) : model.IsPartlyOld ? "Some modules could not be read, and what is known of them is of an earlier import." : null), claims);
+        }
+        else if (problem is not null && (link is not null || Found() is not { System: null, Problem: null }))
+        {
+            // A folder that has a build, or may have one that cannot be told: whose it would be is not guessed.
+            given = new(place, link is null ? OwnKey() : link.Key, null, new(SliceState.Failed, Bounded(problem)), root: View.Opened);
+        }
+        if (given is null)
+        {
+            return;
+        }
+        Merging?.Invoke(place);
+        HashSet<JvmOwnerKey> former = [];
+        lock (gate)
+        {
+            // Trust that was taken back since is heard of by itself.
+            if (!Stands(link, session) || trusted && !Trusts(link) || onlyLast && session?.LastBegun != generation || !IsNext(link, generation))
+            {
+                return;
+            }
+            // The links' order may have changed since.
+            void Put() => view = view.With(given.MovedTo(link?.Place ?? LinkedWorkspace.OwnPlace));
+            if (hold is null)
+            {
+                Put();
+            }
+            else if (hold.Put(Put) == HoldEnd.None && problem is null && link is not null)
+            {
+                former = [.. link.Former];
+                link.Former.Clear();
+                link.IsCovered = false;
+            }
+        }
+        Forget(former);
+        Settle();
+    }
+
+    /// <summary>Whether no newer import of an owner had its word yet, with the gate held; it has had it then. An older one may be heard of later, whether it
+    /// succeeded or not, and what the model is worth is for the newer one to say.</summary>
+    private bool IsNext(Link? link, long generation)
+    {
+        if (generation < (link?.Told ?? ownTold))
+        {
+            return false;
+        }
+        if (link is null) ownTold = generation;
+        else link.Told = generation;
+        return true;
+    }
+
+    /// <summary>Whose the opened folder's build would be, found by its files; null where it has none, or that cannot be told.</summary>
+    private JvmOwnerKey? OwnKey() => Found() is { System: { } system, EntryFile: { } entry } ? new(system, View.Opened, entry) : null;
+
+    /// <summary>After each change of the workspace: imports the links that nobody stands in the way of any more, and has it told.</summary>
+    private void Settle()
+    {
+        Link[] free;
+        lock (gate)
+        {
+            if (closed)
+            {
+                return;
+            }
+            free = [.. links.Where(link => link.IsCovered && view.At(link.Place) is { Withheld: null })];
+            foreach (Link link in free)
+            {
+                link.IsCovered = false;
+            }
+            if (!isTelling && Changed is not null && !ReferenceEquals(told, view))
+            {
+                isTelling = true;
+                telling = Task.Run(Tell);
+            }
+        }
+        foreach (Link link in free)
+        {
+            _ = Task.Run(() => ImportedAsync(link, again: true, lifetime.Token));
+        }
+    }
+
+    private void Tell()
+    {
+        while (true)
+        {
+            LinkedWorkspace now;
+            lock (gate)
+            {
+                if (closed || ReferenceEquals(told, view))
+                {
+                    isTelling = false;
+                    return;
+                }
+                now = told = view;
+            }
+            try
+            {
+                Changed?.Invoke(now);
+            }
+            catch (Exception failed)
+            {
+                Say(Bounded($"What hears of linked builds failed: {failed.Message}"));
+            }
+        }
+    }
+
+    /// <summary>Takes away what is shown of each owner whose trust was taken back, and has a link that is trusted again come back. A link's
+    /// session ends with its trust, and what it was asked for never lands, trusted again or not. This runs on whatever thread changed the
+    /// trust, which may hold locks of its own: it takes <see cref="gate"/> and sessions' gates, each for a moment, and waits for nothing.</summary>
+    private void OnTrustChanged(object? sender, EventArgs e)
+    {
+        List<(Link Link, WorkspaceImportSession? Session)> lost = [];
+        lock (gate)
+        {
+            if (closed)
+            {
+                return;
+            }
+            lost.AddRange(links.Where(link => !Trusts(link)).Select(link => (link, link.Session)));
+        }
+        // Before a session can be made anew for any of them.
+        foreach ((_, WorkspaceImportSession? session) in lost)
+        {
+            session?.Revoke();
+        }
+        lock (gate)
+        {
+            if (closed)
+            {
+                return;
+            }
+            if (!Trusts(null))
+            {
+                folderLost = true;
+                if (view.At(LinkedWorkspace.OwnPlace) is { } own)
+                {
+                    view = view.With(new(own.Place, own.Key, null, new(SliceState.Untrusted, NotTrusted), root: own.Root));
+                }
+            }
+            foreach ((Link link, WorkspaceImportSession? session) in lost.Where(one => links.Contains(one.Link) && ReferenceEquals(one.Link.Session, one.Session)))
+            {
+                link.Session = null;
+                link.IsUntrusted = true;
+                view = view.With(new(link.Place, view.At(link.Place)?.Key ?? link.Key, null, new(SliceState.Untrusted, NotTrusted)));
+                if (session is not null)
+                {
+                    // In the same step, or a close now would find it nowhere.
+                    _ = LetGo(session, "trust in the folder was taken back");
+                }
+            }
+            foreach ((Link link, _) in lost.Where(one => !WorkspaceTrust.Trusts(one.Link.Root)))
+            {
+                EndHostOf(link.Root);
+            }
+        }
+        Settle();
+        ComeBack();
+    }
+
+    /// <summary>Ends the host that serves a folder trusted no more, as the window does for the opened one, once what it builds has stopped. Another
+    /// owner it served asks again.</summary>
+    private void EndHostOf(string folder)
+    {
+        Task ending = Task.Run(() => ProjectHosts.EndServingAsync(folder, "trust in the folder was taken back"));
+        lock (gate)
+        {
+            leaving = Task.WhenAll(leaving, ending);
+        }
+    }
+
+    /// <summary>Notes that the opened folder is trusted, as it is opened or imported. Whether it was not before.</summary>
+    private bool FolderTrusted()
+    {
+        lock (gate)
+        {
+            bool returned = folderLost && WorkspaceTrust.Trusts(root);
+            folderLost &= !returned;
+            return returned;
+        }
+    }
+
+    /// <summary>Imports the links that are trusted again. Those of a folder that lost its own trust wait for it to be opened or imported.</summary>
+    private void ComeBack()
+    {
+        Link[] back;
+        lock (gate)
+        {
+            if (closed || left || folderLost)
+            {
+                return;
+            }
+            back = [.. links.Where(link => link.IsUntrusted && Trusts(link))];
+            foreach (Link link in back)
+            {
+                link.IsUntrusted = false;
+            }
+        }
+        Import(back, again: true);
+    }
+
+    private static string Bounded(string reason) => TextCuts.To(Secrets.Withheld(reason), LongestReason);
+}

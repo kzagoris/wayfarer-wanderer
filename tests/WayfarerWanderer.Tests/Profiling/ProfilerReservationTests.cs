@@ -171,7 +171,7 @@ public sealed class ProfilerReservationTests : IDisposable
     {
         TestToolWindow tests = new();
         DebugToolWindow debug = new();
-        ProjectSession session = new(root, () => buildWindow, () => tests, () => debug, null, new Model(), new JvmBuild(builds))
+        ProjectSession session = new(root, () => buildWindow, () => tests, () => debug, null, () => new Model(), new JvmBuild(builds))
         {
             ProfilerState = State,
             ProfilerTool = (_, _) => jcmd.Client,

@@ -1246,7 +1246,7 @@ public sealed class McpProfileTests
             DebugToolWindow debugWindow = new();
             await using ProjectSession session = new(
                 folder, () => buildWindow, () => testWindow, () => debugWindow, null,
-                new SingleAppImporter(), new JvmBuild(blockingBuild))
+                () => new SingleAppImporter(), new JvmBuild(blockingBuild))
             {
                 ProfilerState = Path.Combine(folder, "state"),
                 ProfilerTool = (_, _) => new JcmdClient("jcmd", new CallbackRunner((_, _) =>

@@ -145,7 +145,8 @@ public sealed partial class EditorWindow
                         working.Say("Reloading changed build files");
                         try
                         {
-                            await session.ImportAsync(token);
+                            await session.ImportOwnAsync(token);
+                            PutImportProblemAway(session);
                             ShowToolingJvmMissing(false);
                         }
                         catch (OperationCanceledException)
@@ -161,6 +162,12 @@ public sealed partial class EditorWindow
                         catch (ProjectHostFailed)
                         {
                             working.Tell(false, "Could not reload the project");
+                            return;
+                        }
+                        if (Session == session && session.WhyNoBuild is { } none)
+                        {
+                            // Its language servers went with the model, and this was theirs to answer.
+                            working.Tell(false, none);
                             return;
                         }
                         if (!StillSameWorkspace())

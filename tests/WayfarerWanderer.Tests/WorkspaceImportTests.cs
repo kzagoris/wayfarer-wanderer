@@ -870,6 +870,90 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>Two sessions on one folder each hold it, however often they import: the host ends with the last, and not with a release
+    /// by whoever holds nothing.</summary>
+    [Fact]
+    public async Task AHostServesAFolderUntilItsLastLeaseIsGivenUp()
+    {
+        string root = Copy("maven-layouts");
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            await EndAllHostsAsync();
+            ProjectHosts.HostLease first = ProjectHosts.Lease(root), second = ProjectHosts.Lease(root);
+            JvmProjectHost host = await ProjectHosts.ForAsync(root, TestContext.Current.CancellationToken);
+            Assert.Same(host, await ProjectHosts.ForAsync(root, TestContext.Current.CancellationToken));
+            await first.DisposeAsync();
+            await first.DisposeAsync();
+            await ProjectHosts.ReleaseAsync(root);
+            Assert.False(host.HasExited);
+            Assert.Equal([root], host.ServedFolders);
+            await second.DisposeAsync();
+            Assert.True(host.HasExited);
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>A folder with no build is refused in the host's words, asked for once. With a build linked in it the host is asked for that
+    /// one alone.</summary>
+    [Fact]
+    public async Task AFolderWithNoBuildIsRefusedUntilOneIsLinkedInIt()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer-no-build-"), state = TestFolders.Create("wayfarer-no-build-state-"), folder = LinkAdmission.Folder(root);
+        Directory.Move(Copy("maven-layouts"), Path.Combine(root, "a"));
+        WorkspaceTrust.Trust(root);
+        System.Collections.Concurrent.ConcurrentQueue<string> asked = [];
+        LinkedImports imports = new(root, () => new Heard(new ProjectHostImporter(), asked), Path.Combine(state, WorkspaceModelCache.FileName));
+        try
+        {
+            ProjectHostFailed refused = await Assert.ThrowsAsync<ProjectHostFailed>(() => imports.OpenAsync(cancel));
+            Assert.Equal(folder + " has no Maven build (pom.xml), no Gradle build (settings.gradle or build.gradle) and no IntelliJ module file (.iml).", refused.Message);
+            Assert.Equal([folder], asked.Select(LinkAdmission.Folder), PathNames.Comparer);
+            Assert.False(imports.IsContainer);
+
+            Assert.Null((await imports.LinkAsync(Path.Combine(root, "a"), null, cancel)).Refusal);
+            await Wait.UntilAsync(() => imports.View.At(1) is not null, limit: TimeSpan.FromMinutes(3));
+            Assert.Equal(SliceState.Current, imports.View.At(1)!.Health.State);
+            Assert.NotEmpty(imports.View.At(1)!.Snapshot!.Modules);
+            Assert.Null(await imports.ImportAsync(cancel));
+            Assert.True(imports.IsContainer);
+            Assert.Equal([folder, Path.Combine(folder, "a")], asked.Select(LinkAdmission.Folder), PathNames.Comparer);
+        }
+        finally
+        {
+            await imports.DisposeAsync();
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+            TestFolders.Delete(state);
+        }
+    }
+
+    internal sealed class Heard(IWorkspaceImporter importer, System.Collections.Concurrent.ConcurrentQueue<string> asked) : IWorkspaceImporter, IEvaluationsOutlast, ILooksOnceMore
+    {
+        public Action? LastLook { set => ((ILooksOnceMore)importer).LastLook = value; }
+
+        public Task WhenOver(long generation) => ((IEvaluationsOutlast)importer).WhenOver(generation);
+
+        public Task<WorkspaceCandidate> EvaluateAloneAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        {
+            asked.Enqueue(workspaceRoot);
+            return ((IEvaluationsOutlast)importer).EvaluateAloneAsync(workspaceRoot, generation, cancellationToken);
+        }
+
+        public string SettingsOf(string workspaceRoot, JvmBuildSystem system) => importer.SettingsOf(workspaceRoot, system);
+
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        {
+            asked.Enqueue(workspaceRoot);
+            return importer.EvaluateAsync(workspaceRoot, generation, cancellationToken);
+        }
+    }
+
     [Fact]
     public async Task TakingTrustBackEndsTheHostServingTheFolder()
     {
@@ -1331,6 +1415,212 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>A build that is cancelled in the middle of its script says so at once, and the next owner's is asked for only when the
+    /// script has ended: Gradle's goes on until the script gives way, Maven's wrapper is ended.</summary>
+    [Theory]
+    [InlineData("gradle-layouts", false)]
+    [InlineData("maven-layouts", true)]
+    public async Task TheNextBuildIsAskedForOnceTheCancelledOneHasStopped(string fixture, bool isKilled)
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer-turns-"), state = TestFolders.Create("wayfarer-turns-state-"), a = Path.Combine(root, "a"), b = Path.Combine(root, "b");
+        Directory.Move(Copy(fixture), a);
+        Directory.Move(Copy("maven-layouts"), b);
+        Holding held = Hold(a);
+        WorkspaceTrust.Trust(root);
+        System.Collections.Concurrent.ConcurrentQueue<string> asked = [];
+        LinkedImports imports = new(root, () => new Heard(new ProjectHostImporter(), asked), Path.Combine(state, WorkspaceModelCache.FileName));
+        try
+        {
+            Assert.Null((await imports.LinkAsync(a, null, cancel)).Refusal);
+            await Wait.UntilAsync(() => held.Beats > 2, limit: TimeSpan.FromMinutes(3));
+            Assert.Null((await imports.LinkAsync(b, null, cancel)).Refusal);
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Null(await imports.UnlinkAsync(imports.Links[0], cancel).WaitAsync(TimeSpan.FromSeconds(5), cancel));
+            TimeSpan told = clock.Elapsed;
+            if (!isKilled)
+            {
+                int before = held.Beats;
+                await Wait.UntilAsync(() => asked.Count > 1 || held.Beats > before + 20);
+                int asBegan = held.Beats;
+                TimeSpan began = clock.Elapsed;
+                if (asked.Count > 1) await Wait.ForAsync(TimeSpan.FromSeconds(1), "whether the script goes on is seen by what it writes", cancel);
+                Assert.True(asked.Count == 1, $"b was asked for {began.TotalSeconds:0.0} s after the cancel, and the script of a wrote {asBegan - before} lines until then and {held.Beats - asBegan} in the second after");
+                held.Release();
+            }
+            await Wait.UntilAsync(() => asked.Count > 1, limit: TimeSpan.FromMinutes(1));
+            int beats = held.Beats;
+            TestContext.Current.TestOutputHelper?.WriteLine($"{fixture}: ended for its session after {told.TotalSeconds:0.00} s, its turn after {clock.Elapsed.TotalSeconds:0.00} s");
+            await Wait.UntilAsync(() => imports.View.Slices.Any(slice => slice.Snapshot is not null), limit: TimeSpan.FromMinutes(3));
+            Assert.Equal(beats, held.Beats);
+            Assert.True(PathNames.Same(LinkAdmission.Folder(b), Assert.Single(imports.View.Slices).Root));
+        }
+        finally
+        {
+            held.Release();
+            await imports.DisposeAsync();
+            await EndAllHostsAsync();
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+            TestFolders.Delete(state);
+        }
+    }
+
+    /// <summary>The host that evaluates a folder is ended for another it served, whose trust was taken back. With a build linked in the folder
+    /// the import goes on in a host started anew, and ends with a model; without one it fails in the host's words, as it did before builds
+    /// could be linked, and is asked for once.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AHostEndedForAnotherFolderEndsNoImportWithALink(bool linked)
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Copy("maven-layouts"), other = TestFolders.Create("wayfarer-other-"), state = TestFolders.Create("wayfarer-other-state-");
+        Directory.Move(Copy("maven-layouts"), Path.Combine(root, "beside"));
+        WorkspaceTrust.Trust(root);
+        WorkspaceTrust.Trust(other);
+        System.Collections.Concurrent.ConcurrentQueue<string> asked = [];
+        System.Collections.Concurrent.ConcurrentQueue<ImportEnding> ended = [];
+        LinkedImports imports = new(root, () => new Heard(new ProjectHostImporter(), asked), Path.Combine(state, WorkspaceModelCache.FileName));
+        imports.Own.Ended += ended.Enqueue;
+        if (linked)
+        {
+            Assert.Null((await imports.LinkAsync(Path.Combine(root, "beside"), null, cancel)).Refusal);
+            await Wait.UntilAsync(() => imports.View.At(1)?.Snapshot is not null, limit: TimeSpan.FromMinutes(2));
+            asked.Clear();
+        }
+        Holding held = Hold(root);
+        if (!linked)
+        {
+            // The wrapper outlives its host here, as it did before (docs/todo.md): it is to end once it is let go, and not run Maven in the folder.
+            foreach ((string script, string loop, string end) in new[] { ("mvnw.cmd", "127.0.0.1 >nul)\r\n", "if exist \"%~dp0go.txt\" (echo.>\"%~dp0ended.txt\"& exit /b 1)\r\n"), ("mvnw", "sleep 0.1; done\n", "touch \"$(dirname \"$0\")/ended.txt\"; exit 1\n") })
+            {
+                string at = Path.Combine(root, script), text = File.ReadAllText(at);
+                Assert.Contains(loop, text, StringComparison.Ordinal);
+                File.WriteAllText(at, text.Replace(loop, loop + end, StringComparison.Ordinal));
+            }
+        }
+        try
+        {
+            await EndAllHostsAsync();
+            JvmProjectHost first = await ProjectHosts.ForAsync(other, cancel);
+            Task<WorkspaceSnapshot?> opening = imports.OpenAsync(cancel);
+            await Wait.UntilAsync(() => held.Beats > 2, limit: TimeSpan.FromMinutes(1));
+            Assert.Contains(first.ServedFolders, folder => PathNames.Same(folder, root));
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(other));
+            await ProjectHosts.EndServingAsync(other, "trust in the folder was taken back");
+            held.Release();
+            await Wait.UntilAsync(() => first.HasExited);
+            if (linked)
+            {
+                Assert.NotEmpty((await opening.WaitAsync(TimeSpan.FromMinutes(2), cancel))!.Modules);
+            }
+            else
+            {
+                Assert.Equal("The JVM project host was ended: trust in the folder was taken back.", (await Assert.ThrowsAsync<ProjectHostFailed>(() => opening)).Reason);
+                await Wait.UntilAsync(() => File.Exists(Path.Combine(root, "ended.txt")));
+            }
+            Assert.Equal(linked ? 2 : 1, asked.Count(folder => PathNames.Same(folder, root)));
+            Assert.Equal(linked ? ImportOutcome.Succeeded : ImportOutcome.Failed, Assert.Single(ended).Outcome);
+        }
+        finally
+        {
+            held.Release();
+            await imports.DisposeAsync();
+            await EndAllHostsAsync();
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(other));
+            TestFolders.Delete(root);
+            TestFolders.Delete(other);
+            TestFolders.Delete(state);
+        }
+    }
+
+    /// <summary>A build linked in the folder leaves the folder's own model as it is without one, by value, in the kept file too.</summary>
+    [Fact]
+    public async Task TheOpenedFoldersModelIsTheSameWithALinkAsWithout()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Copy("gradle-layouts"), state = TestFolders.Create("wayfarer-same-state-"), beside = Path.Combine(root, "beside"), cache = Path.Combine(state, WorkspaceModelCache.FileName);
+        Directory.Move(Copy("maven-layouts"), beside);
+        WorkspaceTrust.Trust(root);
+        List<(IReadOnlyList<string> Contexts, string Kept)> models = [];
+        try
+        {
+            foreach (bool linked in new[] { false, true })
+            {
+                LinkedImports imports = new(root, () => new ProjectHostImporter(), cache);
+                await using (imports)
+                {
+                    if (linked)
+                    {
+                        Assert.Null((await imports.LinkAsync(beside, null, cancel)).Refusal);
+                    }
+                    WorkspaceSnapshot own = (await imports.OpenAsync(cancel))!;
+                    Assert.NotEmpty(own.Modules);
+                    if (linked)
+                    {
+                        await Wait.UntilAsync(() => imports.View.At(1)?.Health.State == SliceState.Current, limit: TimeSpan.FromMinutes(2));
+                        Assert.NotEmpty(imports.View.At(1)!.Snapshot!.Modules);
+                        Assert.Same(own, imports.Snapshot);
+                    }
+                    await Wait.UntilAsync(() => File.Exists(cache));
+                    models.Add((EffectiveContexts.Of(own), await File.ReadAllTextAsync(cache, cancel)));
+                }
+                File.Delete(cache);
+            }
+            EffectiveContexts.Same(models[0].Contexts, models[1].Contexts);
+            Assert.Equal(models[0].Kept, models[1].Kept);
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+            TestFolders.Delete(state);
+        }
+    }
+
+    /// <summary>A build whose script waits until it is let go, and writes a line every now and then meanwhile. It gives way by itself after two minutes.</summary>
+    internal sealed class Holding(string beats, string go)
+    {
+        public int Beats
+        {
+            get
+            {
+                try
+                {
+                    using FileStream stream = new(beats, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    return (int)stream.Length;
+                }
+                catch (IOException)
+                {
+                    return 0;
+                }
+            }
+        }
+
+        public void Release() => File.WriteAllText(go, "");
+    }
+
+    internal static Holding Hold(string root)
+    {
+        string beats = Path.Combine(root, "beats.txt"), go = Path.Combine(root, "go.txt");
+        string settings = Path.Combine(root, "settings.gradle.kts"), cmd = Path.Combine(root, "mvnw.cmd"), sh = Path.Combine(root, "mvnw");
+        if (File.Exists(settings))
+        {
+            File.WriteAllText(settings, File.ReadAllText(settings) + "\nvar beat = 0\nwhile (beat++ < 1200 && !settingsDir.resolve(\"go.txt\").exists()) { settingsDir.resolve(\"beats.txt\").appendText(\".\"); try { Thread.sleep(100) } catch (told: InterruptedException) { settingsDir.resolve(\"interrupted.txt\").appendText(\".\") } }\n");
+        }
+        if (File.Exists(cmd))
+        {
+            string text = File.ReadAllText(cmd).ReplaceLineEndings("\r\n");
+            Assert.Contains("\r\nsetlocal\r\n", text, StringComparison.Ordinal);
+            File.WriteAllText(cmd, text.Replace("\r\nsetlocal\r\n", "\r\nsetlocal\r\nfor /l %%I in (1,1,120) do if not exist \"%~dp0go.txt\" (>>\"%~dp0beats.txt\" <nul set /p=.& ping -n 2 127.0.0.1 >nul)\r\n", StringComparison.Ordinal));
+            string script = File.ReadAllText(sh);
+            File.WriteAllText(sh, "#!/bin/sh\nn=0; while [ ! -e \"$(dirname \"$0\")/go.txt\" ] && [ $n -lt 1200 ]; do printf . >> \"$(dirname \"$0\")/beats.txt\"; n=$((n+1)); sleep 0.1; done\n" + script[(script.IndexOf('\n') + 1)..]);
+        }
+        return new(beats, go);
+    }
+
     private static async Task<bool> ExitsAsync(JvmProjectHost host)
     {
         await Wait.UntilAsync(() => host.HasExited);
@@ -1378,7 +1668,7 @@ public sealed class WorkspaceImportTests
     /// <summary>A classpath in words, in its order and with what is there twice: a library by its coordinates, or by its path in the
     /// project where it has none. The folders another set compiles into, one after the other, are that set by its id; anything
     /// else said to be a set's is told with its path.</summary>
-    private static List<string> Uses(WorkspaceSnapshot snapshot, IReadOnlyList<JvmClasspathEntry> entries)
+    internal static List<string> Uses(WorkspaceSnapshot snapshot, IReadOnlyList<JvmClasspathEntry> entries)
     {
         List<string> uses = [];
         string? open = null;

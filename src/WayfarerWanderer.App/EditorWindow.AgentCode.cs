@@ -51,7 +51,7 @@ public sealed partial class EditorWindow
             await session.WaitForImportAsync(cancel);
         }
         return session.Snapshot is null
-            ? throw new InvalidOperationException($"{session.Name}'s project could not be read, so no language server reads it: the import banner says why, and Try Again imports it again")
+            ? throw new InvalidOperationException(session.WhyNoBuild is { } none ? $"{none}, so no language server reads it" : $"{session.Name}'s project could not be read, so no language server reads it: the import banner says why, and Try Again imports it again")
             : session;
     }
 

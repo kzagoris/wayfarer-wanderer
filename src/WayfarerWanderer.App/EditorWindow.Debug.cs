@@ -769,7 +769,7 @@ public sealed partial class EditorWindow
         if (Session is not { } session) return;
         if (CurrentLaunch() is not { } configuration)
         {
-            DebugTool.Status = "No main class was found in this workspace.";
+            DebugTool.Status = $"{session.WhyNoBuild ?? "No main class was found in this workspace"}.";
             return;
         }
         if (WhyNotCurrentFile() is { } refused)
@@ -811,6 +811,7 @@ public sealed partial class EditorWindow
         if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted && landings.IsCompleted) return;
         args.Cancel = true;
         closing = true;
+        if (SystemEnd.Asked || args.CloseReason == WindowCloseReason.OSShutdown) session?.ClosesInHaste();
         Explorer.StopUpdating();
         try
         {

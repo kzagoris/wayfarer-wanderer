@@ -384,7 +384,7 @@ public sealed partial class EditorWindow
         if (clients.Count == 0)
         {
             if (kotlinWithoutModel is { } none) SayUnread(none.Why.Message);
-            throw new SearchFailed(kotlinWithoutModel is { } unstarted ? unstarted.Why.Message : session.Snapshot is null ? "Symbols are found once the project is read" : "No language server is running yet");
+            throw new SearchFailed(kotlinWithoutModel is { } unstarted ? unstarted.Why.Message : session.Snapshot is null ? session.WhyNoBuild ?? "Symbols are found once the project is read" : "No language server is running yet");
         }
         List<SymbolRow> rows = [];
         // One that has no model to start with is not among them, and its files hold symbols all the same.

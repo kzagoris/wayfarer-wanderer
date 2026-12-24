@@ -204,6 +204,26 @@ Each failed once in a full run in seven processes and passed alone three times; 
   of Avalonia's own test runner, in 1 ms and before the test's code. See whether its dispatcher is still another thread's as a session starts, and whether a newer Avalonia has it.
 - `JvmProfilingIntegrationTests.AnAttachedJvmOutlivesItsRecordingHoweverThatEnds`: `The program did not answer jcmd in time`. The time limit is a fixed one, too short for a loaded machine.
 
+## Trust taken back in a folder without linked builds: the import's build tool may go on (2026-12-24)
+
+`ProjectHosts.EndServingAsync` kills the project host's own process (`JvmProjectHost.End`), so what it had started is nobody's any more: Maven's `mvnw.cmd` was seen alive 15 seconds
+later, and Gradle's daemon goes on with the script it is in. No answer of it is taken, but the folder's code runs on after its trust was taken back. A host that serves linked builds
+cancels what it runs first, waits until the build tool has stopped (15 seconds at most) and then ends, with every process it started where that was not enough (`JvmProjectHost.StopAsync`).
+
+**To do:** the same without links. It was left as it was because phase 12 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md) changes nothing in a folder that has none;
+have `EndServingAsync` always stop, and test it with `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` without the link.
+
+Three more of the same kind stay as they were without links, and are mended with them: a close ends the host while Gradle's script runs on for up to ten seconds; an evaluation whose shared host
+crashed, or was ended for its memory, fails though another window's build brought that about; and a host that reads nothing while a long request is written to it is never found to have hung, as
+`JvmProjectHost.WatchAsync` waits to write its ping behind that request.
+
+Two limits with links: a window hears that another one linked, unlinked or reordered builds only as it next opens or imports the folder or a link of it (nothing watches the list), and a secret a build
+tool prints is found by its name, by its shape or in an address (`Secrets.Withheld`, the host's `Redaction`): one in plain words is told as it is, and one with `,`, `;` or `&` in it from there on.
+Without links only what surely is a secret is withheld (`Secrets.WithoutSure`), so that every other word stays: `password: letters` is told there, as it was.
+
+The opened folder's own build, with links or without, still goes by the trust there is: taken back on one thread and given again on another before `WorkspaceTrust.Changed` is heard, its loss is seen by
+nobody, and an import under way is accepted. A link's session follows its folders with `WorkspaceTrust.Watch`; give the opened folder's one too, and have `EditorWindow.FollowTrustChangedAsync` ask it.
+
 ## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
 
 `python3 tools/build-jvm-host.py --test` fails on Windows at `:compose-previewer:compileTestJava`, and so it did at `0577b18e`. The tests

@@ -215,7 +215,7 @@ public sealed partial class EditorWindow
     private string? WhyNotProfileCurrent() =>
         WhyNotProfile()
         ?? (SelectedGradleRun() is not null ? "A Gradle task configuration runs its own programs: choose a main class, or use Attach Profiler"
-            : Session!.Snapshot is not { } snapshot ? null
+            : Session!.Snapshot is not { } snapshot ? Session.WhyNoBuild
             : CurrentLaunch() is not { } launch ? "No main class was found in this workspace"
             : WhyNotCurrentFile()?.TrimEnd('.') ?? WhyNotProfileLaunch(snapshot, launch));
 
@@ -234,7 +234,7 @@ public sealed partial class EditorWindow
     private string? WhyNotProfileHere() =>
         WhyNotProfile()
         ?? (!Session!.IsTrusted ? null
-            : Session.Snapshot is not { } snapshot ? "The project is not imported yet"
+            : Session.Snapshot is not { } snapshot ? Session.WhyNoBuild ?? "The project is not imported yet"
             : ProfileHereTarget() is not { } target ? "Place the caret in a main method, a test method or a test class"
             : WhyNotProfileTarget(snapshot, target));
 
