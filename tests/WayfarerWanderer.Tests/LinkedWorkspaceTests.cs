@@ -12,6 +12,8 @@ public sealed class LinkedWorkspaceTests : IAsyncLifetime
 {
     private static readonly HostJvm Java = new("/jdk", "24", 24, null);
     private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    /// <summary>How much sooner than its time a limit may end, as Stopwatch has it: the runtime's timers go by a clock of steps, 15.6 ms on Windows.</summary>
+    private static readonly TimeSpan TimerStep = TimeSpan.FromMilliseconds(16);
 
     private readonly string root = TestFolders.Create("linked-workspace-");
     private readonly string state = TestFolders.Create("linked-workspace-state-");
@@ -272,7 +274,7 @@ public sealed class LinkedWorkspaceTests : IAsyncLifetime
         long cancelled = System.Diagnostics.Stopwatch.GetTimestamp();
         await stop.CancelAsync();
         Asked a = await NextAsync(In("a"));
-        Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(cancelled) >= limit, "the links did not wait");
+        Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(cancelled) >= limit - TimerStep, "the links did not wait");
         a.Answer(Answer(a));
         Asked b = await NextAsync(In("b"));
         b.Answer(Answer(b));
@@ -378,7 +380,7 @@ public sealed class LinkedWorkspaceTests : IAsyncLifetime
             asked.Answer(Answer(asked, "late"));
         }
         await closing.WaitAsync(Soon, Cancel);
-        if (linked && !stops) Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(asking) >= imports.ClosesWithin);
+        if (linked && !stops) Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(asking) >= imports.ClosesWithin - TimerStep);
         Assert.Equal(linked && !stops ? 1 : 0, said.Count(line => line.Contains("did not stop as the folder was closed", StringComparison.Ordinal)));
         Assert.False(ProjectHosts.IsLeased(In("a")));
         int lines = said.Count;

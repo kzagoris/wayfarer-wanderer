@@ -33,7 +33,6 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
     /// <summary>Frames rendered at most: one may ask for the next (an editor's rows wrapped anew), never on and on.</summary>
     private const int Frames = 4;
 
-    private static readonly Lock Watching = new();
     private static readonly HashSet<Window> Open = [];
     private static bool watched;
 
@@ -48,18 +47,10 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
     public override void Before(MethodInfo methodUnderTest, IXunitTest test)
     {
         TestFolders.Begin(test.UniqueID);
-        lock (Watching)
-        {
-            if (!watched)
-            {
-                watched = true;
-                Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => Open.Add(window));
-                Window.WindowClosedEvent.AddClassHandler<Window>((window, _) => Open.Remove(window));
-            }
-        }
         if (IsWindowTest(methodUnderTest))
         {
             UiThread.Own();
+            WatchWindows();
             // Work posted late to an earlier test's dispatcher, which never runs it, is not this test's to wait for.
             BackgroundWork.Forget();
             IdeErrors.Clear();
@@ -93,6 +84,19 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
         if (wrong.Count > 0)
         {
             throw new InvalidOperationException(string.Join("\n\n", wrong));
+        }
+    }
+
+    /// <summary>Follows the windows opened from now on, once. On the UI thread alone: from a test with no window, whose thread is
+    /// another, it made Avalonia's window type as the first window test's application made its own, and the registry of
+    /// events, which takes one thread, was corrupted for every test after.</summary>
+    private static void WatchWindows()
+    {
+        if (!watched)
+        {
+            watched = true;
+            Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => Open.Add(window));
+            Window.WindowClosedEvent.AddClassHandler<Window>((window, _) => Open.Remove(window));
         }
     }
 
