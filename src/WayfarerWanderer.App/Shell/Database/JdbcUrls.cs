@@ -32,10 +32,10 @@ public static class JdbcUrls
         string rest = written[(colon + 1)..];
         return product switch
         {
-            "postgresql" => Server(DatabaseKind.Postgres, rest, "Host", "Username", ("sslmode", "SSL Mode"), ("currentSchema", "Search Path")),
+            "postgresql" => Server(DatabaseKind.Postgres, rest, "Host", "Username", ("currentSchema", "Search Path")),
             "redshift" => Server(DatabaseKind.Redshift, rest.StartsWith("iam:", StringComparison.OrdinalIgnoreCase) ? rest["iam:".Length..] : rest, "Host", "Username"),
             "mysql" or "mariadb" => Server(DatabaseKind.MySql, rest, "Server", "User ID"),
-            "clickhouse" or "ch" => Server(DatabaseKind.ClickHouse, WithoutTransport(rest), "Host", "Username"),
+            "clickhouse" or "ch" => ClickHouse(rest),
             "netezza" => Server(DatabaseKind.Netezza, rest, "Host", "UserName"),
             "sqlserver" => SqlServer(rest),
             "snowflake" => Snowflake(rest),
@@ -64,10 +64,21 @@ public static class JdbcUrls
             kept = SignedIn(kept, userKey, query.GetValueOrDefault("user"), query.GetValueOrDefault("password"));
             foreach ((string asked, string key) in options)
             {
-                // libpq's verify-full is Npgsql's VerifyFull.
-                kept = With(kept, key, query.GetValueOrDefault(asked)?.Replace("-", string.Empty, StringComparison.Ordinal));
+                kept = With(kept, key, query.GetValueOrDefault(asked));
             }
-            return (kind, kept);
+            SslChoice ssl = SslOf(product, query);
+            return (kind, ssl != SslChoice.Driver && kind.Engine.SslOffered ? DatabaseSsl.With(kind, kept, new SslSettings(ssl, query.GetValueOrDefault("sslrootcert"))) : kept);
+        }
+
+        (DatabaseKind, string)? ClickHouse(string at)
+        {
+            if (Server(DatabaseKind.ClickHouse, WithoutTransport(at), "Host", "Username") is not (var kind, var kept))
+            {
+                return null;
+            }
+            int slashes = at.IndexOf("//", StringComparison.Ordinal);
+            bool secured = at[..slashes].Contains("https", StringComparison.OrdinalIgnoreCase) || SslOf(product, Query(at[(slashes + 2)..], '?', '&').Options) > SslChoice.Off;
+            return (kind, secured ? With(kept, "Protocol", "https") : kept);
         }
 
         (DatabaseKind, string)? SqlServer(string at)
@@ -125,6 +136,45 @@ public static class JdbcUrls
 
         string SignedIn(string kept, string userKey, string? own, string? secret) =>
             With(With(kept, userKey, own ?? user), "Password", secret ?? password);
+    }
+
+    /// <summary>How a URL's options hold its server to SSL, as the product's own JDBC driver reads them; as DB Deck's driver
+    /// does where they say nothing. One that is not known asks for the most, so a connection is never held to less than its
+    /// URL asks.</summary>
+    private static SslChoice SslOf(string product, Dictionary<string, string> options)
+    {
+        if (options.GetValueOrDefault("sslmode") is { Length: > 0 } mode)
+        {
+            return mode.Replace("_", "-", StringComparison.Ordinal).ToLowerInvariant() switch
+            {
+                "disable" or "disabled" or "none" => SslChoice.Off,
+                "allow" or "prefer" or "preferred" => SslChoice.Driver,
+                "require" or "required" or "trust" => SslChoice.Required,
+                "verify-ca" => SslChoice.VerifyAuthority,
+                _ => SslChoice.VerifyHost,
+            };
+        }
+        if (options.GetValueOrDefault("securityLevel") is { Length: > 0 } level)
+        {
+            return level.ToLowerInvariant() switch
+            {
+                "onlyunsecured" => SslChoice.Off,
+                "preferredunsecured" or "preferredsecured" => SslChoice.Driver,
+                _ => SslChoice.Required,
+            };
+        }
+        bool? On(string option) => options.GetValueOrDefault(option) is { } value ? !value.Equals("false", StringComparison.OrdinalIgnoreCase) && value != "0" : null;
+        if ((On("ssl") ?? On("useSSL")) is not { } on)
+        {
+            return On("requireSSL") == true ? SslChoice.Required : SslChoice.Driver;
+        }
+        // PostgreSQL's and MariaDB's drivers verify the host once told to use SSL, Redshift's the authority, MySQL's neither.
+        return !on ? SslChoice.Off : product switch
+        {
+            "mysql" => On("verifyServerCertificate") == true ? SslChoice.VerifyAuthority : SslChoice.Required,
+            "redshift" => SslChoice.VerifyAuthority,
+            _ => SslChoice.VerifyHost,
+        };
     }
 
     /// <summary>ClickHouse's URL without the transport it may name first (<c>clickhouse:http://…</c>).</summary>

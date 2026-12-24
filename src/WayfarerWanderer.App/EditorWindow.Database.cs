@@ -98,7 +98,7 @@ public sealed partial class EditorWindow
             () => ChosenConnection() is null ? Refusals.NoDatabaseConnection : PersonsOwn());
         Add(AppActions.DatabaseConnectionRemove, "Remove Database Connection…", RemoveDatabaseConnectionAsync,
             () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : controller.InTransaction(chosen) ? Refusals.TransactionOpen : PersonsOwn());
-        // Opening shows what a connection holds and asks nothing of itself: a question on the way (a tunnel's host key) is the person's (AgentAsks).
+        // Opening shows what a connection holds and asks nothing of itself: a question on the way (a tunnel's host key) is the person's.
         Add(AppActions.DatabaseOpenTable, "Open Table Data", OpenDatabaseTableAsync,
             () => databaseExplorer?.Chosen is not { Table: not null } chosen ? Refusals.NoDatabaseTable : WhyNotOpened(chosen.Source),
             // What a table holds, by the kind of its database: a Redis key's value, a collection's documents.

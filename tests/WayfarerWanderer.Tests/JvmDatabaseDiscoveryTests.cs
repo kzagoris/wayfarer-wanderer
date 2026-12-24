@@ -10,10 +10,10 @@ public sealed class JvmDatabaseDiscoveryTests
 {
     [Theory]
     [InlineData("jdbc:postgresql://localhost:5433/shop", DatabaseKind.Postgres, "Host=localhost;Port=5433;Database=shop;Username=app;Password=pw")]
-    [InlineData("jdbc:postgresql://db.example.com/shop?user=own&password=a%26b&sslmode=verify-full&currentSchema=sales", DatabaseKind.Postgres,
-        "Host=db.example.com;Database=shop;Username=own;Password=a&b;SSL Mode=verifyfull;Search Path=sales")]
+    [InlineData("jdbc:postgresql://db.example.com/shop?user=own&password=a%26b&currentSchema=sales", DatabaseKind.Postgres,
+        "Host=db.example.com;Database=shop;Username=own;Password=a&b;Search Path=sales")]
     [InlineData("jdbc:postgresql://one:5432,two:5432/shop", DatabaseKind.Postgres, "Host=one;Port=5432;Database=shop;Username=app;Password=pw")]
-    [InlineData("jdbc:mysql://localhost:3306/shop?useSSL=false", DatabaseKind.MySql, "Server=localhost;Port=3306;Database=shop;User ID=app;Password=pw")]
+    [InlineData("jdbc:mysql://localhost:3306/shop?useUnicode=true", DatabaseKind.MySql, "Server=localhost;Port=3306;Database=shop;User ID=app;Password=pw")]
     [InlineData("jdbc:mariadb://localhost/shop", DatabaseKind.MySql, "Server=localhost;Database=shop;User ID=app;Password=pw")]
     [InlineData("jdbc:sqlserver://localhost:1433;databaseName=shop;encrypt=true;trustServerCertificate=true", DatabaseKind.SqlServer,
         "Data Source=localhost,1433;Initial Catalog=shop;User ID=app;Password=pw;Encrypt=true;TrustServerCertificate=true")]
@@ -31,6 +31,47 @@ public sealed class JvmDatabaseDiscoveryTests
         DbConnectionStringBuilder got = new() { ConnectionString = read.Value.Connection };
         Assert.True(wanted.EquivalentTo(got), read.Value.Connection);
     }
+
+    /// <summary>No connection is held to less than its URL asks: what one says of SSL reaches the driver, one not known as the
+    /// most.</summary>
+    [Theory]
+    [InlineData("jdbc:postgresql://db/shop", SslChoice.Driver)]
+    [InlineData("jdbc:postgresql://db/shop?sslmode=disable", SslChoice.Off)]
+    [InlineData("jdbc:postgresql://db/shop?sslmode=require", SslChoice.Required)]
+    [InlineData("jdbc:postgresql://db/shop?sslmode=verify-ca", SslChoice.VerifyAuthority)]
+    [InlineData("jdbc:postgresql://db/shop?sslmode=verify-full", SslChoice.VerifyHost)]
+    [InlineData("jdbc:postgresql://db/shop?ssl=true", SslChoice.VerifyHost)]
+    [InlineData("jdbc:postgresql://db/shop?sslmode=something-new", SslChoice.VerifyHost)]
+    [InlineData("jdbc:redshift://db/dev?ssl=true", SslChoice.VerifyAuthority)]
+    [InlineData("jdbc:mysql://db/shop?useSSL=false", SslChoice.Off)]
+    [InlineData("jdbc:mysql://db/shop?useSSL=true&requireSSL=true", SslChoice.Required)]
+    [InlineData("jdbc:mysql://db/shop?useSSL=true&verifyServerCertificate=true", SslChoice.VerifyAuthority)]
+    [InlineData("jdbc:mysql://db/shop?sslMode=VERIFY_IDENTITY", SslChoice.VerifyHost)]
+    [InlineData("jdbc:mariadb://db/shop?sslMode=trust", SslChoice.Required)]
+    [InlineData("jdbc:mariadb://db/shop?useSsl=true", SslChoice.VerifyHost)]
+    [InlineData("jdbc:netezza://db/shop?securityLevel=onlySecured", SslChoice.Required)]
+    public void AUrlsSslReachesTheDriver(string url, SslChoice choice)
+    {
+        (DatabaseKind kind, string connection) = JdbcUrls.Read(url, "app", "pw")!.Value;
+        Assert.Equal(choice, DatabaseSsl.Of(kind, connection).Choice);
+    }
+
+    [Theory]
+    [InlineData("jdbc:clickhouse:https://db:8443/shop", true)]
+    [InlineData("jdbc:clickhouse://db:8443/shop?ssl=true", true)]
+    [InlineData("jdbc:clickhouse:http://db:8123/shop", false)]
+    [InlineData("jdbc:ch://db/shop?sslmode=none", false)]
+    public void AClickHouseUrlOverHttpsStaysSo(string url, bool secured) =>
+        Assert.Equal(secured ? "https" : null, DatabaseKinds.Value(JdbcUrls.Read(url)!.Value.Connection, "Protocol"));
+
+    /// <summary>A text run as SQL inside a function hides what it does from a reading of the statement, so an agent's is no
+    /// read.</summary>
+    [Theory]
+    [InlineData("select query_to_xml('select pg_terminate_backend(1)', true, false, '')")]
+    [InlineData("select pg_catalog.\"query_to_xml\"('select 1', true, false, '')")]
+    [InlineData("select * from ts_stat('select lo_unlink(1)')")]
+    [InlineData("select * from crosstab('select 1') as t(a int)")]
+    public void AFunctionThatRunsATextIsNoRead(string sql) => Assert.True(SqlText.EffectOf(sql, DatabaseKind.Postgres, true) > SqlEffect.Reads);
 
     [Theory]
     [InlineData("jdbc:h2:mem:test")]

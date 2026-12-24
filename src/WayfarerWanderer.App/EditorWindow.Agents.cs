@@ -191,7 +191,8 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Why an agent may not open <paramref name="opening"/> in place of the folder open now, or null: a file open
-    /// here has unsaved changes, which leaving the folder closes unsaved. The person saves them, or opens it themselves.</summary>
+    /// here has unsaved changes, a table's not submitted and a console's open transaction among them, which leaving the
+    /// folder closes unsaved. The person saves them, or opens it themselves.</summary>
     internal string? UnsavedForAgent(string opening) => UnsavedForAgent($"opening {opening}", "open again");
 
     /// <summary>Why an agent may not run <paramref name="action"/>, or null: it closes the project or every window, and a file
@@ -206,7 +207,7 @@ public sealed partial class EditorWindow
 
     private string? UnsavedForAgent(string leaving, string again)
     {
-        List<string> unsaved = [.. documents.Values.Where(d => d.IsModified).Select(d => Path.GetFileName(d.Path))];
+        List<string> unsaved = [.. documents.Values.Where(d => d.IsModified || d.HasPending || database?.ConsoleOf(d.Path) is { InTransaction: true }).Select(d => d.Name)];
         if (unsaved.Count == 0)
         {
             return null;

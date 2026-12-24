@@ -125,7 +125,7 @@ public class McpWindowTests
                 McpTools.Definition, McpTools.Usages, McpTools.Hierarchy, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles,
                 McpTools.Output, McpTools.TestsList, McpTools.DebugState, McpTools.LibrarySearch, McpTools.Jdks, McpTools.JavaImportStatus,
                 McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
-                McpTools.LocalHistory,
+                McpTools.LocalHistory, McpTools.Database,
                 McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot];
             string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess, McpTools.LocalHistoryLabel];
             string[] asking = [McpTools.SaveAll, McpTools.Stop, McpTools.DebugStep, McpTools.DebugContinue, McpTools.DebugPause,

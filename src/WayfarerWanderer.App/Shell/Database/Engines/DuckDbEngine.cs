@@ -4,7 +4,7 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.App.Shell.Database;
 
-/// <summary>DuckDB: a file of its own, or a database in memory, through DuckDB.NET and the engine Wayfarer downloads.</summary>
+/// <summary>DuckDB: a file of its own, or a database in memory, through DuckDB.NET and the engine Wayfarer carries.</summary>
 public sealed partial class DuckDbEngine : SqlEngine
 {
     public override DatabaseKind Kind => DatabaseKind.DuckDb;

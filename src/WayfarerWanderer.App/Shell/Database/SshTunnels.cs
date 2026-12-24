@@ -70,16 +70,19 @@ public static class SshFiles
     private static bool Succeeds(string command) =>
         Task.Run(async () => (await ChildProcesses.RunAsync(Shell(command), limit: TimeSpan.FromSeconds(30))).Succeeded).GetAwaiter().GetResult();
 
-    /// <summary>How a command of ssh's configuration is started: by /bin/sh, or on Windows as its words name a program (a
-    /// batch file's through cmd.exe, as every child's is).</summary>
+    /// <summary>How a command of ssh's configuration is started, in the person's home: by /bin/sh, or on Windows as its words
+    /// name a program (a batch file's through cmd.exe, as every child's is). One named without its folder is the PATH's alone,
+    /// as Windows would look in the IDE's own folder first, which may be a project's with a program of that name.</summary>
     public static System.Diagnostics.ProcessStartInfo Shell(string command)
     {
         if (!OperatingSystem.IsWindows())
         {
-            return ChildProcesses.Command("/bin/sh", ["-c", command]);
+            return ChildProcesses.Command("/bin/sh", ["-c", command], Home);
         }
         IReadOnlyList<string> words = SshConfig.Words(command);
-        return ChildProcesses.Command(words.Count > 0 ? words[0] : command, words.Skip(1));
+        string named = words.Count > 0 ? words[0] : command;
+        string program = Path.IsPathFullyQualified(named) ? named : Programs.Command(named) ?? Path.Combine(Home, named);
+        return ChildProcesses.Command(program, words.Skip(1), Home);
     }
 
     /// <summary>Whether a local address stands in one of the networks a Match localnetwork lists (CIDR, comma separated).</summary>
