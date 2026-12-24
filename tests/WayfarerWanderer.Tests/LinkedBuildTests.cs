@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Passenger.Core;
 using WayfarerWanderer.Jvm;
@@ -122,6 +123,10 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         return Slice(imports, route)!;
     }
 
+    /// <summary>Until an evaluation was asked for. A link's import begins on a thread of its own, so of two links made one right after the
+    /// other the second may be evaluated first.</summary>
+    private Task EvaluatedAsync() => Wait.UntilAsync(() => !asked.IsEmpty, "the first link's evaluation", limit: Long);
+
     private static Dictionary<string, string> Bytes(string folder) => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
         .ToDictionary(file => file, file => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))), StringComparer.Ordinal);
 
@@ -140,6 +145,7 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         Maven(In("server"), "core");
         LinkedImports imports = Imports();
         Assert.Null((await imports.LinkAsync(In("desktop"), null, Cancel)).Refusal?.Reason);
+        await EvaluatedAsync();
         WorkspaceSlice server = await LinkAsync(imports, "server"), desktop = Slice(imports, "desktop")!;
         Assert.Equal(["desktop", "server"], Asked());
         Assert.Null(await imports.OpenAsync(Cancel));
@@ -469,6 +475,7 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         {
             string first = moment == "waiting" ? "other" : "going", second = moment == "waiting" ? "going" : "other";
             Assert.Null((await imports.LinkAsync(In(first), null, Cancel)).Refusal?.Reason);
+            await EvaluatedAsync();
             if (held is not null) await Wait.UntilAsync(() => held.Beats > 2, limit: Long);
             Assert.Null((await imports.LinkAsync(In(second), null, Cancel)).Refusal?.Reason);
             if (moment == "writing")
@@ -881,13 +888,28 @@ public sealed class LinkedBuildTests : IAsyncLifetime
     private static Holding HoldGradle(string folder)
     {
         string settings = Path.Combine(folder, "settings.gradle");
-        File.AppendAllText(settings, "\nfor (int beat = 0; beat < 1200 && !new File(settingsDir, 'go.txt').exists(); beat++) { new File(settingsDir, 'beats.txt') << '.'; Thread.sleep(100) }\n");
+        File.AppendAllText(settings, "\nnew File(settingsDir, 'daemon.txt').text = ProcessHandle.current().pid().toString()\nfor (int beat = 0; beat < 1200 && !new File(settingsDir, 'go.txt').exists(); beat++) { new File(settingsDir, 'beats.txt') << '.'; Thread.sleep(100) }\n");
         return new(Path.Combine(folder, "beats.txt"), Path.Combine(folder, "go.txt"));
     }
 
-    /// <summary>What was running writes no more. It wrote ten times a second, or once.</summary>
+    private static bool IsRunning(int process)
+    {
+        try
+        {
+            using Process running = Process.GetProcessById(process);
+            return !running.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>What was running writes no more. It wrote ten times a second, or once. Gradle's daemon, which ran the script and is
+    /// stopped as the script heeds no cancel, is gone already: as long as it is there, so may the script be.</summary>
     private static async Task StopsAsync(Holding held)
     {
+        if (held.Daemon is { } daemon) Assert.False(IsRunning(daemon), $"the build's daemon {daemon} still ran after the build was to have stopped");
         int beats = held.Beats;
         Assert.True(beats > 2);
         await Wait.ForAsync(TimeSpan.FromSeconds(2.5), "whether a script goes on is seen by what it writes", Cancel);

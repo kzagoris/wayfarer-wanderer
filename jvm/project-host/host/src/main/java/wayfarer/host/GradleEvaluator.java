@@ -54,7 +54,8 @@ final class GradleEvaluator {
     static final GradleVersion MINIMUM = GradleVersion.version("8.0");
 
     private final Map<Path, ProjectConnection> connections = new ConcurrentHashMap<>();
-    private volatile Path initScript;
+    /** The init script of each workspace, which says for it alone what daemon it runs in. */
+    private final Map<Path, Path> initScripts = new HashMap<>();
 
     /** The most projects that may fail before the build does: each is another evaluation. */
     private static final int MOST_FAILED = 10;
@@ -85,7 +86,8 @@ final class GradleEvaluator {
             GradleVersion version = GradleVersion.version(environment.getGradle().getGradleVersion());
             refuseOld(version);
             Protocol.Jvm importJvm = Jvms.at(environment.getJava().getJavaHome().toPath());
-            List<String> arguments = new ArrayList<>(List.of("--init-script", initScript().toString()));
+            Path script = initScript(root), daemon = StoppedDaemon.saidBy(script);
+            List<String> arguments = new ArrayList<>(List.of("--init-script", script.toString()));
             // What is no variant's name goes nowhere from here, not into the reason either.
             String variant = params.androidVariant() != null && params.androidVariantProblem() == null && VARIANT_NAME.matcher(params.androidVariant()).matches()
                     ? params.androidVariant() : null;
@@ -121,6 +123,9 @@ final class GradleEvaluator {
                 try {
                     models = context.cancellation().outwait(action::run);
                 } catch (GradleConnectionException failure) {
+                    if (context.cancellation().isCancelled() && StoppedDaemon.is(failure)) {
+                        StoppedDaemon.awaitEnd(daemon);
+                    }
                     context.cancellation().throwIfCancelled();
                     String project = failure.getClass().getSimpleName().contains("Cancel") ? null : failedProject(failure);
                     if (project == null || failed.containsKey(project) || failed.size() == MOST_FAILED) {
@@ -129,6 +134,9 @@ final class GradleEvaluator {
                     }
                     failed.put(project, failure);
                     reports.step("Evaluating the build without " + String.join(", ", failed.keySet()));
+                } finally {
+                    // The next build may have another daemon, and may say none.
+                    deleteQuietly(daemon);
                 }
             }
             List<Protocol.BuildTarget> targets = new ArrayList<>();
@@ -389,19 +397,16 @@ final class GradleEvaluator {
         return inputs;
     }
 
-    /** The init script, written once per host: it puts the staged gradle-model.jar on the build's init classpath. */
-    private Path initScript() {
-        Path script = initScript;
-        if (script != null && Files.isRegularFile(script)) {
-            return script;
-        }
-        synchronized (this) {
-            if (initScript != null && Files.isRegularFile(initScript)) {
-                return initScript;
+    /** The init script, written once per workspace and host: it puts the staged gradle-model.jar on the build's init classpath. */
+    private Path initScript(Path root) {
+        synchronized (initScripts) {
+            Path script = initScripts.get(root);
+            if (script != null && Files.isRegularFile(script)) {
+                return script;
             }
             Path jar = Stage.folder().resolve("lib").resolve("gradle-model.jar");
             String path = jar.toAbsolutePath().toString().replace("\\", "/");
-            String text = "initscript {\n"
+            String model = "initscript {\n"
                     + "    dependencies { classpath files('" + path.replace("'", "\\'") + "') }\n"
                     + "}\n"
                     + "// Wayfarer Wanderer: registers the builder of its project model in each project (the registry is per project).\n"
@@ -416,9 +421,9 @@ final class GradleEvaluator {
                     + "}\n";
             try {
                 Path written = Files.createTempFile("wayfarer-model-", ".gradle");
-                Files.writeString(written, text, StandardCharsets.UTF_8);
+                Files.writeString(written, model + StoppedDaemon.saying(written), StandardCharsets.UTF_8);
                 written.toFile().deleteOnExit();
-                initScript = written;
+                initScripts.put(root, written);
                 return written;
             } catch (IOException failure) {
                 throw new Problems.Problem("the project host could not write its Gradle init script: " + failure.getMessage(), failure);
@@ -437,6 +442,14 @@ final class GradleEvaluator {
         }
         String detail = messages.isEmpty() ? failure.getClass().getSimpleName() : String.join(" > ", messages.subList(Math.max(0, messages.size() - 3), messages.size()));
         return "Gradle could not evaluate " + root + ": " + detail;
+    }
+
+    private static void deleteQuietly(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException ignored) {
+            // Written anew by the next build.
+        }
     }
 
     private static void closeQuietly(OutputStream output) {

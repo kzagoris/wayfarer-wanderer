@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Passenger.Core;
 using WayfarerWanderer.Jvm;
@@ -1598,6 +1599,9 @@ public sealed class WorkspaceImportTests
                 }
             }
         }
+
+        /// <summary>The process that runs the script, where the script says it.</summary>
+        public int? Daemon => Path.Combine(Path.GetDirectoryName(beats)!, "daemon.txt") is var said && File.Exists(said) ? int.Parse(File.ReadAllText(said), CultureInfo.InvariantCulture) : null;
 
         public void Release() => File.WriteAllText(go, "");
     }

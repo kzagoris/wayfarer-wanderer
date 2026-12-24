@@ -47,6 +47,7 @@ internal static class TestRun
         {
             return;
         }
+        KeepThreadsFree();
         RemoveDeadRuns();
         held = new FileStream(Path.Combine(Root, LockName), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         Directory.CreateDirectory(StateOf(Root));
@@ -63,6 +64,17 @@ internal static class TestRun
             held.Dispose();
             TryRemove(Root);
         };
+    }
+
+    /// <summary>Has the thread pool start threads at once for the work of tests beside those that wait. Avalonia's test case holds
+    /// the pool's thread it runs on until its test has run, and window tests run one at a time on the one UI thread: with a class
+    /// of them for each processor, as xunit runs at once, that is every thread the pool starts without delay. It then adds one
+    /// or two a second, and whatever else runs in the process stood still for up to 20 s: a stand-in server did not answer, and a
+    /// limit of a few seconds ran out.</summary>
+    private static void KeepThreadsFree()
+    {
+        ThreadPool.GetMinThreads(out int workers, out int completions);
+        ThreadPool.SetMinThreads(Math.Max(workers, Environment.ProcessorCount * 4), completions);
     }
 
     private static string StateOf(string root) => Path.Combine(root, "state");

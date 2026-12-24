@@ -538,6 +538,8 @@ public sealed class JvmProjectHost : IAsyncDisposable
         }
         Fail($"The JVM project host was ended: {why}.", hostEnded: true);
         End(process, tree: !answered);
+        // A kill returns before the process has ended.
+        await WaitForExitAsync().ConfigureAwait(false);
 
         async Task CancelledAsync()
         {
