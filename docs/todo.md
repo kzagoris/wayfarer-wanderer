@@ -204,6 +204,23 @@ Each failed once in a full run in seven processes and passed alone three times; 
   of Avalonia's own test runner, in 1 ms and before the test's code. See whether its dispatcher is still another thread's as a session starts, and whether a newer Avalonia has it.
 - `JvmProfilingIntegrationTests.AnAttachedJvmOutlivesItsRecordingHoweverThatEnds`: `The program did not answer jcmd in time`. The time limit is a fixed one, too short for a loaded machine.
 
+## Import progress may show the password of a repository's address (2026-12-24)
+
+`ImportReports.status` hands Gradle's own description of a step to the app as it is, and `ProjectHost` raises it as `Stepped`, which the status bar
+shows: `Download http://someone:hunter2@127.0.0.1:59403/ke…`. Lines the build prints go through `Redaction` first, and a step of `download` names the
+file alone; this one text goes through neither.
+
+- **Seen** in `KotlinVariantImportTests.OfflineAMultiplatformModuleSaysWhatItLacks`, once in a full run in parallel processes; it passed alone after.
+  Given such a description directly, `status` hands on the password every time. What hides it as a rule is that a description is dropped while a download
+  is known to be under way, or less than 200 ms after the last step.
+- **To do:** `Redaction.of` in `status`, as for printed lines, and a test of it in `ImportReportsTest` that does not wait for Gradle's timing.
+
+## A test that fails in a folder with "passenger" in its path (2026-12-24)
+
+`AgentConnectTests.TheAgentsFoundAreOfferedOnceAndDontAskAgainIsForGood` looks for the word in all the dialog says, and the dialog shows the path of
+the program it would write, so it fails in a worktree named after a Passenger port. The same commit passes elsewhere. The path should be left out of what
+it looks through.
+
 ## Trust taken back in a folder without linked builds: the import's build tool may go on (2026-12-24)
 
 `ProjectHosts.EndServingAsync` kills the project host's own process (`JvmProjectHost.End`), so what it had started is nobody's any more: Maven's `mvnw.cmd` was seen alive 15 seconds
