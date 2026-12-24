@@ -87,10 +87,13 @@ public sealed class FocusRing : Control
             return;
         }
         (Rect edge, double radius) = Surrounds();
-        // Within the window, where an edge at its side would cut the ring.
-        Rect? within = TopLevel.GetTopLevel(this) is { } top && this.TranslatePoint(default, top) is { } at ? new Rect(-at.X, -at.Y, top.Bounds.Width, top.Bounds.Height) : null;
-        Draw(context, edge, radius, brush, within);
+        Draw(context, edge, radius, brush, WindowHere());
     }
+
+    /// <summary>The window in the ring's own coordinates, whatever scale the interface is drawn at: an edge at its side would
+    /// cut the ring.</summary>
+    internal Rect? WindowHere() =>
+        TopLevel.GetTopLevel(this) is { } top && top.TransformToVisual(this) is { } here ? new Rect(top.Bounds.Size).TransformToAABB(here) : null;
 
     /// <summary>The ring round an edge of <paramref name="radius"/>, as every control's is drawn: by its adorner, or by a
     /// control drawing what has the keys inside it itself (a card's link); kept whole <paramref name="within"/> where given,

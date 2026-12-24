@@ -48,6 +48,18 @@ public sealed class TreeInSightTests
                 Settle();
                 Assert.True(Math.Abs(PlaceOf(30) - stood) < 1, $"With {change} the row looked at stands at {PlaceOf(30)}, where it stood at {stood}");
             }
+            if (!chosen)
+            {
+                // The view's top right on a row's edge: a row put in there comes above it.
+                double height = tree.ContainerFromItem(rows.First(r => r.Number == 30))!.Bounds.Height;
+                int first = (int)(tree.Scroll!.Offset.Y / height);
+                tree.Scroll.Offset = new Vector(0, first * height);
+                Settle();
+                stood = PlaceOf(30);
+                rows.InsertRange(first, [new Row(105)]);
+                Settle();
+                Assert.True(Math.Abs(PlaceOf(30) - stood) < 1, $"With a row put in at the view's top the row looked at stands at {PlaceOf(30)}, where it stood at {stood}");
+            }
             // None chosen, which a list scrolls to as its place among the rows changes.
             tree.SelectedIndex = -1;
             tree.Scroll!.Offset = default;

@@ -648,10 +648,20 @@ public sealed class FindInFilesTests : IDisposable
             kept.Text = "Hello";
             FindInFilesPopup turned = window.ShowFindInFiles(!replace)!;
             Assert.Equal(asked with { Text = "Hello" }, turned.Query);
-            turned.GiveUp();
+            // Emptied, it stays empty.
+            turned.Text = string.Empty;
+            FindInFilesPopup emptied = window.ShowFindInFiles(replace)!;
+            Assert.Equal(asked with { Text = string.Empty }, emptied.Query);
+            emptied.Text = "Hello";
+            emptied.GiveUp();
 
             await window.OpenWorkspaceAsync(other, TestContext.Current.CancellationToken);
-            Assert.Equal(new SearchQuery(string.Empty), window.ShowFindInFiles(replace)!.Query);
+            FindInFilesPopup elsewhere = window.ShowFindInFiles(replace)!;
+            Assert.Equal(new SearchQuery(string.Empty), elsewhere.Query);
+            elsewhere.Text = "nothing";
+            elsewhere.GiveUp();
+            await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+            Assert.Equal(asked with { Text = "Hello" }, window.ShowFindInFiles(replace)!.Query);
         }
         finally
         {

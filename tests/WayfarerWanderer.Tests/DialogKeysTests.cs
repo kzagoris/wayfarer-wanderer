@@ -124,6 +124,28 @@ public sealed class DialogKeysTests
         }
     }
 
+    /// <summary>The ring is kept within the window at whatever scale the interface is drawn.</summary>
+    [AvaloniaFact]
+    public void TheFocusRingKnowsItsWindowInItsOwnScale()
+    {
+        FocusRing ring = new() { Width = 50, Height = 20, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top, Margin = new Thickness(10, 5, 0, 0) };
+        LayoutTransformControl scaled = new() { LayoutTransform = new Avalonia.Media.ScaleTransform(2, 2), Child = new Panel { Children = { ring } } };
+        Window window = new() { Width = 400, Height = 200, Content = scaled };
+        window.Show();
+        try
+        {
+            Settle(window);
+            Rect here = ring.WindowHere()!.Value;
+            Point at = ring.TranslatePoint(default, window)!.Value;
+            Assert.Equal(new Size(200, 100), here.Size);
+            Assert.Equal((-at.X / 2, -at.Y / 2), (here.X, here.Y));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     /// <summary>Right (Down where the buttons stand one under another) takes the keys to the next button that can act as they
     /// stand, round from the last to the first, Left (Up) back, the ring showing and nothing pressed; a field keeps its
     /// arrows.</summary>

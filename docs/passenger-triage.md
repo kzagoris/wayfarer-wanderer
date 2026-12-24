@@ -32,7 +32,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Menu keys everywhere (`c2cdba775`, 2026-12-24)** — The menu key and Shift+F10 open the menu of what has the keys as they go down, in the window, dialogs and the terminal (`MenuKeys`). Wayfarer’s window hears them after its keymap, so IntelliJ IDEA’s Shift+F10 still runs the program.
 
-- **Find in Files starts from what Find in the file does (`fb7efa5c0`, 2026-12-24)** — A selection on one line as it is, else the caret’s word, else the folder’s last search with its choices. Find turned to Replace, or back, goes on with what it was asked. The last search is kept while the window is open, as the scope and the mask are, not across a restart. Go to File and Go to Symbol still start from one selected word.
+- **Find in Files starts from what Find in the file does (`fb7efa5c0`, 2026-12-24)** — A selection on one line as it is, else the caret’s word, else the folder’s last search with its choices. Find turned to Replace, or back, goes on with what it was asked. Each folder’s last search is kept while the window is open, as the scope and the mask are, not across a restart. Go to File and Go to Symbol still start from one selected word.
 
 - **Menus as wide as their commands need, the arrow over popups (`35a127417`, `c67eacd14`, 2026-12-24)** — `MenuRows` lays out every menu. Without `Words`, an item counts as a name (stopping at 442 px) when its title quotes one or it shows no keys. The English main menu already fitted, so this shows with long shortcuts and small windows.
 

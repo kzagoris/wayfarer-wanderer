@@ -34,8 +34,8 @@ public sealed partial class EditorWindow
     private readonly List<string> findDirectories = [];
     private readonly List<string> findMasks = [];
 
-    /// <summary>What was looked for last, and the folder it was looked for in: another folder starts on nothing.</summary>
-    private (string Root, SearchQuery Query)? findLast;
+    /// <summary>What was looked for last in each folder opened.</summary>
+    private readonly Dictionary<string, SearchQuery> findLast = new(PathNames.Comparer);
 
     private void AddFindInFiles()
     {
@@ -86,7 +86,7 @@ public sealed partial class EditorWindow
             return null;
         }
         // Find turned to Replace, or back, goes on with what it was asked.
-        SearchQuery? turned = SearchShown is FindInFilesPopup { Query: { Text.Length: > 0 } asked } ? asked : null;
+        SearchQuery? turned = SearchShown is FindInFilesPopup open ? open.Query : null;
         // The popup closed last stays, hidden, until the next is shown: let go now, it leaves what it was asked to this one.
         CloseSearch(focusEditor: false);
         searchLayer.Children.Clear();
@@ -99,7 +99,10 @@ public sealed partial class EditorWindow
         popup.DetachedFromVisualTree += (_, _) =>
         {
             KeepFindScope(popup.Scope, closing: true);
-            findLast = popup.Query is { Text.Length: > 0 } query ? (root, query) : findLast;
+            if (popup.Query is { Text.Length: > 0 } query)
+            {
+                findLast[root] = query;
+            }
         };
         popup.ReplaceRequested += (_, asked) => IdeErrors.Observe(ReplaceAllAsync(popup, asked));
         ShowSearch(popup, popup, match =>
@@ -123,7 +126,7 @@ public sealed partial class EditorWindow
     /// looked for as it is written, else what was looked for last in the folder, with the choices it was looked for with.</summary>
     private SearchQuery FindStart(string root) =>
         Editor.IsVisible && SourcePath is not null && Shell.Editors.FindBar.Seeding(Editor) is { } at ? new SearchQuery(Editor.Document.Snapshot.GetText(at))
-            : findLast is { } last && PathNames.Same(last.Root, root) ? last.Query : new SearchQuery(string.Empty);
+            : findLast.TryGetValue(root, out SearchQuery last) ? last : new SearchQuery(string.Empty);
 
     private void OpenSearchMatch(SearchMatch match)
     {
