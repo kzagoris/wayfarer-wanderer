@@ -471,8 +471,33 @@ public sealed class ContainersTests : IDisposable
     }
 
     [Fact]
+    public void ASecretIsMaskedWhateverStandsBeforeIt()
+    {
+        string[] secrets =
+        [
+            "PASSWORD=hunter22", "PASSWORD = hunter22", "PASSWORD=\"hunter22 hunter22\"", "PASSWORD='hunter22 hunter22'", "\"password\":\"hunter22 hunter22\"", "'password': 'hunter22'",
+            "--password hunter22", "--password=hunter22", "--password \"hunter22 hunter22\"", "-Dspring.datasource.password=hunter22", "postgres://app:hunter22@db/shop", "Authorization: Bearer hunter22",
+        ];
+        string[] before =
+        [
+            "", "A=1 ", "A= ", "A=", "--env=", "--env ", "-e ", "TOKEN= ", "TOKEN=\"\" ", "MSG=\"TOKEN=\" ", "MSG='TOKEN=' ", "MSG=\"it's\" ", "MSG=\"--token\" ", "--name \"--token\" ", "--token --verbose ",
+            "\"a\":\"TOKEN=\",", "\"token\": ", "{\"a\": 'x', ", "sh -c \"run ", "sh -c 'run ", "A=\"B='TOKEN=' ", "x=\"open ", "x='open ", "http://host:80/?a=1 ", "a;b=", "; ",
+        ];
+        Assert.All(before.SelectMany(b => secrets.Select(s => b + s)), line =>
+        {
+            Assert.DoesNotContain("hunter", ContainerSecrets.InSaid(line), StringComparison.Ordinal);
+            Assert.DoesNotContain("hunter", ContainerSecrets.Shown("OPTS", line), StringComparison.Ordinal);
+        });
+        // What holds none is as it was written.
+        Assert.All(["A=1 B=\"two words\" --port 80", "MSG=\"it's\" {\"a\": 'x'}", "GET http://host:80/?a=1 200", "sh -c \"run --port 80\""], line => Assert.Equal(line, ContainerSecrets.InSaid(line)));
+    }
+
+    [Fact]
     public void WhatAContainerWritesIsMaskedInBoundedTime()
     {
+        // Many long lines are held to as well, in a variable's value as in a message.
+        string many = string.Concat(Enumerable.Repeat(string.Concat(Enumerable.Repeat("a-", 2500)) + "=\n", 400));
+        Assert.InRange(ContainerSecrets.Shown("OPTS", many).Length, 1, 70_000);
         // Read whole, a line like either took hours: the masks' time grows with the square of its length.
         foreach (string hostile in (string[])["a" + new string(' ', 1_000_000) + ":-", string.Concat(Enumerable.Repeat("a-", 500_000)) + "="])
         {

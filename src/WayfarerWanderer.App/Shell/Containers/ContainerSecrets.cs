@@ -63,7 +63,7 @@ public static partial class ContainerSecrets
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.:");
 
     /// <summary>What a flag in what a program said begins after, as <see cref="FlagValue"/> reads it.</summary>
-    private static readonly SearchValues<char> BeforeFlag = SearchValues.Create(" \t\"'`([{");
+    private static readonly SearchValues<char> BeforeFlag = SearchValues.Create(" \t\"'`([{=");
 
     /// <summary>The longest name read on the stack; a longer one is read in a rented buffer.</summary>
     private const int OnStack = 128;
@@ -230,7 +230,7 @@ public static partial class ContainerSecrets
 
     /// <summary>A variable's value as it is shown: one whose name says nothing is masked as what a program said is, since it
     /// may be options that hold a secret (<c>JAVA_OPTS=-Dserver.port=80 -Dspring.datasource.password=…</c>).</summary>
-    public static string Shown(string name, string value) => value.Length > 0 && Secret(name) ? Masked : InLines(value);
+    public static string Shown(string name, string value) => value.Length > 0 && Secret(name) ? Masked : InText(value);
 
     /// <summary>A value whose name says nothing, as it is shown: a URL's password, and a URL's query part and a connection
     /// string's part named as a secret's, masked, the rest as it is (the value itself when nothing is).</summary>
@@ -328,16 +328,18 @@ public static partial class ContainerSecrets
     public static Func<string, string> Masking(string? folder = null, IEnumerable<string>? known = null)
     {
         Func<string, string> whole = KnownMasked(folder, known);
-        return said =>
+        return said => InText(whole(said));
+    }
+
+    /// <summary>A text masked line by line, its first lines alone where it is longer than <see cref="MostRead"/>, saying so.</summary>
+    private static string InText(string text)
+    {
+        if (text.Length <= MostRead)
         {
-            string bare = whole(said);
-            if (bare.Length <= MostRead)
-            {
-                return InLines(bare);
-            }
-            int end = bare.LastIndexOf('\n', MostRead) is var line and > 0 ? line : MostRead;
-            return $"{InLines(bare[..end])}\n… ({Numbers.Said(bare.Length - end)} more characters left out)";
-        };
+            return InLines(text);
+        }
+        int end = text.LastIndexOf('\n', MostRead) is var line and > 0 ? line : MostRead;
+        return $"{InLines(text[..end])}\n… ({Numbers.Said(text.Length - end)} more characters left out)";
     }
 
     /// <summary>The end of what a container or a command in one wrote, from the start of a line, at most
@@ -412,64 +414,101 @@ public static partial class ContainerSecrets
     {
         // A Bearer's token first, which a NAME=value would otherwise leave after the scheme it masked.
         string valued = InValue(line);
-        string bare = InAssignments(valued);
-        bare = Member().Replace(bare, pair => Secret(pair.Groups["name"].Value) ? $"{pair.Groups["head"].Value}{Quoted(pair.Groups["value"].Value)}" : pair.Value);
-        bare = FlagValue().Replace(bare, value => SecretFlag(value.Groups["flag"].ValueSpan) && value.Value is not ("\"\"" or "''") && !Flag(value.ValueSpan)
-            ? Quoted(value.Value) : value.Value);
+        string bare = InNamed(valued);
         bare = AuthorizationHeader().Replace(bare, $"${{head}}{Masked}");
         return UrlUser().Replace(bare, $"${{scheme}}{Masked}@");
     }
 
-    /// <summary>A line with the value of each <c>NAME=value</c> that holds a secret masked.</summary>
-    private static string InAssignments(string line)
+    /// <summary>A line with each value masked whose name before it says it is a secret (<see cref="Named"/>).</summary>
+    private static string InNamed(string line)
     {
-        StringBuilder? shown = null;
-        int from = 0;
-        for (int at = 0; NextSecret(line, ref at, out Range value);)
+        if (Named(line) is not { } found)
         {
-            (int start, int length) = value.GetOffsetAndLength(line.Length);
-            (shown ??= new StringBuilder(line.Length)).Append(line, from, start - from).Append(Quoted(line.Substring(start, length)));
-            from = start + length;
+            return line;
         }
-        return shown?.Append(line, from, line.Length - from).ToString() ?? line;
+        found.Sort();
+        StringBuilder shown = new(line.Length);
+        int from = 0;
+        for (int i = 0; i < found.Count;)
+        {
+            // Values that overlap or touch are one.
+            (int start, int end) = found[i++];
+            for (; i < found.Count && found[i].Start <= end; i++)
+            {
+                end = Math.Max(end, found[i].End);
+            }
+            shown.Append(line, from, start - from).Append(Quoted(line[start..end]));
+            from = end;
+        }
+        return shown.Append(line, from, line.Length - from).ToString();
     }
 
-    /// <summary>The value of the next <c>NAME=value</c> from <paramref name="at"/> on that holds a secret, false past the
-    /// last. One that holds none is read on in, as a value may be an assignment itself: <c>--env=DB_PASSWORD=…</c>, or the
-    /// one after an empty value (<c>HTTP_PROXY= DB_PASSWORD=…</c>).</summary>
-    private static bool NextSecret(ReadOnlySpan<char> line, ref int at, out Range value)
+    /// <summary>Where a line has a secret's value by the name before it: a <c>NAME=value</c>, a <c>"NAME": value</c> or a
+    /// <c>--NAME value</c>; null for none. Each name is looked at, one inside another's value too, since what reads as a value
+    /// may hold the next name: <c>--env=DB_PASSWORD=…</c>, <c>HTTP_PROXY= DB_PASSWORD=…</c>, <c>MSG="TOKEN=" PASSWORD="…"</c>,
+    /// <c>sh -c "login --password …"</c>. So a little more than a secret may be masked, never less.</summary>
+    private static List<(int Start, int End)>? Named(ReadOnlySpan<char> line)
     {
-        while (true)
+        List<(int Start, int End)>? found = null;
+        if (line.Contains('='))
         {
-            bool found = false;
-            foreach (ValueMatch pair in Assignment().EnumerateMatches(line, at))
+            for (int at = 0; Next(Assignment(), line, at) is var (index, end) && index >= 0;)
             {
-                found = true;
-                // Its name runs from where it begins to the space or '=' after it, its value from what follows the '='.
-                int name = pair.Index;
-                while (line[name] != '=' && !char.IsWhiteSpace(line[name]))
+                // Its name runs from where it begins to the space or '=' after it.
+                int name = index + line[index..].IndexOfAny(" \t\f\v\r=");
+                at = After(line, index, '=');
+                if (Assigned(line, index, line[index..name]))
                 {
-                    name++;
+                    (found ??= []).Add((at, end));
                 }
-                int start = pair.Index + line[pair.Index..].IndexOf('=') + 1;
-                while (char.IsWhiteSpace(line[start]))
-                {
-                    start++;
-                }
-                value = start..(pair.Index + pair.Length);
-                if (Assigned(line, pair.Index, line[pair.Index..name]))
-                {
-                    at = pair.Index + pair.Length;
-                    return true;
-                }
-                at = start;
-                break;
             }
-            if (!found)
+        }
+        if (line.Contains(':'))
+        {
+            for (int at = 0; Next(Member(), line, at) is var (index, end) && index >= 0;)
             {
-                value = default;
-                return false;
+                // Its name is between the quotes it begins with.
+                int name = index + 1 + line[(index + 1)..].IndexOf(line[index]);
+                at = After(line, name, ':');
+                if (Secret(line[(index + 1)..name]))
+                {
+                    (found ??= []).Add((at, end));
+                }
             }
+        }
+        if (line.Contains('-'))
+        {
+            for (int at = 0; Next(FlagValue(), line, at) is var (index, end) && index >= 0; at = index + 1)
+            {
+                // Its flag is the word before the spaces before it.
+                ReadOnlySpan<char> flag = line[..index].TrimEnd(" \t");
+                ReadOnlySpan<char> value = line[index..end];
+                if (SecretFlag(flag[(flag.LastIndexOfAny(BeforeFlag) + 1)..]) && value is not ("\"\"" or "''") && !Flag(value))
+                {
+                    (found ??= []).Add((index, end));
+                }
+            }
+        }
+        return found;
+
+        static (int Index, int End) Next(Regex names, ReadOnlySpan<char> line, int at)
+        {
+            foreach (ValueMatch match in names.EnumerateMatches(line, at))
+            {
+                return (match.Index, match.Index + match.Length);
+            }
+            return (-1, -1);
+        }
+
+        // Where a value begins: past the mark that follows a name, and the spaces after it.
+        static int After(ReadOnlySpan<char> line, int from, char mark)
+        {
+            int at = from + line[from..].IndexOf(mark) + 1;
+            while (char.IsWhiteSpace(line[at]))
+            {
+                at++;
+            }
+            return at;
         }
     }
 
@@ -481,47 +520,10 @@ public static partial class ContainerSecrets
     private static bool Assigned(ReadOnlySpan<char> line, int at, ReadOnlySpan<char> name) =>
         at > 0 && line[at - 1] == '-' ? FlagSecret(name) : Secret(name);
 
-    /// <summary>Whether <see cref="InLine"/> may mask something in a line: one with none of <see cref="Marks"/> only a
-    /// Bearer's or Basic's credentials or a flag's word, any other only where one of its masks finds what it masks, a name
-    /// a secret's where it asks.</summary>
-    private static bool MasksLine(ReadOnlySpan<char> line)
-    {
-        if (line.Contains('-'))
-        {
-            foreach (ValueMatch value in FlagValue().EnumerateMatches(line))
-            {
-                // Its flag is the word before the spaces before it.
-                ReadOnlySpan<char> flag = line[..value.Index].TrimEnd(" \t");
-                if (SecretFlag(flag[(flag.LastIndexOfAny(BeforeFlag) + 1)..]) && !Flag(line.Slice(value.Index, value.Length)))
-                {
-                    return true;
-                }
-            }
-        }
-        if (!line.ContainsAny(Marks))
-        {
-            return AuthorizationCredentials().IsMatch(line);
-        }
-        if (MasksInValue(line) || AuthorizationHeader().IsMatch(line) || UrlUser().IsMatch(line))
-        {
-            return true;
-        }
-        int at = 0;
-        if (NextSecret(line, ref at, out _))
-        {
-            return true;
-        }
-        foreach (ValueMatch pair in Member().EnumerateMatches(line))
-        {
-            // Its name is between the quotes it begins with.
-            ReadOnlySpan<char> found = line.Slice(pair.Index, pair.Length);
-            if (Secret(found[1..(found[1..].IndexOf(found[0]) + 1)]))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    /// <summary>Whether <see cref="InLine"/> may mask something in a line; when not, the line is shown with no copy made.</summary>
+    private static bool MasksLine(ReadOnlySpan<char> line) =>
+        (line.ContainsAny(Marks) ? MasksInValue(line) || AuthorizationHeader().IsMatch(line) || UrlUser().IsMatch(line) : AuthorizationCredentials().IsMatch(line))
+        || Named(line) is not null;
 
     /// <summary>The values a failure may echo that are known to be secrets: those given, this process's environment's whose names are a secret's, and those a folder's .env gives such
     /// names (<c>KEY=value</c>, quoted or not, after an <c>export</c> or not; a line it cannot read passed over).</summary>
@@ -680,7 +682,7 @@ public static partial class ContainerSecrets
     /// <summary>A word after a flag (<c>--name</c> or <c>-name</c> where a word begins, after <see cref="BeforeFlag"/>'s
     /// characters) in what a program said, the flag its group, the word quoted or up to what ends an
     /// <see cref="Assignment"/>'s value.</summary>
-    [GeneratedRegex("""(?<=(?:^|[ \t"'`(\[{])(?<flag>--?[A-Za-z][A-Za-z0-9_.:\-]*)[ \t]+)(?<value>"(?:[^"\\]|\\.)*"|"[^"]*"|'[^']*'|[^\s"',;&}\]]+)""")]
+    [GeneratedRegex("""(?<=(?:^|[ \t"'`(\[{=])(?<flag>--?[A-Za-z][A-Za-z0-9_.:\-]*)[ \t]+)(?<value>"(?:[^"\\]|\\.)*"|"[^"]*"|'[^']*'|[^\s"',;&}\]]+)""")]
     private static partial Regex FlagValue();
 
     /// <summary>A JSON or YAML member whose name is quoted (<c>"apiKey": "…"</c>), its value quoted, as an
