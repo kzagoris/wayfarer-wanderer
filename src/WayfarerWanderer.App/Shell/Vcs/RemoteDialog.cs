@@ -70,12 +70,7 @@ public sealed class RemoteDialog : IdeWindow
             new StackPanel { Spacing = Gaps.Group, Children = { fields, whatItDoes.Framed() } },
             DialogFooter.OkCancel(SaveButton, () => Close(null), problem));
         Lay();
-        Opened += (_, _) => Dispatcher.UIThread.Post(() =>
-        {
-            TextBox first = start.Editing is null && name.Text!.Length > 0 ? url : name;
-            first.Focus();
-            first.SelectAll();
-        }, DispatcherPriority.Loaded);
+        FirstKeys = start.Editing is null && name.Text!.Length > 0 ? url : name;
     }
 
     /// <summary>The name git gives a repository's first remote, offered for the first one added.</summary>

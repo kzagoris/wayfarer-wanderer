@@ -91,11 +91,8 @@ public sealed class AttachProfilerDialog : IdeWindow
             DialogFooter.OkCancel(attach, () => Close(null)));
         attach.IsEnabled = false;
         Say("Looking for running Java programs…");
-        Opened += (_, _) =>
-        {
-            filter.Focus();
-            Refresh();
-        };
+        FirstKeys = filter;
+        Opened += (_, _) => Refresh();
         Closed += (_, _) => listing.Cancel();
     }
 

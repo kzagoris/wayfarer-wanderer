@@ -54,7 +54,7 @@ public sealed class AttachDebuggerDialog : IdeWindow
         DialogFooter.Question(this, "Attach to JVM", [form], DialogFooter.Of(attach, cancel));
         Width = 520;
         Validate();
-        Opened += (_, _) => portBox.Focus();
+        FirstKeys = portBox;
     }
 
     public string HostText

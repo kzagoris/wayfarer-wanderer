@@ -198,5 +198,6 @@ public sealed class RunJdkDialog : IdeWindow
         DialogFooter.Question(this, Title,
             [DialogFooter.Paragraph($"The JDK {configuration.MainClass} runs and debugs on. A JDK chosen by name travels with the run configuration; another machine finds one of the same release."), list],
             DialogFooter.Of(choose, DialogFooter.Cancel(() => Close(null))));
+        FirstKeys = list;
     }
 }

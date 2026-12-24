@@ -1242,12 +1242,12 @@ public sealed class QuickDocCard
             }
             (int start, int end, _) = links[steppedLink];
             Pen pen = new(ink);
-            Pen ring = new(Tokens.Brush(this, TokenKeys.Focus), FocusRing.RingWidth);
+            IBrush ring = Tokens.Brush(this, TokenKeys.Focus);
             foreach (Rect run in TextLayout.HitTestTextRange(start, end - start))
             {
                 double y = origin.Y + run.Bottom - 1;
                 context.DrawLine(pen, new Point(origin.X + run.Left, y), new Point(origin.X + run.Right, y));
-                context.DrawRectangle(null, ring, new RoundedRect(run.Translate(origin).Inflate(FocusRing.RingWidth / 2), FocusRing.RingWidth));
+                FocusRing.Draw(context, run.Translate(origin), 0, ring);
             }
         }
         private readonly StringBuilder shown = new();

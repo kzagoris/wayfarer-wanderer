@@ -142,8 +142,8 @@ public sealed class InteractiveRebaseDialog : IdeWindow
         {
             shown = true;
             Foresee(Plan);
-            Dispatcher.UIThread.Post(() => ListKeys.Hold(list, chooseFirst: true), DispatcherPriority.Loaded);
         };
+        FirstKeys = list;
         Closed += (_, _) => foreseeing?.Cancel();
     }
 

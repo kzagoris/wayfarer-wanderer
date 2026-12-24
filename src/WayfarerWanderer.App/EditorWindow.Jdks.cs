@@ -289,6 +289,7 @@ public sealed class JdkPickerDialog : IdeWindow
         List<Control> paragraphs = [DialogFooter.Paragraph(heading), list, problem];
         DialogFooter.Question(this, "Choose JDK", paragraphs, DialogFooter.Of(choose, DialogFooter.Cancel(() => Close(null))),
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, download } });
+        FirstKeys = list;
         Fill(null);
     }
 

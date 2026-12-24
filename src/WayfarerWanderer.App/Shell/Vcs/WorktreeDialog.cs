@@ -124,11 +124,8 @@ public sealed class WorktreeDialog : IdeWindow
             DialogFooter.OkCancel(CreateButton, () => Close(null), problem));
         TypedText.Set(folder, Beside());
         Lay();
-        Opened += (_, _) =>
-        {
-            looking.Restart();
-            Dispatcher.UIThread.Post(() => (kind.Choice ? name : (Control)existing).Focus(), DispatcherPriority.Loaded);
-        };
+        FirstKeys = kind.Choice ? name : CreateButton;
+        Opened += (_, _) => looking.Restart();
     }
 
     public Button CreateButton { get; }

@@ -62,7 +62,7 @@ public sealed class GitQuestionDialog : IdeWindow
         };
         paragraphs.Add(kept);
         DialogFooter.Question(this, Titled(question), paragraphs, DialogFooter.Of(ok, cancel));
-        Opened += (_, _) => Dispatcher.UIThread.Post(() => (user ?? secret ?? (Control)ok).Focus(), DispatcherPriority.Loaded);
+        FirstKeys = user ?? secret;
     }
 
     /// <summary>What the person answered, once they did: null until then, and when they declined.</summary>

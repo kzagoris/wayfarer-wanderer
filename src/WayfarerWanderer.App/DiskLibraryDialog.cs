@@ -67,6 +67,8 @@ public sealed class DiskLibraryDialog : IdeWindow
         FormRows.Scope(form);
         DialogFooter.Question(this, "Add Library from Disk", [form], DialogFooter.Of(add, DialogFooter.Cancel(() => Close(null))));
         Width = 560;
+        // The name follows the first jar until the person types one in its field.
+        FirstKeys = jars;
         Refresh();
     }
 

@@ -75,7 +75,7 @@ public sealed partial class CloneDialog : IdeWindow
             },
         }, DialogFooter.OkCancel(clone, Cancel));
         ShowDestination();
-        Opened += (_, _) => Dispatcher.UIThread.Post(() => url.Focus(), DispatcherPriority.Loaded);
+        FirstKeys = url;
     }
 
     public string Url

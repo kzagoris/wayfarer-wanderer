@@ -99,7 +99,7 @@ public sealed class ConflictsDialog : IdeWindow
             vcs.Changed -= changed;
             vcs.BusyChanged -= busy;
         };
-        Opened += (_, _) => Dispatcher.UIThread.Post(() => ListKeys.Hold(list), DispatcherPriority.Loaded);
+        FirstKeys = list;
         Fill();
     }
 

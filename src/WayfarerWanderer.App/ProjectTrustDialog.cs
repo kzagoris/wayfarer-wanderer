@@ -149,6 +149,8 @@ public sealed class ProjectTrustDialog : IdeWindow
         StackPanel page = new() { [DialogFooter.InsetProperty] = true, Spacing = Gaps.Wide };
         page.Children.AddRange(paragraphs);
         Content = DialogFooter.Page(new ScrollViewer { Content = page }, DialogFooter.Bar(answers));
+        // It has no default on purpose: the keys open on the answer that trusts and opens nothing, never the box that trusts more.
+        FirstKeys = CancelButton;
     }
 
     /// <summary>Asks before opening an unfamiliar project folder.</summary>

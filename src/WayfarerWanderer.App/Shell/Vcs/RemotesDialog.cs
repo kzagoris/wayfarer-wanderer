@@ -66,11 +66,9 @@ public sealed class RemotesDialog : IdeWindow
         };
         Button close = DialogFooter.Cancel(Close, "Close");
         Content = DialogFooter.Page(new DockPanel { [DialogFooter.InsetProperty] = true, Children = { about, actions, table } }, DialogFooter.Bar(DialogFooter.Listed(close)));
-        Opened += (_, _) =>
-        {
-            IdeErrors.Observe(ReadAsync());
-            Dispatcher.UIThread.Post(() => list.Focus(), DispatcherPriority.Loaded);
-        };
+        Opened += (_, _) => IdeErrors.Observe(ReadAsync());
+        FirstKeys = list;
+        ReadsAsItOpens = true;
         UpdateButtons();
     }
 
@@ -99,20 +97,30 @@ public sealed class RemotesDialog : IdeWindow
     public async Task ReadAsync()
     {
         int at = ++reads;
-        IReadOnlyList<RemoteInfo> remotes = await read();
-        if (at != reads)
+        try
         {
-            return;
+            IReadOnlyList<RemoteInfo> remotes = await read();
+            if (at != reads)
+            {
+                return;
+            }
+            string? chosen = Chosen?.Name;
+            rows.Clear();
+            foreach (RemoteInfo remote in remotes)
+            {
+                rows.Add(remote);
+            }
+            Chosen = rows.FirstOrDefault(r => r.Name == chosen) ?? rows.FirstOrDefault();
+            empty.IsVisible = rows.Count == 0;
+            UpdateButtons();
         }
-        string? chosen = Chosen?.Name;
-        rows.Clear();
-        foreach (RemoteInfo remote in remotes)
+        finally
         {
-            rows.Add(remote);
+            if (at == reads)
+            {
+                ReadsAsItOpens = false;
+            }
         }
-        Chosen = rows.FirstOrDefault(r => r.Name == chosen) ?? rows.FirstOrDefault();
-        empty.IsVisible = rows.Count == 0;
-        UpdateButtons();
     }
 
     private async Task EditChosenAsync(Func<RemoteInfo?, Task> edit)

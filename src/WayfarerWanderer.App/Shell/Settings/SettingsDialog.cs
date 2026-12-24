@@ -212,7 +212,7 @@ public sealed partial class SettingsDialog : IdeWindow
         right.Children.Add(new Panel { Children = { rows, nothing } });
         Content = DialogFooter.Page(new DockPanel { Children = { leftPane, right } }, DialogFooter.OkCancel(ok, () => Close(false), more: applyButton));
         Filter();
-        Opened += (_, _) => Dispatcher.UIThread.Post(() => search.Focus(), DispatcherPriority.Loaded);
+        FirstKeys = search;
     }
 
     /// <summary>The settings as the options now stand.</summary>

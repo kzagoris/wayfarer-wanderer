@@ -128,7 +128,7 @@ public sealed class MavenLibraryDialog : IdeWindow
         DialogFooter.Question(this, "Add Library from Maven", [form], DialogFooter.Of(add, cancel));
         Width = 640;
         Summarise();
-        Opened += (_, _) => search.Focus();
+        FirstKeys = search;
     }
 
     /// <summary>The coordinates Add would add: the chosen artifact at the chosen version, else coordinates typed whole.</summary>

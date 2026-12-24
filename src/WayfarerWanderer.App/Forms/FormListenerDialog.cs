@@ -55,7 +55,7 @@ public sealed class FormListenerDialog : IdeWindow
         DialogFooter.Question(this, $"Create Listener for {component}", [page], DialogFooter.Of(create, DialogFooter.Cancel(() => Close(null))));
         Width = 460;
         Listeners.SelectedItem = listeners.FirstOrDefault(l => l.Name == "ActionListener") ?? listeners.FirstOrDefault();
-        Opened += (_, _) => Listeners.Focus();
+        FirstKeys = Listeners;
         ShowMethods();
     }
 

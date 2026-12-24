@@ -112,15 +112,8 @@ public sealed class TagDialog : IdeWindow
             new StackPanel { Spacing = Gaps.Group, Children = { fields, whatItDoes.Framed() } },
             DialogFooter.OkCancel(CreateButton, () => Close(null), problem));
         Lay();
-        Opened += (_, _) =>
-        {
-            looking.Restart();
-            Dispatcher.UIThread.Post(() =>
-            {
-                name.Focus();
-                name.SelectAll();
-            }, DispatcherPriority.Loaded);
-        };
+        FirstKeys = name;
+        Opened += (_, _) => looking.Restart();
     }
 
     public Button CreateButton { get; }

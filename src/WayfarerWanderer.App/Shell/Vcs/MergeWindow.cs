@@ -19,6 +19,9 @@ public sealed class MergeWindow : IdeWindow, IOwnKeys
     private readonly Button[] buttons;
     private bool finished;
 
+    /// <summary>Its merge takes the keys as it opens, at the first change, not a field.</summary>
+    public override bool GivesKeysAsItOpens => false;
+
     /// <param name="resolve">Writes a text to the file and marks it resolved, saying whether it did.</param>
     /// <param name="ask">Asks the person: a title, the question, the button that agrees and the one that does not.</param>
     public MergeWindow(string title, MergeView view, Func<string, Task<bool>> resolve, Func<string, string, string, string, Task<bool>> ask)

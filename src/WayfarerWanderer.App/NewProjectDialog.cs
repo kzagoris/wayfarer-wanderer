@@ -357,17 +357,8 @@ public sealed class NewProjectDialog : IdeWindow
         ShowRepository();
         IdeErrors.Observe(AskGitAsync());
         IdeErrors.Observe(FollowRepositoryAsync());
-        // The name has the keys as the dialog opens, its default chosen to be typed over; again once laid out.
-        void FocusName()
-        {
-            projectName.Focus();
-            projectName.SelectAll();
-        }
-        Opened += (_, _) =>
-        {
-            FocusName();
-            Dispatcher.UIThread.Post(FocusName, DispatcherPriority.Loaded);
-        };
+        // Its default chosen to be typed over.
+        FirstKeys = projectName;
     }
 
     /// <summary>The families the search finds.</summary>

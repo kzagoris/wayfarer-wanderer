@@ -1,5 +1,5 @@
 // From Passenger 213a9ba5 src/Passenger.App/IdeWindow.cs, MIT (notices/Passenger/LICENSE): the soft-modal guard
-// (Linux desktops) is Wayfarer's own.
+// (Linux desktops) is Wayfarer's own. From 92878a9ef: the keys as a dialog opens (IdeWindow.Keys.cs).
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -18,7 +18,7 @@ namespace WayfarerWanderer.App.Shell;
 /// fitted by its opener before it shows (<see cref="FitToScreen"/>, <see cref="FitWithin"/>, <see cref="FitOver"/>).
 /// Fitted before the platform reports its frame, it is fitted again with the frame the platform reports, unless it shows
 /// maximized or full screen (<see cref="ShowsIn"/>).</summary>
-public abstract class IdeWindow : Window
+public abstract partial class IdeWindow : Window
 {
     private bool fitted;
 
@@ -324,6 +324,7 @@ public abstract class IdeWindow : Window
             following = FrameSize is null ? fitting : null;
         }
         base.OnOpened(e);
+        GiveKeysAsItOpens();
     }
 
     /// <summary>The platform reports the frame of a window shown with none reported: the window is fitted again with

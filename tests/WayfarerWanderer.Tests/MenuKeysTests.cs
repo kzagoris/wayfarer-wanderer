@@ -150,6 +150,9 @@ public sealed class MenuKeysTests : IDisposable
             rows.ContainerFromIndex(0)!.Focus();
             Press(window, Key.F10, RawInputModifiers.Shift, 1);
             Assert.Empty(Menus(window));
+            // Run asked whether to trust the folder, a dialog that keeps the keys until it is answered.
+            Assert.IsType<ProjectTrustDialog>(Assert.Single(window.OwnedWindows)).Close();
+            Settle(window);
             rows.ContainerFromIndex(0)!.Focus();
             Press(window, Key.Apps, RawInputModifiers.None, 1);
             Assert.Single(Menus(window));

@@ -1142,7 +1142,7 @@
         <Setter Property="Padding" Value="{x:Static app:FieldInsets.InLine}" />
     </Style>
     <!-- A framed list's chosen row clear of the frame's top and foot. -->
-    <Style Selector="Border.framed > ListBox.tree">
+    <Style Selector="Border.framed > ListBox.tree, Border.framed > Panel > ListBox.tree">
         <Setter Property="Padding" Value="4" />
     </Style>
 

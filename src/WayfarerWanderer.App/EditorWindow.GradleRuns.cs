@@ -246,11 +246,8 @@ internal sealed class GradleRunDialog : IdeWindow
         page.Children.Add(taskList);
 
         Content = DialogFooter.Page(page, DialogFooter.OkCancel(save, () => Close(null), left: refresh));
-        Opened += (_, _) =>
-        {
-            Dispatcher.UIThread.Post(() => search.Focus(), DispatcherPriority.Loaded);
-            UnawaitedWork.Observe(LoadAsync(session, cancellationToken));
-        };
+        FirstKeys = search;
+        Opened += (_, _) => UnawaitedWork.Observe(LoadAsync(session, cancellationToken));
     }
 
     private void TrySave()

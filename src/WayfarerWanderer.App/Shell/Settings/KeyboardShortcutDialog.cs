@@ -16,7 +16,7 @@ public sealed class KeyboardShortcutDialog : ShortcutDialog
         Keys = new ShortcutPanel("Second stroke:");
         Keys.Changed += (_, _) => ShortcutChanged(Keys.Shortcut is { } shortcut ? conflictsOf(shortcut) : []);
         Frame(action, where, Keys);
-        Opened += (_, _) => Dispatcher.UIThread.Post(() => Keys.First.Focus(), DispatcherPriority.Loaded);
+        FirstKeys = Keys.First;
     }
 
     /// <summary>The first and second keystrokes' fields and the box between them.</summary>

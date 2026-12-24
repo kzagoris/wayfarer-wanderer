@@ -76,7 +76,7 @@ public sealed class NewGuiFormDialog : IdeWindow
         FormRows.Scope(form);
         DialogFooter.Question(this, "New GUI Form", [form], DialogFooter.Of(ok, DialogFooter.Cancel(() => Close(null))), problem);
         Width = 520;
-        Opened += (_, _) => FormName.Focus();
+        FirstKeys = FormName;
         Refresh();
     }
 

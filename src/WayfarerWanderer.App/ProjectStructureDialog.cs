@@ -89,6 +89,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         close.Click += (_, _) => Close(Changed);
         Content = DialogFooter.Page(new DockPanel { Children = { left, right } }, DialogFooter.Bar(DialogFooter.Listed(close)));
         Page = page is not null && Pages.Contains(page) ? page : ProjectPage;
+        FirstKeys = pages;
     }
 
     /// <summary>Whether something the import reads changed: the folder is imported again when the dialog closes.</summary>
@@ -530,7 +531,7 @@ public sealed class ChooseDialog : IdeWindow
         Button ok = DialogFooter.Default();
         ok.Click += (_, _) => Close((IReadOnlyList<string>)[.. boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Content!)]);
         DialogFooter.Question(this, title, [DialogFooter.Paragraph(text), list], DialogFooter.Of(ok, DialogFooter.Cancel(() => Close(null))));
-        Opened += (_, _) => boxes.FirstOrDefault()?.Focus();
+        FirstKeys = boxes.FirstOrDefault();
     }
 }
 
@@ -545,10 +546,6 @@ public sealed class AskDialog : IdeWindow
         Button ok = DialogFooter.Default();
         ok.Click += (_, _) => Close(box.Text?.Trim());
         DialogFooter.Question(this, title, [FormRows.Of(label, box)], DialogFooter.Of(ok, DialogFooter.Cancel(() => Close(null))));
-        Opened += (_, _) =>
-        {
-            box.Focus();
-            box.SelectAll();
-        };
+        FirstKeys = box;
     }
 }

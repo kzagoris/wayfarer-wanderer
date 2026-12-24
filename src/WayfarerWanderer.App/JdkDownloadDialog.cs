@@ -90,7 +90,22 @@ public sealed class JdkDownloadDialog : IdeWindow
                 : $"This project needs {wanted.Describe()}."));
         }
         DialogFooter.Question(this, "Download JDK", paragraphs, DialogFooter.Of(download, cancel), addFromDisk);
-        Opened += (_, _) => UnawaitedWork.Observe(LoadAsync());
+        // The fields come filled as most people take them, once the catalogue has answered.
+        FirstKeys = download;
+        ReadsAsItOpens = true;
+        Opened += (_, _) => UnawaitedWork.Observe(OpenAsync());
+    }
+
+    private async Task OpenAsync()
+    {
+        try
+        {
+            await LoadAsync();
+        }
+        finally
+        {
+            ReadsAsItOpens = false;
+        }
     }
 
     private async Task LoadAsync()

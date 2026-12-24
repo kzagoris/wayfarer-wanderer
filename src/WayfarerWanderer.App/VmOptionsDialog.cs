@@ -58,11 +58,16 @@ public sealed class VmOptionsDialog : IdeWindow
                 chips,
             ],
             DialogFooter.Of(ok, DialogFooter.Cancel(() => Close(null))), clear);
-        Opened += (_, _) =>
+        FirstKeys = box;
+    }
+
+    /// <summary>The options it opens with go on from their end.</summary>
+    protected override void KeysTaken(Control taken)
+    {
+        if (taken is TextBox box)
         {
-            box.Focus();
             box.CaretIndex = box.Text?.Length ?? 0;
-        };
+        }
     }
 
     /// <summary>Options one a line, each quoted as the one-line form would quote it.</summary>
