@@ -77,7 +77,8 @@ public static class JdbcUrls
                 return null;
             }
             int slashes = at.IndexOf("//", StringComparison.Ordinal);
-            bool secured = at[..slashes].Contains("https", StringComparison.OrdinalIgnoreCase) || SslOf(product, Query(at[(slashes + 2)..], '?', '&').Options) > SslChoice.Off;
+            // Its sslmode says only how the certificate is checked, never whether there is SSL.
+            bool secured = at[..slashes].Contains("https", StringComparison.OrdinalIgnoreCase) || On(Query(at[(slashes + 2)..], '?', '&').Options, "ssl") == true;
             return (kind, secured ? With(kept, "Protocol", "https") : kept);
         }
 
@@ -163,19 +164,24 @@ public static class JdbcUrls
                 _ => SslChoice.Required,
             };
         }
-        bool? On(string option) => options.GetValueOrDefault(option) is { } value ? !value.Equals("false", StringComparison.OrdinalIgnoreCase) && value != "0" : null;
-        if ((On("ssl") ?? On("useSSL")) is not { } on)
+        bool? asked = On(options, "ssl") ?? On(options, "useSSL");
+        if (asked == false)
         {
-            return On("requireSSL") == true ? SslChoice.Required : SslChoice.Driver;
+            return SslChoice.Off;
         }
-        // PostgreSQL's and MariaDB's drivers verify the host once told to use SSL, Redshift's the authority, MySQL's neither.
-        return !on ? SslChoice.Off : product switch
+        if (product == "mysql")
         {
-            "mysql" => On("verifyServerCertificate") == true ? SslChoice.VerifyAuthority : SslChoice.Required,
-            "redshift" => SslChoice.VerifyAuthority,
-            _ => SslChoice.VerifyHost,
-        };
+            // Its driver uses SSL unless told not to, so what asks it to verify or require stands without useSSL.
+            return On(options, "verifyServerCertificate") == true ? SslChoice.VerifyAuthority
+                : asked == true || On(options, "requireSSL") == true ? SslChoice.Required : SslChoice.Driver;
+        }
+        // PostgreSQL's and MariaDB's drivers verify the host once told to use SSL, Redshift's the authority.
+        return asked is null ? SslChoice.Driver : product == "redshift" ? SslChoice.VerifyAuthority : SslChoice.VerifyHost;
     }
+
+    /// <summary>Whether a URL turns an option on, one written with no value too (<c>?ssl</c>); null where it does not say.</summary>
+    private static bool? On(Dictionary<string, string> options, string option) =>
+        options.GetValueOrDefault(option) is { } value ? !value.Equals("false", StringComparison.OrdinalIgnoreCase) && value != "0" : null;
 
     /// <summary>ClickHouse's URL without the transport it may name first (<c>clickhouse:http://…</c>).</summary>
     private static string WithoutTransport(string at) => at.IndexOf("//", StringComparison.Ordinal) is > 0 and var slashes ? at[slashes..] : at;
@@ -199,6 +205,10 @@ public static class JdbcUrls
             {
                 string value = option[(equals + 1)..];
                 options[option[..equals].Trim()] = from == '?' ? Uri.UnescapeDataString(value) : value.Trim('{', '}');
+            }
+            else if (equals < 0 && from == '?')
+            {
+                options.TryAdd(option.Trim(), string.Empty);
             }
         }
         return (at[..start], options);
