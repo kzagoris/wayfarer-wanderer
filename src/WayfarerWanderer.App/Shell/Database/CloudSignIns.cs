@@ -1,0 +1,202 @@
+// From Passenger 32c967849 src/Passenger.App/Database/CloudSignIns.cs, MIT (notices/Passenger/LICENSE): English
+// literals in place of Words.
+using System.Data.Common;
+using System.Text.Json;
+using Amazon;
+using Amazon.RDS.Util;
+using Amazon.Redshift;
+using Amazon.Redshift.Model;
+using Amazon.RedshiftServerless;
+using Amazon.Runtime;
+using Amazon.SecretsManager;
+using Amazon.SecretsManager.Model;
+using Passenger.Core;
+
+namespace WayfarerWanderer.App.Shell.Database;
+
+/// <summary>How a connection signs in to its server with no password Wayfarer keeps.</summary>
+public enum CloudSignInKind
+{
+    /// <summary>An RDS or Aurora IAM authentication token, made from the AWS profile's credentials at each connection.</summary>
+    AwsIam,
+
+    /// <summary>The user and password a Secrets Manager secret holds, read at each connection.</summary>
+    AwsSecret,
+
+    /// <summary>A Microsoft Entra ID token of the account signed in, asked at each connection (<see cref="AzureSignIn"/>).</summary>
+    AzureEntra,
+}
+
+/// <summary>A connection's cloud sign-in: its kind, the AWS profile it signs in with (empty for the environment's or the
+/// default one) and the region it asks (empty for the one the server's host names, else the profile's); for Secrets
+/// Manager the secret's name or ARN, and for Redshift's IAM the cluster or serverless workgroup (workgroup/NAME), empty for
+/// the one its host names; for Entra ID the account (empty for the one signed in) and the tenant its token is of (empty
+/// for the account's own).</summary>
+public sealed record CloudSignIn(CloudSignInKind Kind, string Profile, string Region)
+{
+    public string Secret { get; init; } = string.Empty;
+
+    public string Cluster { get; init; } = string.Empty;
+
+    public string Account { get; init; } = string.Empty;
+
+    public string Tenant { get; init; } = string.Empty;
+}
+
+/// <summary>What a cloud sign-in lays over a connection's string as it opens: the password an IAM token is, or the user and
+/// password a secret holds, each made or read at each connection and never kept, masked wherever said, and the SSL it goes
+/// over (<see cref="DatabaseSsl.ForSignIn"/>).</summary>
+internal static class CloudSignIns
+{
+    /// <summary>Whether a kind takes a sign-in of a kind (<see cref="DatabaseEngine.SignsIn"/>).</summary>
+    public static bool Signs(CloudSignInKind sign, DatabaseKind kind) => kind.Engine.SignsIn(sign);
+
+    /// <summary>Why a kind takes no sign-in of a kind, in its own words.</summary>
+    public static string WhyNot(CloudSignInKind sign, DatabaseKind kind) =>
+        sign == CloudSignInKind.AzureEntra ? Refusals.NoEntraSignIn(kind.Engine.Title) : Refusals.NoCloudSignIn(kind.Engine.Title);
+
+    /// <summary>The connection's string with what its sign-in gives laid over it, for SQL Server's Entra ID nothing but room
+    /// for the token its login asks for (<see cref="SqlEntra"/>); nothing asked of the cloud where the sign-in belongs to
+    /// another server (<see cref="SignInServers.Check"/>).</summary>
+    public static async Task<string> SignedInAsync(DatabaseSource source, string connection, CloudSignIn signIn, CancellationToken cancel)
+    {
+        DatabaseKind kind = source.Kind;
+        if (!Signs(signIn.Kind, kind))
+        {
+            throw new RefusedException(WhyNot(signIn.Kind, kind));
+        }
+        SignInServers.Check(source);
+        string signed = signIn.Kind != CloudSignInKind.AzureEntra ? await AwsAsync(kind, connection, signIn, cancel)
+            : kind.Engine.EntraIsAzureSql ? SqlEntra.ConnectionString(connection)
+            : await EntraAsync(kind, connection, signIn, cancel);
+        return DatabaseSsl.ForSignIn(kind, signed, signIn.Kind);
+    }
+
+    /// <summary>Whether a connection's sign-in goes to a server whose certificate nothing verifies (<see cref="DatabaseSsl.Unverified"/>).</summary>
+    public static bool Unverified(DatabaseSource source) =>
+        source.SignIn is { } signIn && Signs(signIn.Kind, source.Kind) && DatabaseSsl.Unverified(source.Kind, DatabaseKinds.LaidOver(source.Kind, source.ConnectionString, source.Over), signIn.Kind);
+
+    /// <summary>PostgreSQL's or MySQL's string with an Entra ID token of the sign-in's account its password, the account's
+    /// name its user where the connection names none.</summary>
+    private static async Task<string> EntraAsync(DatabaseKind kind, string connection, CloudSignIn signIn, CancellationToken cancel)
+    {
+        string token = await AzureSignIn.ConnectionTokenAsync(signIn.Account, signIn.Tenant, AzureSignIn.OpenSourceDatabases, cancel);
+        DbConnectionStringBuilder laid = kind.Engine.Builder(connection);
+        if (DatabaseKinds.Value(connection, "Username", "User ID", "UserID", "User", "Uid") is null)
+        {
+            laid["User ID"] = signIn.Account is { Length: > 0 } named ? named : await AzureSignIn.OnlyAccountAsync();
+        }
+        laid["Password"] = token;
+        return laid.ConnectionString;
+    }
+
+    /// <summary>The connection's string with what an AWS sign-in gives laid over it.</summary>
+    private static async Task<string> AwsAsync(DatabaseKind kind, string connection, CloudSignIn signIn, CancellationToken cancel)
+    {
+        (string host, int port) = kind.Engine.Endpoint(connection);
+        string region = RegionOf(signIn, host) ?? throw new RefusedException(Refusals.NoAwsRegion(host));
+        AWSCredentials credentials = await AwsProfiles.CredentialsAsync(signIn.Profile, cancel);
+        DbConnectionStringBuilder laid = kind.Engine.Builder(connection);
+        if (signIn.Kind == CloudSignInKind.AwsIam && kind.Engine.IamByCluster)
+        {
+            (string user, string password) = await RedshiftAsync(credentials, region, host, DatabaseKinds.Value(connection, "Database") ?? "dev", signIn, cancel);
+            ContainerSecrets.Mark(password);
+            laid["User ID"] = user;
+            laid["Password"] = password;
+            return laid.ConnectionString;
+        }
+        if (signIn.Kind == CloudSignInKind.AwsIam)
+        {
+            string user = DatabaseKinds.Value(connection, "Username", "User ID", "UserID", "User", "Uid") ?? throw new RefusedException(Refusals.NoIamUser);
+            string token = await RDSAuthTokenGenerator.GenerateAuthTokenAsync(credentials, RegionEndpoint.GetBySystemName(region), host, port, user);
+            ContainerSecrets.Mark(token);
+            laid["Password"] = token;
+            return laid.ConnectionString;
+        }
+        using AmazonSecretsManagerClient secrets = new(credentials, AwsProfiles.Config<AmazonSecretsManagerConfig>(region));
+        GetSecretValueResponse read;
+        try
+        {
+            read = await secrets.GetSecretValueAsync(new GetSecretValueRequest { SecretId = signIn.Secret }, cancel);
+        }
+        catch (AmazonServiceException refused)
+        {
+            throw new DatabaseClientException(Refusals.SecretUnread(signIn.Secret, Failures.Of(refused)), refused);
+        }
+        try
+        {
+            using JsonDocument secret = JsonDocument.Parse(read.SecretString ?? string.Empty);
+            string user = JsonMembers.Text(secret.RootElement, "username") ?? throw new StatementRefusedException($"no {"username"}");
+            string password = JsonMembers.Text(secret.RootElement, "password") ?? throw new StatementRefusedException($"no {"password"}");
+            ContainerSecrets.Mark(password);
+            laid["User ID"] = user;
+            laid["Password"] = password;
+            return laid.ConnectionString;
+        }
+        catch (Exception unread) when (unread is JsonException or FormatException)
+        {
+            throw new DatabaseClientException(Refusals.SecretUnread(signIn.Secret, $"it holds no username and password as RDS's secrets do ({Failures.Of(unread)})"), unread);
+        }
+    }
+
+    /// <summary>A Redshift user's credentials for a while, as Redshift gives them for the profile's IAM identity: a cluster's
+    /// (GetClusterCredentialsWithIAM), or a serverless workgroup's (GetCredentials), the one the sign-in names, else the one
+    /// its host names.</summary>
+    private static async Task<(string User, string Password)> RedshiftAsync(AWSCredentials credentials, string region, string host, string database, CloudSignIn signIn,
+        CancellationToken cancel)
+    {
+        const string Workgroup = "workgroup/";
+        string named = signIn.Cluster is { Length: > 0 } own ? own
+            : DatabaseKinds.IsRedshiftHost(host) ? (host.Contains(".redshift-serverless.", StringComparison.OrdinalIgnoreCase) ? Workgroup : string.Empty) + host.Split('.')[0]
+            : throw new RefusedException(Refusals.NoRedshiftCluster(host));
+        try
+        {
+            if (named.StartsWith(Workgroup, StringComparison.Ordinal))
+            {
+                using AmazonRedshiftServerlessClient serverless = new(credentials, AwsProfiles.Config<AmazonRedshiftServerlessConfig>(region));
+                Amazon.RedshiftServerless.Model.GetCredentialsResponse given = await serverless.GetCredentialsAsync(new Amazon.RedshiftServerless.Model.GetCredentialsRequest
+                {
+                    WorkgroupName = named[Workgroup.Length..], DbName = database,
+                }, cancel);
+                return (given.DbUser, given.DbPassword);
+            }
+            using AmazonRedshiftClient cluster = new(credentials, AwsProfiles.Config<AmazonRedshiftConfig>(region));
+            GetClusterCredentialsWithIAMResponse issued = await cluster.GetClusterCredentialsWithIAMAsync(new GetClusterCredentialsWithIAMRequest
+            {
+                ClusterIdentifier = named, DbName = database,
+            }, cancel);
+            return (issued.DbUser, issued.DbPassword);
+        }
+        catch (AmazonServiceException refused)
+        {
+            throw new DatabaseClientException(Refusals.RedshiftRefusedIam(named, Failures.Of(refused)), refused);
+        }
+    }
+
+    /// <summary>The region a sign-in asks: its own, else the one an RDS or Redshift host names (….us-east-1.rds.amazonaws.com),
+    /// else its profile's; null where none says one.</summary>
+    public static string? RegionOf(CloudSignIn signIn, string host)
+    {
+        if (signIn.Region is { Length: > 0 } own)
+        {
+            return own;
+        }
+        string[] labels = host.Split('.');
+        int amazon = Array.FindLastIndex(labels, l => l.Equals("amazonaws", StringComparison.OrdinalIgnoreCase));
+        return amazon >= 2 ? labels[amazon - 2] : AwsProfiles.RegionOf(signIn.Profile is { Length: > 0 } profile ? profile : "default");
+    }
+
+    /// <summary>The AWS profile a connection signs in with: its sign-in's, a DynamoDB connection's own with no key of its
+    /// own (empty for the environment's or the default); null for one that signs in to no AWS service.</summary>
+    public static string? ProfileOf(DatabaseSource source) =>
+        source.SignIn is { } signIn ? (signIn.Kind == CloudSignInKind.AzureEntra ? null : signIn.Profile)
+        : source.Engine.OwnProfile(source.ConnectionString);
+
+    /// <summary>Whether a connection signs in through Entra ID, whose sign-in Sign In makes.</summary>
+    public static bool SignsInToEntra(DatabaseSource source) => source.SignIn is { Kind: CloudSignInKind.AzureEntra };
+
+    /// <summary>Whether a kept sign-in reads as one: a kind there is, and a secret named where it reads one.</summary>
+    public static bool Usable(CloudSignIn? signIn) =>
+        signIn is { Profile: not null, Region: not null, Secret: not null, Cluster: not null, Account: not null, Tenant: not null } && Enum.IsDefined(signIn.Kind)
+        && (signIn.Kind != CloudSignInKind.AwsSecret || signIn.Secret.Length > 0);
+}

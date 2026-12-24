@@ -26,6 +26,9 @@ public static class ToolBars
         return bar;
     }
 
+    /// <summary>A top bar holding a list's filter alone, from side to side over the list in a narrow window.</summary>
+    public static Border Filter(TextBox filter) => Top(new ToolFlow { Children = { filter } });
+
     /// <summary>A top bar over an editor (a table's, a XAML preview's), on a tool window's ground, which tells it from the
     /// editor's by shade.</summary>
     public static Border OverEditor(Control content)

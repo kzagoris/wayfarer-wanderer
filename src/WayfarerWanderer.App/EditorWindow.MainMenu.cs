@@ -220,6 +220,7 @@ public sealed partial class EditorWindow
         ResetOpenDocuments();
         Session = null;
         UnbindBookmarks();
+        UnbindDatabase();
         localHistoryView?.CloseAll();
         AgentsGoTo(null);
         await session.DisposeAsync();

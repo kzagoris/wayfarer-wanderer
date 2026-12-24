@@ -130,6 +130,21 @@ public sealed class Language
     public static readonly Language Sql = new("sql", "SQL", ["*.sql"], line: "--", block: ("/*", "*/"),
         grammar: new("source.sql", "sql.tmLanguage.json"));
 
+    /// <summary>MongoDB's shell, as a console of a MongoDB connection is written (db.orders.find(…)), coloured by JavaScript's
+    /// grammar, which its calls and values are.</summary>
+    public static readonly Language MongoDb = new("mongodb", "MongoDB", ["*.mongodb"], line: "//", block: ("/*", "*/"),
+        grammar: new("source.js", "JavaScript.tmLanguage.json"));
+
+    /// <summary>Redis's commands, as a console of a Redis connection is written (a command a line, a line of # a comment),
+    /// coloured by the shell's grammar, whose words, quotes and comments they are.</summary>
+    public static readonly Language Redis = new("redis", "Redis", ["*.redis"], line: "#",
+        grammar: new("source.shell", "shell-unix-bash.tmLanguage.json"));
+
+    /// <summary>Cassandra's CQL, as a console of a Cassandra connection is written, coloured by SQL's grammar, whose words,
+    /// strings, names and comments it shares.</summary>
+    public static readonly Language Cql = new("cql", "CQL", ["*.cql"], line: "--", block: ("/*", "*/"),
+        grammar: new("source.sql", "sql.tmLanguage.json"));
+
     /// <summary>HTML, a Thymeleaf template too, its style's CSS and its script's JavaScript in their own colours.</summary>
     public static readonly Language Html = new("html", "HTML", ["*.html", "*.htm"], block: ("<!--", "-->"),
         grammar: new("text.html.basic", "html.tmLanguage.json", Tags.Html));
@@ -172,7 +187,7 @@ public sealed class Language
         "yaml" => BlockReading.Yaml,
         "markdown" => BlockReading.Fenced,
         "java" or "kotlin" or "groovy" or "json" or "graphql" or "css" or "scss" or "less"
-            or "javascript" or "typescript" or "typescriptreact" => BlockReading.Brackets,
+            or "javascript" or "typescript" or "typescriptreact" or "mongodb" => BlockReading.Brackets,
         _ => BlockReading.Indentation,
     };
 

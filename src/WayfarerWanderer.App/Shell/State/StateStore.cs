@@ -102,6 +102,12 @@ public sealed class StateStore
 
     private static string? personsRoot;
 
+    /// <summary>A folder or file of the state's cache, which holds only what can be made again.</summary>
+    public static string Cache(params ReadOnlySpan<string> parts) => CacheIn(DefaultRoot, parts);
+
+    /// <summary>A folder or file of the cache of the state folder <paramref name="stateFolder"/> (a window's).</summary>
+    public static string CacheIn(string stateFolder, params ReadOnlySpan<string> parts) => Path.Combine([stateFolder, "cache", .. parts]);
+
     /// <summary>The folder WAYFARER_SETTINGS names, or null where it names none or this portable copy's own data folder,
     /// which it gave the programs it starts (<see cref="NameWhole"/>).</summary>
     public static string? Named => Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } folder
@@ -244,9 +250,16 @@ public sealed class ProjectState
     internal ProjectState(string root, string folder)
     {
         Folder = FolderOf(root, folder);
+        Database = new StateDocument<Database.DatabaseState>(Path.Combine(Folder, DatabaseFile));
     }
 
+    /// <summary>The file <see cref="Database"/> is kept in.</summary>
+    public const string DatabaseFile = "database.json";
+
     public string Folder { get; }
+
+    /// <summary>The database connections made by hand, without their secrets, and each console's connection and history.</summary>
+    public StateDocument<Database.DatabaseState> Database { get; }
 
     public static string FolderOf(string root, string folder)
     {
@@ -256,7 +269,5 @@ public sealed class ProjectState
 
     public Task ReadAsync() => Task.CompletedTask;
 
-    public void Flush()
-    {
-    }
+    public void Flush() => Database.Flush();
 }

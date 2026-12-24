@@ -65,6 +65,33 @@ public static class FormRows
         return row;
     }
 
+    /// <summary>A row of words to read where a form has a field (the source a comparison reads), whole, wrapping to the room,
+    /// there to select and copy; a <paramref name="look"/> (a style class) gives them a look of their own.</summary>
+    public static Grid Read(string label, string words, string? look = null)
+    {
+        SelectableWords value = new(breaksAtParts: true) { Text = words, TextWrapping = TextWrapping.Wrap };
+        if (look is not null)
+        {
+            value.Classes.Add(look);
+        }
+        Grid row = Of(label, value, out TextBlock name);
+        name.VerticalAlignment = VerticalAlignment.Top;
+        return row;
+    }
+
+    /// <summary>A question's rows of what it is about (the servers a sign-in goes to): <see cref="Read"/> rows whose labels
+    /// share their column, close together, as they are read as one.</summary>
+    public static StackPanel Asked(params IEnumerable<AskedRow> rows)
+    {
+        StackPanel form = new() { Spacing = Gaps.Tight };
+        Scope(form);
+        foreach (AskedRow row in rows)
+        {
+            form.Children.Add(Read(row.Label, row.Words, row.Look));
+        }
+        return form;
+    }
+
     /// <summary>A field's note, under it in its row: muted, at the caption's size, wrapping, or for a path
     /// (<paramref name="path"/>) on one line, cut short by its folders.</summary>
     public static TextBlock Note(string? words = null, bool path = false) => new()
@@ -75,3 +102,6 @@ public static class FormRows
         TextTrimming = path ? PathTrimming.LastNames : TextTrimming.None,
     };
 }
+
+/// <summary>A row of what a question is about: its label, its words and the look they take.</summary>
+public sealed record AskedRow(string Label, string Words, string? Look = null);

@@ -25,7 +25,9 @@ public sealed partial class EditorWindow
 
     private IReadOnlyList<IFileAssist> FileAssists => fileAssists ??=
         [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository), new EditorConfigAssist(),
-            new Fxml.FxmlAssist(FxmlJavaControllerFor, FxmlClassNamesAsync)];
+            new Fxml.FxmlAssist(FxmlJavaControllerFor, FxmlClassNamesAsync),
+            .. new[] { Shell.Languages.Language.Sql, Shell.Languages.Language.Cql, Shell.Languages.Language.MongoDb, Shell.Languages.Language.Redis }
+                .Select(l => new Shell.Database.SqlAssist(l, LiveSql))];
 
     /// <summary>The help of the file at <paramref name="path"/>, if Wayfarer gives it any.</summary>
     private IFileAssist? AssistFor(string? path) => path is null ? null : FileAssists.FirstOrDefault(a => a.Owns(path));
@@ -117,7 +119,7 @@ public sealed partial class EditorWindow
             }
             List<CompletionChoice> choices = [.. items.Select((item, index) =>
                 new CompletionChoice(JsonSerializer.SerializeToElement(new { label = item.Label }), item.Label, item.Detail ?? string.Empty,
-                    item.Label, $"{index:D5}", item.Kind, index) { Described = item.Said })];
+                    item.Label, $"{index:D5}", item.Kind, index) { Described = item.Said, Insert = item.Insert })];
             completing = new(path, document, spot.Start, null, choices, false) { Assist = assist };
             NarrowCompletion();
             if (completionPopup is not { IsOpen: true } && explicitly)
@@ -156,8 +158,9 @@ public sealed partial class EditorWindow
             return;
         }
         int end = Math.Max(spot.End, caret);
-        int after = spot.Start + choice.Label.Length;
-        session.Document.Edit([new TextEdit(spot.Start, end - spot.Start, choice.Label)], SelectionSet.Single(caret), SelectionSet.Single(after));
+        string insert = choice.Insert ?? choice.Label;
+        int after = spot.Start + insert.Length;
+        session.Document.Edit([new TextEdit(spot.Start, end - spot.Start, insert)], SelectionSet.Single(caret), SelectionSet.Single(after));
         Editor.GoTo(session.Document.Snapshot.GetPosition(after));
         Editor.Focus();
     }

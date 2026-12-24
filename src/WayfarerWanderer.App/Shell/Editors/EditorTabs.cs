@@ -139,6 +139,9 @@ public sealed class EditorTabs
         };
     }
 
+    /// <summary>The mark of the database connection a tab works on (a table's data, a console), which its tab shows.</summary>
+    public Func<OpenDocument, Database.DatabaseMark>? MarkOf { get; set; }
+
     /// <summary>The strip docked over (or beside) the editor.</summary>
     public Border TabStrip => tabBar;
 
@@ -424,6 +427,8 @@ public sealed class EditorTabs
         Button close = ToolButtons.Small(IconKeys.Close, "Close");
         close.Classes.Add(StyleClasses.TabClose);
         Button pin = ToolButtons.Small(IconKeys.Pin, "Unpin Tab");
+        Border production = Tags.Of("production", TokenKeys.Error);
+        Border readOnly = Tags.Of("read-only");
         Panel ends = new() { Width = 16, Height = 16, Children = { modified, close } };
         bool down = tabsPlace != EditorTabsPlace.Top;
         Border border = new() { Classes = { StyleClasses.Tab } };
@@ -434,7 +439,8 @@ public sealed class EditorTabs
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    Docked(icon, Dock.Left, 0), Docked(ends, Dock.Right, 6), Docked(pin, Dock.Right, 6), Docked(name, Dock.Left, 6),
+                    Docked(icon, Dock.Left, 0), Docked(ends, Dock.Right, 6), Docked(pin, Dock.Right, 6), Docked(production, Dock.Right, 6),
+                    Docked(readOnly, Dock.Right, 6), Docked(name, Dock.Left, 6),
                 },
             }
             : new StackPanel
@@ -442,7 +448,7 @@ public sealed class EditorTabs
                 Orientation = Orientation.Horizontal,
                 Spacing = Gaps.Small,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { icon, name, pin, ends },
+                Children = { icon, name, production, readOnly, pin, ends },
             });
         OpenDocument? Shown() => (border.DataContext as EditorTab)?.Document;
         close.Click += (_, e) =>
@@ -465,10 +471,23 @@ public sealed class EditorTabs
         {
             OpenDocument document = tab.Document;
             name.Text = document.Title;
-            icon.Data = FileIcons.ForFile(document.Path);
-            icon.ForegroundKey = FileIcons.TintForFile(document.Path);
-            ToolTip.SetTip(border, document.Path);
-            border.Classes.Set(StyleClasses.Modified, document.IsModified);
+            if (document.DatabaseTab is null)
+            {
+                icon.DataKey = null;
+                icon.Data = FileIcons.ForFile(document.Path);
+                icon.ForegroundKey = FileIcons.TintForFile(document.Path);
+            }
+            else
+            {
+                icon.Data = null;
+                icon.ForegroundKey = null;
+                icon.DataKey = document.DatabaseTable is null ? IconKeys.DatabaseSchema : IconKeys.DatabaseTable;
+            }
+            ToolTip.SetTip(border, document.DatabaseTab is null ? document.Path : document.Title);
+            Database.DatabaseMark mark = MarkOf?.Invoke(document) ?? Database.DatabaseMark.None;
+            production.IsVisible = mark == Database.DatabaseMark.Production;
+            readOnly.IsVisible = mark == Database.DatabaseMark.ReadOnly;
+            border.Classes.Set(StyleClasses.Modified, document.IsModified || document.HasPending);
             border.Classes.Set(StyleClasses.Active, tab.IsActive);
             border.Classes.Set(StyleClasses.Elsewhere, !IsCurrent);
             pin.IsVisible = tab.IsPinned;
@@ -478,7 +497,7 @@ public sealed class EditorTabs
         {
             if (border.DataContext is EditorTab tab)
             {
-                border.Classes.Set(StyleClasses.Modified, tab.Document.IsModified);
+                border.Classes.Set(StyleClasses.Modified, tab.Document.IsModified || tab.Document.HasPending);
             }
         }
         void PaintPath(object? sender, EventArgs e)
@@ -502,6 +521,7 @@ public sealed class EditorTabs
                 followed.Text.Changed -= PaintModified;
                 followed.Saved -= PaintModified;
                 followed.PathChanged -= PaintPath;
+                followed.TitleRaised -= PaintPath;
             }
             followed = following;
             if (following is not null)
@@ -509,6 +529,7 @@ public sealed class EditorTabs
                 following.Text.Changed += PaintModified;
                 following.Saved += PaintModified;
                 following.PathChanged += PaintPath;
+                following.TitleRaised += PaintPath;
             }
         }
         border.DataContextChanged += (_, _) => Follow();

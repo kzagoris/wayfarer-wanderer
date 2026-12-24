@@ -20,6 +20,7 @@ public static class McpTools
     public const string BreakpointSet = "breakpoint_set";
     public const string Build = "build";
     public const string CodeActions = "code_actions";
+    public const string Database = "database";
     public const string DebugAttach = "debug_attach";
     public const string DebugContinue = "debug_continue";
     public const string DebugEvaluate = "debug_evaluate";

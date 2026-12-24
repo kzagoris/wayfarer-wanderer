@@ -45,7 +45,14 @@ public sealed class EditorGroup
         Layout.Area.Children.Add(ReleaseNotes);
         DockPanel.SetDock(NavigationBar.Bar, Avalonia.Controls.Dock.Top);
         DockPanel.SetDock(FindBar, Avalonia.Controls.Dock.Top);
-        Body.Children.Add(Layout.Area);
+        Grid.SetColumn(DatabasePlace, 2);
+        Layout.Area.Children.Add(DatabasePlace);
+        Grid.SetRow(consoleDivider, 1);
+        Grid.SetRow(consolePlace, 2);
+        overConsole.Children.Add(Layout.Area);
+        overConsole.Children.Add(consoleDivider);
+        overConsole.Children.Add(consolePlace);
+        Body.Children.Add(overConsole);
         Dock = new EditorDock(tabs) { Children = { tabs.TabStrip, NavigationBar.Bar, FindBar, Body } };
     }
 
@@ -107,6 +114,47 @@ public sealed class EditorGroup
     /// <summary>The release notes whose page that is, or null.</summary>
     public OpenDocument? NotesShown { get; set; }
 
+    /// <summary>Holds DB Deck's table or diagram shown in the editor's place.</summary>
+    public ContentControl DatabasePlace { get; } = new() { IsVisible = false };
+
+    /// <summary>The database tab whose view that is, or null.</summary>
+    public OpenDocument? DatabaseShown { get; set; }
+
+    private readonly Grid overConsole = new() { RowDefinitions = new RowDefinitions("*,0,0") };
+    private readonly HairlineDivider consoleDivider = new(GridResizeDirection.Rows) { IsVisible = false };
+    private readonly ContentControl consolePlace = new() { IsVisible = false };
+
+    /// <summary>The console's and the editor's shares of the group's height, as last dragged.</summary>
+    private (GridLength Editor, GridLength Console) shares = (new GridLength(1, GridUnitType.Star), new GridLength(1, GridUnitType.Star));
+
+    /// <summary>The results of the query console the group shows, under its SQL, while it shows one; else null.</summary>
+    public Database.SqlConsoleView? Console => consolePlace.IsVisible ? consolePlace.Content as Database.SqlConsoleView : null;
+
+    /// <summary>The view the group made for its consoles, shown or not; null before its first.</summary>
+    public Database.SqlConsoleView? ConsoleMade => consolePlace.Content as Database.SqlConsoleView;
+
+    /// <summary>Shows a console's results under the editor, or none for null, the divider staying where it was dragged.</summary>
+    public void ShowConsole(Database.SqlConsoleView? view)
+    {
+        bool shows = view is not null;
+        if (view is not null && consolePlace.Content != view)
+        {
+            consolePlace.Content = view;
+        }
+        if (shows == consolePlace.IsVisible)
+        {
+            return;
+        }
+        if (!shows)
+        {
+            shares = (overConsole.RowDefinitions[0].Height, overConsole.RowDefinitions[2].Height);
+        }
+        consoleDivider.IsVisible = consolePlace.IsVisible = shows;
+        overConsole.RowDefinitions[0].Height = shows ? shares.Editor : new GridLength(1, GridUnitType.Star);
+        overConsole.RowDefinitions[1].Height = new GridLength(shows ? 1 : 0);
+        overConsole.RowDefinitions[2].Height = shows ? shares.Console : new GridLength(0);
+    }
+
     /// <summary>What the strip offers at its end for the file shown (a preview's layouts, a designer's modes).</summary>
     public required DesignerTools Tools
     {
@@ -146,6 +194,11 @@ public sealed class EditorGroup
         ReleaseNotes.IsVisible = false;
         ReleaseNotes.Content = null;
         NotesShown = null;
+        DatabasePlace.IsVisible = false;
+        DatabasePlace.Content = null;
+        DatabaseShown = null;
+        ShowConsole(null);
+        consolePlace.Content = null;
         Blame.Show(null);
         RunMarks.Follow(null);
         Editor.IsVisible = false;

@@ -330,7 +330,7 @@ public sealed class ReformatTests
             Assert.Equal(0, asked);
 
             Open(window, root, "notes.xml", "<a><b/></a>\n");
-            Assert.Equal("Reformat Code lays out Java and Kotlin files", window.Actions.Registry.Run(AppActions.Reformat));
+            Assert.Equal("Reformat Code lays out Java, Kotlin and SQL files", window.Actions.Registry.Run(AppActions.Reformat));
             Assert.Equal(0, asked);
         }
         finally

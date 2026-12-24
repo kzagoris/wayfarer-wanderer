@@ -28,6 +28,14 @@ public static class ListRow
     /// after the name.</summary>
     public static readonly Thickness Beside = new(Gaps.Normal, 0, 0, 0);
 
+    /// <summary>A tree row's indent: <see cref="Gaps.Indent"/> for each level under its top, whose rows start where a list's
+    /// rows do (<see cref="TextStart"/>) with no inset of their own.</summary>
+    public static Thickness Indent(int depth) => new(depth * Gaps.Indent, 0, 0, 0);
+
+    /// <summary>Where a row's detail is cut with an ellipsis: at its end, or, <paramref name="inMiddle"/>, its first letters and
+    /// its end kept, where its end must be read (a host's tells it from a look-alike).</summary>
+    public static TextTrimming CutOf(bool inMiddle) => inMiddle ? TextTrimming.PrefixCharacterEllipsis : TextTrimming.CharacterEllipsis;
+
     /// <summary>A row's detail beside its name as every row shows it: muted at the caption's size, a normal step after the
     /// name (<see cref="Beside"/>), cut with an ellipsis where the row has no room for it, or, a <paramref name="path"/>
     /// (a file's folder), to its last names (<see cref="PathTrimming"/>).</summary>

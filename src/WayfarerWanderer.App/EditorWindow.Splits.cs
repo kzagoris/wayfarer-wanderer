@@ -288,11 +288,18 @@ public sealed partial class EditorWindow
         CodeEditor editor = group.Editor;
         if (document.IsReleaseNotes)
         {
+            HideDatabase(group);
             ShowReleaseNotes(group, document);
+        }
+        else if (document.DatabaseTab is not null)
+        {
+            HideReleaseNotes(group);
+            ShowDatabaseTab(group, document);
         }
         else
         {
             HideReleaseNotes(group);
+            HideDatabase(group);
             if (group.Tabs.Active != document || !ReferenceEquals(editor.Document, document.Document))
             {
                 (SelectionSet selections, Avalonia.Vector scroll) = group.Tabs.ViewOf(document);
@@ -301,8 +308,9 @@ public sealed partial class EditorWindow
             editor.IsVisible = true;
         }
         group.Tabs.Show(document);
-        group.Blame.Show(document.IsReleaseNotes ? null : document);
-        group.Breakpoints.Select(document.IsReleaseNotes ? null : document.Path);
+        group.Blame.Show(document.HoldsText ? document : null);
+        group.Breakpoints.Select(document.HoldsText ? document.Path : null);
+        FollowConsole(group);
         if (group != splits.Active)
         {
             FollowInBack(group);
@@ -323,13 +331,13 @@ public sealed partial class EditorWindow
     /// window, the switcher, the title, the places gone to and the welcome page.</summary>
     private void WorkedOn(OpenDocument document, bool opened)
     {
-        if (!document.IsReleaseNotes)
+        if (document.HoldsText)
         {
             FollowInExplorer();
         }
         SwitcherFollowsFile(document);
-        Title = document.IsReleaseNotes ? $"Wayfarer Wanderer - {document.Title}" : $"Wayfarer Wanderer - {document.Path}";
-        if (!document.IsReleaseNotes)
+        Title = !document.HoldsText ? $"Wayfarer Wanderer - {document.Title}" : $"Wayfarer Wanderer - {document.Path}";
+        if (document.HoldsText)
         {
             Visited(document.Path, document.Document, opened);
         }

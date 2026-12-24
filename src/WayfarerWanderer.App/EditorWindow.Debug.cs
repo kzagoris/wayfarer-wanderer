@@ -46,7 +46,7 @@ public sealed partial class EditorWindow
             Leaving(path);
             documents[path] = source = new OpenDocument(path, new TextDocument(file.Text), file);
             FileOpened(source);
-            if (!source.IsReleaseNotes)
+            if (source.HoldsText)
             {
                 source.Decorations = Hold(path, source.Document).Decorations;
                 ApplyKnownDiagnostics(source);
@@ -59,7 +59,7 @@ public sealed partial class EditorWindow
         }
         ShowIn(splits.Active, source!);
         SourcePath = path;
-        if (!source!.IsReleaseNotes)
+        if (source!.HoldsText)
         {
             // What folds in it as its server answers, bound to this path and document now both stand.
             if (shown.GetValueOrDefault(source.Document)?.Finder is Shell.Languages.ServerFolds folds)

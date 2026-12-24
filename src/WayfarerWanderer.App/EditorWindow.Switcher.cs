@@ -77,7 +77,7 @@ public sealed partial class EditorWindow
         filesUsed.Keep(d => documents.TryGetValue(d.Path, out OpenDocument? open) && open == d);
         List<OpenDocument> open = [.. documents.Values.Where(HasTab).OrderBy(d => RankIn(recentFiles, d))];
         List<SwitcherRow> rows = [.. filesUsed.Of(open).Select(d => new SwitcherRow(d.Title,
-            d.IsReleaseNotes ? string.Empty : Path.GetDirectoryName(FileIndex.Shown(d.Path, root)) ?? string.Empty, d.Path, null))];
+            !d.HoldsText ? string.Empty : Path.GetDirectoryName(FileIndex.Shown(d.Path, root)) ?? string.Empty, d.Path, null))];
         rows.AddRange(SwitchableWindows().OrderBy(w => w.Title, StringComparer.CurrentCultureIgnoreCase)
             .Select(w => new SwitcherRow(w.Title, Actions.Registry.Shortcut(w.Action!) ?? string.Empty, null, w)));
         return rows;

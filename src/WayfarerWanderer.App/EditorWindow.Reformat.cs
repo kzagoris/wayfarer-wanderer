@@ -21,7 +21,7 @@ public sealed partial class EditorWindow
         Actions.Registry.Add(new IdeAction(AppActions.Reformat, "Reformat Code", "Code", _ => IdeErrors.Observe(ReformatAsync()))
         {
             WhyNot = _ => SourcePath is not { } path || !Editor.IsVisible ? "No file is open"
-                : Language(path) is null ? "Reformat Code lays out Java and Kotlin files"
+                : Language(path) is null && !LaysOutSql(path) ? "Reformat Code lays out Java, Kotlin and SQL files"
                 : null,
             Words = ["Format", "Format Document", "Format Selection", "Reformat File", "Code Style"],
         });
@@ -31,6 +31,11 @@ public sealed partial class EditorWindow
     /// status bar.</summary>
     public async Task ReformatAsync()
     {
+        if (Editor.IsVisible && ShownFile is { } sql && LaysOutSql(sql.Path))
+        {
+            await ReformatSqlAsync(sql);
+            return;
+        }
         if (SourcePath is not { } path || !Editor.IsVisible || ShownFile is not { } file || Language(path) is not { } language)
         {
             return;
@@ -73,6 +78,10 @@ public sealed partial class EditorWindow
             StatusText = error is NotSupportedException ? error.Message : $"{What} failed: {error.Message}";
         }
     }
+
+    /// <summary>Whether a file's statements are laid out here, by no language server.</summary>
+    private static bool LaysOutSql(string path) =>
+        Shell.Languages.Language.ForPath(path) is var language && (language == Shell.Languages.Language.Sql || language == Shell.Languages.Language.Cql);
 
     private async Task<string> ReformatOnSaveAsync(OpenDocument file)
     {

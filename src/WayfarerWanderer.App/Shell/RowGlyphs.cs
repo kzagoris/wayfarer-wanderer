@@ -22,12 +22,13 @@ public sealed class RowGlyphs : Control
     public static readonly StyledProperty<bool> TurnedProperty = AvaloniaProperty.Register<RowGlyphs, bool>(nameof(Turned));
     public static readonly StyledProperty<Geometry?> IconProperty = AvaloniaProperty.Register<RowGlyphs, Geometry?>(nameof(Icon));
     public static readonly StyledProperty<string?> IconTintProperty = AvaloniaProperty.Register<RowGlyphs, string?>(nameof(IconTint));
+    public static readonly StyledProperty<string?> IconKeyProperty = AvaloniaProperty.Register<RowGlyphs, string?>(nameof(IconKey));
 
     static RowGlyphs()
     {
         WidthProperty.OverrideDefaultValue<RowGlyphs>(Column + IconSize + Gap);
         HeightProperty.OverrideDefaultValue<RowGlyphs>(ListRow.Height);
-        AffectsRender<RowGlyphs>(HasChevronProperty, TurnedProperty, IconProperty, IconTintProperty);
+        AffectsRender<RowGlyphs>(HasChevronProperty, TurnedProperty, IconProperty, IconTintProperty, IconKeyProperty);
     }
 
     public RowGlyphs()
@@ -59,6 +60,13 @@ public sealed class RowGlyphs : Control
         set => SetValue(IconProperty, value);
     }
 
+    /// <summary>The theme's key of the icon, drawn while <see cref="Icon"/> is null, so it follows a theme laid since.</summary>
+    public string? IconKey
+    {
+        get => GetValue(IconKeyProperty);
+        set => SetValue(IconKeyProperty, value);
+    }
+
     /// <summary>The theme key of the icon's brush, looked up as it is drawn so it follows the theme; the theme's icon colour
     /// when none is given.</summary>
     public string? IconTint
@@ -88,7 +96,7 @@ public sealed class RowGlyphs : Control
         {
             Glyph(context, chevron, themed, new Point((Column - ChevronSize) / 2, (Bounds.Height - ChevronSize) / 2), ChevronSize, Turned, scale);
         }
-        if (Icon is { } icon)
+        if ((Icon ?? (IconKey is { } key ? Resource(key) as Geometry : null)) is { } icon)
         {
             Glyph(context, icon, (IconTint is { } tint ? Resource(tint) as IBrush : null) ?? themed, new Point(Column, (Bounds.Height - IconSize) / 2), IconSize, turned: false, scale);
         }

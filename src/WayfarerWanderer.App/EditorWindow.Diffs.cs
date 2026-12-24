@@ -55,7 +55,7 @@ public sealed partial class EditorWindow
         inlineDiffHost.Children.Clear();
         inlineDiffHost.IsVisible = false;
         (inlineDiffHost.Parent as Panel)?.Children.Remove(inlineDiffHost);
-        Editor.IsVisible = ShownFile is { IsReleaseNotes: false } || (SourcePath is null && Editor.Document.Snapshot.Length > 0);
+        Editor.IsVisible = ShownFile is { HoldsText: true } || (SourcePath is null && Editor.Document.Snapshot.Length > 0);
         return hold;
     }
 

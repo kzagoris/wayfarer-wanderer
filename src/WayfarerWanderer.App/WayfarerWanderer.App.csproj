@@ -72,6 +72,33 @@
     <PackageReference Include="Velopack" />
     <!-- The Model Context Protocol server agents drive the window through (Mcp/), as Passenger's agents drive its. -->
     <PackageReference Include="ModelContextProtocol.Core" />
+    <!-- The database tool's drivers (Shell/Database/), at the versions Directory.Packages.props gives. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+    <PackageReference Include="MySqlConnector" />
+    <PackageReference Include="DuckDB.NET.Data.Full" />
+    <PackageReference Include="ClickHouse.Driver" />
+    <PackageReference Include="Snowflake.Data" />
+    <PackageReference Include="MongoDB.Driver" />
+    <PackageReference Include="Microsoft.Azure.Cosmos" />
+    <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="CassandraCSharpDriver" />
+    <PackageReference Include="JustyBase.NetezzaDriver" />
+    <!-- The Cassandra driver's LZ4, which would otherwise stay at the older version the driver names. -->
+    <PackageReference Include="K4os.Compression.LZ4" />
+    <PackageReference Include="SSH.NET" />
+    <!-- The clouds' sign-ins to databases: AWS's IAM tokens, credentials, secrets and Identity Center, and Microsoft Entra ID's. -->
+    <PackageReference Include="AWSSDK.DynamoDBv2" />
+    <PackageReference Include="AWSSDK.RDS" />
+    <PackageReference Include="AWSSDK.Redshift" />
+    <PackageReference Include="AWSSDK.RedshiftServerless" />
+    <PackageReference Include="AWSSDK.SecretsManager" />
+    <PackageReference Include="AWSSDK.SecurityToken" />
+    <PackageReference Include="AWSSDK.SSO" />
+    <PackageReference Include="AWSSDK.SSOOIDC" />
+    <PackageReference Include="Microsoft.Identity.Client" />
     <ProjectReference Include="../WayfarerWanderer.Jvm/WayfarerWanderer.Jvm.csproj" />
     <ProjectReference Include="../../vendor/passenger/src/Passenger.Editor/Passenger.Editor.csproj" />
     <ProjectReference Include="../../vendor/passenger/src/Passenger.Terminal/Passenger.Terminal.csproj" />

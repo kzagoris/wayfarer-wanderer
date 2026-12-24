@@ -43,6 +43,7 @@ public static class MainMenu
         new("File/File Properties/Line Separators", 0, 1),
         new("Window/Editor Tabs", 1, 0),
         new("Navigate/Bookmarks", 5, 0),
+        new("Tools/Database", 2, 1),
     ];
 
     private static readonly MenuEntry Separator = new(null);

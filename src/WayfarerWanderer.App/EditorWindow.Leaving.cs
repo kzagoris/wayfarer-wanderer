@@ -61,7 +61,7 @@ public sealed partial class EditorWindow
     /// <summary>Whether the window cannot close yet: a save is still landing, or files are unsaved that the person has not
     /// answered about as they stand now.</summary>
     private bool LeaveWaits => !closing && !closed
-        && (documents.Values.Any(d => !d.Landing.IsCompleted)
+        && (documents.Values.Any(d => !d.Landing.IsCompleted) || AsksOfDatabase
             || (AnswersUnsaved && documents.Values.Any(d => d.IsModified) && !UnsavedStillAsApproved()));
 
     private void AddLeaving()
@@ -191,7 +191,11 @@ public sealed partial class EditorWindow
                 {
                     return false;
                 }
-                if (UnsavedStillAsApproved())
+                if (AsksOfDatabase && !await DatabaseAskedAsync(leave.Before))
+                {
+                    return false;
+                }
+                if (UnsavedStillAsApproved() && !AsksOfDatabase)
                 {
                     return may = true;
                 }
