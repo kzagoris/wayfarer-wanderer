@@ -26,6 +26,12 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **The system’s request to end (`9e747248c`, 2026-12-24)** — SIGTERM on macOS and Linux saves what Autosave may write, names the rest in the log and closes every window within 3 s, asking nothing (`SystemEnd`).
 
+- **Agent sockets and exit codes (`715b26ac8`, `a6911abfd`, 2026-12-24)** — A headless Wayfarer takes SIGTERM before its window opens, any Wayfarer takes its own sockets away as it exits past the limit (`McpHost.LetGoAtExit`), and an agent’s relay takes away what a headless one it had to end left. The relay ends on SIGTERM as on the end of its input, with 0, for as long as its process lives. No `AppSocket` here: each window is a process of its own.
+
+- **The end of a merge or rebase is heard (`8df6cdcce`, naming from `294eee4b9`, 2026-12-24)** — `GitWatcher` watches what the vendored `GitState` names, so `git merge --quit` or a rebase ended in a terminal clears the operation shown. Left out: `Git.StateHeld` and `StateWritten`, with which Passenger skips a second read after its own git commands. Wayfarer reads at every change heard, so it never took a state for known too early.
+
+- **Menu keys everywhere (`c2cdba775`, 2026-12-24)** — The menu key and Shift+F10 open the menu of what has the keys as they go down, in the window, dialogs and the terminal (`MenuKeys`). Wayfarer’s window hears them after its keymap, so IntelliJ IDEA’s Shift+F10 still runs the program.
+
 - **MCP instructions an agent reads whole (`49f741a6d`, 2026-12-23)** — Claude Code cuts a server’s instructions at 4,096 characters and Wayfarer’s attached ones ran to about 5,200, so the consent and trust rules were lost. They now go by task, with what a tool’s own description says left there, and `McpBoundsTests` holds both modes to the limit.
 
 - **Frozen memory table columns (`873631443`, #3309, 2026-12-20)** — Ported `ColumnTitles.Across` (`Sideways`, `FrozenCells`) into `src/WayfarerWanderer.App/Shell/ColumnTitles.cs` and wired all six `MemoryView` tables (including snapshot comparison) to it. When wider than the viewport and the first column takes at most half the width, the first column, its title and the chosen row's mark stay pinned at the left edge; scrolled-past number columns drop whole only once the frozen edge reaches their words; the last column clears the vertical scrollbar; and keyboard navigation leaves horizontal scroll unchanged. Left out Code Metrics (declined .NET feature).
@@ -129,16 +135,13 @@ Suggested, not yet approved.
 
 | Shell change | Commits |
 |---|---|
-| A headless Wayfarer that is ended leaves no socket; its server exits with 0 on SIGTERM | `715b26ac8`, `a6911abfd` |
-| Shift+F10 and the menu key open the menu of whatever has the keys | `c2cdba775` |
-| The end of a merge or rebase is heard (`GitWatcher.Moves` leaves out `MERGE_HEAD` and the rebase folders) | `8df6cdcce`, `294eee4b9` |
 | Find in Files starts from a one-line selection or the caret’s word | `fb7efa5c0` |
 | Menus as wide as their titles need; the arrow pointer over popups | `35a127417`, `c67eacd14` |
 | Left and Right move along a dialog’s buttons; dialogs open with visible focus | `fd928588b`, `92878a9ef` |
 | Docking outlines and edge tabs match where a window lands | `539a7be75`, `ba5902c15`, `187a2c835` |
 | The Explorer stays on its rows as others come or go above | `1f4ce2b70` |
 
-Later: Copy Path with Line (`30b1277ae`), folder gone from disk (`0f3ff4f05`), recent projects that are gone (`b32804b1e`, `14ca8be72`), worktree removal progress (`2a9efc96b`), Keymap page as a list (`510ba4dcc`), Undo and Redo greyed (`e10343c36`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), inline colour swatches (`86da11776`, `bd45325ea`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
+Later: no second Git read after Wayfarer’s own commands (`294eee4b9`, `Git.StateHeld`), Copy Path with Line (`30b1277ae`), folder gone from disk (`0f3ff4f05`), recent projects that are gone (`b32804b1e`, `14ca8be72`), worktree removal progress (`2a9efc96b`), Keymap page as a list (`510ba4dcc`), Undo and Redo greyed (`e10343c36`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), inline colour swatches (`86da11776`, `bd45325ea`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
 
 Needs a product decision:
 - **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.
