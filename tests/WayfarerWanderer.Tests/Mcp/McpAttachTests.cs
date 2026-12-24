@@ -83,10 +83,7 @@ public class McpAttachTests
 
             attach.StandardInput.Close();
             await Wait.ForAsync(TimeSpan.FromMilliseconds(20), "the signal comes as the attach ends on its closed input", Cancel);
-            using (Process kill = Process.Start("kill", ["-TERM", attach.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!)
-            {
-                await kill.WaitForExitAsync(Cancel);
-            }
+            await SignalAsync("-TERM", attach.Id);
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
             limit.CancelAfter(TimeSpan.FromSeconds(30));
             await attach.WaitForExitAsync(limit.Token);
@@ -102,6 +99,87 @@ public class McpAttachTests
             TestFolders.Delete(state);
         }
     }
+
+    /// <summary>A headless Wayfarer held up past the time its agent's server gives it to end, as on a loaded machine, is ended
+    /// by that server, which takes away the socket it left and the file beside it.</summary>
+    [Fact]
+    public Task AWindowHeldUpAsItsAgentGoesLeavesNoSocket() => LeavesNoSocketAsync((attach, started) =>
+    {
+        Suspend(started);
+        attach.StandardInput.Close();
+        return Task.CompletedTask;
+    });
+
+    /// <summary>A headless Wayfarer the system asks to end as its window opens leaves no socket for an agent to find.</summary>
+    [Fact]
+    public Task AWindowTheSystemAsksToEndAsItOpensLeavesNoSocket()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no SIGTERM to ask a program to end with");
+        return LeavesNoSocketAsync((_, started) => SignalAsync("-TERM", started));
+    }
+
+    /// <summary>Ends the headless Wayfarer an agent's call started as <paramref name="end"/> does as soon as its window
+    /// listens, the call given up, and finds its socket and the file beside it gone with it.</summary>
+    private static async Task LeavesNoSocketAsync(Func<Process, int, Task> end)
+    {
+        string folder = McpWindowTests.Folder();
+        string state = TestFolders.Create("wayfarer-mcp-state-");
+        Process attach = Start(folder, state);
+        try
+        {
+            McpClient agent = await ClientAsync(attach);
+            using CancellationTokenSource giveUp = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+            Task<CallToolResult> waiting = agent.CallToolAsync(McpTools.Workspace, cancellationToken: giveUp.Token).AsTask();
+            await WaitAsync(() => Sockets(state).Length > 0, TimeSpan.FromSeconds(60));
+            string socket = Assert.Single(Sockets(state));
+            string sockets = Path.GetDirectoryName(socket)!;
+            int started = int.Parse(Path.GetFileNameWithoutExtension(socket).Split('-')[0], System.Globalization.CultureInfo.InvariantCulture);
+            giveUp.Cancel();
+            try
+            {
+                await waiting;
+            }
+            catch (OperationCanceledException)
+            {
+                // Given up, unless it was answered just before.
+            }
+
+            await end(attach, started);
+            await WaitAsync(() => !Runs(started), TimeSpan.FromSeconds(30));
+            await Wait.UntilAsync(() => Left().Length == 0, "what the ended window left to be taken away", () => string.Join(", ", Left()), TimeSpan.FromSeconds(10));
+
+            string[] Left() => Directory.Exists(sockets) ? Directory.GetFiles(sockets, $"{started}-*") : [];
+        }
+        finally
+        {
+            await EndedAsync(attach);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(state);
+        }
+    }
+
+    private static async Task SignalAsync(string signal, int process)
+    {
+        using Process kill = Process.Start("kill", [signal, process.ToString(System.Globalization.CultureInfo.InvariantCulture)])!;
+        await kill.WaitForExitAsync(Cancel);
+    }
+
+    /// <summary>Stops a process where it stands, as one a loaded machine gives no time.</summary>
+    private static void Suspend(int process)
+    {
+        using Process found = Process.GetProcessById(process);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(0, NtSuspendProcess(found.Handle));
+            return;
+        }
+        using Process stop = Process.Start("kill", ["-STOP", process.ToString(System.Globalization.CultureInfo.InvariantCulture)])!;
+        stop.WaitForExit();
+        Assert.Equal(0, stop.ExitCode);
+    }
+
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    private static extern int NtSuspendProcess(IntPtr process);
 
     /// <summary>Phase 3 end-to-end check over <c>--mcp-attach</c> against a copy of <c>tests/fixtures/jvm/maven</c>:
     /// edit a file, build, run <c>tests_run</c>, set a breakpoint, then <c>debug_start</c> → <c>debug_step</c> →

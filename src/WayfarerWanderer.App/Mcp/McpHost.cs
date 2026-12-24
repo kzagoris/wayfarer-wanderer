@@ -232,6 +232,9 @@ public static class McpHost
         };
     }
 
+    /// <summary>How long a headless window has to close, its session and servers ended.</summary>
+    private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(10);
+
     /// <summary><c>--mcp [FOLDER]</c>: an agent's own headless IDE on standard input and output, trusting its folder and
     /// asking no consent questions. Its MCP server starts immediately so <c>initialize</c> and <c>tools/list</c> answer
     /// while Avalonia initializes; tool calls wait until the headless window exists and workspace opening has begun
@@ -279,7 +282,8 @@ public static class McpHost
             }
         }));
 
-        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => ended.TrySetResult());
+        // It may come while the window opens, which then closes within a limit of its own: both fit, so it ends with 0.
+        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => ended.TrySetResult(), CloseLimit + SystemEnd.Limit);
 
         EditorWindow? window = null;
         try
@@ -318,7 +322,7 @@ public static class McpHost
         Dispatcher.UIThread.MainLoop(done.Token);
 
         bool closedCleanly = false;
-        using CancellationTokenSource closed = new(TimeSpan.FromSeconds(10));
+        using CancellationTokenSource closed = new(CloseLimit);
         window.Closed += (_, _) =>
         {
             closedCleanly = true;
@@ -378,6 +382,9 @@ public static class McpHost
         UiThread.Own();
         BackgroundWork.Install(work => Dispatcher.UIThread.Post(work));
 
+        using CancellationTokenSource done = new();
+        // Taken before its window opens: ended by the signal itself, it would leave the window's socket.
+        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => UiThread.Post(done.Cancel));
         EditorWindow window = new(null) { Width = 1600, Height = 1000, AgentsUnattended = true, AgentsAllowed = launch.ListenForAgents };
         window.Show();
         if (launch.Folder is { } folder)
@@ -385,8 +392,6 @@ public static class McpHost
             IdeErrors.Observe(window.OpenWorkspaceAsync(folder));
         }
 
-        using CancellationTokenSource done = new();
-        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => UiThread.Post(done.Cancel));
         // Not held: it waits for the end of the input, which its starter's own end closes.
         IdeErrors.Observe(BackgroundWork.Unheld(() =>
         {
@@ -403,7 +408,7 @@ public static class McpHost
         // Its socket gone first, then the window closed as a person's closes, its session and servers ended: the closing
         // goes on after the first Close, so the loop runs until it is done, for at most 10 s.
         window.ShutAgentsOut();
-        using CancellationTokenSource closed = new(TimeSpan.FromSeconds(10));
+        using CancellationTokenSource closed = new(CloseLimit);
         window.Closed += (_, _) => closed.Cancel();
         window.Close();
         if (!closed.IsCancellationRequested)
@@ -419,7 +424,34 @@ public static class McpHost
 
     /// <summary>Takes away the sockets (and their folder files) of IDEs that are no longer running, passing over a folder
     /// file a window is writing (<see cref="AtomicFile"/>'s temporary file, named for no process).</summary>
-    internal static void RemoveStale()
+    internal static void RemoveStale() => Remove(static process => !DotnetProcesses.Runs(process));
+
+    /// <summary>Has this process's sockets and their folder files taken away as it exits with its window still open, past the
+    /// limit of an end the system asked for (<see cref="SystemEnd"/>), as a window closed takes away its own.</summary>
+    internal static void LetGoAtExit()
+    {
+        if (Interlocked.Exchange(ref letsGo, 1) == 0)
+        {
+            AppDomain.CurrentDomain.ProcessExit += static (_, _) => RemoveOwn();
+        }
+
+        static void RemoveOwn()
+        {
+            try
+            {
+                Remove(static process => process == Environment.ProcessId);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // The folder itself is gone, or left to the next Wayfarer's look at what is stale.
+            }
+        }
+    }
+
+    /// <summary>1 once <see cref="LetGoAtExit"/> was asked for.</summary>
+    private static int letsGo;
+
+    private static void Remove(Func<int, bool> of)
     {
         if (FoundSocketFolder() is not { } sockets)
         {
@@ -429,7 +461,7 @@ public static class McpHost
         {
             if (Path.GetExtension(path) is ".sock" or ".folder" or ".relay" or ".ending" or ".follow" or ".held" or ".session"
                 && !path.EndsWith(AtomicFile.Temporary, StringComparison.Ordinal)
-                && ProcessOf(path) is int pid && !DotnetProcesses.Runs(pid))
+                && ProcessOf(path) is int pid && of(pid))
             {
                 try
                 {

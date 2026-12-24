@@ -68,6 +68,10 @@ public sealed partial class McpProxy
     /// <summary>The agent's own opens under way on the joined window, which move it on purpose.</summary>
     private int opening;
 
+    /// <summary>The system's request to end the process (SIGTERM), taken as the relay's own for as long as the process lives,
+    /// never let go as <see cref="Run"/> returns, so one that comes as it ends changes nothing of how it ends.</summary>
+    private static PosixSignalRegistration? endSignal;
+
     /// <summary>The headless Wayfarer a call started (<see cref="McpNames.StartVariable"/>), which ends with this one.</summary>
     private Process? headless;
 
@@ -202,13 +206,21 @@ public sealed partial class McpProxy
         // Register the SIGTERM handler BEFORE publishing .relay so an updater never hits the default handler.
         TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource following = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        using PosixSignalRegistration? signal = SystemEnd.Take(() => terminated.TrySetResult(), LeaveLimit + SystemEnd.Limit, kept: () =>
+        endSignal ??= SystemEnd.Take(() => terminated.TrySetResult(), LeaveLimit + SystemEnd.Limit, kept: () =>
         {
-            if (OperatingSystem.IsWindows() || FollowOrder() is null)
+            // Following an update already, it ends within the limit: the follow has no end of its own to wait for.
+            if (following.Task.IsCompleted)
             {
                 return false;
             }
-            following.TrySetResult();
+            // Told to follow an update of the app (FollowOrder): the process goes on, as the relay from the updated app.
+            if (!OperatingSystem.IsWindows() && FollowOrder() is not null)
+            {
+                following.TrySetResult();
+                return true;
+            }
+            // Ends as its input's end does, bounded at each step: a limit over them all could cut the last of them short.
+            terminated.TrySetResult();
             return true;
         });
         string? announced = Announce(here);
@@ -1013,7 +1025,7 @@ public sealed partial class McpProxy
         // The headless window ends with its input, cleanly, before the watchdog would kill it with its socket left.
         if (child is not null)
         {
-            ChildProcesses.EndThroughInputAsync(child, Left()).GetAwaiter().GetResult();
+            EndHeadlessAsync(child, Left()).GetAwaiter().GetResult();
         }
     }
 
@@ -1021,7 +1033,27 @@ public sealed partial class McpProxy
     {
         if (headless is { } child && DotnetProcesses.Runs(child))
         {
-            ChildProcesses.EndThroughInputAsync(child, SystemEnd.Limit).GetAwaiter().GetResult();
+            EndHeadlessAsync(child, SystemEnd.Limit).GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>The headless window ended through its input, cleanly; one still running past <paramref name="limit"/> (held up
+    /// opening its folder on a loaded machine) is ended, and its socket, which it had no time to take away, taken away for it
+    /// once it has gone.</summary>
+    private static async Task EndHeadlessAsync(Process child, TimeSpan limit)
+    {
+        if (await ChildProcesses.EndThroughInputAsync(child, limit).ConfigureAwait(false))
+        {
+            return;
+        }
+        await child.WaitForExitAsync().EndedWithin(SystemEnd.Limit).ConfigureAwait(false);
+        try
+        {
+            McpHost.RemoveStale();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Left to the next Wayfarer's look at what is stale.
         }
     }
 

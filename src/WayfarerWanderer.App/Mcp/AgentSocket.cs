@@ -70,6 +70,7 @@ public sealed class AgentSocket : IDisposable
             listener.Dispose();
             throw;
         }
+        McpHost.LetGoAtExit();
         return new AgentSocket(window, path, listener);
     }
 
