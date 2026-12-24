@@ -83,6 +83,7 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
     private int stopCount;
     private JvmDebugPause? lastPause;
     private volatile bool remoteTerminated;
+    private volatile bool asked;
 
     /// <param name="host">Where the target runs; its output goes to <see cref="Output"/> through pipes when none is given.</param>
     /// <param name="transports">The DAP conversation to the JDI adapter; the real adapter process when none is given.</param>
@@ -100,6 +101,9 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
 
     /// <summary>The target's exit code, once it has ended on its own.</summary>
     public int? ExitCode { get; private set; }
+
+    /// <summary>The end of the program this session launched, with its exit code; null before it runs, or for one attached to.</summary>
+    public Task<int>? TargetExited => target?.Exited;
 
     /// <summary>The process id of the JVM this session launched, while it runs; null for one it attached to, whose JDWP
     /// socket does not say which process answers it.</summary>
@@ -604,9 +608,43 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
 
     private async Task ObserveEndAsync(Task targetEnd, Task adapterExit)
     {
-        if (await Task.WhenAny(targetEnd, adapterExit).ConfigureAwait(false) == targetEnd && targetEnd is Task<int> exit)
+        Task first = await Task.WhenAny(targetEnd, adapterExit).ConfigureAwait(false);
+        if (first != targetEnd && asked)
+        {
+            // The adapter has let the program go, which runs on to its end.
+            await targetEnd.ConfigureAwait(false);
+            first = targetEnd;
+        }
+        if (first == targetEnd && targetEnd is Task<int> exit)
             ExitCode = exit.Result;
         await StopAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Asks the program this session launched to end, as Ctrl+C in its console does, let go of by the debugger first
+    /// so that it runs on from any stop and is stopped by nothing from then on; the session ends as it does. False where it
+    /// cannot be asked (one attached to, or not started yet): only <see cref="StopAsync"/> ends it then.</summary>
+    /// <param name="ask">Runs the asking where the program's host takes it (the window's thread).</param>
+    public async Task<bool> AskToEndAsync(Func<Func<bool>, Task<bool>> ask)
+    {
+        ArgumentNullException.ThrowIfNull(ask);
+        if (IsAttached || !IsReady || target is not { Exited.IsCompleted: false } program || connection is not { } current)
+        {
+            return false;
+        }
+        asked = true;
+        try
+        {
+            using CancellationTokenSource letGo = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+            letGo.CancelAfter(TimeSpan.FromSeconds(5));
+            await current.RequestAsync("disconnect", new { }, letGo.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is DapException or OperationCanceledException or IOException or InvalidOperationException or ObjectDisposedException)
+        {
+            // Still held at a stop, it would hear nothing.
+            return false;
+        }
+        Volatile.Write(ref lastPause, null);
+        return await ask(program.AskToEnd).ConfigureAwait(false);
     }
 
     public async Task StopAsync()

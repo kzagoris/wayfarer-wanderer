@@ -13,7 +13,11 @@ public interface IJvmProgram : IAsyncDisposable
     /// tool's wrapper has its own, and the JVM it starts another. Null where the host does not know it.</summary>
     int? ProcessId { get; }
 
-    /// <summary>Ends the program and all it started.</summary>
+    /// <summary>Asks the program to end as Ctrl+C in its console does, so its shutdown hooks run; <see cref="Exited"/> follows
+    /// once it has. False where nothing is there to hear it: only <see cref="Stop"/> ends it then.</summary>
+    bool AskToEnd() => false;
+
+    /// <summary>Ends the program and all it started, now.</summary>
     void Stop();
 
     /// <summary>How long letting go of a program waits for it to end.</summary>

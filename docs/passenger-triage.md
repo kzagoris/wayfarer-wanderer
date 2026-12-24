@@ -22,6 +22,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Vendor update to `32c967849` (2026-12-23)** — Brings two-byte Windows code pages (`ab245f6ee`), the system’s wheel lines (`8536bd722`), a scrollbar and ruler that fit at once (`622e14086`), the caret kept in sight as a view shrinks (`fa3a140d9`, `292d1bc0d`), cheaper signpost scrolling (`442c2345e`), no layout in a closed window (`fce794da1`), Windows screen reader order (`bef709bef`), nearest-answer trust rules (`eacaad6f0`) and the Vim engine work. `Git.CommitIndexAsync`, which upstream dropped (`501166c35`), stays in `vendor/passenger` as Wayfarer’s own: the Staged group commits with it.
 
+- **Stop asks first (`ef8e91df7`, `23e4e619e`, 2026-12-24)** — Stop, Rerun and an agent’s `stop` ask a program run or debugged to end as Ctrl+C does, so JVM shutdown hooks run, and end it at a second press or after 35 s (`ProgramStop`). The debugger lets the program go first. Closing a window or folder, builds, test runs and profiled programs still end at once, as does a build wrapper’s batch file on Windows. Wayfarer also takes back the choice to ignore Ctrl+C that some launchers hand on (`ConsoleInterrupts`).
+
+- **The system’s request to end (`9e747248c`, 2026-12-24)** — SIGTERM on macOS and Linux saves what Autosave may write, names the rest in the log and closes every window within 3 s, asking nothing (`SystemEnd`).
+
 - **MCP instructions an agent reads whole (`49f741a6d`, 2026-12-23)** — Claude Code cuts a server’s instructions at 4,096 characters and Wayfarer’s attached ones ran to about 5,200, so the consent and trust rules were lost. They now go by task, with what a tool’s own description says left there, and `McpBoundsTests` holds both modes to the limit.
 
 - **Frozen memory table columns (`873631443`, #3309, 2026-12-20)** — Ported `ColumnTitles.Across` (`Sideways`, `FrozenCells`) into `src/WayfarerWanderer.App/Shell/ColumnTitles.cs` and wired all six `MemoryView` tables (including snapshot comparison) to it. When wider than the viewport and the first column takes at most half the width, the first column, its title and the chosen row's mark stay pinned at the left edge; scrolled-past number columns drop whole only once the frozen edge reaches their words; the last column clears the vertical scrollbar; and keyboard navigation leaves horizontal scroll unchanged. Left out Code Metrics (declined .NET feature).
@@ -126,8 +130,6 @@ Suggested, not yet approved.
 | Shell change | Commits |
 |---|---|
 | A headless Wayfarer that is ended leaves no socket; its server exits with 0 on SIGTERM | `715b26ac8`, `a6911abfd` |
-| SIGTERM saves and closes the window as Quit does (macOS, Linux); Wayfarer handles it in MCP modes alone | `9e747248c` |
-| Stop asks the program to end first, so JVM shutdown hooks run; `JvmProgramHost.Stop` kills at once | `ef8e91df7` |
 | Shift+F10 and the menu key open the menu of whatever has the keys | `c2cdba775` |
 | The end of a merge or rebase is heard (`GitWatcher.Moves` leaves out `MERGE_HEAD` and the rebase folders) | `8df6cdcce`, `294eee4b9` |
 | Find in Files starts from a one-line selection or the caret’s word | `fb7efa5c0` |

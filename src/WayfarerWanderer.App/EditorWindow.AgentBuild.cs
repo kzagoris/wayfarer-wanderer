@@ -182,17 +182,26 @@ public sealed partial class EditorWindow
         return running;
     }
 
-    /// <summary>Stops any active build, run, test, debug or import in the current session and refreshes the toolbar.</summary>
-    internal async Task<bool> StopForAgentAsync()
+    /// <summary>Stops any active build, run, test, debug or import in the current session, waits for a program asked to end
+    /// to do so, and refreshes the toolbar: how it went, in words; null where nothing ran.</summary>
+    internal async Task<string?> StopForAgentAsync(CancellationToken cancel)
     {
         UiThread.Check();
         if (Session is not { } session || (!session.IsRunning && !session.IsImporting))
         {
-            return false;
+            return null;
         }
-        await session.CancelAsync();
+        ProgramStop? stop = session.RunningStop;
+        await StopNowAsync(session);
+        if (stop is not null) await stop.Finished.WaitAsync(cancel);
         UpdateToolbar();
-        return true;
+        return stop?.Way switch
+        {
+            StopWay.Asked => $"Stopped. The program shut down as asked{(stop.ExitCode is int code ? $", with exit code {code}" : string.Empty)}",
+            StopWay.Overran => $"Stopped. The program still ran {stop.Limit.TotalSeconds:0} s after it was asked to end, so it was ended",
+            StopWay.Ended => "Stopped. The program was ended at once",
+            _ => "Stopped",
+        };
     }
 
     /// <summary>The JUnit test methods (<c>@Test</c>, <c>@ParameterizedTest</c>, <c>@RepeatedTest</c>, <c>@TestFactory</c>) of the snapshot's test sets, whatever

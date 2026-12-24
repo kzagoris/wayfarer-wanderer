@@ -84,13 +84,33 @@ public sealed partial class EditorWindow
 
     private void AddRunAndDebugActions()
     {
-        Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false },
+        Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false, IsShuttingDown: false },
             () => UnawaitedWork.Observe(Session!.PauseAsync())));
         Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is not null && lastLaunch is not null,
             () => UnawaitedWork.Observe(RerunAsync())));
     }
 
-    /// <summary>Rerun: the running program stopped, then started again as it was: run, debugged or profiled.</summary>
+    /// <summary>The Rerun that waits for the program to shut down, which Stop gives up; null while none does.</summary>
+    private object? rerunWaits;
+
+    /// <summary>Stop: a program is asked to end, and ended at the next press; anything else is ended at once.</summary>
+    private async Task StopNowAsync(ProjectSession session)
+    {
+        rerunWaits = null;
+        await session.StopAsync();
+        SayShuttingDown(session, ProgramStop.Stopping);
+    }
+
+    private void SayShuttingDown(ProjectSession session, string said)
+    {
+        if (session == Session && session.RunningStop is { Way: StopWay.Asked })
+        {
+            StatusText = said;
+        }
+    }
+
+    /// <summary>Rerun: the running program asked to end, then started again as it was: run, debugged or profiled. Pressed
+    /// again while it shuts down, the program is ended and started again at once.</summary>
     private async Task RerunAsync()
     {
         if (Session is not { } session || lastLaunch is not { } mode) return;
@@ -99,7 +119,27 @@ public sealed partial class EditorWindow
             await EnsureTrustedAndRunAsync(VerbOf(mode), mode.ToString(), () => StartCurrent(mode));
             return;
         }
-        if (session.IsRunning) await session.CancelAsync();
+        if (rerunWaits is not null)
+        {
+            await session.StopAsync();
+            return;
+        }
+        if (session.RunningStop is { } stop)
+        {
+            object mine = rerunWaits = new();
+            try
+            {
+                await session.StopAsync(ProgramStop.Restarting);
+                SayShuttingDown(session, ProgramStop.Restarting);
+                await stop.Finished;
+                if (rerunWaits != mine) return;
+            }
+            finally
+            {
+                if (rerunWaits == mine) rerunWaits = null;
+            }
+        }
+        else if (session.IsRunning) await session.CancelAsync();
         if (Session != session) return;
         if (session.IsProfiledWorkRunning)
         {

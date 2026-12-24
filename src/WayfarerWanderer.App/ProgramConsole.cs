@@ -114,6 +114,15 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         session.Say(text.TrimEnd('\r', '\n') + "\r\n");
     }
 
+    /// <summary>Says a line below what the program wrote, unless a full-screen one has the screen.</summary>
+    internal void SayBelow(string text)
+    {
+        if (session is { Screen: { IsAlternate: false } screen } shown)
+        {
+            shown.Say($"\x1b[0m{(screen.CursorColumn > 0 ? "\r\n" : string.Empty)}{text}\r\n");
+        }
+    }
+
     public Task<IJvmProgram> StartAsync(ProcessStartInfo start, CancellationToken cancellationToken = default) => StartAsync(start, null, cancellationToken);
 
     /// <summary>As the other. <paramref name="ready"/> is asked on the window's thread once the console stands for the program, just before the
@@ -174,6 +183,7 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         private readonly TaskCompletionSource<int> exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Stopwatch time = Stopwatch.StartNew();
         private int? id;
+        private bool asked;
 
         public Task<int> Exited => exited.Task;
 
@@ -182,13 +192,35 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         public void Adopted(int processId)
         {
             id = processId;
-            ChildProcesses.Adopt(processId, start);
+            ChildProcesses.Adopt(processId, ChildProcesses.TakesAsking(start));
+        }
+
+        /// <summary>Ctrl+C in its terminal: the signal to its process group on macOS and Linux, and the key itself on Windows,
+        /// whose console makes the signal of it. False for a batch file there (a build's wrapper), which would wait for the
+        /// person to answer whether to go on.</summary>
+        public bool AskToEnd()
+        {
+            UiThread.Check();
+            if (id is not int processId || !session.IsRunning || exited.Task.IsCompleted
+                || (OperatingSystem.IsWindows() && WindowsCommandLine.IsBatch(start.FileName)))
+            {
+                return false;
+            }
+            if (OperatingSystem.IsWindows())
+            {
+                session.Write("\x03");
+                return asked = true;
+            }
+            return asked = ChildProcesses.AskToEnd(processId, start);
         }
 
         /// <summary>The program's end, told once on the window's thread, after its last output.</summary>
         public void End(int code)
         {
-            if (!exited.TrySetResult(code)) return;
+            if (exited.Task.IsCompleted) return;
+            // What it started and left running goes with it, as with one ended.
+            if (asked && id is int left) ChildProcesses.KillLeft(left);
+            exited.SetResult(code);
             session.Say($"\x1b[0m\r\nProcess finished with exit code {code}\r\n");
             if (id is int processId) ChildProcesses.Exited(processId, start, code, time.Elapsed);
         }

@@ -78,6 +78,7 @@ public partial class EditorApplication : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        ConsoleInterrupts.Hear();
         // What the system asks of contrast: the system's own in the person's window, only what stands in for it in a
         // headless run.
         SystemContrast.Seen = ApplicationLifetime is IClassicDesktopStyleApplicationLifetime;

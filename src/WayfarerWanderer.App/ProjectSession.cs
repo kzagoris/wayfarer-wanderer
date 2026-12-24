@@ -488,6 +488,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
             await using IJvmProgram program = await RunWindow.Console.StartAsync(start, ready, running.Token);
             TrackProgram(configuration.MainClass, program, buildsFirst);
+            programStop = StopOf(() => Task.FromResult(program.AskToEnd()), RunWindow.Console.SayBelow, program.Exited);
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
@@ -551,6 +552,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             finally
             {
                 EndOperation(running);
+                EndStop();
             }
         }
     }
@@ -587,6 +589,34 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>Why an import ended as its window let its folder go.</summary>
     public const string FolderClosed = WorkspaceImportSession.Closed;
 
+    private ProgramStop? programStop;
+
+    /// <summary>Whether the program that runs was asked to end and shuts down, or is being ended.</summary>
+    internal bool IsShuttingDown => programStop is { Way: not null };
+
+    /// <summary>The Stop of the program that runs or is debugged, while one does.</summary>
+    internal ProgramStop? RunningStop => programStop;
+
+    /// <summary>How long a program asked to end is given; a test sets its own.</summary>
+    internal TimeSpan? StopLimit { get; set; }
+
+    /// <summary>Stop, as a person presses it: a program that runs or is debugged is asked to end, and ended at the next press
+    /// or once its time is up (<see cref="ProgramStop"/>); anything else (a build, a test run, an import, a profiled
+    /// program) is ended at once.</summary>
+    internal Task StopAsync(string saying = ProgramStop.Stopping) => programStop is { } stop ? stop.PressAsync(saying) : CancelAsync();
+
+    private ProgramStop StopOf(Func<Task<bool>> ask, Action<string> say, Task<int> exited) =>
+        StopLimit is { } limit ? new(ask, CancelAsync, say, exited) { Limit = limit } : new(ask, CancelAsync, say, exited);
+
+    /// <summary>The command that ran a program has ended, and its Stop with it.</summary>
+    private void EndStop()
+    {
+        ProgramStop? stop = programStop;
+        programStop = null;
+        stop?.Finish();
+    }
+
+    /// <summary>Ends whatever runs, at once.</summary>
     public async Task CancelAsync() => await CancelAsync("Stop was pressed");
 
     private async Task CancelAsync(string why)

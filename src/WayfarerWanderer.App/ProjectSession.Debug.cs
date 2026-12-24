@@ -48,7 +48,7 @@ public sealed partial class ProjectSession
     /// resend's is.</summary>
     internal void ApplyDebuggerSettings(AppSettings settings)
     {
-        if (debugger is not { } active || active.HasEnded)
+        if (debugger is not { } active || active.HasEnded || IsShuttingDown)
         {
             return;
         }
@@ -247,6 +247,14 @@ public sealed partial class ProjectSession
             start.StartupCancel.ThrowIfCancellationRequested();
             ready = true;
             debugStart?.TrySetResult(true);
+            if (active.TargetExited is { } exited)
+            {
+                programStop = StopOf(() => AskDebuggedToEndAsync(active), said =>
+                {
+                    DebugWindow.Console.SayBelow(said);
+                    DebugWindow.Status = said;
+                }, exited);
+            }
             if (!IsPaused) DebugWindow.Status = start.Attached ? $"Attached to {start.Host}:{start.Port}" : "Running";
             await ended.Task.WaitAsync(running.Token);
         }
@@ -294,6 +302,7 @@ public sealed partial class ProjectSession
                 {
                     EndOperation(running);
                 }
+                EndStop();
                 OnUi(() =>
                 {
                     Resumed?.Invoke();
@@ -303,12 +312,29 @@ public sealed partial class ProjectSession
         }
     }
 
+    /// <summary>Has the debugger let the program go, from a stop too, and asks it to end; what was shown of the stop is gone.</summary>
+    private async Task<bool> AskDebuggedToEndAsync(JvmDebugSession active)
+    {
+        if (!await active.AskToEndAsync(async ask => await Shell.UiThread.InvokeAsync(ask)))
+        {
+            return false;
+        }
+        if (debugger == active && IsPaused)
+        {
+            IsPaused = false;
+            LastPause = null;
+            DebugWindow.ShowRunning();
+            Resumed?.Invoke();
+        }
+        return true;
+    }
+
     internal Task SendingBreakpoints { get; private set; } = Task.CompletedTask;
     private void SyncBreakpoints() => SendingBreakpoints = SendAsync();
 
     private async Task SendAsync()
     {
-        if (BreakpointsSyncHeld || debugger is not { } active) return;
+        if (BreakpointsSyncHeld || IsShuttingDown || debugger is not { } active) return;
         try { await active.ConfigureAsync(Breakpoints.ForDebugger()); }
         catch (Exception error) { if (active == debugger) DebugWindow.Status = error.Message; }
     }

@@ -59,6 +59,7 @@ public sealed partial class ProjectSession
                 return await build.Runner.RunAsync(start, Ready, output => OnUi(() => BuildWindow.Append(output.Line)), running.Token);
             }
             await using IJvmProgram program = await RunWindow.Console.StartAsync(start, Ready, running.Token);
+            programStop = StopOf(() => Task.FromResult(program.AskToEnd()), RunWindow.Console.SayBelow, program.Exited);
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
@@ -71,6 +72,7 @@ public sealed partial class ProjectSession
                 await mine.Reloading;
             }
             EndOperation(running);
+            EndStop();
             OnUi(() =>
             {
                 if (mine is not null && hotProgram == mine)

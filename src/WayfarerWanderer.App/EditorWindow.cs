@@ -709,7 +709,7 @@ public sealed partial class EditorWindow : Window
             }
             else if (Session is { } session)
             {
-                UnawaitedWork.Observe(session.CancelAsync());
+                UnawaitedWork.Observe(StopNowAsync(session));
             }
         })
         {

@@ -175,9 +175,10 @@ public sealed partial class WayfarerTools
     });
 
     [McpServerTool(Name = McpTools.Stop, Title = "Stop", Destructive = true), Description(
-        "Stops whatever build, run, test, debug session or import is currently running in the workspace.")]
+        "Stops whatever build, run, test, debug session or import is currently running in the workspace. A program run or " +
+        "debugged is asked to end, as Ctrl+C asks it, so its shutdown hooks run, then ended after 35 s or at a second stop; says how it ended.")]
     public Task<string> Stop(CancellationToken cancel = default) => OnUi(cancel, async () =>
-        await window.StopForAgentAsync() ? "Stopped" : "Nothing is running, so nothing was stopped");
+        await window.StopForAgentAsync(cancel) ?? "Nothing is running, so nothing was stopped");
 
     [McpServerTool(Name = McpTools.Output, Title = "A console's last lines", ReadOnly = true), Description(
         "The last lines of a console. of run (the default, unless debugging): what Run's program wrote. of debug: the debugged " +
