@@ -14,7 +14,7 @@ namespace WayfarerWanderer.App;
 /// the system's Quit, the last window's close), once however many windows the quit closes, or before any window closes;
 /// Cancel keeps it open, and Don't ask again sets the setting to Never. Unsaved files are asked about after it, whatever the
 /// setting (EditorWindow.Leaving.cs). Nothing is asked in a quit already under way, at the
-/// system's shutdown, or in a window that keeps no settings (a headless one's).</summary>
+/// system's shutdown or where it asked Wayfarer to end (<see cref="SystemEnd"/>), or in a window that keeps no settings (a headless one's).</summary>
 public sealed partial class EditorWindow
 {
     /// <summary>What the person's quit is called here, the question's title and answer: Quit on macOS, Exit elsewhere.</summary>
@@ -73,7 +73,7 @@ public sealed partial class EditorWindow
             base.OnClosing(e);
             return;
         }
-        bool shutdown = e.CloseReason == WindowCloseReason.OSShutdown;
+        bool shutdown = SystemEnd.Asked || e.CloseReason == WindowCloseReason.OSShutdown;
         if (shutdown)
         {
             SaveForShutdown();

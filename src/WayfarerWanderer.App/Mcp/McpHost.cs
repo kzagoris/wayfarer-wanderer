@@ -232,36 +232,6 @@ public static class McpHost
         };
     }
 
-    /// <summary>How long an MCP mode the system asked to end takes to end as the end of its input ends it, before it goes
-    /// however far it got.</summary>
-    internal static readonly TimeSpan EndLimit = TimeSpan.FromSeconds(3);
-
-    /// <summary>Has the system's request to end the process (SIGTERM, which a client may send just after closing the
-    /// input) end it as the end of its input does, <paramref name="end"/>, so what it started ends, the process going after
-    /// <paramref name="limit"/> (<see cref="EndLimit"/> unless given: the whole of what its end waits for) at the latest.
-    /// When <paramref name="kept"/> returns true, the process stays alive (used when a relay follows an update). Null
-    /// where the system has no such signal.</summary>
-    internal static System.Runtime.InteropServices.PosixSignalRegistration? EndOnSignal(Action end, TimeSpan? limit = null, Func<bool>? kept = null)
-    {
-        try
-        {
-            return System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, context =>
-            {
-                context.Cancel = true;
-                if (kept?.Invoke() == true)
-                {
-                    return;
-                }
-                end();
-                IdeErrors.Observe(ExitOnceEndedAsync(limit ?? EndLimit));
-            });
-        }
-        catch (PlatformNotSupportedException)
-        {
-            return null;
-        }
-    }
-
     /// <summary><c>--mcp [FOLDER]</c>: an agent's own headless IDE on standard input and output, trusting its folder and
     /// asking no consent questions. Its MCP server starts immediately so <c>initialize</c> and <c>tools/list</c> answer
     /// while Avalonia initializes; tool calls wait until the headless window exists and workspace opening has begun
@@ -309,7 +279,7 @@ public static class McpHost
             }
         }));
 
-        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = EndOnSignal(() => ended.TrySetResult());
+        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => ended.TrySetResult());
 
         EditorWindow? window = null;
         try
@@ -389,13 +359,6 @@ public static class McpHost
         }
     }
 
-    /// <summary>The process gone, however far its end got, <paramref name="limit"/> after the system asked it to end.</summary>
-    private static async Task ExitOnceEndedAsync(TimeSpan limit)
-    {
-        await Task.Delay(limit);
-        Environment.Exit(143);
-    }
-
     /// <summary><c>--headless [FOLDER]</c>: a person's window on the headless platform, which <c>--mcp-attach</c> starts in
     /// place of the installed app under <see cref="McpNames.StartVariable"/>, for the tests: a real <see cref="EditorWindow"/>
     /// and its session on the folder, nobody at it (it lets agents in unasked, and trusts every folder), listening for agents
@@ -423,7 +386,7 @@ public static class McpHost
         }
 
         using CancellationTokenSource done = new();
-        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = EndOnSignal(() => UiThread.Post(done.Cancel));
+        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => UiThread.Post(done.Cancel));
         // Not held: it waits for the end of the input, which its starter's own end closes.
         IdeErrors.Observe(BackgroundWork.Unheld(() =>
         {

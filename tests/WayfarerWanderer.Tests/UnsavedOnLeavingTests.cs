@@ -56,6 +56,7 @@ public sealed class UnsavedOnLeavingTests : IDisposable
             answer.TrySetResult(UnsavedChoice.Cancel);
         }
         Dispatcher.UIThread.RunJobs();
+        SystemEnd.Forget();
         EditorWindow.WindowsInstead = null;
         EditorWindow.ForgetUpdates();
         KeepState(null);
@@ -793,6 +794,47 @@ public sealed class UnsavedOnLeavingTests : IDisposable
         answer.SetResult(UnsavedChoice.SaveAll);
         await SettleAsync();
         Assert.Equal("theirs\n", Notes(folderA));
+    }
+
+    // The system's request to end (SIGTERM).
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSystemsRequestToEndClosesEveryWindowAskingNothing(bool whileAQuitAsks)
+    {
+        (EditorWindow first, EditorWindow other) = await TwoWindowsAsync();
+        EditNotes(first, folderA);
+        EditNotes(other, folderB);
+        string theirs = Path.Combine(folderB, "Other.txt");
+        other.OpenSource(theirs);
+        Type(other.ShownDocument!, Typed);
+        File.WriteAllText(theirs, "theirs\n");
+        List<string> asked = Answer(other, UnsavedChoice.Cancel);
+        TaskCompletionSource<UnsavedChoice>? answer = null;
+        if (whileAQuitAsks)
+        {
+            answer = AnswerLater(first);
+            Assert.Null(first.Actions.Registry.Run(AppActions.Exit));
+            await Wait.UntilAsync(() => first.AskingUnsaved is not null);
+        }
+        else
+        {
+            // The person would be asked before a quit, and of each window's files.
+            KeepState(kept = StateStore.Open(state));
+            first.SettingsKept.Update(s => s with { ConfirmBeforeClosing = ConfirmClosing.EveryWindow });
+            asked.AddRange(Answer(first, UnsavedChoice.Cancel));
+        }
+
+        SystemEnd.CloseWindows();
+        // Written before anything is waited for, as the system may give no longer.
+        Assert.Equal([Typed + "notes\n", Typed + "notes\n"], [Notes(folderA), Notes(folderB)]);
+        await Wait.UntilAsync(() => !first.IsVisible && !other.IsVisible);
+        answer?.SetResult(UnsavedChoice.DontSave);
+        await SettleAsync();
+        Assert.Empty(asked);
+        Assert.Empty(first.OwnedWindows);
+        Assert.Equal("theirs\n", File.ReadAllText(theirs));
     }
 
     // Agents.

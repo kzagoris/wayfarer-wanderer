@@ -202,7 +202,7 @@ public sealed partial class McpProxy
         // Register the SIGTERM handler BEFORE publishing .relay so an updater never hits the default handler.
         TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource following = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        using PosixSignalRegistration? signal = McpHost.EndOnSignal(() => terminated.TrySetResult(), LeaveLimit + McpHost.EndLimit, kept: () =>
+        using PosixSignalRegistration? signal = SystemEnd.Take(() => terminated.TrySetResult(), LeaveLimit + SystemEnd.Limit, kept: () =>
         {
             if (OperatingSystem.IsWindows() || FollowOrder() is null)
             {
@@ -256,8 +256,8 @@ public sealed partial class McpProxy
             }
             gone.Cancel();
             proxy.Leave();
-            // The process ends as Main returns: the server, cut short by the agent's going, has EndLimit to end first.
-            Task.WhenAny(running, Task.Delay(McpHost.EndLimit)).GetAwaiter().GetResult();
+            // The process ends as Main returns: the server, cut short by the agent's going, has SystemEnd.Limit to end first.
+            Task.WhenAny(running, Task.Delay(SystemEnd.Limit)).GetAwaiter().GetResult();
             // What the agent's going cut short.
             _ = running.Exception;
             IdeLog.Flush();
@@ -1021,7 +1021,7 @@ public sealed partial class McpProxy
     {
         if (headless is { } child && DotnetProcesses.Runs(child))
         {
-            ChildProcesses.EndThroughInputAsync(child, McpHost.EndLimit).GetAwaiter().GetResult();
+            ChildProcesses.EndThroughInputAsync(child, SystemEnd.Limit).GetAwaiter().GetResult();
         }
     }
 

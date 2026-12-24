@@ -88,6 +88,7 @@ public partial class EditorApplication : Application
         }
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            SystemEnd.TakeForWindows();
             // Only the person's desktop app reads and writes the state folder; a headless run keeps the defaults.
             IdeErrors.Install();
             State = StateStore.Open(StateStore.DefaultRoot);
@@ -103,7 +104,8 @@ public partial class EditorApplication : Application
                 bool updatesEnabled = State.Settings.Value.CheckForUpdates;
                 State.Release();
                 StateStore.LandWaiting();
-                EditorWindow.InstallUpdate(updatesEnabled);
+                // The system gives no time to install in: an update made ready waits for the next quit.
+                EditorWindow.InstallUpdate(updatesEnabled && !SystemEnd.Asked);
             };
             EditorWindow window = CreateWindow(null);
             // --no-mcp: a window no agent's --mcp-attach ever joins.

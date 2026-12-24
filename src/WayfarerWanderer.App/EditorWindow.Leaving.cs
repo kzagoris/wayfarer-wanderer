@@ -12,7 +12,8 @@ internal sealed record UnsavedLeave(string Before, string NotDone);
 
 /// <summary>Unsaved changes before a project or a window is left: opening another folder, Close Project, a window's close,
 /// Exit, the system's Quit and Restart to Update all ask Save All, Don't Save or Cancel here, before anything is let go
-/// of. Only the system's shutdown, which waits for no answer, asks nothing (<see cref="SaveForShutdown"/>).</summary>
+/// of. Only the system's shutdown, or its request to end (<see cref="SystemEnd"/>), which wait for no answer, ask nothing
+/// (<see cref="SaveForShutdown"/>).</summary>
 public sealed partial class EditorWindow
 {
     /// <summary>The modified files and versions a person's unsaved-changes answer approved, in the session it
@@ -435,7 +436,7 @@ public sealed partial class EditorWindow
 
     private static bool AnyLeaveWaits => Windows.Any(w => w.LeaveWaits);
 
-    /// <summary>The system is shutting down and waits for no answer: what may be autosaved is saved, whether or not Autosave
+    /// <summary>The system is shutting down, or ending Wayfarer, and waits for no answer: what may be autosaved is saved, whether or not Autosave
     /// is on, and the rest named in the log. What the person already chose not to save stays unsaved.</summary>
     private void SaveForShutdown()
     {
@@ -464,7 +465,7 @@ public sealed partial class EditorWindow
             }
             if (why is not null)
             {
-                IdeErrors.Write($"{document.Path} was left unsaved as the system shut down: {why}");
+                IdeErrors.Write($"{document.Path} was left unsaved as the system ended {Product.Name}: {why}");
             }
         }
     }
