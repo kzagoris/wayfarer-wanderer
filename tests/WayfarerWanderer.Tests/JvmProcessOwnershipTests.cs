@@ -156,6 +156,7 @@ public sealed class JvmProcessOwnershipTests
         }
         finally
         {
+            await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(root);
             TestFolders.Delete(root);
         }

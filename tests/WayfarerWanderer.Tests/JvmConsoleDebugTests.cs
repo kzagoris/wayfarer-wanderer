@@ -116,13 +116,13 @@ public sealed class JvmConsoleDebugTests
             return new Module(parent, snapshot, Assert.Single(snapshot.Modules));
         }
 
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
+            await ProjectHosts.ReleaseAsync(Snapshot.Root);
             WorkspaceTrust.TakeBack(Snapshot.Root);
             try { TestFolders.Delete(Root); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            return ValueTask.CompletedTask;
         }
     }
 }

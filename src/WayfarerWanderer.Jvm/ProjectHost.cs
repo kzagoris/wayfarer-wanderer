@@ -998,6 +998,21 @@ public static class ProjectHosts
             }
         }
     }
+
+    /// <summary>The folders at a place, or under it, that a host running now serves, for tests: one whose test is over was never let go.</summary>
+    internal static IReadOnlyList<string> ServedWithin(string place)
+    {
+        // Under the gate, which whoever adds or takes a folder holds.
+        Gate.Wait();
+        try
+        {
+            return [.. Running.Where(host => !host.HasExited).SelectMany(host => host.Served).Where(folder => PathNames.Within(folder, place)).Distinct(PathNames.Comparer)];
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
 }
 
 /// <summary>The <see cref="IWorkspaceImporter"/> that asks the JVM project host: trust first, then the host for the

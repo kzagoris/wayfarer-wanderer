@@ -605,6 +605,7 @@ public sealed class NewProjectTests
         }
         finally
         {
+            await ProjectHosts.ReleaseAsync(generated.Destination);
             WorkspaceTrust.TakeBack(generated.Destination);
         }
     }

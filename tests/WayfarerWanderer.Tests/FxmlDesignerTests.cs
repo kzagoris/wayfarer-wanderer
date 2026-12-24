@@ -538,9 +538,14 @@ public sealed class FxmlDesignerTests : IDisposable
     private async Task<EditorWindow> OpenDesignAsync()
     {
         EditorWindow window = await OpenAsync(trust: true);
-        window.ChooseFxmlMode(FxmlViewMode.Design);
-        Settle(window);
-        Assert.Equal(1, window.FxmlPreviewModel.Frames);
+        using (window.FxmlPreviewModel.Resizing.HoldOpen())
+        {
+            window.ChooseFxmlMode(FxmlViewMode.Design);
+            Settle(window);
+            Assert.Equal(1, window.FxmlPreviewModel.Frames);
+        }
+        // Before a point of the canvas is measured.
+        await FxmlPreviewPaneTests.DrawnToFitAsync(window, window.FxmlPreviewModel);
         return window;
     }
 

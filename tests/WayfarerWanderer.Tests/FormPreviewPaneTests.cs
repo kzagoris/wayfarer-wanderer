@@ -230,6 +230,7 @@ public sealed class FormPreviewPaneTests : IDisposable
         try
         {
             TextDocument text = window.Editor.Document;
+            await FxmlPreviewPaneTests.DrawnToFitAsync(window, window.FormPreviewModel);
             int asked = stub.Requests.Count;
             int frames = window.FormPreviewModel.Frames;
             // The pause is held open, as on a busy machine settling may take longer than it.

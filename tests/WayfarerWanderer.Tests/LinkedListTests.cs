@@ -30,9 +30,12 @@ public sealed class LinkedListTests : IAsyncLifetime
 
         public int Watchers => Watched.Count(watcher => !watcher.IsDisposed);
 
-        public Window(string root, string state)
+        /// <param name="root">The folder.</param>
+        /// <param name="state">Where its models and the list are kept.</param>
+        /// <param name="debounce">How long after the last change of a build file it imports by itself.</param>
+        public Window(string root, string state, TimeSpan debounce)
         {
-            Imports = new(root, () => new Asking(Steered), Path.Combine(state, WorkspaceModelCache.FileName), TimeSpan.FromMilliseconds(1))
+            Imports = new(root, () => new Asking(Steered), Path.Combine(state, WorkspaceModelCache.FileName), debounce)
             {
                 Made = session => { session.Watching = Watched.Enqueue; Sessions.Enqueue(session); },
             };
@@ -79,9 +82,9 @@ public sealed class LinkedListTests : IAsyncLifetime
 
     private string[] Caches => [.. Directory.EnumerateFiles(state, LinkedImports.CachePrefix + "*.json")];
 
-    private Window New()
+    private Window New(TimeSpan? debounce = null)
     {
-        windows.Add(new(root, state));
+        windows.Add(new(root, state, debounce ?? TimeSpan.FromMilliseconds(1)));
         return windows[^1];
     }
 
@@ -103,9 +106,9 @@ public sealed class LinkedListTests : IAsyncLifetime
     }
 
     /// <summary>Another window on the folder, with what the first one kept.</summary>
-    private async Task<Window> AnotherAsync()
+    private async Task<Window> AnotherAsync(TimeSpan? debounce = null)
     {
-        Window window = New();
+        Window window = New(debounce);
         Assert.NotNull(await window.Imports.OpenAsync(Cancel).WaitAsync(Soon, Cancel));
         await Wait.UntilAsync(() => window.Watchers == 2 && window.At(In("a")) is not null && window.At(In("b")) is not null);
         Assert.False(window.Steered.IsAsked);
@@ -192,15 +195,25 @@ public sealed class LinkedListTests : IAsyncLifetime
         Assert.False(two.Steered.IsAsked);
     }
 
-    /// <summary>A folder linked as another build than it was is another link: the one before goes with its session and the new one is imported.</summary>
-    [Fact]
-    public async Task AnEntryThatChangedIsAnotherLink()
+    /// <summary>A folder linked as another build than it was is another link: the one before goes with its session and the new one is imported. The
+    /// other window hears of it as it imports, which then finds the model the first one kept, or as a build file of the link changes, which may be
+    /// before there is one: then it evaluates the new link itself. Its own watcher tells of nothing here, as when that does is not the test's to say.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEntryThatChangedIsAnotherLink(bool changed)
     {
-        Window one = await LinkedAsync(), two = await AnotherAsync();
+        Window one = await LinkedAsync(), two = await AnotherAsync(TimeSpan.FromHours(1));
         Assert.Null(await one.Imports.UnlinkAsync(one.Kept(In("a")), Cancel));
         File.Delete(Path.Combine(In("a"), "pom.xml"));
         File.WriteAllText(Path.Combine(In("a"), "settings.gradle"), "");
         Assert.Null((await one.Imports.LinkAsync(In("a"), null, Cancel)).Refusal);
+        if (changed)
+        {
+            // What a change of the link's build file has the window do.
+            await two.Imports.ReloadAsync(two.Kept(In("a")), Cancel).WaitAsync(Soon, Cancel);
+            await two.AnswerAsync(In("a"), file: "settings.gradle");
+        }
         await one.AnswerAsync(In("a"), file: "settings.gradle");
         await Wait.UntilAsync(() => Caches.Length == 2);
         Task<WorkspaceSnapshot?> import = two.Imports.ImportAsync(Cancel);
@@ -209,6 +222,7 @@ public sealed class LinkedListTests : IAsyncLifetime
         await Wait.UntilAsync(() => two.At(In("a")) is { Key.System: JvmBuildSystem.Gradle, Health.State: SliceState.Current } && two.Watchers == 2);
         Assert.Equal(JvmBuildSystem.Gradle, two.Kept(In("a")).Build!.System);
         Assert.Equal(3, two.Sessions.Count);
+        Assert.False(two.Steered.IsAsked);
     }
 
     [Theory]

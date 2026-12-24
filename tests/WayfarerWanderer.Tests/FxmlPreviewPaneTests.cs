@@ -8,6 +8,7 @@ using Passenger.Core;
 using Passenger.Text;
 using SkiaSharp;
 using WayfarerWanderer.App;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Fxml;
 using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.Jvm;
@@ -81,6 +82,8 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             text.Edit([new TextEdit(text.Snapshot.Length, 0, "<!-- unsaved -->\n")], SelectionSet.Single(0), SelectionSet.Single(0));
             string edited = text.Snapshot.ToString();
 
+            // Not drawn again to fit the pane while the frames are counted (DrawnToFitAsync).
+            using IDisposable fitting = window.FxmlPreviewModel.Resizing.HoldOpen();
             Press(window.FxmlModes[FxmlViewMode.Split]);
             Settle(window);
             Assert.True(window.FxmlPreview.IsVisible);
@@ -171,6 +174,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             Settle(window);
             Assert.Equal("Label", pane.Outlined?.Name);
             Assert.Equal("resultLabel", pane.Outlined?.Id);
+            int drawn = window.FxmlPreviewModel.Frames;
 
             // Typing above moves the elements with the text before anything is drawn again.
             // Hold the frame even if the debounce timer fires while layout runs.
@@ -190,7 +194,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             stub.Holding = false;
             stub.Answer(stub.Requests[^1].Sequence);
             Settle(window);
-            Assert.Equal(2, window.FxmlPreviewModel.Frames);
+            Assert.Equal(drawn + 1, window.FxmlPreviewModel.Frames);
             // The new frame's boxes point at the moved text.
             (int line, _) = Where(text.Snapshot.ToString(), "<Button");
             Assert.Contains(window.FxmlPreviewModel.Elements, e => e.Name == "Button" && e.Box.Line == line);
@@ -397,11 +401,22 @@ public sealed class FxmlPreviewPaneTests : IDisposable
     private async Task<EditorWindow> OpenSplitAsync()
     {
         EditorWindow window = await OpenAsync(trust: true);
-        window.ChooseFxmlMode(FxmlViewMode.Split);
-        Settle(window);
-        Assert.Equal(1, window.FxmlPreviewModel.Frames);
+        using (window.FxmlPreviewModel.Resizing.HoldOpen())
+        {
+            window.ChooseFxmlMode(FxmlViewMode.Split);
+            Settle(window);
+            Assert.Equal(1, window.FxmlPreviewModel.Frames);
+        }
+        await DrawnToFitAsync(window, window.FxmlPreviewModel);
         return window;
     }
+
+    /// <summary>Waits until the frame shown is the one drawn for the pane as it is. The first is drawn at the design's own size, as how
+    /// much the pane shrinks it is known only once it is there, and drawn again to fit once resizing pauses: a frame more, and in whole
+    /// pixels a fraction of one wider, which comes at some point of a test that settles more slowly than that pause.</summary>
+    internal static async Task DrawnToFitAsync(EditorWindow window, DesignerPreviewModel model) =>
+        await Wait.UntilAsync(() => model.Frame is not null && !model.Resizing.IsWaiting && !model.IsDrawing && Math.Abs(model.FrameScale - model.Scale) < 0.001,
+            "the frame to be drawn again to fit the pane", () => $"drawn at {model.FrameScale}, the pane asks {model.Scale}", each: () => Settle(window));
 
     /// <summary>The window on the folder, opened untrusted (no build is read), then trusted where asked: the preview's
     /// gate sees a trusted folder whose project is not read, which the stub previewer draws for all the same.</summary>

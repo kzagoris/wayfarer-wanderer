@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
 
@@ -108,8 +109,16 @@ internal static class TestFolders
         }
     }
 
+    /// <summary>Removes a folder no test uses any more; throws where something still holds it, or a project host still serves
+    /// it. That host is every later test's too, and one that serves a folder nobody lets go never ends.</summary>
     private static void DeleteWaiting(string path)
     {
+        IReadOnlyList<string> served = ProjectHosts.ServedWithin(path);
+        foreach (string folder in served)
+        {
+            // Let go of, so only this test says so.
+            ProjectHosts.ReleaseAsync(folder).Wait();
+        }
         TimeSpan limit = Longest * TestRun.CleanupScale;
         long began = Stopwatch.GetTimestamp();
         Exception? refused;
@@ -120,6 +129,10 @@ internal static class TestFolders
                 throw new IOException($"Something the test started still holds {path} after {limit.TotalSeconds:0} s: {refused!.Message}", refused);
             }
             Wait.Pause();
+        }
+        if (served.Count > 0)
+        {
+            throw new IOException($"The test left a project host serving {string.Join(", ", served)}: let it go with ProjectHosts.ReleaseAsync.");
         }
     }
 

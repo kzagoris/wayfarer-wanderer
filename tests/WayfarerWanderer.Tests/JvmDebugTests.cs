@@ -62,6 +62,7 @@ public sealed class JvmDebugTests
         }
         finally
         {
+            await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(root);
             TestFolders.Delete(root);
         }
