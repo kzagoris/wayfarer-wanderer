@@ -523,6 +523,8 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.FoldXmlTags);
 
         Add(Declared.ConsoleFontSize);
+        Add(Declared.ContainerEngine);
+        Add(Declared.BuildKitChecks);
 
         Add(Declared.TerminalFontSize);
         Add(Declared.TerminalFontFamily);

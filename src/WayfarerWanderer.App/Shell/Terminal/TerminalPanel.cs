@@ -301,6 +301,38 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         return session;
     }
 
+    /// <summary>Runs a command (a container's shell, Compose) in a tab of its own, shown with the keys. Its tab closes as it
+    /// ends, or stays with its last words and exit code where <paramref name="stays"/> says.</summary>
+    public async Task<TerminalSession> RunAsync(string name, ProcessStartInfo start, bool stays)
+    {
+        UiThread.Check();
+        TerminalSession session = new(view.Session?.Screen.Columns ?? 120, view.Session?.Screen.Rows ?? 30);
+        string startFolder = string.IsNullOrEmpty(start.WorkingDirectory) ? folder() : start.WorkingDirectory;
+        TerminalTab tab = new(session, name, startFolder);
+        tabs.Add(tab);
+        Show(tab, focus: true);
+        session.Exited += (_, code) =>
+        {
+            if (stays)
+            {
+                session.Say($"\x1b[0m\r\nProcess finished with exit code {code}\r\n");
+            }
+            else
+            {
+                Close(tab);
+            }
+        };
+        try
+        {
+            await session.StartAsync(startFolder, start.FileName, [.. start.ArgumentList], ProgramConsole.Variables(start));
+        }
+        catch (Exception failed) when (failed is IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+        {
+            session.Screen.Feed($"{Path.GetFileName(start.FileName)} could not start: {failed.Message}\r\n");
+        }
+        return session;
+    }
+
     /// <summary>The variables a shell named in Settings is given on macOS and Linux: the IDE's with the login shell's, waited
     /// for, which the C library's copy a terminal starts from lacks. None for the login shell, which reads its files
     /// itself and so waits for nothing.</summary>

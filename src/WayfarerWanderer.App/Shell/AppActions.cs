@@ -255,6 +255,11 @@ public static class AppActions
     public const string ScoutBaseImages = "app.containers.scoutBaseImages";
     public const string ContainerShell = "app.containers.shell";
 
+    // Compose Up and Down on a compose file, and Docker Desktop started: Wayfarer's own, with no keys.
+    public const string ComposeUp = "app.containers.composeUp";
+    public const string ComposeDown = "app.containers.composeDown";
+    public const string StartDockerDesktop = "app.containers.startDockerDesktop";
+
     // The Containers window's tabs, its log's Find, and its Telemetry's log trace and span logs, as Aspire's are.
     public const string ContainersLog = "app.containers.log";
     public const string ContainersStats = "app.containers.stats";

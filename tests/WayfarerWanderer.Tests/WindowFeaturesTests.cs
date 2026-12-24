@@ -224,7 +224,7 @@ public sealed class WindowFeaturesTests : IDisposable
             Assert.Equal(13, window.TerminalPanel.View.FontSize);
 
             SettingsDialog dialog = window.ShowSettings(SettingsDialog.RunPage);
-            Assert.Equal(["Console font size"], dialog.Shown);
+            Assert.Equal(["Console font size", "Container engine", "Check Dockerfiles with BuildKit"], dialog.Shown);
             dialog.Change(s => s with { ConsoleFontSize = 18 });
             dialog.Ok();
             Dispatcher.UIThread.RunJobs();

@@ -125,7 +125,7 @@ public class McpWindowTests
                 McpTools.Definition, McpTools.Usages, McpTools.Hierarchy, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles,
                 McpTools.Output, McpTools.TestsList, McpTools.DebugState, McpTools.LibrarySearch, McpTools.Jdks, McpTools.JavaImportStatus,
                 McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
-                McpTools.LocalHistory,
+                McpTools.LocalHistory, McpTools.Containers,
                 McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot];
             string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess, McpTools.LocalHistoryLabel];
             string[] asking = [McpTools.SaveAll, McpTools.Stop, McpTools.DebugStep, McpTools.DebugContinue, McpTools.DebugPause,
@@ -134,7 +134,7 @@ public class McpWindowTests
                 McpTools.BreakpointSet, McpTools.DebugStart, McpTools.DebugAttach, McpTools.DebugEvaluate, McpTools.DebugInput,
                 McpTools.LibraryAdd, McpTools.Profile, McpTools.ProjectStructure, McpTools.LocalHistoryRevert,
                 McpTools.VcsCommit, McpTools.VcsCheckout, McpTools.VcsStash, McpTools.VcsResolve,
-                McpTools.TerminalRun, McpTools.SettingsSet, McpTools.IdeAction,
+                McpTools.TerminalRun, McpTools.ContainerExec, McpTools.ContainerAction, McpTools.SettingsSet, McpTools.IdeAction,
                 McpTools.AppClick, McpTools.AppType, McpTools.AppKey, McpTools.AppScroll];
             string[] expectedAll = [.. readOnly.Concat(unaskedChanging).Concat(asking).OrderBy(n => n, StringComparer.Ordinal)];
             string[] actualAll = [.. names.OrderBy(n => n, StringComparer.Ordinal)];

@@ -247,9 +247,22 @@ kotlin-lsp keeps its indexes in `~/.cache/JetBrains/IntelliJServer/workspaces` w
 on one machine, and nothing of Wayfarer's removes them. `initializationOptions.indexDir` would put them in Wayfarer's own state,
 where those of folders gone or long unused can be cleared.
 
+## Containers window: what the port left out (2026-12-24)
+
+- **Checked against a real engine only by listing.** The tests use a stand-in `docker` (`Rig/StandInDocker.cs`). WSL Containers'
+  `wslc` answered `info`, `ps` and `images` on a computer with no containers. Docker Desktop, Docker Engine and Podman have
+  not been tried, nor has a real log, stats stream or Compose run.
+- **Dev Containers.** Opening a folder inside the container its `devcontainer.json` describes is only a proposal upstream
+  (issue 589), so there was nothing to port. It needs the JDK, Gradle or Maven, the language servers, the debugger and the
+  terminal to run in the container, with paths mapped both ways. `Shell/Containers/ContainerEngine.cs` would be its base.
+- **Running and debugging in containers.** Upstream's is .NET's. A JVM version could publish a JDWP port and attach.
+- **Compose files:** no quick fixes, and no hints of what a `${VAR}` or an override file comes to.
+- **Docker Scout** checks an image from its Details. A Dockerfile's `FROM` lines are not marked with what it finds.
+
 ## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)
 
-SQL, HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more.
+SQL, HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more, but for
+the container engine's checks of Dockerfiles.
 
 - **No folds.** No server reads them, and `FoldScan.Xml` does not fit HTML (void elements, `<script>` and `<style>` bodies).
   HTML would want a tag scan like upstream's; CSS, JS and TS a brace scan that skips strings, comments, regexps and templates.

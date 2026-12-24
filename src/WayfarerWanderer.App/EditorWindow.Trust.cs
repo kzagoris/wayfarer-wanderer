@@ -451,6 +451,7 @@ public sealed partial class EditorWindow
         sessionWasTrusted = trusted;
         UpdateTrustBanner();
         UpdateToolbar();
+        CheckContainerFiles();
 
         if (!trusted)
         {

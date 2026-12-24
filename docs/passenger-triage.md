@@ -22,6 +22,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Vendor update to `32c967849` (2026-12-23)** — Brings two-byte Windows code pages (`ab245f6ee`), the system’s wheel lines (`8536bd722`), a scrollbar and ruler that fit at once (`622e14086`), the caret kept in sight as a view shrinks (`fa3a140d9`, `292d1bc0d`), cheaper signpost scrolling (`442c2345e`), no layout in a closed window (`fce794da1`), Windows screen reader order (`bef709bef`), nearest-answer trust rules (`eacaad6f0`) and the Vim engine work. `Git.CommitIndexAsync`, which upstream dropped (`501166c35`), stays in `vendor/passenger` as Wayfarer’s own: the Staged group commits with it.
 
+- **Containers window (`32c967849`, 2026-12-24, asked for by the user)** — The engine through the person's `docker` CLI and context (Docker, Podman, WSL Containers' `wslc`): Compose projects, services, containers, images, volumes and networks; a row's Log, Stats, Files and Details; start, stop, restart, pause, remove, pull, scale, prune, inspect and shell; secrets masked by `ContainerSecrets`; an image's Docker Scout check; BuildKit's checks on a Dockerfile and Compose's on a compose file, in Problems; and the agent tools `containers`, `container_exec` and `container_action`, the last two refused in an untrusted folder. In `Shell/Containers/`, `EditorWindow.Containers.cs` and `WayfarerTools.Containers.cs`. Wayfarer's own: Compose Up and Compose Down on a compose file, Start Docker Desktop as an action, and logs in `ProgramConsole`. Left out: running, debugging, profiling and publishing .NET services in containers (`ContainerRun`, `ContainerTools`, `ContainerConfigurations`, `Passenger.ContainerTools`), telemetry, Aspire, registry logins, compose quick fixes, `${VAR}` and override value hints, completion of image names, and Scout's marks on `FROM` lines.
+
 - **Stop asks first (`ef8e91df7`, `23e4e619e`, 2026-12-24)** — Stop, Rerun and an agent’s `stop` ask a program run or debugged to end as Ctrl+C does, so JVM shutdown hooks run, and end it at a second press or after 35 s (`ProgramStop`). The debugger lets the program go first. Closing a window or folder, builds, test runs and profiled programs still end at once, as does a build wrapper’s batch file on Windows. Wayfarer also takes back the choice to ignore Ctrl+C that some launchers hand on (`ConsoleInterrupts`).
 
 - **The system’s request to end (`9e747248c`, 2026-12-24)** — SIGTERM on macOS and Linux saves what Autosave may write, names the rest in the log and closes every window within 3 s, asking nothing (`SystemEnd`).
@@ -87,7 +89,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Upstream’s website, glossaries, `CLAUDE.md`, flake notes, version pins and test-only commits** — nothing to port.
 
 ### Reviewed in `d346150f2..32c967849` (2026-12-23)
-- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity, DB Deck and Containers changes** — excluded .NET features and subsystems.
+- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity, DB Deck and Containers changes** — excluded .NET features and subsystems (the Containers window has since been ported).
 - **Graph pictures (`9918914f9` and what follows, #3361) and value charts (`1d7a5c438`)** — mostly draw the declined Dependency Map, schema, Aspire and Containers views.
 - **Interface words following a language change (`981804dcb`, `5b5a9e37f`, `15d564bd0`, `03048e882`) and the German and Russian translations** — Wayfarer uses English literals.
 - **`passenger FOLDER --run`, `--wait-for` screenshots, `site-shots`, the website, `CLAUDE.md`, `FLAKES.md`, version pins and test-only commits** — nothing to port.
@@ -98,7 +100,8 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 | Subsystem | Upstream path | Reason deferred |
 |---|---|---|
 | DB Deck | `Database/` (~19k lines) | Uses .NET drivers; would need a dedicated JDBC/JVM design |
-| Containers | `Containers/` (~12k lines) | Large standalone Docker/Podman subsystem |
+| Containers: running programs in them | `ContainerRun`, `ContainerTools` (~4k lines) | The window is ported (Section 1). Runs and debugging are .NET-specific and need a JVM design |
+| Dev Containers | none | Only a proposal upstream (issue 589, open, no code on `main`, `0.6.0` or any pull request on 2026-12-24). Would be new work |
 | HTTP Requests | `Endpoints/` (~5.8k lines) | Endpoint discovery is ASP.NET-specific; Spring would be new |
 | Table Viewer | `Tables/` (~3.7k lines) | CSV/XLSX/grid editor; `Collation.ShownNumbered` already vendored if ever needed |
 | Discord Rich Presence | `Discord/` (~0.6k lines) | Low priority unless requested |

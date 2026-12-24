@@ -52,6 +52,13 @@ public sealed record AppSettings : IStateDocument<AppSettings>
 
     public bool CheckForUpdates { get; init; } = true;
 
+    /// <summary>The CLI the Containers window and the checks of Dockerfiles and compose files reach the container engine by.</summary>
+    public Containers.EngineCli ContainerEngine { get; init; }
+
+    /// <summary>Whether BuildKit checks an open Dockerfile by its build rules, which reads its base images' metadata from
+    /// their registries.</summary>
+    public bool BuildKitChecks { get; init; } = true;
+
     /// <summary>The main menu as a bar of its menus on the toolbar (File, Edit, View…) rather than behind its button,
     /// where the system has no menu bar of its own; those the toolbar has no room for behind the button after
     /// them. On at first: Wayfarer's menus are few enough to stand side by side.</summary>

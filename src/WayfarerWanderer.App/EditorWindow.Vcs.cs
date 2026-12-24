@@ -373,6 +373,7 @@ public sealed partial class EditorWindow
         LookAt(document);
         history.Places.Attach(document.Path, document.Document);
         history.Attach(document.Path, document.Document);
+        containerChecks?.Attach(document);
     }
 
     /// <summary>A file the window let go of: Git follows it no more and its idle-save restart is taken away.</summary>
@@ -388,6 +389,7 @@ public sealed partial class EditorWindow
         ForgetBookmarks(document);
         history.Places.Release(document.Document);
         history.Release(document.Document);
+        containerChecks?.Detach(document);
     }
 
     private async Task<string?> ChooseRemoteAsync(string title, IReadOnlyList<string> remotes)

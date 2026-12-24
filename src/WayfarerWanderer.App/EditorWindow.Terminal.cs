@@ -173,7 +173,7 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        bool console = view == runTool?.Console.View || view == debugTool?.Console.View;
+        bool console = view == runTool?.Console.View || view == debugTool?.Console.View || view == containersView?.Log.Console.View;
         if (console)
         {
             return action;

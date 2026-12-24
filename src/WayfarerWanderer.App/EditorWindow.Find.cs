@@ -156,6 +156,7 @@ public sealed partial class EditorWindow
         {
             ToolWindowIds.Terminal => TerminalPanel.Find,
             ToolWindowIds.Run => runTool?.Console.Find,
+            ToolWindowIds.Containers => containersView is { ShownTab: Shell.Containers.ContainersView.LogTab } view ? view.Log.Console.Find : null,
             ToolWindowIds.Debug => debugTool is { ShowsConsole: true } debug ? debug.Console.Find : null,
             _ => null,
         };

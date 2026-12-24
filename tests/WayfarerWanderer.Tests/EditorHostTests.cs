@@ -22,6 +22,8 @@ public class TestApp
         TestRun.Begin();
         // Opening a fixture folder starts no language server; a test that wants one asks for it.
         EditorWindow.StartsLanguageServersOnOpen = false;
+        // Nor does a test ask this computer's container engine; one that wants an engine gives its window a stand-in.
+        WayfarerWanderer.App.Shell.Containers.ContainerEngine.Shared = new(search: false);
     }
 
     public static AppBuilder BuildAvaloniaApp()

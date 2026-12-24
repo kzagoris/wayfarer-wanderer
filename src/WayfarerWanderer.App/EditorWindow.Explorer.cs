@@ -352,6 +352,10 @@ public sealed partial class EditorWindow
                 IdeErrors.Observe(OpenTerminalAt(dir));
             }
         });
+        if (node is { Kind: NodeKind.File, Path: { } file } && Shell.Containers.ComposeFiles.IsCompose(file))
+        {
+            items.AddRange([Item(A.ComposeUp), Item(A.ComposeDown)]);
+        }
         items.AddRange([Item(A.CopyPath), Sub("Open In", Item(A.RevealInFileManager), openTerminal)]);
         if (node.Path is not null && LocalHistory is not null)
         {
