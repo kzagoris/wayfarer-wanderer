@@ -933,8 +933,8 @@ public sealed class DropsAndFoldsTests : IDisposable
             // Captured after the pause, not on the keystroke that brought the folds change.
             Assert.Equal(1, window.FoldsPendingCapture);
             await Wait.UntilAsync(() => window.FoldsPendingCapture == 0, "the folds to be captured after the pause");
-            await Wait.UntilAsync(() => File.Exists(FoldsFile(root))
-                && JsonSerializer.Deserialize<KeptFolds[]>(File.ReadAllText(FoldsFile(root)), StateFile.Options)!
+            await Wait.UntilAsync(() => Wait.TextOf(FoldsFile(root)) is { } kept
+                && JsonSerializer.Deserialize<KeptFolds[]>(kept, StateFile.Options)!
                     .Any(f => PathNames.Same(f.Path, file)), "the captured folds to be written");
 
             FoldRegion b = Named(window, "...</b>");

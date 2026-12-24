@@ -83,6 +83,27 @@ public sealed class WorkspacePublicationTests : IDisposable
         return await import;
     }
 
+    /// <summary>The system tells of one write more than once, and on a busy machine so late that the first was said already.</summary>
+    [Fact]
+    public async Task AChangeToldOfAgainIsSaidOnce()
+    {
+        int said = 0;
+        using BuildInputWatcher watcher = new(Answer(1).Snapshot, TimeSpan.FromMilliseconds(1));
+        watcher.Changed += () => Interlocked.Increment(ref said);
+
+        AtomicFile.Write(Pom, "<project><!-- one --></project>"u8);
+        await Wait.UntilAsync(() => Volatile.Read(ref said) == 1);
+        watcher.Seen(Pom);
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(200), "a change said again would come after the watcher's 1 ms", Cancel);
+        Assert.Equal(1, Volatile.Read(ref said));
+
+        // Another change is another matter, and so is the file gone.
+        AtomicFile.Write(Pom, "<project><!-- another --></project>"u8);
+        await Wait.UntilAsync(() => Volatile.Read(ref said) == 2);
+        File.Delete(Pom);
+        await Wait.UntilAsync(() => Volatile.Read(ref said) == 3);
+    }
+
     [Fact]
     public async Task ASuccessThatComesAfterItsCancellationChangesNothing()
     {

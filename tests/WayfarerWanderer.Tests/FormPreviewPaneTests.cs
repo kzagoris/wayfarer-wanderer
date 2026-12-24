@@ -232,11 +232,15 @@ public sealed class FormPreviewPaneTests : IDisposable
             TextDocument text = window.Editor.Document;
             int asked = stub.Requests.Count;
             int frames = window.FormPreviewModel.Frames;
-            text.Edit([new TextEdit(0, 0, "\n\n")], SelectionSet.Single(0), SelectionSet.Single(2));
-            Settle(window);
-            // Not drawn again until typing pauses, but the tree reads the text at once.
-            Assert.Equal(asked, stub.Requests.Count);
-            Assert.Equal(4, window.FormDesigner.Tree.Rows.Count);
+            // The pause is held open, as on a busy machine settling may take longer than it.
+            using (window.FormPreviewModel.Typing.HoldOpen())
+            {
+                text.Edit([new TextEdit(0, 0, "\n\n")], SelectionSet.Single(0), SelectionSet.Single(2));
+                Settle(window);
+                // Not drawn again until typing pauses, but the tree reads the text at once.
+                Assert.Equal(asked, stub.Requests.Count);
+                Assert.Equal(4, window.FormDesigner.Tree.Rows.Count);
+            }
             await PauseAsync(window, () => stub.Requests.Count > asked);
             Assert.Equal(text.Snapshot.ToString(), stub.Requests[^1].Xaml);
             Assert.True(window.FormPreviewModel.Frames > frames);

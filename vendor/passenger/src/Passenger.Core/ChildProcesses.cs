@@ -324,14 +324,16 @@ public static partial class ChildProcesses
 
     /// <summary>The fork, unheld: what started the child holds its own wait for it, and the window's end may wait for a
     /// start with no UI thread to come back to. What the start throws (its folder gone) is the caller's as it comes back,
-    /// and seen as it is thrown, so a caller whose thread never runs again leaves it to no finalizer.</summary>
-    private static async Task<Process> StartOffAsync(ProcessStartInfo start, IReadOnlyCollection<int>? answers)
+    /// and seen as it is thrown, so a caller whose thread never runs again leaves it to no finalizer. Canceled before the
+    /// start is under way, nothing is started; one under way is the caller's to end.</summary>
+    private static async Task<Process> StartOffAsync(ProcessStartInfo start, IReadOnlyCollection<int>? answers, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         if (SynchronizationContext.Current is null)
         {
             return Start(start, answers);
         }
-        Task<Process> starting = BackgroundWork.Unheld(() => Start(start, answers));
+        Task<Process> starting = BackgroundWork.Unheld(() => Start(start, answers), cancel);
         UnawaitedWork.Dismiss(starting);
         return await starting;
     }
@@ -566,7 +568,7 @@ public static partial class ChildProcesses
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
-        using Process process = await StartOffAsync(start, answers);
+        using Process process = await StartOffAsync(start, answers, cancel);
         using CancellationTokenSource ending = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         // Output past what the caller reads of it ends the child as an overrun limit does, said by the size it went past.
         Reading output = new(Output(process), mostOutput, ending);
@@ -599,7 +601,7 @@ public static partial class ChildProcesses
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
-        using Process process = await StartOffAsync(start, answers);
+        using Process process = await StartOffAsync(start, answers, cancel);
         started?.Invoke(process);
         using CancellationTokenSource ending = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         Reading errors = new(Errors(process));
@@ -666,7 +668,7 @@ public static partial class ChildProcesses
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
-        Process process = await StartOffAsync(start, answers: null);
+        Process process = await StartOffAsync(start, answers: null, cancel);
         CancellationTokenSource ending = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         Reading output = new(Output(process), isAnswer: isAnswer);
         Reading errors = new(Errors(process));

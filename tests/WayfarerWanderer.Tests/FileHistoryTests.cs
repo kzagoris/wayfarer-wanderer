@@ -569,8 +569,7 @@ public sealed class FileHistoryTests : IDisposable
             get.Choose();
             await Wait.UntilAsync(() => window.GetFromQuestion is not null);
             window.GetFromQuestion!.Close(true);
-            await Wait.UntilAsync(() => File.ReadAllText(b) != Lines("class A {}", "// mine"));
-            Assert.Equal(Lines("class A {}"), File.ReadAllText(b));
+            await Wait.UntilAsync(() => Wait.TextOf(b) == Lines("class A {}"));
         }
         finally
         {

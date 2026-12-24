@@ -59,7 +59,7 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains("int added;", File.ReadAllText(other), StringComparison.Ordinal);
 
             await UndoCommandAsync(window);
-            await Wait.UntilAsync(() => window.Editor.Document.Snapshot.ToString() == MainSource && File.ReadAllText(other) == OtherSource);
+            await Wait.UntilAsync(() => window.Editor.Document.Snapshot.ToString() == MainSource && Wait.TextOf(other) == OtherSource);
         }
         finally
         {
@@ -401,11 +401,11 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains(seen!.Files, f => f.Action == "Modified" && f.Display.Contains("Helper.java", StringComparison.Ordinal));
 
             await UndoCommandAsync(window);
-            await Wait.UntilAsync(() => File.ReadAllText(helper) == "class Helper {\n    int old;\n}\n"
+            await Wait.UntilAsync(() => Wait.TextOf(helper) == "class Helper {\n    int old;\n}\n"
                 && window.Editor.Document.Snapshot.ToString() == MainSource);
 
             await RedoCommandAsync(window);
-            await Wait.UntilAsync(() => File.ReadAllText(helper) == "class Helper { int added; }\n"
+            await Wait.UntilAsync(() => Wait.TextOf(helper) == "class Helper { int added; }\n"
                 && window.Editor.Document.Snapshot.ToString().Contains("Helper helper;", StringComparison.Ordinal));
         }
         finally
@@ -449,12 +449,12 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains("New old;", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
 
             await UndoCommandAsync(window);
-            await Wait.UntilAsync(() => File.Exists(oldFile) && File.ReadAllText(newFile) == "class New { int dest; }\n"
+            await Wait.UntilAsync(() => File.Exists(oldFile) && Wait.TextOf(newFile) == "class New { int dest; }\n"
                 && window.Editor.Document.Snapshot.ToString() == mainText);
-            Assert.Equal("class Old {}\n", File.ReadAllText(oldFile));
+            Assert.Equal("class Old {}\n", Wait.TextOf(oldFile));
 
             await RedoCommandAsync(window);
-            await Wait.UntilAsync(() => !File.Exists(oldFile) && File.ReadAllText(newFile) == "class Old {}\n"
+            await Wait.UntilAsync(() => !File.Exists(oldFile) && Wait.TextOf(newFile) == "class Old {}\n"
                 && window.Editor.Document.Snapshot.ToString().Contains("New old;", StringComparison.Ordinal));
         }
         finally

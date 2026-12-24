@@ -290,7 +290,7 @@ public sealed partial class Git
         }
         if (top.Succeeded && Places(top.Output) is ({ } root, { } gitDir))
         {
-            return new GitLookup(new Git(PathNames.Canonical(root), PathNames.Canonical(gitDir)), null, WorkTreeNamed: await WorkTreeNamedAsync(folder));
+            return new GitLookup(new Git(PathNames.Canonical(root), PathNames.Canonical(gitDir)), null, WorkTreeNamed: await WorkTreeNamedAsync(folder, cancel));
         }
         // Git names the setting that would let it in only when it refuses a repository it found, in any language it speaks.
         return new GitLookup(null, top.Code == NotThere && top.Error.Contains("safe.directory", StringComparison.Ordinal)
@@ -300,7 +300,7 @@ public sealed partial class Git
 
     /// <summary>In a folder not trusted, the working tree the repository's settings name where it is not the folder its .git
     /// is in (<see cref="UntrustedGit.WorkTreeNamedAsync"/>); null where trusted, or they name none, or git cannot say.</summary>
-    private static async Task<string?> WorkTreeNamedAsync(string folder)
+    private static async Task<string?> WorkTreeNamedAsync(string folder, CancellationToken cancel)
     {
         if (WorkspaceTrust.Trusts(folder) || await Programs.GitAsync() is not { } git)
         {
@@ -308,7 +308,7 @@ public sealed partial class Git
         }
         try
         {
-            return await UntrustedGit.WorkTreeNamedAsync(git, folder);
+            return await UntrustedGit.WorkTreeNamedAsync(git, folder, cancel);
         }
         catch (Exception unread) when (ChildFailures.Of(unread))
         {
@@ -362,7 +362,7 @@ public sealed partial class Git
         string parent = System.IO.Path.GetDirectoryName(destination)!;
         Directory.CreateDirectory(parent);
         // After "--" a URL that begins with a dash is a URL, never an option such as --upload-pack.
-        (ProcessStartInfo? start, GitResult? refused) = await StartAsync(parent, ["clone", "--progress", "--", url, destination]);
+        (ProcessStartInfo? start, GitResult? refused) = await StartAsync(parent, ["clone", "--progress", "--", url, destination], cancel);
         if (start is null)
         {
             return refused ?? NotInstalled;
@@ -3339,7 +3339,7 @@ public sealed partial class Git
         {
             return (Gone(folder), default);
         }
-        (ProcessStartInfo? start, GitResult? refused) = await StartAsync(folder, arguments);
+        (ProcessStartInfo? start, GitResult? refused) = await StartAsync(folder, arguments, cancel);
         if (start is null)
         {
             return (refused ?? NotInstalled, default);
@@ -3460,8 +3460,9 @@ public sealed partial class Git
     /// <summary>How git is started for every call; else why not: it is not installed, or in a folder the person has not
     /// trusted it could not be kept to the folder's files and from running the programs the repository names
     /// (<see cref="UntrustedGit"/>). A clone or an init reads no repository's configuration where it starts, and makes
-    /// its own of the person's: it is fitted to no folder's trust.</summary>
-    private static async Task<(ProcessStartInfo? Start, GitResult? Unstarted)> StartAsync(string folder, IReadOnlyList<string> arguments)
+    /// its own of the person's: it is fitted to no folder's trust. Canceled, the gits that fit it are ended, and no other
+    /// starts.</summary>
+    private static async Task<(ProcessStartInfo? Start, GitResult? Unstarted)> StartAsync(string folder, IReadOnlyList<string> arguments, CancellationToken cancel)
     {
         if (await Programs.GitAsync() is not { } git)
         {
@@ -3469,7 +3470,7 @@ public sealed partial class Git
         }
         ProcessStartInfo start = ChildProcesses.Command(git, arguments, folder);
         bool makes = CommandAt(arguments) is >= 0 and int at && arguments[at] is "clone" or "init";
-        if (!makes && !WorkspaceTrust.Trusts(folder) && await UntrustedGit.FitAsync(start, git, folder) is { } why)
+        if (!makes && !WorkspaceTrust.Trusts(folder) && await UntrustedGit.FitAsync(start, git, folder, cancel) is { } why)
         {
             return (null, Directory.Exists(folder) ? GitResult.Refusal(why, Withheld) : Gone(folder));
         }

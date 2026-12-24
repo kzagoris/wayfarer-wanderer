@@ -59,6 +59,23 @@ internal static class Wait
         Assert.True(window.Session?.Snapshot is not null,
             $"The folder was not imported: {window.ImportBannerTitle.Text} / {window.ImportBannerText.Text}\n{string.Join("\n", window.BuildTool.Output)}");
 
+    /// <summary>What a file the IDE writes holds now, for a condition of <see cref="UntilAsync"/>: null while it is not there or
+    /// cannot be read. The file is opened sharing everything. <see cref="File.ReadAllText(string)"/> shares neither writing nor
+    /// deletion, so on Windows it fails while the file is written, and a look that comes first has the IDE's own save
+    /// refused, which then writes the file in place.</summary>
+    public static string? TextOf(string path)
+    {
+        try
+        {
+            using StreamReader reader = new(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            return reader.ReadToEnd();
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Time that must pass for what the test checks over it (that nothing happens), never for something to happen.</summary>
     public static async Task ForAsync(TimeSpan time, string why, CancellationToken? cancel = null)
     {

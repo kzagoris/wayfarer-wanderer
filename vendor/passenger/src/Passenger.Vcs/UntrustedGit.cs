@@ -39,8 +39,8 @@ internal static partial class UntrustedGit
     /// given through its environment, after any the environment gives already, and no protocol to reach a remote by. Null
     /// once fitted, else why git is not run: a configuration could not be read, a submodule's working tree is named
     /// elsewhere (where no git it starts can be told otherwise), or this git takes no settings from its environment (one
-    /// before 2.31).</summary>
-    public static async Task<Words?> FitAsync(ProcessStartInfo start, string git, string folder)
+    /// before 2.31). Canceled, the git that reads is ended, no other starts, and the task is canceled.</summary>
+    public static async Task<Words?> FitAsync(ProcessStartInfo start, string git, string folder, CancellationToken cancel = default)
     {
         List<(string Key, string Value)> given = [.. Always];
         HashSet<string> read = new(PathNames.Comparer);
@@ -60,10 +60,10 @@ internal static partial class UntrustedGit
             string? named = null;
             try
             {
-                listed = await ReadAsync(git, repository, OwnTop(repository), ["config", "--list", "--show-scope", "--name-only", "-z"]);
+                listed = await ReadAsync(git, repository, OwnTop(repository), ["config", "--list", "--show-scope", "--name-only", "-z"], cancel: cancel);
                 // A git that cannot read the index (or finds no repository) compares no submodule with it, so enters none.
-                staged = listed.Succeeded ? await ReadAsync(git, repository, OwnTop(repository), ["ls-files", "--stage", "-z", ":/"]) : listed;
-                named = read.Count > 1 ? await WorkTreeNamedAsync(git, repository) : null;
+                staged = listed.Succeeded ? await ReadAsync(git, repository, OwnTop(repository), ["ls-files", "--stage", "-z", ":/"], cancel: cancel) : listed;
+                named = read.Count > 1 ? await WorkTreeNamedAsync(git, repository, cancel) : null;
             }
             catch (Exception unread) when (ChildFailures.Of(unread))
             {
@@ -107,13 +107,13 @@ internal static partial class UntrustedGit
 
     /// <summary>The working tree a repository's own settings name (core.worktree) where it is not the folder its .git is
     /// in, as git names it; null where they name none, or that folder, or git cannot say.</summary>
-    public static async Task<string?> WorkTreeNamedAsync(string git, string folder)
+    public static async Task<string?> WorkTreeNamedAsync(string git, string folder, CancellationToken cancel = default)
     {
         if (OwnTop(folder) is not { } own)
         {
             return null;
         }
-        ChildResult top = await ReadAsync(git, folder, null, ["rev-parse", "--show-toplevel"]);
+        ChildResult top = await ReadAsync(git, folder, null, ["rev-parse", "--show-toplevel"], cancel: cancel);
         string named = top.Output.TrimEnd('\n', '\r');
         return top.Succeeded && named.Length > 0 && !PathNames.Same(PathNames.Canonical(named), PathNames.Canonical(own)) ? named : null;
     }
@@ -215,7 +215,8 @@ internal static partial class UntrustedGit
     /// <summary>What a git that runs nothing of the repository's writes in it: given <see cref="Always"/>, its working tree
     /// <paramref name="workTree"/> where one is given, reaching no remote, every pathspec read as git reads one unless told
     /// otherwise (:/, the tree's top), <paramref name="input"/> written to it.</summary>
-    private static async Task<ChildResult> ReadAsync(string git, string repository, string? workTree, IReadOnlyList<string> arguments, string? input = null)
+    private static async Task<ChildResult> ReadAsync(string git, string repository, string? workTree, IReadOnlyList<string> arguments, string? input = null,
+        CancellationToken cancel = default)
     {
         ProcessStartInfo start = ChildProcesses.Command(git, arguments, repository);
         Give(start.Environment, Always);
@@ -227,7 +228,7 @@ internal static partial class UntrustedGit
         start.Environment[GitVariables.TerminalPrompt] = "0";
         start.Environment.Remove(GitVariables.LiteralPathspecs);
         // 128: no repository is there, or its index cannot be read.
-        return await ChildProcesses.RunAsync(start, input, limit: Limit, answers: [128]);
+        return await ChildProcesses.RunAsync(start, input, limit: Limit, cancel: cancel, answers: [128]);
     }
 
     /// <summary>The settings a configuration's listing (`git config --list --show-scope --name-only -z`, given
