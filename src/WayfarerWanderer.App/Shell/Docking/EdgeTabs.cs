@@ -58,8 +58,8 @@ internal sealed class EdgeTabs : Border
     /// <summary>Gives the keys, as by Tab, to the edge's first tab; false with none.</summary>
     public bool TakeKeys() => firstTabs.Children.Concat(secondTabs.Children).FirstOrDefault() is { } tab && tab.Focus(NavigationMethod.Tab);
 
-    /// <summary>Whether any window has a tab here.</summary>
-    public bool HasTabs => firstTabs.Children.Count + secondTabs.Children.Count > 0;
+    /// <summary>Whether the windows of a place are named here while they stand hidden.</summary>
+    public bool Lists(ToolAnchor place) => place == first || place == second;
 
     /// <summary>The windows whose tabs stand here, in their order.</summary>
     public IReadOnlyList<ToolWindow> Named => [.. firstTabs.Children.Concat(secondTabs.Children).Select(tab => tabs.First(t => t.Value == tab).Key)];
