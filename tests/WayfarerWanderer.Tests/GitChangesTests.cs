@@ -223,6 +223,31 @@ public sealed class GitChangesTests : IDisposable
         }
     }
 
+    /// <summary>A merge another program lets go of (git merge --quit writes no index and moves no ref) is no longer shown as
+    /// under way: the end of what git keeps of it is heard by itself.</summary>
+    [AvaloniaFact]
+    public async Task AMergeAnotherProgramLetsGoOfIsNoLongerShownAsUnderWay()
+    {
+        Git("checkout", "-q", "-b", "feature");
+        Write("Main.java", Lines("A", "b", "c", "d", "e", "f", "g", "h", "i", "j"));
+        Git("commit", "-q", "-am", "feature's");
+        Git("checkout", "-q", "main");
+        Git("merge", "--no-commit", "--no-ff", "feature");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            await Wait.UntilAsync(() => window.Vcs.Merge.Operation == MergeOperation.Merge);
+            await Wait.ForAsync(TimeSpan.FromSeconds(1), "what the merge itself wrote has been heard and read, so only its end is left to hear");
+            Assert.Equal(MergeOperation.Merge, window.Vcs.Merge.Operation);
+            Git("merge", "--quit");
+            await Wait.UntilAsync(() => window.Vcs.Merge.Operation == MergeOperation.None);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     /// <summary>Push… opens on where main tracks, listing the commit it sends and saying so in words and in git's, then
     /// pushes it.</summary>
     [AvaloniaFact]

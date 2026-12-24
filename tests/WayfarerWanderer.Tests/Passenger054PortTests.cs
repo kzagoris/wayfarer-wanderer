@@ -73,6 +73,13 @@ public sealed class Passenger054PortTests
         Assert.False(GitWatcher.WorktreeMoves("worktrees/shop/index"));
         Assert.False(GitWatcher.WorktreeMoves("worktrees/shop/commondir"));
         Assert.False(GitWatcher.WorktreeMoves("refs/heads/main"));
+        // What a merge, a rebase, a cherry-pick or a revert under way keeps: its end may change nothing else.
+        foreach (string kept in new[] { "MERGE_HEAD", "MERGE_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "rebase-merge", "rebase-merge/done", "rebase-apply/onto" })
+        {
+            Assert.True(GitWatcher.MovesAt("/repo/.git/" + kept, "/repo/.git"), kept);
+        }
+        Assert.False(GitWatcher.MovesAt("/repo/.git/objects/ab/cd", "/repo/.git"));
+        Assert.False(GitWatcher.MovesAt("/repo/.git/COMMIT_EDITMSG", "/repo/.git"));
         Assert.True(GitWatcher.MovesAt("/repo/.git/worktrees/shop/HEAD", "/repo/.git"));
         Assert.False(GitWatcher.MovesAt("/repo/.git/worktrees/shop/index", "/repo/.git"));
     }

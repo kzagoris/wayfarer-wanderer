@@ -1,14 +1,16 @@
-// From Passenger 72f86ac4 src/Passenger.App/Vcs/GitWatcher.cs, MIT (notices/Passenger/LICENSE): on a FileSystemWatcher of
+// From Passenger 32c96784 src/Passenger.App/Vcs/GitWatcher.cs, MIT (notices/Passenger/LICENSE): on a FileSystemWatcher of
 // its own in place of Passenger's WatchedTree.
 using Passenger.Core;
+using Passenger.Vcs;
 
 namespace WayfarerWanderer.App.Shell.Vcs;
 
 /// <summary>A Git folder watched for Git's own state moving: a linked worktree's or a submodule's, the repository's above a
-/// folder opened below its top, the common folder of a worktree's refs, or the open folder's own .git. A change to HEAD, the
-/// index or the refs (files, or a reftable repository's tables) is handed over on the UI thread once changes pause, whatever
-/// made it (a terminal's commit, a branch switched elsewhere); what else Git writes there (its objects and logs) is passed
-/// over.</summary>
+/// folder opened below its top, the common folder of a worktree's refs, or the open folder's own .git. A change to what
+/// says its state moved (<see cref="GitState.Moves"/>: HEAD, the index, the refs, and what a merge, a rebase, a cherry-pick or
+/// a revert under way keeps), or a linked worktree's (<see cref="WorktreeMoves"/>), is handed over on the UI thread once changes
+/// pause, whatever made it (a terminal's commit, a branch switched elsewhere); what else Git writes there (its objects and
+/// logs) is passed over.</summary>
 public sealed class GitWatcher : IDisposable
 {
     /// <summary>How long changes pause before they are handed over: a commit writes many files at once.</summary>
@@ -63,16 +65,8 @@ public sealed class GitWatcher : IDisposable
 
     public bool IsDisposed => Volatile.Read(ref disposed) != 0;
 
-    /// <summary>Raised on the UI thread when HEAD, the index or the refs changed.</summary>
+    /// <summary>Raised on the UI thread when Git's state moved.</summary>
     public event EventHandler? Moved;
-
-    /// <summary>Whether a name in Git's folder is that of a folder its refs are kept in: refs, or a reftable repository's
-    /// tables (Git 2.45's reftable, which writes nothing else as a commit or a checkout moves a ref).</summary>
-    public static bool HoldsRefs(ReadOnlySpan<char> name) => name is "refs" or "reftable";
-
-    /// <summary>Whether a name in Git's folder says Git's state moved when what it names changes: HEAD, the index, packed
-    /// refs, or a folder its refs are kept in (<see cref="HoldsRefs"/>).</summary>
-    public static bool Moves(ReadOnlySpan<char> name) => name is "HEAD" or "index" or "packed-refs" || HoldsRefs(name);
 
     /// <summary>Whether a path below Git's (common) folder is the folder git keeps linked worktrees in, or one worktree's own
     /// there: each is watched where every folder is watched on its own.</summary>
@@ -115,12 +109,12 @@ public sealed class GitWatcher : IDisposable
         return count;
     }
 
-    /// <summary>Whether a path in a Git folder says Git's state moved: its first name below the folder does (<see cref="Moves"/>),
+    /// <summary>Whether a path in a Git folder says Git's state moved: its first name below the folder does (<see cref="GitState.Moves"/>),
     /// or a linked worktree moved there (<see cref="WorktreeMoves"/>).</summary>
     public static bool MovesAt(string path, string gitFolder)
     {
         ReadOnlySpan<char> parts = PathNames.Below(path, gitFolder);
-        return !parts.IsEmpty && (Moves(First(parts)) || WorktreeMoves(parts));
+        return !parts.IsEmpty && (GitState.Moves(First(parts)) || WorktreeMoves(parts));
     }
 
     private void OnChanged(object sender, FileSystemEventArgs e) => Heard(e.FullPath);
