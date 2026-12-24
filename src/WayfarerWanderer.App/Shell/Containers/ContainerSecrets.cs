@@ -228,8 +228,9 @@ public static partial class ContainerSecrets
             : Argument(word, i == 0 ? null : words[i - 1], masking))];
     }
 
-    /// <summary>A variable's value as it is shown.</summary>
-    public static string Shown(string name, string value) => value.Length > 0 && Secret(name) ? Masked : InValue(value);
+    /// <summary>A variable's value as it is shown: one whose name says nothing is masked as what a program said is, since it
+    /// may be options that hold a secret (<c>JAVA_OPTS=-Dserver.port=80 -Dspring.datasource.password=…</c>).</summary>
+    public static string Shown(string name, string value) => value.Length > 0 && Secret(name) ? Masked : InLines(value);
 
     /// <summary>A value whose name says nothing, as it is shown: a URL's password, and a URL's query part and a connection
     /// string's part named as a secret's, masked, the rest as it is (the value itself when nothing is).</summary>
@@ -305,8 +306,9 @@ public static partial class ContainerSecrets
     /// <summary>The start of a line or a value too long to read whole, masked, saying that it was cut.</summary>
     private static string Cut(string text, Func<string, string> mask)
     {
-        // A quote the cut left open is closed, so a value begun in it is still read as one; no longer than is read whole.
-        string start = mask($"{text.AsSpan(0, LongestRead - 1)}\"");
+        // The quote the cut left open is closed, whichever it is, so a value begun in it is still read as one; no longer than
+        // is read whole.
+        string start = mask($"{text.AsSpan(0, LongestRead - 2)}\"'");
         return $"{start[..Math.Max(0, start.Length - Unsure)]}… (cut, {Numbers.Said(text.Length)} characters in all)";
     }
 
@@ -410,16 +412,68 @@ public static partial class ContainerSecrets
     {
         // A Bearer's token first, which a NAME=value would otherwise leave after the scheme it masked.
         string valued = InValue(line);
-        string bare = Assignment().Replace(valued, pair => Assigned(valued, pair.Index, pair.Groups["name"].ValueSpan)
-            ? $"{pair.Groups["head"].Value}{Quoted(pair.Groups["value"].Value)}" : pair.Value);
+        string bare = InAssignments(valued);
         bare = Member().Replace(bare, pair => Secret(pair.Groups["name"].Value) ? $"{pair.Groups["head"].Value}{Quoted(pair.Groups["value"].Value)}" : pair.Value);
         bare = FlagValue().Replace(bare, value => SecretFlag(value.Groups["flag"].ValueSpan) && value.Value is not ("\"\"" or "''") && !Flag(value.ValueSpan)
             ? Quoted(value.Value) : value.Value);
         bare = AuthorizationHeader().Replace(bare, $"${{head}}{Masked}");
         return UrlUser().Replace(bare, $"${{scheme}}{Masked}@");
-
-        static string Quoted(string value) => value.Length > 1 && value[0] is '"' or '\'' && value[^1] == value[0] ? $"{value[0]}{Masked}{value[0]}" : Masked;
     }
+
+    /// <summary>A line with the value of each <c>NAME=value</c> that holds a secret masked.</summary>
+    private static string InAssignments(string line)
+    {
+        StringBuilder? shown = null;
+        int from = 0;
+        for (int at = 0; NextSecret(line, ref at, out Range value);)
+        {
+            (int start, int length) = value.GetOffsetAndLength(line.Length);
+            (shown ??= new StringBuilder(line.Length)).Append(line, from, start - from).Append(Quoted(line.Substring(start, length)));
+            from = start + length;
+        }
+        return shown?.Append(line, from, line.Length - from).ToString() ?? line;
+    }
+
+    /// <summary>The value of the next <c>NAME=value</c> from <paramref name="at"/> on that holds a secret, false past the
+    /// last. One that holds none is read on in, as a value may be an assignment itself: <c>--env=DB_PASSWORD=…</c>, or the
+    /// one after an empty value (<c>HTTP_PROXY= DB_PASSWORD=…</c>).</summary>
+    private static bool NextSecret(ReadOnlySpan<char> line, ref int at, out Range value)
+    {
+        while (true)
+        {
+            bool found = false;
+            foreach (ValueMatch pair in Assignment().EnumerateMatches(line, at))
+            {
+                found = true;
+                // Its name runs from where it begins to the space or '=' after it, its value from what follows the '='.
+                int name = pair.Index;
+                while (line[name] != '=' && !char.IsWhiteSpace(line[name]))
+                {
+                    name++;
+                }
+                int start = pair.Index + line[pair.Index..].IndexOf('=') + 1;
+                while (char.IsWhiteSpace(line[start]))
+                {
+                    start++;
+                }
+                value = start..(pair.Index + pair.Length);
+                if (Assigned(line, pair.Index, line[pair.Index..name]))
+                {
+                    at = pair.Index + pair.Length;
+                    return true;
+                }
+                at = start;
+                break;
+            }
+            if (!found)
+            {
+                value = default;
+                return false;
+            }
+        }
+    }
+
+    private static string Quoted(string value) => value.Length > 1 && value[0] is '"' or '\'' && value[^1] == value[0] ? $"{value[0]}{Masked}{value[0]}" : Masked;
 
     /// <summary>Whether a <c>NAME=value</c> at <paramref name="at"/> in a line holds a secret: a flag's
     /// (<c>--use-secrets=true</c>, a dash before its name) as <see cref="FlagSecret"/> reads it, any other's as
@@ -452,19 +506,10 @@ public static partial class ContainerSecrets
         {
             return true;
         }
-        foreach (ValueMatch pair in Assignment().EnumerateMatches(line))
+        int at = 0;
+        if (NextSecret(line, ref at, out _))
         {
-            // Its name runs from where it begins to the space or '=' after it.
-            ReadOnlySpan<char> found = line.Slice(pair.Index, pair.Length);
-            int end = 0;
-            while (found[end] != '=' && !char.IsWhiteSpace(found[end]))
-            {
-                end++;
-            }
-            if (Assigned(line, pair.Index, found[..end]))
-            {
-                return true;
-            }
+            return true;
         }
         foreach (ValueMatch pair in Member().EnumerateMatches(line))
         {

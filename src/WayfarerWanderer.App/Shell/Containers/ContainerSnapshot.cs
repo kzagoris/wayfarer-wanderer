@@ -183,9 +183,11 @@ public sealed record ComposeProject(string Name, IReadOnlyList<string> ConfigFil
         : $"{Name}'s compose files are not on this computer";
 
     /// <summary>Whether a path is one of this computer's own: a share's would be asked for over the network, by the person's
-    /// name, as soon as anything looked whether it is there.</summary>
-    private static bool IsHere(string path) =>
-        Path.IsPathFullyQualified(path) && !(OperatingSystem.IsWindows() && path is ['\\' or '/', '\\' or '/', ..]);
+    /// name, as soon as anything looked whether it is there. On Windows only one that begins with a drive is, as a share has
+    /// many spellings (<c>\\server</c>, <c>\\?\UNC\server</c>, <c>\??\UNC\server</c>).</summary>
+    private static bool IsHere(string path) => OperatingSystem.IsWindows()
+        ? path is [var drive, ':', '\\' or '/', ..] && char.IsAsciiLetter(drive)
+        : Path.IsPathFullyQualified(path);
 
     /// <summary>The words that make <c>docker compose</c> act on this project: its name, which is enough for what it has made
     /// already, and its files and folder where it may read them (<see cref="MayReadFiles"/>).</summary>

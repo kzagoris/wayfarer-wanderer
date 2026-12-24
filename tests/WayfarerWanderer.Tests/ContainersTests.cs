@@ -449,7 +449,11 @@ public sealed class ContainersTests : IDisposable
         Assert.Null(Of(file).WhyNoFiles);
         // Part of a project is another project, and a share is not looked for.
         Assert.Equal(["compose", "-p", "shop"], Of(file, Path.Combine(project, "gone.yaml")).Arguments);
-        Assert.Contains("not on this computer", Of(@"\\share.example\x\compose.yaml").WhyNoFiles!, StringComparison.Ordinal);
+        foreach (string share in (string[])[@"\\share.example\x\compose.yaml", "//share.example/x/compose.yaml", @"\\?\UNC\share.example\x\compose.yaml",
+            @"\??\UNC\share.example\x\compose.yaml", @"\\.\UNC\share.example\x\compose.yaml", "compose.yaml"])
+        {
+            Assert.Contains("not on this computer", Of(share).WhyNoFiles!, StringComparison.Ordinal);
+        }
         Assert.Contains("not on this computer", Of().WhyNoFiles!, StringComparison.Ordinal);
     }
 
@@ -478,10 +482,13 @@ public sealed class ContainersTests : IDisposable
         }
 
         // A secret the cut goes through is not shown in part, wherever it begins.
-        foreach (int before in (int[])[0, 3000, 4090, 5000, 6100, 6140])
+        string secret = string.Concat(Enumerable.Repeat("hunter22 ", 400));
+        foreach (int before in (int[])[0, 1000, 2000, 3000, 4090, 5000, 6100, 6140])
         {
-            string line = $"{{\"at\":\"{new string('.', before)}\",\"password\":\"{string.Concat(Enumerable.Repeat("hunter22", 400))}\",\"after\":\"{new string('.', 9000)}\"}}";
-            Assert.DoesNotContain("hunter", ContainerSecrets.InSaid(line), StringComparison.Ordinal);
+            string at = new('.', before), after = new('.', 9000);
+            Assert.All([$"{{\"at\":\"{at}\",\"password\":\"{secret}\",\"after\":\"{after}\"}}", $"{{'at':'{at}','password':'{secret}','after':'{after}'}}",
+                $"at={at} PASSWORD='{secret}' after={after}", $"at={at} PASSWORD=\"{secret}\" after={after}", $"run {at} --password '{secret}' {after}"],
+                line => Assert.DoesNotContain("hunter", ContainerSecrets.InSaid(line), StringComparison.Ordinal));
         }
 
         // The end of a long log is kept, from the start of a line, its secrets masked, and what is left out is counted.
@@ -536,6 +543,14 @@ public sealed class ContainersTests : IDisposable
         Assert.Equal($"postgres://app:{ContainerSecrets.Masked}@db/shop", ContainerSecrets.InSaid("postgres://app:hunter22@db/shop"));
         Assert.Equal($"docker login --password {ContainerSecrets.Masked} registry", ContainerSecrets.InSaid("docker login --password hunter22 registry"));
         Assert.Equal("port 8080 is taken", ContainerSecrets.InSaid("port 8080 is taken"));
+
+        // A value may be an assignment itself, or be empty with one after it.
+        string dots = ContainerSecrets.Masked;
+        Assert.Equal($"HTTP_PROXY= DB_PASSWORD={dots} PORT=80", ContainerSecrets.InSaid("HTTP_PROXY= DB_PASSWORD=hunter22 PORT=80"));
+        Assert.Equal($"docker run --env=DB_PASSWORD={dots} shop", ContainerSecrets.InSaid("docker run --env=DB_PASSWORD=hunter22 shop"));
+        Assert.Equal($"A=B=C TOKEN='{dots}' KEYS = \"{dots}\"", ContainerSecrets.InSaid("A=B=C TOKEN='abc def==' KEYS = \"x y\""));
+        Assert.Equal($"-Dserver.port=80 -Dspring.datasource.password={dots} -Xmx1g", ContainerSecrets.Shown("JAVA_OPTS", "-Dserver.port=80 -Dspring.datasource.password=hunter22 -Xmx1g"));
+        Assert.Equal("-Dserver.port=80 -Xmx1g", ContainerSecrets.Shown("JAVA_OPTS", "-Dserver.port=80 -Xmx1g"));
         JsonNode inspected = JsonNode.Parse("""{"Config":{"Env":["TOKEN=abc","PATH=/bin"],"Entrypoint":["run","--api-key"],"Cmd":["k-123"]}}""")!;
         ContainerSecrets.Mask(inspected);
         Assert.Equal($"TOKEN={ContainerSecrets.Masked}", inspected["Config"]!["Env"]![0]!.GetValue<string>());
