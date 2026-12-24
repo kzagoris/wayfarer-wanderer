@@ -201,4 +201,22 @@ public static class MutedText
         note.Classes.Add(StyleClasses.Caption);
         return note;
     }
+
+    /// <summary>What a page of rows comes to (a table's page and its changes), said at its top under its bars, wrapping in a
+    /// narrow window. Hidden while it says nothing.</summary>
+    public static TextBlock Summary()
+    {
+        TextBlock summary = CaptionWrapped(string.Empty);
+        summary.Margin = new Avalonia.Thickness(Gaps.Normal, Gaps.Small);
+        summary.IsVisible = false;
+        DockPanel.SetDock(summary, Dock.Top);
+        return summary;
+    }
+
+    /// <summary>Says a summary made by <see cref="Summary"/>, or hides it for null.</summary>
+    public static void Say(TextBlock summary, string? said)
+    {
+        summary.Text = said;
+        summary.IsVisible = said is { Length: > 0 };
+    }
 }

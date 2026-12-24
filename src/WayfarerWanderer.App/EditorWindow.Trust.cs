@@ -107,6 +107,7 @@ public sealed partial class EditorWindow
     /// <summary>Updates the Safe Mode banner's visibility and message to match the open session's trust state.</summary>
     private void UpdateTrustBanner()
     {
+        databaseExplorer?.FollowTrust();
         if (Session is not { } session || session.IsTrusted)
         {
             TrustBanner.IsVisible = false;

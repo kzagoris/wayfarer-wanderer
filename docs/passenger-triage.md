@@ -22,6 +22,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Vendor update to `32c967849` (2026-12-23)** — Brings two-byte Windows code pages (`ab245f6ee`), the system’s wheel lines (`8536bd722`), a scrollbar and ruler that fit at once (`622e14086`), the caret kept in sight as a view shrinks (`fa3a140d9`, `292d1bc0d`), cheaper signpost scrolling (`442c2345e`), no layout in a closed window (`fce794da1`), Windows screen reader order (`bef709bef`), nearest-answer trust rules (`eacaad6f0`) and the Vim engine work. `Git.CommitIndexAsync`, which upstream dropped (`501166c35`), stays in `vendor/passenger` as Wayfarer’s own: the Staged group commits with it.
 
+- **DB Deck (`32c967849`, asked for by the user, 2026-12-24)** — `Database/` whole, with the grid of `Tables/` it shows rows in, `MainWindow.Database`, the graph drawing its schema diagrams use, `ContainerSecrets`’ masking and the agents’ `database` tool: 14 kinds of database over Passenger’s .NET drivers, their explorer, table data, query consoles, plans, DDL, diagrams, schema comparison, import, export, SSH tunnels and cloud sign-ins. In place of a .NET project’s settings, connections are found in Spring’s, Quarkus’s and Micronaut’s `application` files (`ConfiguredDatabases`, `JdbcUrls`) and the folder’s database files. An agent opens a server the folder’s files name only once the person has. `SqlAssist` is an `IFileAssist`. Left out: AppHost, compose and EF Core connections, the grid under a tool window’s titles (`CellGrid.Listing`), the table viewer of CSV and workbook files, DuckDB’s engine as a download (it ships in the app) and the setting for SQL keywords’ case ([`docs/todo.md`](todo.md)).
+
 - **Stop asks first (`ef8e91df7`, `23e4e619e`, 2026-12-24)** — Stop, Rerun and an agent’s `stop` ask a program run or debugged to end as Ctrl+C does, so JVM shutdown hooks run, and end it at a second press or after 35 s (`ProgramStop`). The debugger lets the program go first. Closing a window or folder, builds, test runs and profiled programs still end at once, as does a build wrapper’s batch file on Windows. Wayfarer also takes back the choice to ignore Ctrl+C that some launchers hand on (`ConsoleInterrupts`).
 
 - **The system’s request to end (`9e747248c`, 2026-12-24)** — SIGTERM on macOS and Linux saves what Autosave may write, names the rest in the log and closes every window within 3 s, asking nothing (`SystemEnd`).
@@ -76,10 +78,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Passenger packaging (`2ded72d93`, `64153b125`, `a8cab581a`, `0c92c197c`)** — Wayfarer uses different distribution and signing workflows.
 - **Profiler filter worker (`c00b8bad7`)** — Wayfarer already cancels superseded passes and waits for filtering before opening a selection.
-- **Database tab close tracking (`8e1a3b076`)** — applies to excluded database consoles.
 
 ### Reviewed in `873631443..d346150f2` (2026-12-20)
-- **DB Deck (`52aefa1ad`, `81ae77921`)** — excluded subsystem.
 - **XAML value diagnostics (`8b7362dab`, `22a8a4b39`, `8e429cbe4`)** — .NET designers only.
 - **Solution, `dotnet new` and ASP.NET changes (`999ac4e88`, `003259fb8`, `cb5343711`, `0a914e641`, `56e4dded7`, `c615a2046`)** — Wayfarer has its own JVM templates and builds.
 - **`--click-name` by action id (`0d337e388`)** — the launch option is already declined.
@@ -87,7 +87,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Upstream’s website, glossaries, `CLAUDE.md`, flake notes, version pins and test-only commits** — nothing to port.
 
 ### Reviewed in `d346150f2..32c967849` (2026-12-23)
-- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity, DB Deck and Containers changes** — excluded .NET features and subsystems.
+- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity and Containers changes** — excluded .NET features and subsystems.
 - **Graph pictures (`9918914f9` and what follows, #3361) and value charts (`1d7a5c438`)** — mostly draw the declined Dependency Map, schema, Aspire and Containers views.
 - **Interface words following a language change (`981804dcb`, `5b5a9e37f`, `15d564bd0`, `03048e882`) and the German and Russian translations** — Wayfarer uses English literals.
 - **`passenger FOLDER --run`, `--wait-for` screenshots, `site-shots`, the website, `CLAUDE.md`, `FLAKES.md`, version pins and test-only commits** — nothing to port.
@@ -97,10 +97,9 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 
 | Subsystem | Upstream path | Reason deferred |
 |---|---|---|
-| DB Deck | `Database/` (~19k lines) | Uses .NET drivers; would need a dedicated JDBC/JVM design |
 | Containers | `Containers/` (~12k lines) | Large standalone Docker/Podman subsystem |
 | HTTP Requests | `Endpoints/` (~5.8k lines) | Endpoint discovery is ASP.NET-specific; Spring would be new |
-| Table Viewer | `Tables/` (~3.7k lines) | CSV/XLSX/grid editor; `Collation.ShownNumbered` already vendored if ever needed |
+| Table Viewer | `Tables/` (~1.5k lines left) | CSV and workbook files as tables; the grid itself came with DB Deck; `Collation.ShownNumbered` already vendored if ever needed |
 | Discord Rich Presence | `Discord/` (~0.6k lines) | Low priority unless requested |
 | Web / JSON / YAML Language Servers | ~6.7k lines | Wayfarer focuses on JVM languages; web files have TextMate colouring |
 | Code Coverage | `Testing/Coverage*` | Upstream instruments .NET; JVM requires JaCoCo agent + XML report integration |
@@ -147,7 +146,7 @@ Needs a product decision:
 - **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.
 - **Agents in several worktrees over one connection** (`d0f3e6ce7`, `92c0fbf23`) — about 2,100 added lines; starts a headless Wayfarer for each worktree.
 
-Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. Watch `37e241d1f` and `fe141fbbf`, which stop a failed git read from being taken for “not there”.
+Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds unsaved console text kept across a crash (`8e8f8c852`), connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`). Watch `37e241d1f` and `fe141fbbf`, which stop a failed git read from being taken for “not there”.
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.

@@ -247,14 +247,31 @@ kotlin-lsp keeps its indexes in `~/.cache/JetBrains/IntelliJServer/workspaces` w
 on one machine, and nothing of Wayfarer's removes them. `initializationOptions.indexDir` would put them in Wayfarer's own state,
 where those of folders gone or long unused can be cleared.
 
+## DB Deck: what the port left out (2026-12-24)
+
+DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
+
+- **H2, HSQLDB, Derby, Oracle and DB2** have no driver here, so a URL naming one lists no connection. They would need a JVM
+  helper that speaks JDBC, or Oracle's and IBM's .NET drivers.
+- **Connections found** are those of `application*.properties|yml|yaml` and `bootstrap*`. Not read: `persistence.xml`,
+  Flyway's and Liquibase's own configuration, `.env`, Gradle's and Maven's properties, a run configuration's environment, and
+  a compose file's services. YAML is read a line at a time: flow mappings (`{url: …}`), anchors and lists are passed over.
+- **DuckDB's engine ships in the app**, 37 MB on Windows x64 to 117 MB on macOS before compression. Passenger downloads it on
+  first use, which needs an asset of the engine for each system in the release.
+- **SQL keywords' case** in Reformat Code is upper; Passenger has a setting for it.
+- **Servers are not tested.** The tests run SQLite and a stand-in Netezza. Passenger's own suite against real servers in
+  containers (`DatabaseServersTests`) and its cloud sign-in stand-ins were not brought over.
+- **A table's Edit menu:** Copy, Undo and Redo work by their keys in a table; the Edit menu's items still act on the editor.
+
 ## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)
 
-SQL, HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more.
+HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more. SQL is also completed,
+marked and laid out, by DB Deck.
 
 - **No folds.** No server reads them, and `FoldScan.Xml` does not fit HTML (void elements, `<script>` and `<style>` bodies).
   HTML would want a tag scan like upstream's; CSS, JS and TS a brace scan that skips strings, comments, regexps and templates.
 - **No language servers:** completion, navigation and errors need the web languages' servers (and Node), and Wayfarer is for
-  the JVM. A SQL server would need the project's data source.
+  the JVM.
 - **No HTML editing help.** Enter's indentation and tag closing are XML's alone (`MarkupOf`); HTML would need its own kind,
   with void elements and names compared ignoring case.
 - **No rainbow braces** (`Grammar.CodeBrackets`) in them: their depth is carried line to line, so one bracket left open in a

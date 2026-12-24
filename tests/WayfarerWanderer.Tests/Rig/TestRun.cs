@@ -51,6 +51,8 @@ internal static class TestRun
         held = new FileStream(Path.Combine(Root, LockName), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         Directory.CreateDirectory(StateOf(Root));
         Environment.SetEnvironmentVariable(StateStore.Variable, StateOf(Root));
+        // A connection's password stays in the run's memory, never in the person's credential store.
+        Environment.SetEnvironmentVariable(SystemCredentials.Variable, "memory");
         // Names what a test leaves under way, for the failure that says so.
         InFlight.Watched = true;
         string git = Path.Combine(Root, "gitconfig");

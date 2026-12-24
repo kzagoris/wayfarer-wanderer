@@ -122,6 +122,14 @@ public static class ListMenus
         return item;
     }
 
+    /// <summary>Shows on an item made elsewhere (an action's) the list's key that does what it does on the chosen row: Enter
+    /// (<see cref="ListKeys.OpenKey"/>), F2 or Delete.</summary>
+    public static MenuItem OnKey(MenuItem item, Key key)
+    {
+        item.InputGesture = new KeyGesture(key);
+        return item;
+    }
+
     /// <summary>An item turning something on or off, ticked while it is on, greyed as <see cref="Item"/> is; with
     /// <paramref name="icon"/>, that icon before its words; with <paramref name="action"/>, the keys the keymap gives the
     /// action it runs, as <see cref="Keyed"/>'s.</summary>

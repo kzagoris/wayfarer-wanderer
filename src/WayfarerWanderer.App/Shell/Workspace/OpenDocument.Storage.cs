@@ -23,16 +23,16 @@ public sealed partial class OpenDocument
     public event EventHandler<string>? WriteFailed;
 
     /// <summary>The file's name, as the status bar words it.</summary>
-    public string Name => System.IO.Path.GetFileName(Path);
+    public string Name => DatabaseTab?.Title ?? System.IO.Path.GetFileName(Path);
 
     /// <summary>What its tab is called: its name, or for release notes what they are ("What's New in 0.6.1").</summary>
     public string Title => Updates.ReleaseNotes.VersionOf(Path) is { } version ? Updates.ReleaseNotes.TitleOf(version) : Name;
 
     /// <summary>Whether the text cannot be edited: release notes and files marked read-only on disk open so.</summary>
-    public bool IsReadOnly => IsReleaseNotes || Text.IsReadOnly;
+    public bool IsReadOnly => !HoldsText || Text.IsReadOnly;
 
     /// <summary>Why every change of it is refused while it is read-only (<see cref="IsReadOnly"/>); null while it is not.</summary>
-    public string? ReadOnlyWhy => IsReleaseNotes ? $"{Title} is read-only" : IsReadOnly ? $"{Name} is read-only" : null;
+    public string? ReadOnlyWhy => !HoldsText ? $"{Title} is read-only" : IsReadOnly ? $"{Name} is read-only" : null;
 
     /// <summary>What the .editorconfig files over the file say of it, as last read, and read again once it moves.</summary>
     public EditorConfig Conventions

@@ -84,4 +84,9 @@ public sealed class FocusRing : Control
         double round = radius + (RingWidth / 2);
         context.DrawRectangle(null, new Pen(brush, RingWidth), new RoundedRect(ring, round));
     }
+
+    /// <summary>The ring round an edge of <paramref name="radius"/>, as every control's adorner draws it, for a control
+    /// drawing what has the keys inside it itself (a link in words).</summary>
+    public static void Draw(DrawingContext context, Rect edge, double radius, IBrush brush) =>
+        context.DrawRectangle(null, new Pen(brush, RingWidth), new RoundedRect(edge.Inflate(RingWidth / 2), radius + (RingWidth / 2)));
 }

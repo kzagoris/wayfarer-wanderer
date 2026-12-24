@@ -148,6 +148,84 @@ public static class AppActions
     public const string Profile = "app.profile";
     public const string ShowProfiler = "app.showProfiler";
 
+    // DB Deck: its connections, their explorer, a table's data and query consoles.
+    public const string ShowDatabase = "app.showDatabase";
+    public const string DatabaseRefresh = "app.database.refresh";
+    public const string DatabaseConnect = "app.database.connect";
+    public const string DatabaseAdd = "app.database.add";
+    public const string DatabaseConnectionEdit = "app.database.connectionEdit";
+    public const string DatabaseConnectionRename = "app.database.connectionRename";
+    public const string DatabaseConnectionRemove = "app.database.connectionRemove";
+    public const string DatabaseOpenTable = "app.database.openTable";
+    public const string DatabaseCancel = "app.database.cancel";
+    // An object's DDL: Show DDL on Go to Declaration's keys in DB Deck, as Rider's Jdbc.OpenEditor.DDL takes them
+    // (KeysIn); its scripts into a console, no key of Rider's.
+    public const string DatabaseShowDdl = "app.database.showDdl";
+    public const string DatabaseScriptCreate = "app.database.scriptCreate";
+    public const string DatabaseScriptAlter = "app.database.scriptAlter";
+    public const string DatabaseScriptDrop = "app.database.scriptDrop";
+
+    // A console's Run Statement, Rider's Console.Execute.Multiline: Ctrl+Enter, the Mac's Cmd+Enter, which Visual Studio's,
+    // VS Code's and IntelliJ IDEA's keymaps give the editor's Start New Line Before, Start New Line and Split Line, so a SQL
+    // file takes theirs (KeysIn).
+    public const string DatabaseConsole = "app.database.console";
+    public const string DatabaseNewConsole = "app.database.newConsole";
+    public const string DatabaseRun = "app.database.run";
+    // Stop Statement, Rider's Console.Jdbc.Cancel, on Stop's keys in a console running a statement (KeysIn).
+    public const string DatabaseRunStop = "app.database.runStop";
+    // A SQL file run whole: no key of Rider's. The console's connection's history: Rider's Console.History.Browse, Ctrl+Alt+E.
+    public const string DatabaseRunFile = "app.database.runFile";
+    public const string DatabaseHistory = "app.database.history";
+    // A console's statement explained as a plan's tree: Rider's Console.Jdbc.ExplainPlan, no key of its own.
+    public const string DatabaseExplain = "app.database.explain";
+    // A console's transaction in manual commit: Rider's Console.Transaction.Commit, $default's Ctrl+Alt+Shift+Enter.
+    public const string DatabaseCommit = "app.database.commit";
+    public const string DatabaseRollback = "app.database.rollback";
+    // A table's changes not yet written: Submit on Run Statement's keys, Add Row on Generate's, Delete Rows on Delete Line's
+    // and Revert on Rollback's, as Rider's data grid takes them (KeysIn).
+    public const string DatabaseSubmit = "app.database.submit";
+    public const string DatabaseRevert = "app.database.revert";
+    public const string DatabaseAddRow = "app.database.addRow";
+    public const string DatabaseDeleteRows = "app.database.deleteRows";
+    // A table's page read again, its first page, the one before or after it and its last, its rows counted, its read
+    // stopped, and its filter applied or cleared, as its bar's buttons and its More menu run them: no key of Rider's for any.
+    public const string DatabaseTableReadAgain = "app.database.tableReadAgain";
+    public const string DatabaseTableFirstPage = "app.database.tableFirstPage";
+    public const string DatabaseTablePreviousPage = "app.database.tablePreviousPage";
+    public const string DatabaseTableNextPage = "app.database.tableNextPage";
+    public const string DatabaseTableLastPage = "app.database.tableLastPage";
+    public const string DatabaseTableCount = "app.database.tableCount";
+    public const string DatabaseTableStop = "app.database.tableStop";
+    public const string DatabaseTableFilter = "app.database.tableFilter";
+    public const string DatabaseTableClearFilter = "app.database.tableClearFilter";
+    // A Redis key's time to live set or taken away: no key of Rider's.
+    public const string DatabaseExpire = "app.database.expire";
+    // A connection's AWS profile signed in through IAM Identity Center: no key of Rider's.
+    public const string DatabaseSignIn = "app.database.signIn";
+    // Its sign-in, or a connection's Entra ID account's, forgotten as Wayfarer kept it: no key of Rider's.
+    public const string DatabaseSignOut = "app.database.signOut";
+    // A connection marked read-only or production: no key of Rider's.
+    public const string DatabaseReadOnly = "app.database.readOnly";
+    public const string DatabaseProduction = "app.database.production";
+    // A table's or a result's rows written to a file, a file's read into a table, and a grid's chosen cells copied in a
+    // format: no key of Rider's for any.
+    public const string DatabaseExport = "app.database.export";
+    public const string DatabaseImport = "app.database.import";
+    // A schema's tables drawn as a diagram, and two schemas compared into a script: no key of Rider's for either.
+    public const string DatabaseDiagram = "app.database.diagram";
+    public const string DatabaseCompare = "app.database.compare";
+    // The diagram shown copied as Mermaid's text, as Aspire's graph is: no key of Rider's.
+    public const string DatabaseDiagramMermaid = "app.database.diagramMermaid";
+    // The diagram shown read again from its schema, and its boxes laid out as they first were: no key of Rider's.
+    public const string DatabaseDiagramReadAgain = "app.database.diagramReadAgain";
+    public const string DatabaseDiagramLayOut = "app.database.diagramLayOut";
+
+    // Copies of a grid's cells: no key of their own.
+    public const string CopyAsCsv = "app.table.copyAsCsv";
+    public const string CopyAsTsv = "app.table.copyAsTsv";
+    public const string CopyAsJson = "app.table.copyAsJson";
+    public const string CopyAsInserts = "app.table.copyAsInserts";
+
     // Open a .jfr recording with no program running, and with no folder open. No key of Rider's.
     public const string OpenProfileSnapshot = "app.profiler.openSnapshot";
     public const string GetProfileSnapshot = "app.profiler.snapshot";
@@ -894,6 +972,13 @@ public static class AppActions
         NewItem when Preset != KeymapPreset.VisualStudio => Generate,
         EditBreakpoint when Preset != KeymapPreset.VisualStudio => ViewBreakpoints,
         Rerun when Preset == KeymapPreset.IntelliJ && OperatingSystem.IsMacOS() => Replace,
+        DatabaseRun when Preset == KeymapPreset.VisualStudio => Passenger.Editor.EditorActions.StartNewLineBefore,
+        DatabaseRun when Preset == KeymapPreset.VSCode => Passenger.Editor.EditorActions.StartNewLine,
+        DatabaseRun when Preset == KeymapPreset.IntelliJ => Passenger.Editor.EditorActions.SplitLine,
+        DatabaseSubmit => KeysIn(DatabaseRun),
+        DatabaseAddRow => Generate,
+        DatabaseDeleteRows => Passenger.Editor.EditorActions.DeleteLine,
+        DatabaseRunStop => Stop,
         _ => id,
     };
 

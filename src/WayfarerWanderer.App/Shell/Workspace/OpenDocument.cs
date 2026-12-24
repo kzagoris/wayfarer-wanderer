@@ -71,10 +71,33 @@ public sealed partial class OpenDocument
     /// <summary>Whether this is release notes the app carries (or fetched for What's New), shown rendered and read-only in its tab.</summary>
     public bool IsReleaseNotes => Updates.ReleaseNotes.VersionOf(Path) is not null;
 
-    /// <summary>Whether it has text for Git to compare and editors to edit: release notes' Markdown is shown rendered.</summary>
-    public bool HoldsText => !IsReleaseNotes;
+    /// <summary>What DB Deck shows in this tab of no file (<see cref="OfDatabase"/>); null for a file's.</summary>
+    public Database.IDatabaseTab? DatabaseTab { get; private init; }
 
-    public bool IsModified => !IsReleaseNotes && Text.IsModified;
+    /// <summary>The table whose rows this tab shows, where it shows one's.</summary>
+    public Database.DatabaseTableTab? DatabaseTable => DatabaseTab as Database.DatabaseTableTab;
+
+    /// <summary>A database tab's document (<paramref name="kind"/>: table, diagram), of no file: at a path of its own in its
+    /// connection's folder that none holds.</summary>
+    public static OpenDocument OfDatabase(Database.IDatabaseTab tab, string folder, string kind) =>
+        new(System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, $".wayfarer-{kind}-{Guid.NewGuid():N}")), new TextDocument(string.Empty) { IsReadOnly = true },
+            new FileText(string.Empty, new UTF8Encoding(false), false)) { DatabaseTab = tab };
+
+    /// <summary>Raised when the tab's name, its connection's mark or whether it holds changes not yet written changes.</summary>
+    public event EventHandler? TitleRaised;
+
+    internal void TitleChanged() => TitleRaised?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Whether its tab holds changes not yet written anywhere but in it: a table's not yet submitted.</summary>
+    public bool HasPending => DatabaseTable is { Edits.IsEmpty: false };
+
+    internal void PendingChanged() => TitleChanged();
+
+    /// <summary>Whether it has text for Git to compare and editors to edit: release notes' Markdown is shown rendered, and a
+    /// database's table or diagram is no file.</summary>
+    public bool HoldsText => !IsReleaseNotes && DatabaseTab is null;
+
+    public bool IsModified => HoldsText && Text.IsModified;
 
     /// <summary>Raised once the file is written.</summary>
     public event EventHandler? Saved;

@@ -7,6 +7,6 @@ public static class LanguageIds
     public static IReadOnlyList<string> All { get; } =
     [
         "plaintext", "java", "kotlin", "groovy", "xml", "yaml", "json", "properties", "markdown", "shellscript", "dockerfile", "ignore",
-        "gitattributes", "graphql", "sql", "html", "css", "scss", "less", "javascript", "typescript", "typescriptreact",
+        "gitattributes", "graphql", "sql", "mongodb", "redis", "cql", "html", "css", "scss", "less", "javascript", "typescript", "typescriptreact",
     ];
 }

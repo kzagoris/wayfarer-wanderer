@@ -12,6 +12,9 @@ public sealed record CompletionChoice(JsonElement Item, string Label, string Det
     /// <see cref="Shell.Vcs.IFileAssist"/>); null for the detail alone.</summary>
     public string? Described { get; init; }
 
+    /// <summary>What a file's own help puts in where it is not the label; null for the label.</summary>
+    public string? Insert { get; init; }
+
     /// <summary>The short mark the list shows before a suggestion for its LSP kind, as every badge marks that kind
     /// (<see cref="Shell.KindBadges"/>).</summary>
     public string Badge => Shell.KindBadges.Of(Shell.KindBadges.OfCompletion(Kind)).Letter;

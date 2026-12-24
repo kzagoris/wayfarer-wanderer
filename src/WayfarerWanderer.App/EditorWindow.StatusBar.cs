@@ -199,7 +199,7 @@ public sealed partial class EditorWindow
     /// <summary>A file read from disk: the bar follows how it is stored, and it opens read-only when its file is.</summary>
     private void FileOpened(OpenDocument document)
     {
-        document.Text.IsReadOnly = document.IsReleaseNotes || FileText.IsReadOnly(document.Path);
+        document.Text.IsReadOnly = !document.HoldsText || FileText.IsReadOnly(document.Path);
         document.StorageChanged += (_, _) => FollowInGroups(document);
         document.WriteFailed += (_, why) => StatusText = why;
         // An .editorconfig saved here: every open file reads what it says again.

@@ -189,6 +189,10 @@ public sealed partial class EditorWindow
             return true;
         }
         bool elsewhere = splits.Groups.Any(other => other != group && other.Tabs.Has(document));
+        if (!elsewhere && AsksBeforeClosingDatabase(group, document))
+        {
+            return false;
+        }
         // One the person left unsaved, in a quit still asking another window, is not saved against that answer.
         if (!elsewhere && document.IsModified && !LeftUnsaved(document) && TrySaveDocument(document) is { } unsaved)
         {
@@ -209,7 +213,7 @@ public sealed partial class EditorWindow
         {
             CloseDocument(document);
         }
-        if (remembered)
+        if (remembered && document.DatabaseTab is null)
         {
             closedTabs.Add(new ClosedTab(document.Path, new WeakReference<EditorGroup>(group), index, caret, scroll, pinned));
             if (closedTabs.Count > ClosedTabsKept)
@@ -323,7 +327,7 @@ public sealed partial class EditorWindow
                     EditorTabs.Add(opened, closed.Index, closed.Pinned);
                     EditorTabs.Remember(opened, SelectionSet.Single(OffsetOf(opened.Text.Snapshot, closed.Caret)), closed.Scroll);
                     OpenSource(closed.Path);
-                    if (!opened.IsReleaseNotes)
+                    if (opened.HoldsText)
                     {
                         opened.Decorations = Decorated(opened.Document);
                         DocumentOpened(opened);
@@ -348,6 +352,8 @@ public sealed partial class EditorWindow
     {
         EditorGroup group = splits.Active;
         HideReleaseNotes(group);
+        HideDatabase(group);
+        group.ShowConsole(null);
         Editor.Document = new TextDocument();
         Editor.Highlighter = null;
         Editor.IsVisible = false;
@@ -435,6 +441,7 @@ public sealed partial class EditorWindow
     private string? WhyNotOpenInNewWindow(OpenDocument? document) =>
         document is null ? "No file is open"
         : document.IsReleaseNotes ? "Release notes stay in this window"
+        : document.DatabaseTab is not null ? "A database's tab stays in this window"
         : Session is null ? "No folder is open"
         : File.Exists(document.Path) ? null : $"{document.Name} is not on disk yet";
 

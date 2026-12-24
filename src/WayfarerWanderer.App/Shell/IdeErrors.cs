@@ -100,7 +100,15 @@ public static class IdeErrors
         installed = true;
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            Report(Single(e.Exception), Unobserved);
+            if (Database.CassandraFaults.IsDroppedWrite(e.Exception))
+            {
+                // The Cassandra driver's own, as a connection it held was shut: a line of the log, never an error of the IDE's.
+                Write($"The Cassandra driver dropped a write as a connection it held was shut: {Single(e.Exception).Message}");
+            }
+            else
+            {
+                Report(Single(e.Exception), Unobserved);
+            }
             e.SetObserved();
         };
         // Past saving: an exception off the UI thread still ends the process, but leaves its reason in the log.
@@ -111,7 +119,7 @@ public static class IdeErrors
         };
         Logger.Sink = new Sink();
         // What a program said that a line quotes is masked by the one rule, however early the line was written.
-        Passenger.Core.PassengerLog.Install(Write, Report, said => said);
+        Passenger.Core.PassengerLog.Install(Write, Report, said => ContainerSecrets.InSaid(said));
         Passenger.Core.UnawaitedWork.Install(Report);
         // Every program at debug level; otherwise those worth a person's look.
         Passenger.Core.ChildProcesses.Started += (_, start) =>

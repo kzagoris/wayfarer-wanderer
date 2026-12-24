@@ -154,6 +154,7 @@ public sealed partial class EditorWindow : Window
         AddHandler(KeyDownEvent, RunChord, RoutingStrategies.Bubble, handledEventsToo: true);
         // Undo and Redo by their keys in the editor reach the last multi-file command first, asked.
         AddHandler(KeyDownEvent, HearUndoKeys, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, HearDatabaseKeys, RoutingStrategies.Tunnel);
         // An editing action's keys (the clipboard's, Undo) are the editor's or a text box's where one has them; elsewhere
         // they run nothing, as a menu item for them would run them in the editor. Release notes scroll on the editor's moves.
         KeyDown += (_, e) =>
@@ -356,6 +357,7 @@ public sealed partial class EditorWindow : Window
         opened.KeepMarks(KeptStateRoot, HistoryKeeping);
         breakpointMarks.Bind(opened.Breakpoints);
         BindBookmarks(opened);
+        BindDatabase(opened);
         opened.TestOutcomesChanged += () =>
         {
             if (Session == opened)
@@ -496,6 +498,7 @@ public sealed partial class EditorWindow : Window
         AddStructureWindow();
         AddHierarchyWindow();
         AddProfiler();
+        AddDatabase();
         ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, MakeFindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft)
         {
@@ -668,6 +671,16 @@ public sealed partial class EditorWindow : Window
 
     /// <summary>A file chosen in the Explorer, opened in the editor: a binary file has no text to show, so it stays as it was.</summary>
     private void OpenFromExplorer(string path)
+    {
+        if (MayShowInDatabase(path))
+        {
+            IdeErrors.Observe(ShowDatabaseFileAsync(path));
+            return;
+        }
+        OpenWhole(path);
+    }
+
+    private void OpenWhole(string path)
     {
         try
         {

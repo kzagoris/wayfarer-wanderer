@@ -103,7 +103,7 @@ public sealed partial class EditorWindow
 
     /// <summary>Gives focus to what shows the active tab: the rendered release notes page when one is shown, else the editor.</summary>
     private bool FocusEditor(NavigationMethod method = NavigationMethod.Unspecified) =>
-        WhatsNewShown is { } notes ? notes.Focus(method) : Editor.IsVisible && Editor.Focus(method);
+        WhatsNewShown is { } notes ? notes.Focus(method) : splits.Active.DatabaseShown is not null ? FocusDatabase(method) : Editor.IsVisible && Editor.Focus(method);
 
     /// <summary>The person's window as it starts (never a headless or agent's window, which keeps no state): the notes
     /// of the version it is, once, when the state it keeps says an older Wayfarer ran here, its record of the notes

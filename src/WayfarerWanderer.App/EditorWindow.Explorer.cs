@@ -336,6 +336,10 @@ public sealed partial class EditorWindow
             edit.AddRange([new Separator(), Item(E.Delete), Item(A.Rename)]);
         }
         items.Add(Sub("Edit", [.. edit]));
+        if (node is { Kind: NodeKind.File, Path: { } sql } && Shell.Database.SqlConsole.Speaks(Shell.Languages.Language.ForPath(sql)))
+        {
+            items.AddRange([Item(A.DatabaseRunFile), new Separator()]);
+        }
         if (node.Kind == NodeKind.File)
         {
             items.Add(Item(A.CompareFiles));
@@ -874,7 +878,7 @@ public sealed partial class EditorWindow
             for (int i = 0; i < tabs.Count; i++)
             {
                 Shell.Editors.EditorTab tab = tabs[i];
-                if (tab.Document.IsReleaseNotes || !PathNames.Within(tab.Document.Path, full))
+                if (!tab.Document.HoldsText || !PathNames.Within(tab.Document.Path, full))
                 {
                     continue;
                 }

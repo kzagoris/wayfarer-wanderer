@@ -20,6 +20,7 @@ public static class ToolWindowIds
     public const string Structure = "structure";
     public const string Hierarchy = "hierarchy";
     public const string Profiler = "profiler";
+    public const string Database = "database";
 
     /// <summary>Every id above.</summary>
     public static IReadOnlySet<string> All { get; } = typeof(ToolWindowIds).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
