@@ -624,7 +624,8 @@ public sealed partial class EditorWindow
 
     // Going to places.
 
-    /// <summary>What a search starts from: the editor's selection, if it is one word.</summary>
+    /// <summary>What Go to File and Go to Symbol start from: the editor's selection where it is one word, as a name is; null
+    /// for any other, which names no file or symbol.</summary>
     private string? SelectedWord()
     {
         if (!Editor.IsVisible || Editor.Selections.Primary is not { IsEmpty: false } primary)

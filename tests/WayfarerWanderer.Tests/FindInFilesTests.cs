@@ -197,7 +197,7 @@ public sealed class FindInFilesTests : IDisposable
         {
             report = came;
             return finish.Task.WaitAsync(token);
-        }, _ => TextSnapshot.From("hit"), false, null, choices, false);
+        }, _ => TextSnapshot.From("hit"), false, new SearchQuery(string.Empty), choices, false);
         popup.Text = "hit";
         Dispatcher.UIThread.RunJobs();
         Task search = popup.SearchAsync();
@@ -587,6 +587,76 @@ public sealed class FindInFilesTests : IDisposable
         finally
         {
             window.Close();
+        }
+    }
+
+    /// <summary>Find in Files and Replace in Files open on what Find in the file does: a selection on one line as it is,
+    /// several words too, looked for with no choice on, else the word the caret is in. With neither they open on the folder's
+    /// last search with its choices, searched for and chosen whole; another folder has none.</summary>
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpensOnWhatFindInTheFileWouldElseOnTheFoldersLastSearch(bool replace)
+    {
+        string other = TestFolders.Create("wayfarer-find-other-");
+        File.WriteAllText(Path.Combine(other, "notes.txt"), "nothing here\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(Path.Combine(root, "app", "src", "main", "java", "demo", "Main.java"));
+            string text = window.Editor.Document.Snapshot.ToString();
+            int greeting = text.IndexOf("greeting", StringComparison.Ordinal);
+            foreach ((TextRange chosen, string starts) in ((TextRange, string)[])
+            [
+                (new TextRange(text.IndexOf("String greeting", StringComparison.Ordinal), "String greeting".Length), "String greeting"),
+                (new TextRange(greeting, 5), "greet"),
+                (new TextRange(greeting + 2, 0), "greeting"),
+            ])
+            {
+                window.Editor.Select(chosen);
+                FindInFilesPopup popup = window.ShowFindInFiles(replace)!;
+                Assert.Equal(new SearchQuery(starts), popup.Query);
+                await Searched(popup, again: false);
+                Assert.NotEmpty(popup.Matches);
+                popup.GiveUp();
+                window.Editor.Select(chosen);
+                window.FindBar.Close();
+                Assert.Null(window.Actions.Registry.Run(AppActions.Find));
+                Assert.Equal(starts, window.FindBar.CurrentQuery.Text);
+                window.FindBar.Close();
+            }
+
+            // Two lines chosen start nothing.
+            window.Editor.Select(new TextRange(greeting, text.IndexOf("other", StringComparison.Ordinal) - greeting));
+            FindInFilesPopup searched = window.ShowFindInFiles(replace)!;
+            Assert.Equal(new SearchQuery("greeting"), searched.Query);
+            (searched.MatchCase, searched.Words, searched.Text) = (true, true, "hello");
+            await Searched(searched);
+            SearchQuery asked = searched.Query;
+            searched.GiveUp();
+            FindInFilesPopup again = window.ShowFindInFiles(replace)!;
+            Assert.Equal(asked, again.Query);
+            await Searched(again, again: false);
+            Assert.NotEmpty(again.Matches);
+            await Wait.UntilAsync(() => again.QueryBox.SelectedText == "hello");
+            // Closed with nothing in it, it keeps the last search.
+            again.Text = string.Empty;
+            again.GiveUp();
+            FindInFilesPopup kept = window.ShowFindInFiles(replace)!;
+            Assert.Equal(asked, kept.Query);
+            // Turned to the other of the two while it is open, it goes on with what it was asked.
+            kept.Text = "Hello";
+            FindInFilesPopup turned = window.ShowFindInFiles(!replace)!;
+            Assert.Equal(asked with { Text = "Hello" }, turned.Query);
+            turned.GiveUp();
+
+            await window.OpenWorkspaceAsync(other, TestContext.Current.CancellationToken);
+            Assert.Equal(new SearchQuery(string.Empty), window.ShowFindInFiles(replace)!.Query);
+        }
+        finally
+        {
+            window.Close();
+            TestFolders.Delete(other);
         }
     }
 

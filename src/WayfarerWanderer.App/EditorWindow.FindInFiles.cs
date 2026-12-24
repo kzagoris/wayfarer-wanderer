@@ -10,7 +10,8 @@ namespace WayfarerWanderer.App;
 
 /// <summary>Find in Files and Replace in Files, as Passenger has them: over the open folder, a module, a directory or a
 /// named scope (the recent files, the open files, the file shown), under a file mask, an open file searched as the editor
-/// has it. The scope, the mask and the directories and masks used lately are kept while the window is open.</summary>
+/// has it. The scope, the mask, the directories and masks used lately and each folder's last search are kept while the
+/// window is open.</summary>
 public sealed partial class EditorWindow
 {
     internal Func<Task>? AgentReplacementPrepared { get; set; }
@@ -32,6 +33,9 @@ public sealed partial class EditorWindow
     private bool findRecursive = true;
     private readonly List<string> findDirectories = [];
     private readonly List<string> findMasks = [];
+
+    /// <summary>What was looked for last, and the folder it was looked for in: another folder starts on nothing.</summary>
+    private (string Root, SearchQuery Query)? findLast;
 
     private void AddFindInFiles()
     {
@@ -73,20 +77,30 @@ public sealed partial class EditorWindow
         return new SearchScope(kind, module, directory, findRecursive, findNamed ?? OpenFilesScope, findMask);
     }
 
-    /// <summary>Find in Files (or, with <paramref name="replace"/>, Replace in Files), seeded with the selection's word, in
-    /// the scope given (from the Project tool window), else the one chosen last.</summary>
+    /// <summary>Find in Files (or, with <paramref name="replace"/>, Replace in Files), opened on what
+    /// <see cref="FindStart"/> says, in the scope given (from the Project tool window), else the one chosen last.</summary>
     public FindInFilesPopup? ShowFindInFiles(bool replace, SearchScope? on = null)
     {
-        if (Session is null)
+        if (Session is not { Root: { } root })
         {
             return null;
         }
-        FindChoices choices = new(on ?? KeptScope(), Modules(), findDirectories, [RecentlyViewedScope, OpenFilesScope, CurrentFileScope], findMasks, Session.Root);
+        // Find turned to Replace, or back, goes on with what it was asked.
+        SearchQuery? turned = SearchShown is FindInFilesPopup { Query: { Text.Length: > 0 } asked } ? asked : null;
+        // The popup closed last stays, hidden, until the next is shown: let go now, it leaves what it was asked to this one.
+        CloseSearch(focusEditor: false);
+        searchLayer.Children.Clear();
+        FindChoices choices = new(on ?? KeptScope(), Modules(), findDirectories, [RecentlyViewedScope, OpenFilesScope, CurrentFileScope], findMasks, root);
         FindInFilesPopup popup = new((query, scope, came, cancel) => SearchFilesAsync(query, scope, cancel, FileSearch.MostMatches, came),
-            TextOf, replace, SelectedWord(), choices, SettingsKept.Value.Ligatures);
+            TextOf, replace, turned ?? FindStart(root), choices, SettingsKept.Value.Ligatures);
         FollowPaneSettings(popup.Preview, static (pane, settings) => pane.SetGuides(settings.IndentGuides, -1));
         popup.ScopeChanged += (_, scope) => KeepFindScope(scope, closing: false);
-        popup.DetachedFromVisualTree += (_, _) => KeepFindScope(popup.Scope, closing: true);
+        // However it closes: a match chosen, Escape, a click outside. A search for nothing leaves the last one.
+        popup.DetachedFromVisualTree += (_, _) =>
+        {
+            KeepFindScope(popup.Scope, closing: true);
+            findLast = popup.Query is { Text.Length: > 0 } query ? (root, query) : findLast;
+        };
         popup.ReplaceRequested += (_, asked) => IdeErrors.Observe(ReplaceAllAsync(popup, asked));
         ShowSearch(popup, popup, match =>
         {
@@ -104,6 +118,12 @@ public sealed partial class EditorWindow
         });
         return popup;
     }
+
+    /// <summary>What Find in Files opens on: what a search in the text shown starts from (<see cref="Shell.Editors.FindBar.Seeding"/>),
+    /// looked for as it is written, else what was looked for last in the folder, with the choices it was looked for with.</summary>
+    private SearchQuery FindStart(string root) =>
+        Editor.IsVisible && SourcePath is not null && Shell.Editors.FindBar.Seeding(Editor) is { } at ? new SearchQuery(Editor.Document.Snapshot.GetText(at))
+            : findLast is { } last && PathNames.Same(last.Root, root) ? last.Query : new SearchQuery(string.Empty);
 
     private void OpenSearchMatch(SearchMatch match)
     {
