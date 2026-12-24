@@ -172,20 +172,35 @@ public sealed record ComposeProject(string Name, IReadOnlyList<string> ConfigFil
 
     public bool IsRunning => Containers.Any(c => c.IsRunning);
 
-    /// <summary>The words that make <c>docker compose</c> act on this project: its name, and its files and folder where
-    /// they are known (to pull, scale or start what it has not made yet).</summary>
+    /// <summary>Whether Compose may read the project's files: all are on this computer, in folders the person trusts. They
+    /// are named by labels, which an image can carry too, and what a compose file includes is fetched and what it provides
+    /// is run as Compose reads it.</summary>
+    public bool MayReadFiles => ConfigFiles.Count > 0 && ConfigFiles.All(file => IsHere(file) && File.Exists(file) && WorkspaceTrust.Trusts(file));
+
+    /// <summary>Why what needs the project's files cannot run, or null where it can.</summary>
+    public string? WhyNoFiles => MayReadFiles ? null
+        : ConfigFiles.Count > 0 && ConfigFiles.All(file => IsHere(file) && File.Exists(file)) ? $"{Name}'s compose files are in a folder you have not trusted"
+        : $"{Name}'s compose files are not on this computer";
+
+    /// <summary>Whether a path is one of this computer's own: a share's would be asked for over the network, by the person's
+    /// name, as soon as anything looked whether it is there.</summary>
+    private static bool IsHere(string path) =>
+        Path.IsPathFullyQualified(path) && !(OperatingSystem.IsWindows() && path is ['\\' or '/', '\\' or '/', ..]);
+
+    /// <summary>The words that make <c>docker compose</c> act on this project: its name, which is enough for what it has made
+    /// already, and its files and folder where it may read them (<see cref="MayReadFiles"/>).</summary>
     public IReadOnlyList<string> Arguments
     {
         get
         {
             List<string> words = ["compose", "-p", Name];
-            foreach (string file in ConfigFiles.Where(File.Exists))
+            if (MayReadFiles)
             {
-                words.AddRange(["-f", file]);
-            }
-            if (WorkingDir is { } folder && Directory.Exists(folder))
-            {
-                words.AddRange(["--project-directory", folder]);
+                words.AddRange(ConfigFiles.SelectMany(file => (string[])["-f", file]));
+                if (WorkingDir is { } folder && IsHere(folder) && Directory.Exists(folder) && WorkspaceTrust.Trusts(folder))
+                {
+                    words.AddRange(["--project-directory", folder]);
+                }
             }
             return words;
         }

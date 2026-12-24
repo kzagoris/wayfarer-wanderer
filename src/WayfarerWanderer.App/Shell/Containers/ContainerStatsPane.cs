@@ -176,7 +176,7 @@ public sealed class ContainerStatsPane : DockPanel
                     {
                         last = said;
                     }
-                });
+                }, longest: ContainerEngine.LongestLine);
                 await ChildProcesses.Hear(process, line =>
                 {
                     ContainerStatsSample[] read = [.. ContainerEngine.JsonLines(line).Select(r => ContainerStatsSample.Read(r, names)).OfType<ContainerStatsSample>()];
@@ -184,7 +184,7 @@ public sealed class ContainerStatsPane : DockPanel
                     {
                         UiThread.Post(() => Take(process, read));
                     }
-                });
+                }, longest: ContainerEngine.LongestLine);
                 await process.WaitForExitAsync();
                 if (again is not null && process.ExitCode == 0)
                 {

@@ -76,7 +76,7 @@ public sealed partial class WayfarerTools
             throw new ArgumentException($"{container} is a Compose project or service, not a container: name one of its containers");
         }
         ContainerEngine engine = window.Engine;
-        AgentCall.Say($"Running in {one.Name}: {command}");
+        AgentCall.Say($"Running in {one.Name}: {ContainerSecrets.InSaid(command)}");
         ChildResult result = await RanAsync(() => engine.RunAsync(["exec", one.Id, "sh", "-c", command], TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600)), cancel), cancel);
         return new ContainerExecuted(result.ExitCode, LastOf(result.Output), result.Error.Length > 0 ? LastOf(result.Error) : null);
     });
@@ -105,8 +105,24 @@ public sealed partial class WayfarerTools
     });
 
     /// <summary>A container, project or service by the name an agent gave, the engine asked; refused saying why when the
-    /// engine cannot serve or nothing has that name.</summary>
+    /// engine cannot serve or nothing has that name, or when, while it was asked, the window left the folder or trust in
+    /// it was taken back.</summary>
     private async Task<ContainerRow> NamedContainerAsync(string name, CancellationToken cancel)
+    {
+        ProjectSession? session = window.Session;
+        ContainerRow row = await FoundAsync(name, cancel);
+        if (session is not null)
+        {
+            EnsureCurrent(session, cancel);
+        }
+        else if (window.Session is not null)
+        {
+            throw new InvalidOperationException(AgentConnection.FolderChanged(null));
+        }
+        return row;
+    }
+
+    private async Task<ContainerRow> FoundAsync(string name, CancellationToken cancel)
     {
         (EngineState state, ContainerSnapshot snapshot) = await EngineHoldsAsync(again: false, cancel, containersOnly: true);
         if (state.Status is not (EngineStatus.Ready or EngineStatus.NoCompose))
@@ -143,13 +159,8 @@ public sealed partial class WayfarerTools
     /// <summary>What a container or a command wrote, its secrets masked and its end kept where it is long.</summary>
     private static string LastOf(string written)
     {
-        string shown = ContainerSecrets.InSaid(written);
-        if (shown.Length <= MostContainerOutput)
-        {
-            return shown;
-        }
-        int from = shown.IndexOf('\n', shown.Length - MostContainerOutput) is var line and >= 0 ? line + 1 : shown.Length - MostContainerOutput;
-        return $"({Numbers.Said(from)} characters before this left out: ask for fewer lines, or since a later time)\n{shown[from..]}";
+        (string shown, int left) = ContainerSecrets.EndOf(written, MostContainerOutput);
+        return left == 0 ? shown : $"({Numbers.Said(left)} characters before this left out: ask for fewer lines, or since a later time)\n{shown}";
     }
 }
 

@@ -112,19 +112,6 @@ internal static partial class ComposeCheck
         return (null, said);
     }
 
-    /// <summary>A file's text from disk, for a place in it; null when it cannot be read.</summary>
-    private static TextSnapshot? Disk(string path)
-    {
-        try
-        {
-            return TextSnapshot.From(File.ReadAllText(path));
-        }
-        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
     /// <summary>Where Compose's message puts a problem in the text: a parser's line and column, a line, or a path of its
     /// model found there (a key, or the scalar a path to a value names); else the first line.</summary>
     internal static TextRange Place(TextSnapshot text, string said)

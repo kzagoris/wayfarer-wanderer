@@ -235,6 +235,10 @@ public static partial class ContainerSecrets
     /// string's part named as a secret's, masked, the rest as it is (the value itself when nothing is).</summary>
     public static string InValue(string value)
     {
+        if (value.Length > LongestRead)
+        {
+            return Cut(value, InValue);
+        }
         if (value.Length == 0 || !MasksInValue(value))
         {
             return value;
@@ -288,6 +292,24 @@ public static partial class ContainerSecrets
         return false;
     }
 
+    /// <summary>The most of a line or a value the masks read: their time grows with the square of its length, and a container
+    /// writes what it likes. Of a longer one the start alone is shown (<see cref="Cut"/>).</summary>
+    private const int LongestRead = 6 * 1024;
+
+    /// <summary>What is left off the end of a start that was read, where a secret cut in two would not have been known.</summary>
+    private const int Unsure = 2 * 1024;
+
+    /// <summary>The most of what a program said that is masked line by line, for the same reason.</summary>
+    private const int MostRead = 64 * 1024;
+
+    /// <summary>The start of a line or a value too long to read whole, masked, saying that it was cut.</summary>
+    private static string Cut(string text, Func<string, string> mask)
+    {
+        // A quote the cut left open is closed, so a value begun in it is still read as one; no longer than is read whole.
+        string start = mask($"{text.AsSpan(0, LongestRead - 1)}\"");
+        return $"{start[..Math.Max(0, start.Length - Unsure)]}… (cut, {Numbers.Said(text.Length)} characters in all)";
+    }
+
     /// <summary>The shortest value a secret's name holds that <see cref="InSaid"/> masks wherever it stands: a shorter one
     /// would mask words and numbers that are no secret (a line's number, "true").</summary>
     private const int ShortestKnown = 4;
@@ -303,6 +325,45 @@ public static partial class ContainerSecrets
     /// the secrets it knows read once. What it is given comes back as it was when nothing in it is masked.</summary>
     public static Func<string, string> Masking(string? folder = null, IEnumerable<string>? known = null)
     {
+        Func<string, string> whole = KnownMasked(folder, known);
+        return said =>
+        {
+            string bare = whole(said);
+            if (bare.Length <= MostRead)
+            {
+                return InLines(bare);
+            }
+            int end = bare.LastIndexOf('\n', MostRead) is var line and > 0 ? line : MostRead;
+            return $"{InLines(bare[..end])}\n… ({Numbers.Said(bare.Length - end)} more characters left out)";
+        };
+    }
+
+    /// <summary>The end of what a container or a command in one wrote, from the start of a line, at most
+    /// <paramref name="most"/> characters of it but for a last line longer than that, masked as <see cref="InSaid"/> masks;
+    /// and how many characters before it are left out.</summary>
+    public static (string Shown, int LeftOut) EndOf(string written, int most)
+    {
+        // The known secrets first, in all of it: one of several lines is not known again once cut.
+        string bare = KnownMasked(null, null)(written).TrimEnd('\n');
+        int from = 0;
+        if (bare.Length > most)
+        {
+            from = bare.IndexOf('\n', bare.Length - most) is var line and >= 0 ? line + 1 : bare.LastIndexOf('\n') + 1;
+        }
+        return (InLines(bare[from..]), from);
+    }
+
+    /// <summary>A command line of the engine's CLI as the log shows it: each word masked as <see cref="InSaid"/> masks what a
+    /// program said, and one after a flag naming a secret as the dots (<see cref="SecretFlag"/>).</summary>
+    public static string CommandLine(System.Diagnostics.ProcessStartInfo start)
+    {
+        Func<string, string> masking = Masking();
+        return ChildProcesses.Display(start, (word, before) => Argument(word, before, masking));
+    }
+
+    /// <summary>What masks each value known to be a secret's (<see cref="Known"/>), wherever it stands.</summary>
+    private static Func<string, string> KnownMasked(string? folder, IEnumerable<string>? known)
+    {
         string[] secrets = [.. Known(folder, known).Where(s => s.Length >= ShortestKnown).Distinct(StringComparer.Ordinal).OrderByDescending(s => s.Length)];
         return said =>
         {
@@ -310,7 +371,7 @@ public static partial class ContainerSecrets
             {
                 said = said.Replace(secret, Masked, StringComparison.Ordinal);
             }
-            return InLines(said);
+            return said;
         };
     }
 
@@ -325,15 +386,11 @@ public static partial class ContainerSecrets
             int end = said.IndexOf('\n', start);
             int stop = end < 0 ? said.Length : end;
             ReadOnlySpan<char> line = said.AsSpan(start, stop - start);
-            if (MasksLine(line))
+            string? bare = line.Length > LongestRead ? Cut(line.ToString(), InLine) : MasksLine(line) ? InLine(line.ToString()) : null;
+            if (bare is not null && !line.SequenceEqual(bare))
             {
-                string read = line.ToString();
-                string bare = InLine(read);
-                if (shown is null && !string.Equals(bare, read, StringComparison.Ordinal))
-                {
-                    shown = new StringBuilder(said.Length).Append(said, 0, start);
-                }
-                shown?.Append(bare);
+                shown ??= new StringBuilder(said.Length).Append(said, 0, start);
+                shown.Append(bare);
             }
             else
             {

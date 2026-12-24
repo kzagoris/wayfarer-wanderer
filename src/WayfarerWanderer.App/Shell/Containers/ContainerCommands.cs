@@ -34,7 +34,7 @@ public static class ContainerCommands
                 "restart" => ([.. words, "restart", .. services], null),
                 "pause" => (row.Containers.All(c => c.IsPaused) ? [.. words, "unpause", .. services] : [.. words, "pause", .. services], null),
                 "remove" => services.Length > 0 ? ([.. words, "rm", "-f", "-s", .. services], null) : ([.. words, "down"], null),
-                "pull" => project.ConfigFiles.Any(File.Exists) ? ([.. words, "pull", .. services], null) : (null, $"{project.Name}'s compose files are not on this computer"),
+                "pull" => project.WhyNoFiles is { } unread ? (null, unread) : ([.. words, "pull", .. services], null),
                 _ => (null, null),
             };
         }

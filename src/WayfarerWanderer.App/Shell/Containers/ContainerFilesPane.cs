@@ -22,6 +22,9 @@ public sealed class ContainerFilesPane : DockPanel
     /// <summary>The largest file a copy is made of.</summary>
     private const long Largest = 16 * 1024 * 1024;
 
+    /// <summary>The most characters a folder's list of names may be.</summary>
+    private const int MostListed = 1024 * 1024;
+
     private readonly Func<ContainerEngine> engine;
     private readonly Func<string> stateFolder;
     private readonly ListBox list;
@@ -113,7 +116,7 @@ public sealed class ContainerFilesPane : DockPanel
         {
             try
             {
-                ChildResult result = await docker.RunAsync(["exec", listing.Id, "ls", "-1ApL", folder], ContainerEngine.AskLimit);
+                ChildResult result = await docker.RunAsync(["exec", listing.Id, "ls", "-1ApL", folder], ContainerEngine.AskLimit, mostOutput: MostListed);
                 if (!result.Succeeded)
                 {
                     string error = ContainerEngine.Said(result);
@@ -242,7 +245,7 @@ public sealed class ContainerFilesPane : DockPanel
         }
         using (process)
         {
-            Task<string> errors = ChildProcesses.Errors(process).ReadToEndAsync(CancellationToken.None);
+            Task<string> errors = ContainerEngine.Bounded(ChildProcesses.Errors(process));
             Stream archive = ChildProcesses.OutputStream(process);
             using CancellationTokenSource limit = new(ContainerEngine.AskLimit);
             try

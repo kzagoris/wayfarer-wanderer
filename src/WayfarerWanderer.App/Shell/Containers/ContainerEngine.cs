@@ -231,9 +231,11 @@ public sealed class ContainerEngine
     };
 
     /// <summary>A <c>docker</c> command to start (a stream into a console, a shell in the terminal), in a folder when one is
-    /// given, told <see cref="Variables"/>; a <see cref="ContainerCliMissingException"/> with no CLI.</summary>
+    /// given, else the person's home, never the IDE's own, which may be a folder not trusted whose .env Compose would read;
+    /// told <see cref="Variables"/>; a <see cref="ContainerCliMissingException"/> with no CLI.</summary>
     public ProcessStartInfo Command(IEnumerable<string> arguments, string? folder = null) =>
-        ChildProcesses.Command(Cli ?? throw new ContainerCliMissingException("No docker command was found: install Docker Desktop, OrbStack, Colima, Rancher Desktop or Podman"), arguments, folder, Variables);
+        ChildProcesses.Command(Cli ?? throw new ContainerCliMissingException("No docker command was found: install Docker Desktop, OrbStack, Colima, Rancher Desktop or Podman"), arguments,
+            folder ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Variables);
 
     /// <summary>A command for a terminal, which shows what the CLI draws there: <see cref="Command"/> without what tells the
     /// CLI to write plainly.</summary>
@@ -301,19 +303,27 @@ public sealed class ContainerEngine
         }
         return new ChildResult(ended ? process.ExitCode : 0, output.IsCompletedSuccessfully ? output.Result : string.Empty,
             errors.IsCompletedSuccessfully ? errors.Result : string.Empty);
-
-        // Read to its end so the command never waits on a full pipe, its first MostOutput characters kept.
-        static async Task<string> Bounded(TextReader stream)
-        {
-            StringBuilder kept = new();
-            char[] buffer = new char[4096];
-            while (await stream.ReadAsync(buffer.AsMemory()) is var read and > 0)
-            {
-                kept.Append(buffer, 0, Math.Min(read, MostOutput - kept.Length));
-            }
-            return kept.ToString();
-        }
     }
+
+    /// <summary>A stream read to its end, so the command never waits on a full pipe, its first <see cref="MostOutput"/>
+    /// characters kept.</summary>
+    internal static async Task<string> Bounded(TextReader stream)
+    {
+        StringBuilder kept = new();
+        char[] buffer = new char[4096];
+        while (await stream.ReadAsync(buffer.AsMemory()) is var read and > 0)
+        {
+            kept.Append(buffer, 0, Math.Min(read, MostOutput - kept.Length));
+        }
+        return kept.ToString();
+    }
+
+    /// <summary>The longest line of the engine's events or stats that is read; the rest of a longer one is passed over.</summary>
+    internal const int LongestLine = 1024 * 1024;
+
+    /// <summary>Whether a program is a container engine's CLI, whose command lines the log shows masked: a command run in a
+    /// container is among them.</summary>
+    public static bool IsCli(string program) => Path.GetFileNameWithoutExtension(program).ToLowerInvariant() is "docker" or "podman" or Wslc;
 
     /// <summary>A command's one JSON document (<c>docker inspect</c>, <c>docker version --format json</c>); a
     /// <see cref="ContainerCommandException"/> when it failed.</summary>
@@ -820,7 +830,7 @@ public sealed class ContainerEngine
             {
                 Tell(told);
             }
-        }, errors: _ => { });
+        }, errors: _ => { }, longest: LongestLine);
         lock (gate)
         {
             if (events == process)

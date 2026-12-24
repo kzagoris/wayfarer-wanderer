@@ -113,6 +113,9 @@ public static class IdeErrors
         // What a program said that a line quotes is masked by the one rule, however early the line was written.
         Passenger.Core.PassengerLog.Install(Write, Report, said => said);
         Passenger.Core.UnawaitedWork.Install(Report);
+        // A command run in a container is a word of the engine's CLI's own command line, and may hold a password.
+        Passenger.Core.ChildProcesses.Shown = start => Containers.ContainerEngine.IsCli(start.FileName)
+            ? Containers.ContainerSecrets.CommandLine(start) : Passenger.Core.ChildProcesses.Display(start);
         // Every program at debug level; otherwise those worth a person's look.
         Passenger.Core.ChildProcesses.Started += (_, start) =>
         {

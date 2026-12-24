@@ -353,7 +353,8 @@ which has no Compose.
 - A container's **Log**, **Stats**, **Files** and **Details** open beside the list. A Compose project's log merges its
   services, with a toggle for each. Files open read-only.
 - Start, stop, restart, pause, remove, pull, inspect or open a shell from the toolbar or a row's menu. **Scale Service…**
-  and **Prune…** are there too. Prune and removing a volume ask first.
+  and **Prune…** are there too. Prune and removing a volume ask first. Scaling a service and pulling a project's images read
+  its compose files, so those need the project's folder to be trusted.
 - **Compose Up** and **Compose Down** are in a compose file's menu in the project tree and under **Tools**. They run in a
   Terminal tab and need a trusted project.
 - In a trusted project, `docker compose config` checks the compose file you have open and BuildKit checks Dockerfiles as

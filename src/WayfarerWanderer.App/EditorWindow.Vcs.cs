@@ -373,7 +373,7 @@ public sealed partial class EditorWindow
         LookAt(document);
         history.Places.Attach(document.Path, document.Document);
         history.Attach(document.Path, document.Document);
-        containerChecks?.Attach(document);
+        CheckContainerFile(document);
     }
 
     /// <summary>A file the window let go of: Git follows it no more and its idle-save restart is taken away.</summary>

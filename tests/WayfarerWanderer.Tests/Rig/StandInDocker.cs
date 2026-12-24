@@ -43,6 +43,18 @@ internal sealed class StandInDocker
         File.WriteAllText(Path.Combine(folder, $"{command}.error.txt"), error.ReplaceLineEndings("\n") + "\n");
     }
 
+    /// <summary>Has a command wait before it answers, until what is given back is disposed.</summary>
+    public IDisposable Hold(string command) => new Held(Path.Combine(folder, $"{command}.hold"));
+
+    private sealed class Held : IDisposable
+    {
+        private readonly string file;
+
+        public Held(string file) => File.WriteAllText(this.file = file, string.Empty);
+
+        public void Dispose() => File.Delete(file);
+    }
+
     /// <summary>The commands asked so far, each as its words.</summary>
     public string[] Calls
     {
@@ -71,6 +83,11 @@ internal sealed class StandInDocker
         )
         :note
         2>nul (>>"%~dp0calls.log" echo(%*) || goto note
+        :held
+        if exist "%~dp0%key%.hold" (
+          ping -n 2 127.0.0.1 >nul
+          goto held
+        )
         if exist "%~dp0%key%.error.txt" (
           type "%~dp0%key%.error.txt" 1>&2
           exit /b 1
@@ -97,6 +114,7 @@ internal sealed class StandInDocker
           done
         fi
         echo "$*" >> "$here/calls.log"
+        while [ -f "$here/$key.hold" ]; do sleep 0.2; done
         if [ -f "$here/$key.error.txt" ]; then cat "$here/$key.error.txt" >&2; exit 1; fi
         [ -f "$here/$key.txt" ] && cat "$here/$key.txt"
         case $key in events|stats|logs|compose-logs) exec sleep 3600 ;; esac

@@ -84,7 +84,7 @@ public sealed partial class EditorWindow
         }
         Add(AppActions.ContainersRefresh, "Refresh Containers", () => ContainersWindow.RefreshAsync());
         Add(AppActions.ContainerScale, "Scale Service…", () => ScaleServiceAsync(Chosen()!),
-            () => Chosen() is { Kind: ContainerRowKind.Service, Project: not null } ? null : "Choose a Compose service in the Containers window");
+            () => Chosen() is { Kind: ContainerRowKind.Service, Project: { } project } ? project.WhyNoFiles : "Choose a Compose service in the Containers window");
         Add(AppActions.ContainerPrune, "Prune…", () => PruneAsync(Chosen()),
             // An engine not asked yet is asked as Prune runs: only one known not to serve refuses, saying why.
             () => Engine.Known is { } known && known.Status is not (EngineStatus.Ready or EngineStatus.NoCompose) ? known.Problem : null);
@@ -138,7 +138,7 @@ public sealed partial class EditorWindow
         void AddCompose(string id, string title, string[] command, string[] words) =>
             Actions.Registry.Add(new IdeAction(id, title, ContainersGroup, context => IdeErrors.Observe(ComposeAsync(title, HistoryTarget(context)!, command)))
             {
-                WhyNot = context => HistoryTarget(context) is not { } path || !ComposeFiles.IsCompose(path) ? "Choose or open a compose file"
+                WhyNot = context => HistoryTarget(context) is not { } path || !ComposeFiles.IsCompose(path) || IsContainerCopy(path) ? "Choose or open a compose file"
                     // The engine is asked as it runs, never judged by an older answer: it may have been started since.
                     : !WorkspaceTrust.Trusts(path) ? Refusals.Untrusted : null,
                 Words = words,
@@ -211,9 +211,19 @@ public sealed partial class EditorWindow
         }
         foreach (OpenDocument document in documents.Values.ToList())
         {
-            checks.Attach(document);
+            CheckContainerFile(document);
         }
         checks.RunAll();
+    }
+
+    /// <summary>An open Dockerfile or compose file checked from now on; never a copy of a container's, which is the
+    /// container's word and not the person's, wherever the copies are kept.</summary>
+    private void CheckContainerFile(OpenDocument document)
+    {
+        if (ContainerFileChecks.Takes(document.Path) && !IsContainerCopy(document.Path))
+        {
+            containerChecks?.Attach(document);
+        }
     }
 
     /// <summary>Runs one of the window's actions on a row: null once done, else why it failed or did not run.</summary>
@@ -270,6 +280,11 @@ public sealed partial class EditorWindow
             text => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n is >= 0 and <= 100 ? null : "Type a number from 0 to 100");
         if (count is null || service.Project is not { } project)
         {
+            return;
+        }
+        if (project.WhyNoFiles is { } unread)
+        {
+            StatusText = unread;
             return;
         }
         await ContainersWindow.ActAsync(AppActions.ContainerScale, "scale", service,

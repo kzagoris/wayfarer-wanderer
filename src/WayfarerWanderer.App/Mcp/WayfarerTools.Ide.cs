@@ -912,6 +912,14 @@ public sealed partial class WayfarerTools
         AppActions.AttachProfiler,
         AppActions.NewTerminalSession,
         AppActions.ShowTerminal,
+        // As container_exec and container_action are.
+        AppActions.ContainerPause,
+        AppActions.ContainerPull,
+        AppActions.ContainerPrune,
+        AppActions.ContainerScale,
+        AppActions.ContainerShell,
+        AppActions.ComposeUp,
+        AppActions.ComposeDown,
     };
 
     [McpServerTool(Name = McpTools.IdeAction, Title = "Run an IDE action", Destructive = true), Description(

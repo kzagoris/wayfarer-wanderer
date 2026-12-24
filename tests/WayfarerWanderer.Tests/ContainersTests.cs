@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Controls;
@@ -373,6 +374,123 @@ public sealed class ContainersTests : IDisposable
         {
             window.Close();
         }
+    }
+
+    [AvaloniaFact]
+    public async Task TrustTakenBackWhileTheEngineIsAskedStopsAnAgentsCommand()
+    {
+        EditorWindow window = await OpenAsync(unattended: true);
+        try
+        {
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            Task<CallToolResult> refused;
+            using (docker.Hold("ps"))
+            {
+                refused = McpWindowTests.Refused(agent, McpTools.ContainerExec, new() { ["container"] = "solo", ["command"] = "id" });
+                await Wait.UntilAsync(() => docker.Calls.Any(c => c.StartsWith("ps ", StringComparison.Ordinal)), "the engine to be asked");
+                WorkspaceTrust.TakeBack(project);
+            }
+            Assert.Contains(Refusals.Untrusted, McpWindowTests.Text(await refused), StringComparison.Ordinal);
+            Assert.DoesNotContain(docker.Calls, c => c.StartsWith("exec", StringComparison.Ordinal));
+
+            // Nor by another way: the window's own actions on containers are refused an agent there too.
+            foreach (string action in (string[])[AppActions.ContainerShell, AppActions.ContainerPrune, AppActions.ContainerScale, AppActions.ContainerPull, AppActions.ContainerPause, AppActions.ComposeUp])
+            {
+                Assert.Contains(Refusals.Untrusted, McpWindowTests.Text(await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = action })), StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AContainersCopyIsNeverComposedOrChecked()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            // Trusted, as the copies are where a person trusts the folder their state is in.
+            WorkspaceTrust.Trust(PathNames.Canonical(root));
+            string copy = Path.Combine(ContainerFilesPane.CopiesIn(window.KeptStateRoot!), "solo", "compose.yaml");
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.WriteAllText(copy, "services: {}\n");
+            window.OpenSource(PathNames.Canonical(copy));
+            Assert.True(window.ShownDocument!.IsReadOnly);
+            Assert.Equal("Choose or open a compose file", WhyNot(window, AppActions.ComposeUp));
+            string own = Path.Combine(project, "compose.yaml");
+            File.WriteAllText(own, "services: {}\n");
+            window.OpenSource(own);
+            await Wait.UntilAsync(() => docker.Calls.Any(c => c.Contains(" config ", StringComparison.Ordinal)), "the folder's own file to be checked");
+            Assert.All(docker.Calls.Where(c => c.Contains(" config ", StringComparison.Ordinal)), c => Assert.DoesNotContain("solo", c, StringComparison.Ordinal));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(PathNames.Canonical(root));
+        }
+    }
+
+    [Fact]
+    public void AProjectsFilesAreReadOnlyWhereTheyAreTrusted()
+    {
+        string file = Path.Combine(project, "compose.yaml");
+        File.WriteAllText(file, "services: {}\n");
+        ComposeProject Of(params string[] files) => new("shop", files, project, [("web", [])]);
+        ContainerRow Row(ComposeProject of) => new(ContainerRowKind.Project, 1, "project:shop", "shop") { Project = of };
+
+        // An image's labels can name any file here: until its folder is trusted, Compose goes by the name alone.
+        Assert.Equal(["compose", "-p", "shop"], Of(file).Arguments);
+        Assert.Contains("not trusted", ContainerCommands.For("pull", Row(Of(file))).WhyNot!, StringComparison.Ordinal);
+        Assert.Equal(["compose", "-p", "shop", "stop"], ContainerCommands.For("stop", Row(Of(file))).Words);
+        WorkspaceTrust.Trust(project);
+        Assert.Equal(["compose", "-p", "shop", "-f", file, "--project-directory", project], Of(file).Arguments);
+        Assert.Null(Of(file).WhyNoFiles);
+        // Part of a project is another project, and a share is not looked for.
+        Assert.Equal(["compose", "-p", "shop"], Of(file, Path.Combine(project, "gone.yaml")).Arguments);
+        Assert.Contains("not on this computer", Of(@"\\share.example\x\compose.yaml").WhyNoFiles!, StringComparison.Ordinal);
+        Assert.Contains("not on this computer", Of().WhyNoFiles!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheEnginesCommandsRunAtHomeAndTheirSecretsStayOutOfTheLog()
+    {
+        ProcessStartInfo start = docker.Engine.Command(["exec", "solo", "sh", "-c", "mysql --password hunter22 -e 'select 1'; API_TOKEN=abcdef123456 run"]);
+        Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), start.WorkingDirectory);
+        Assert.Equal(project, docker.Engine.Command(["compose", "up"], project).WorkingDirectory);
+        Assert.True(ContainerEngine.IsCli(start.FileName));
+        string logged = ContainerSecrets.CommandLine(start);
+        Assert.Contains("mysql --password", logged, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter22", logged, StringComparison.Ordinal);
+        Assert.DoesNotContain("abcdef123456", logged, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WhatAContainerWritesIsMaskedInBoundedTime()
+    {
+        // Read whole, a line like either took hours: the masks' time grows with the square of its length.
+        foreach (string hostile in (string[])["a" + new string(' ', 1_000_000) + ":-", string.Concat(Enumerable.Repeat("a-", 500_000)) + "="])
+        {
+            Assert.InRange(ContainerSecrets.InSaid(hostile).Length, 1, 10_000);
+            Assert.InRange(ContainerSecrets.InValue(hostile).Length, 1, 10_000);
+            Assert.InRange(ContainerSecrets.EndOf(hostile, 30_000).Shown.Length, 1, 10_000);
+        }
+
+        // A secret the cut goes through is not shown in part, wherever it begins.
+        foreach (int before in (int[])[0, 3000, 4090, 5000, 6100, 6140])
+        {
+            string line = $"{{\"at\":\"{new string('.', before)}\",\"password\":\"{string.Concat(Enumerable.Repeat("hunter22", 400))}\",\"after\":\"{new string('.', 9000)}\"}}";
+            Assert.DoesNotContain("hunter", ContainerSecrets.InSaid(line), StringComparison.Ordinal);
+        }
+
+        // The end of a long log is kept, from the start of a line, its secrets masked, and what is left out is counted.
+        string log = string.Concat(Enumerable.Range(0, 5000).Select(i => $"line {i} TOKEN=abcdef{i}\n"));
+        (string shown, int left) = ContainerSecrets.EndOf(log, 1000);
+        Assert.StartsWith("line ", shown, StringComparison.Ordinal);
+        Assert.EndsWith($"line 4999 TOKEN={ContainerSecrets.Masked}", shown, StringComparison.Ordinal);
+        Assert.InRange(log.Length - left, 900, 1001);
+        Assert.Equal(("one\ntwo", 0), ContainerSecrets.EndOf("one\ntwo\n", 1000));
     }
 
     [Fact]
