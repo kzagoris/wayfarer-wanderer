@@ -206,7 +206,10 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        return keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } action
+        // The menu key and Shift+F10 ask for the terminal's menu where the keymap gives them to nothing, as everywhere else.
+        return (keys.ActionFor(new Shortcut(Keystroke.From(e))) ?? (MenuKeys.Asks(e) ? AppActions.ShowContextMenu : null)) is { } action
+            // No Mac program opens a menu by these keys, so they are the shell's until the person gives them to the action.
+            && !(action == AppActions.ShowContextMenu && OperatingSystem.IsMacOS() && EditorApplication.State?.Settings.Value.OwnShortcuts().ContainsKey(action) != true)
             && (Actions.Registry[action] is { FromTerminal: true } || ToolDock.Windows.Any(w => w.Action == action))
             ? action
             : null;

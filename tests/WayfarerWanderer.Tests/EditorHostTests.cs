@@ -27,7 +27,21 @@ public class TestApp
     public static AppBuilder BuildAvaloniaApp()
     {
         return AppBuilder.Configure<EditorApplication>()
-        .UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+        .UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+        .AfterSetup(built => TakeWindowsMenuKeys(built.Instance!));
+    }
+
+    /// <summary>Gives the platform, on every system, the keys Avalonia opens and closes a control's menu by on Windows as they
+    /// are let go: Shift+F10 beside the menu key, where the headless platform has the menu key alone. So a key pressed in a
+    /// test is let go as a person's is on Windows, which has the most of them.</summary>
+    private static void TakeWindowsMenuKeys(Application app)
+    {
+        KeyGesture shiftF10 = new(Key.F10, KeyModifiers.Shift);
+        List<KeyGesture> keys = app.PlatformSettings!.HotkeyConfiguration.OpenContextMenu;
+        if (!keys.Contains(shiftF10))
+        {
+            keys.Add(shiftF10);
+        }
     }
 }
 

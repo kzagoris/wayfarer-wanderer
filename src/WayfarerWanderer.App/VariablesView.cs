@@ -182,10 +182,12 @@ public sealed class VariablesView : UserControl
             if (Selected is { } node && !node.IsEditing && e.Source is Visual source && source.FindAncestorOfType<TextBox>() is null)
                 e.Handled = StartEditing(node);
         };
+        tree.SetValue(Shell.MenuKeys.MakesMenuProperty, true);
         tree.ContextRequested += (_, e) =>
         {
             if (Selected is not { } node || !node.HasValue) return;
             ContextMenu menu = new() { ItemsSource = MenuFor(node) };
+            Shell.MenuKeys.PlaceAsked(menu);
             menu.Open(tree);
             e.Handled = true;
         };

@@ -51,6 +51,7 @@ public sealed class FormGridCaptions : Control, ICustomHitTest
         ClipToBounds = true;
         // Its colours are the theme's as it draws, so a change of theme draws it again.
         Tokens.Follow(this, InvalidateVisual);
+        SetValue(Shell.MenuKeys.MakesMenuProperty, true);
         ContextRequested += (_, e) =>
         {
             if (Bands?.Invoke() is not null && MenuAsked is { } asked)

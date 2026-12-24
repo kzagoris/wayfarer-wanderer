@@ -158,6 +158,11 @@ public sealed partial class EditorWindow : Window
         // they run nothing, as a menu item for them would run them in the editor. Release notes scroll on the editor's moves.
         KeyDown += (_, e) =>
         {
+            if (MenuKeys.Asks(e) && keys.ActionFor(new Shortcut(Keystroke.From(e))) is null or AppActions.ShowContextMenu)
+            {
+                MenuKeys.Press(e);
+                return;
+            }
             if (FirstStart is not null || keys.ActionFor(new Shortcut(Keystroke.From(e))) is not { } pressed)
             {
                 return;

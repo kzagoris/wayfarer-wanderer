@@ -57,6 +57,7 @@ public partial class EditorApplication : Application
         classHandlersAdded = true;
         InterfaceScale.Install();
         MenuShadow.Install();
+        MenuKeys.Install();
         TrimmedTip.Install();
         // A tip at the pointer by a screen's foot opens above what it names, not over the pointer (Avalonia#19829).
         PointerTips.Install();
@@ -78,6 +79,8 @@ public partial class EditorApplication : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        // As setup ends, once the platform has all its keys.
+        MenuKeys.TakeFrom(this);
         ConsoleInterrupts.Hear();
         // What the system asks of contrast: the system's own in the person's window, only what stands in for it in a
         // headless run.

@@ -123,6 +123,7 @@ public partial class ExplorerView : UserControl
         Rows.AddHandler(PointerPressedEvent, OnRowsPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         Rows.AddHandler(PointerMovedEvent, OnRowsMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
         Rows.AddHandler(PointerReleasedEvent, OnRowsReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Rows.SetValue(MenuKeys.MakesMenuProperty, true);
         Rows.ContextRequested += (_, e) =>
         {
             if (Rows.SelectedItem is ExplorerNode node && OpenMenuOn(node, e.TryGetPosition(Rows, out Point _)))

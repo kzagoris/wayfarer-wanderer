@@ -76,6 +76,7 @@ internal sealed class Stripe : Border
             radius => radius is CornerRadius r ? OnLeft ? new CornerRadius(r.TopLeft, 0, 0, r.BottomLeft) : new CornerRadius(0, r.TopRight, r.BottomRight, 0) : radius).ToBinding()));
         Styles.Add(joined);
         AddHandler(ContextRequestedEvent, OnContextRequested);
+        SetValue(MenuKeys.MakesMenuProperty, true);
     }
 
     /// <summary>Whether this is the left edge's stripe.</summary>

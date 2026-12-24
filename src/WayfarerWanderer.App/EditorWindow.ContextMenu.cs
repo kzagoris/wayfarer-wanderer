@@ -1,8 +1,8 @@
 // After Passenger 72f86ac4 MainWindow.ContextMenus.cs (MIT, notices/Passenger/LICENSE): the editor's
 // right-click menu for what is under the click (the caret goes there first, unless the click is in the
 // selection), built from the window's actions with the keymap's shortcuts, items that cannot run disabled;
-// and the menu key (Shift+F10) opening it at the caret. An editor of a split not worked in has its group worked in
-// first, as a press on it does.
+// and Show Context Menu, opening the menu of what has the keys (MenuKeys). An editor of a split not worked in has its
+// group worked in first, as a press on it does.
 using Avalonia;
 using Avalonia.Controls;
 using Passenger.Editor;
@@ -23,25 +23,20 @@ public sealed partial class EditorWindow
     private void AddContextMenus()
     {
         splits.ForEachEditor(editor => editor.ContextMenuRequested += (_, at) => ShowEditorMenu(editor, at));
-        Actions.Registry.Add(new IdeAction(A.ShowContextMenu, "Show Context Menu", "Editor", context => ShowFocusedContextMenu(context))
+        Actions.Registry.Add(new IdeAction(A.ShowContextMenu, "Show Context Menu", "Editor", context =>
         {
-            WhyNot = _ => Editor.IsVisible ? null : Refusals.NoFile,
+            // With the keys nowhere, the file shown is what a menu is asked for.
+            if (!MenuKeys.Open(context.Focused ?? Editor))
+            {
+                StatusText = MenuKeys.NoMenu;
+            }
+        })
+        {
+            WhyNot = context => context.Focused is Control and not CodeEditor
+                ? MenuKeys.Offers(context.Focused) ? null : MenuKeys.NoMenu
+                : Editor.IsVisible ? null : Refusals.NoFile,
+            FromTerminal = true,
         });
-    }
-
-    /// <summary>The menu key (Shift+F10): the editor's menu at its caret, where the editor has the keys or
-    /// shows its file.</summary>
-    private void ShowFocusedContextMenu(ActionContext context)
-    {
-        if (context.Focused is CodeEditor editor && editor != Editor)
-        {
-            ShowEditorMenu(editor, null);
-            return;
-        }
-        if (Editor.IsVisible)
-        {
-            ShowEditorMenu(Editor, null);
-        }
     }
 
     /// <summary>The editor's menu: what can run read from where the menu opened, before it takes the keys. An

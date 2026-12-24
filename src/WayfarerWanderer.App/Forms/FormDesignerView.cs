@@ -275,6 +275,7 @@ public sealed class FormDesignerView
         Tree.DeleteAsked += (_, node) => Delete(node);
         Tree.MoveAsked += (_, asked) => Move(asked.Node, asked.By);
         Inspector.FieldAsked += (_, node) => FieldAsked?.Invoke(this, node);
+        rows.SetValue(MenuKeys.MakesMenuProperty, true);
         rows.ContextRequested += (_, e) => e.Handled = OpenMenu(rows, Tree.Selected);
         canvas.ContextRequested += (_, e) =>
         {
@@ -905,7 +906,7 @@ public sealed class FormDesignerView
     private bool OpenMenu(Control on, FormNode? node) =>
         node is not null && node.Kind != FormNodeKind.Form && MenuFor?.Invoke(node) is { Count: > 0 } items && ShowMenu(on, items);
 
-    /// <summary>Opens a menu of items at the pointer, on a control.</summary>
+    /// <summary>Opens a menu of items at the pointer, or under what has the keys where they ask for it, on a control.</summary>
     private bool ShowMenu(Control on, IReadOnlyList<Control> items)
     {
         OpenedMenu?.Close();
@@ -918,6 +919,7 @@ public sealed class FormDesignerView
             }
         };
         OpenedMenu = menu;
+        MenuKeys.PlaceAsked(menu);
         menu.Open(on);
         return true;
     }
