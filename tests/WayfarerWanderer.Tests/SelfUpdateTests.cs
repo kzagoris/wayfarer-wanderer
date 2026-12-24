@@ -633,7 +633,8 @@ public sealed class SelfUpdateTests
             get { lock (sync) { return [.. apiStatuses]; } }
         }
 
-        public ReleaseFeed Feed(TimeSpan? timeout = null) => new(Listing, timeout ?? TimeSpan.FromSeconds(5));
+        /// <summary>The feed, with a limit that only an answer that never comes reaches: no test here is of the limit.</summary>
+        public ReleaseFeed Feed() => new(Listing, TimeSpan.FromSeconds(30) * TestRun.TimeScale);
 
         public void ServeFile(string tag, string name, byte[] content) =>
             files[$"{DownloadPrefix}{tag}/{name}"] = content;
