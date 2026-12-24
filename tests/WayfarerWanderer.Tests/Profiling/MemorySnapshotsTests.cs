@@ -639,6 +639,31 @@ public sealed class MemorySnapshotsTests : IDisposable
         }
     }
 
+    /// <summary>A window asks whether the recorded JVM lives as the recording ends and lets go of its process on another thread.</summary>
+    [Fact]
+    public async Task ATargetIsAskedWhetherItLivesAsItsProcessIsLetGo()
+    {
+        for (int i = 0; i < 2000; i++)
+        {
+            Process process = Process.GetProcessById(Environment.ProcessId);
+            // Its handle held from the start, as a recording holds it.
+            _ = process.SafeHandle;
+            VerifiedJvmTarget target = VerifiedJvmTarget.Recorded(process, "Ending (1)", JvmRecordingOwnership.Attached);
+            Assert.True(target.IsAlive);
+            using Barrier together = new(2);
+            Task letGo = Task.Run(() =>
+            {
+                together.SignalAndWait(Cancel);
+                VerifiedJvmTarget.LetGo(process);
+            }, Cancel);
+            together.SignalAndWait(Cancel);
+            while (target.IsAlive)
+            {
+            }
+            await letGo;
+        }
+    }
+
     [Fact]
     public async Task HeapCaptureChecksDiskSpaceAndDeletesTempDumpEvenOnFailure()
     {

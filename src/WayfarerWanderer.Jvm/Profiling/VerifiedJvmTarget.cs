@@ -26,8 +26,26 @@ public sealed class VerifiedJvmTarget
             ? new(pid, "Debugged program", JvmRecordingOwnership.Launched, () => debugger.LocalProcessId == pid)
             : null;
 
+    /// <summary>The JVM of a recording. Whoever holds its process lets go of it with <see cref="LetGo"/>: a target may be asked on
+    /// another thread whether it lives, as a window does while the recording ends.</summary>
     internal static VerifiedJvmTarget Recorded(Process process, string name, JvmRecordingOwnership ownership) =>
-        new(process.Id, name, ownership, () => !process.HasExited);
+        new(process.Id, name, ownership, () =>
+        {
+            lock (process)
+            {
+                return !process.HasExited;
+            }
+        });
+
+    /// <summary>Disposes a recording's process, never while a target looks at it: its handle would be closed under the look, which then
+    /// fails with "The handle is invalid". A target asked from then on lives no more.</summary>
+    internal static void LetGo(Process process)
+    {
+        lock (process)
+        {
+            process.Dispose();
+        }
+    }
 
     public bool IsAlive
     {

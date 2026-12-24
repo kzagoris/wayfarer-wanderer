@@ -532,7 +532,10 @@ public sealed class JvmProfilingSession : IAsyncDisposable
         {
             (process, jvm) = (jvm, null);
         }
-        process?.Dispose();
+        if (process is not null)
+        {
+            VerifiedJvmTarget.LetGo(process);
+        }
         if (over)
         {
             released.Dispose();
@@ -773,7 +776,7 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     private async Task FollowAttachedAsync(Process process)
     {
         ProcessObservation endedAs;
-        using (process)
+        try
         {
             using CancellationTokenSource watch = CancellationTokenSource.CreateLinkedTokenSource(released.Token);
             Task<ProcessObservation> gone = WaitObservationAsync(process, watch.Token);
@@ -785,6 +788,10 @@ public sealed class JvmProfilingSession : IAsyncDisposable
                 return;
             }
             endedAs = await gone.ConfigureAwait(false);
+        }
+        finally
+        {
+            VerifiedJvmTarget.LetGo(process);
         }
         if (endedAs == ProcessObservation.Unavailable)
         {
