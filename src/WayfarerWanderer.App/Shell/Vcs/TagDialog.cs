@@ -2,7 +2,6 @@
 // Words, the fixed width set as Wayfarer's dialogs set it, the lookup on a pause of its own (Wayfarer has no TypingPauses).
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
 using Passenger.Editor;
 using Passenger.Vcs;
 

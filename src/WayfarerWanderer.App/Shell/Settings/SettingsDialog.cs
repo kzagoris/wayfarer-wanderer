@@ -12,7 +12,6 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
-using Avalonia.Threading;
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell.Settings;

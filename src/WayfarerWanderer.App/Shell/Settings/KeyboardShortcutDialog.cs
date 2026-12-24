@@ -1,5 +1,4 @@
 // From Passenger 2044e49b src/Passenger.App/Settings/KeyboardShortcutDialog.cs, MIT (notices/Passenger/LICENSE).
-using Avalonia.Threading;
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell.Settings;

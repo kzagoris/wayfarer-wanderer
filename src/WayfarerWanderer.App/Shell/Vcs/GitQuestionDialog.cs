@@ -1,7 +1,6 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Vcs/GitQuestionDialog.cs, MIT (notices/Passenger/LICENSE): without agents' calls.
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Vcs;
 

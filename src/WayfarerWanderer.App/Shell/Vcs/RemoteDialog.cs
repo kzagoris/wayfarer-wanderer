@@ -2,7 +2,6 @@
 // place of Words, the fixed width set as Wayfarer's dialogs set it.
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
 using Passenger.Vcs;
 
 namespace WayfarerWanderer.App.Shell.Vcs;
