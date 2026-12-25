@@ -279,11 +279,18 @@ public sealed partial class ProjectStructureDialog
         ShowPage();
     }
 
+    /// <summary>Asked before a JDK is renamed, removed or located, by its name: what notes the builds that use it, run once that is done. Null where nothing is linked: the folder is imported
+    /// again then, whether it uses the JDK or not.</summary>
+    internal Func<string, Action>? JdkUsers { get; init; }
+
+    private Action JdkChanges(string name) => JdkUsers?.Invoke(name) ?? (() => Changed = true);
+
     public void RenameJdk(string name, string newName)
     {
+        Action changed = JdkChanges(name);
         JdkEnvironment.Current.Registry.Rename(name, newName, JdkEnvironment.Current.Choices);
         selectedJdk = newName;
-        Changed = true;
+        changed();
         ShowPage();
     }
 
@@ -292,6 +299,7 @@ public sealed partial class ProjectStructureDialog
     public void RemoveJdk(string name, bool deleteFiles)
     {
         Jdk? jdk = JdkEnvironment.Current.Registry.Named(name);
+        Action changed = JdkChanges(name);
         if (!JdkEnvironment.Current.Registry.Remove(name, JdkEnvironment.Current.Choices))
         {
             throw new ArgumentException($"{name} was found where JDKs are installed and is not kept; there is nothing to remove from the table.");
@@ -301,14 +309,15 @@ public sealed partial class ProjectStructureDialog
             Directory.Delete(folder, recursive: true);
         }
         selectedJdk = null;
-        Changed = true;
+        changed();
         ShowPage();
     }
 
     public void LocateJdk(string name, string home)
     {
+        Action changed = JdkChanges(name);
         JdkEnvironment.Current.Registry.Locate(name, home);
-        Changed = true;
+        changed();
         ShowPage();
     }
 

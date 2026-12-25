@@ -206,8 +206,22 @@ public sealed partial class LinkedWorkTests
 
     private async Task<int> PidAsync(string name)
     {
-        await Wait.UntilAsync(() => File.Exists(Path.Combine(state, name + ".pid")), name + " to start", () => runWindow!.Console.Text + string.Join('\n', buildWindow.Output) + Session.LastDebugError);
-        return int.Parse(File.ReadAllText(Path.Combine(state, name + ".pid")), CultureInfo.InvariantCulture);
+        string? text = null;
+        bool Read()
+        {
+            try
+            {
+                text = File.ReadAllText(Path.Combine(state, name + ".pid"));
+                return true;
+            }
+            catch (IOException)
+            {
+                // It is not there yet, or something else on the machine looks at a file just made.
+                return false;
+            }
+        }
+        await Wait.UntilAsync(Read, name + " to start", () => runWindow!.Console.Text + string.Join('\n', buildWindow.Output) + Session.LastDebugError);
+        return int.Parse(text!, CultureInfo.InvariantCulture);
     }
 
     private static bool Lives(int pid)

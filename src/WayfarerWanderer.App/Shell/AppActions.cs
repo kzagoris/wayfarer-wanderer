@@ -33,6 +33,15 @@ public static class AppActions
 
     /// <summary>IntelliJ's Project Structure (ShowProjectStructureSettings): the project, its modules, libraries and JDKs.</summary>
     public const string ProjectStructure = "app.projectStructure";
+
+    // Wayfarer's own, of the builds linked in the opened folder. No keymap gives them keys.
+    public const string LinkBuild = "app.linkBuild";
+    public const string LinkedBuilds = "app.linkedBuilds";
+    public const string ReloadLinkedBuild = "app.linkedBuild.reload";
+    public const string ReloadLinkedBuilds = "app.linkedBuilds.reload";
+    public const string CancelLinkedImport = "app.linkedBuild.cancelImport";
+    public const string TrustLinkedBuild = "app.linkedBuild.trust";
+    public const string UnlinkBuild = "app.linkedBuild.unlink";
     public const string Exit = "app.exit";
 
     // Rider's NextProjectWindow and PreviousProjectWindow (Next and Previous Solution Window), whose keys its Visual Studio

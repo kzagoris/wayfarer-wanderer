@@ -13,6 +13,9 @@ public sealed partial class EditorWindow
     /// <summary>The run configuration whose JDK is missing, shown in the banner beside the model's own.</summary>
     private MissingJdk? launchMissing;
 
+    /// <summary>The linked build whose run configuration that is; null for one of the opened folder's own.</summary>
+    private JvmOwnerKey? launchMissingOf;
+
     /// <summary>Asks for the JDK a run configuration runs on: a name, empty for the module's JDK, null to leave it; the
     /// dialog unless a test sets another.</summary>
     public Func<JvmLaunchConfiguration, Task<string?>> PickRunJdk { get; set; } = null!;
@@ -143,7 +146,9 @@ public sealed partial class EditorWindow
         }
         catch (LaunchJdkMissingException missing)
         {
-            launchMissing = new MissingJdk(missing.Configuration, missing.Requirement);
+            SelectedBuild? link = session.Linked.Builds.FirstOrDefault(build => build.IsLink && ReferenceEquals(build.Snapshot, snapshot));
+            launchMissing = new MissingJdk(missing.Configuration, missing.Requirement) { Build = link?.Called };
+            launchMissingOf = link?.Owner;
             ShowMissingJdks();
             return false;
         }

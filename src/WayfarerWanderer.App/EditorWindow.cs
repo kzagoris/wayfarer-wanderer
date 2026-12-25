@@ -55,6 +55,8 @@ public sealed partial class EditorWindow : Window
             if (session != value)
             {
                 TellHistory();
+                LinkedBuilds?.Dispose();
+                LinkedBuilds = null;
             }
             session = value;
             FollowWorktreeHold(value);
@@ -147,6 +149,7 @@ public sealed partial class EditorWindow : Window
         Notices.Add(MissingLanguageServerBanner());
         Notices.Add(JavaAdviceNotice());
         Notices.Add(GeneratedSourcesNotice());
+        Notices.Add(MakeGradleRunsNotice());
         frame = new DockPanel { Children = { bar, TrustBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Content = new Panel { Children = { frame, searchLayer } };
         // A chord's second keystroke completing a window action (Ctrl+K, Ctrl+Right: Next Split in VS Code's keymap), which
@@ -417,6 +420,7 @@ public sealed partial class EditorWindow : Window
         {
             try
             {
+                await HoldDeclinedLinksAsync(opened);
                 await opened.OpenAsync(opener is null ? cancellationToken : CancellationToken.None);
                 ShowToolingJvmMissing(false);
                 if (request == workspaceRequest && !closing) StartLanguageServers();
@@ -573,6 +577,8 @@ public sealed partial class EditorWindow : Window
     {
         BuildToolWindow tool = buildTool = new BuildToolWindow();
         tool.ActionRequested += (_, action) => Actions.TryExecute(action);
+        tool.ManageRequested += (_, _) => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.LinkedBuildsPage));
+        tool.Follow(LinkedBuilds);
         tool.LocationChosen += (_, location) =>
         {
             string path = location.Path;
@@ -734,7 +740,11 @@ public sealed partial class EditorWindow : Window
         Actions.Add(new EditorAction(EditorActions.NewProject, "New Project…", () => true, () =>
             UnawaitedWork.Observe(new NewProjectAction().RunAsync(this))));
         Actions.Add(new EditorAction(EditorActions.ProjectStructure, "Project Structure…", () => Session is not null, () =>
-            UnawaitedWork.Observe(ShowProjectStructureAsync())));
+            UnawaitedWork.Observe(ShowProjectStructureAsync()))
+        {
+            ExecuteIn = context => UnawaitedWork.Observe(ShowProjectStructureInFrontAsync(context)),
+        });
+        AddLinkedBuildActions();
         AddLaunchJdkActions();
         AddHotReloadActions();
     }

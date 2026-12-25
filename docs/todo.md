@@ -225,13 +225,14 @@ Limits of an agent's tools with links: `project_structure` edits a linked build 
 is refused with that said, and not waited for, unless no build in the folder has a model yet. Rename from the editor goes by the opened folder's own model for the Java and Kotlin sides of a name, where an
 agent's goes by the model of the file's build.
 
-Limits of edits with links: Project Structure is opened on a linked build only from a module's row in the project tree; a JDK renamed or removed there has that build alone read again; and a module whose folder lies
+Limits of edits with links: a JDK that is added or downloaded in Project Structure has only the build it was opened on read again, not another that lacked it; and a module whose folder lies
 outside its linked build's folder (`projectDir = ../shared`) is run but its build file is not edited. Without links `library_add` writes over a build file that another program changed while its tab was open, as it did
 before; with links it refuses.
 
-Limits of links that are left: two linked projects that share a build (both include `../common`) are not supported, the later one stays in conflict (plan, "Shared builds"). The banner for missing JDKs looks at the
-opened folder's build alone, as choosing one for a link needs a banner and a command of its own (phase 14); an agent's `jdks` names those of links too. Refresh Problems reads only the opened folder's build again
-where its files changed, and asks the Kotlin server about closed files of that build alone: those of links are asked about where they are open or had problems.
+Limits of links that are left: two linked projects that share a build (both include `../common`) are not supported, the later one stays in conflict (plan, "Shared builds"). A JDK chosen in the
+banner for missing JDKs has only the build it names read again: another that lacks the same one is named next, though the table has a JDK for it by then. Refresh Problems passes over a linked build that has no
+model yet. With nothing linked, a cancelled import leaves the model counted as older until one succeeds: Run says that the last import failed, and edits of several files wait. Refresh Problems asks the Kotlin server about 200 closed files at most, of all builds together.
+A folder the person said not to trust, in one they trust, is held to that only where it is linked (`HoldDeclinedLinksAsync`): opened by itself after a restart it is trusted with the one around it, as before there were links.
 
 The opened folder's own build, with links or without, still goes by the trust there is: taken back on one thread and given again on another before `WorkspaceTrust.Changed` is heard, its loss is seen by
 nobody, and an import under way is accepted. A link's session follows its folders with `WorkspaceTrust.Watch`; give the opened folder's one too, and have `EditorWindow.FollowTrustChangedAsync` ask it.
@@ -248,7 +249,7 @@ cancelled model leaves its `.tmp` file for the next to write over. **To do:** th
 
 `GradleRunConfigurations` takes a `gradle-runs.json` that does not read for an empty one, so the next change writes over it, and reads one of any length. `LaunchConfigurationStore` reads launch files of any length and
 number, one that does not read keeps every other from being listed, two saves of one file share its `.new`, and the later of two windows writes over what the other saved. All were so before builds could be
-linked, and a folder without links keeps what it did; the runs of linked builds (`linked-gradle-runs.json`) are bounded and never written over where they do not read, and with links neither is the first file.
+linked, and a folder without links keeps what it did; the runs of linked builds (`linked-gradle-runs.json`) are bounded and never written over where they do not read, and with links neither is the first file: a notice opens it, reads it again or sets it aside. The second file has no such notice.
 **To do:** the same for both.
 
 ## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
@@ -267,6 +268,11 @@ waiting without limit: a request's own limit counts from when it was sent. `Disp
 the process is killed. It was so before the Kotlin server had Wayfarer's model. The Kotlin server's client stops such a server after a minute (`JvmLanguageClient.LongestSend`);
 Java's was left as it is, as JDT LS may read nothing for a while as it makes its projects, and nobody measured for how long.
 It needs that measurement, and then the same limit.
+
+## Find Action's keys while a program's console has the keys (2026-12-25)
+
+A program's start gives its console the keys, and they stay there when it ends. The console then takes Ctrl+Shift+A as the terminal does, so Find Action does not open until the
+editor, or another place, has the keys. `EditorWindow.TerminalTakes` lets through only actions marked `FromTerminal`, and Find Action is not one. It was so before linked builds.
 
 ## Kotlin server: its index cache grows (2026-12-17)
 
@@ -641,6 +647,9 @@ Left to do, roughly in order of use:
 A folder with nothing linked keeps what it did before there were links: `workspace` lists a saved Gradle run with its arguments, secrets among them, and takes back neither that text nor `(chosen)`;
 a failed compile of the opened folder's Kotlin classes shows the wrapper's last lines as they are, with links too; a Kotlin class is looked for in every module, whether or not the asking one uses it
 (with links in every module of the asking build), in as many and as long files as there are; and `library_add` looks at neither the model nor where the build file leads again just before it writes.
+With nothing linked, a JDK chosen for the opened folder is still set for it though its trust was taken back while the question was open; with links it is not.
+A Refresh Problems whose reload of the opened build is cancelled from elsewhere ends without a word; with links it says so and reads those.
+Trusting a refused folder in Settings while its project is not open trusts its whole Git repository and forgets the refusals of the folders beside it, as at 65b553f9.
 
 The Build window may show "Build succeeded in" above a build's last lines, and those lines after the next build's start: `ProjectSession.OnUi`
 runs at once on the UI thread, before the lines queued for it. With links or without. **To do:** queue every line of a run the same way.

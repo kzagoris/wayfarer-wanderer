@@ -319,11 +319,12 @@ public sealed partial class EditorWindow
     /// was taken back is trusted no longer (the open folder's language servers ending, its trust asked again). Only what
     /// the page changed since <paramref name="from"/> is put over the answers as kept now, so another Wayfarer's answer
     /// meanwhile stays.</summary>
-    private TrustState ApplyTrust(TrustState from, TrustState now)
+    internal TrustState ApplyTrust(TrustState from, TrustState now)
     {
         StateStore state = EditorApplication.State!;
         state.Trust.Set(PutInForce(state.Trust.Value, from, now));
         UnawaitedWork.Observe(FollowTrustChangedAsync());
+        if (Session is { } session) UnawaitedWork.Observe(HoldDeclinedLinksAsync(session));
         return state.Trust.Value;
     }
 
@@ -333,22 +334,34 @@ public sealed partial class EditorWindow
     {
         foreach (string taken in from.Trusted.Where(f => !now.Trusted.Contains(f, PathNames.Comparer)))
         {
-            // Trust is held by the folder trusting it trusts (its Git repository's top), so that is what is taken back.
+            // Trust is held by the folder trusting it trusts (its Git repository's top), so that is what is taken back; not from under
+            // an answer that stands, as a linked build's folder is trusted alone in a repository that is trusted itself.
             WorkspaceTrust.TakeBack(taken);
-            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(taken));
+            string top = WorkspaceTrust.FolderToTrust(taken);
+            if (!now.Trusted.Any(f => PathNames.Within(top, f))) WorkspaceTrust.TakeBack(top);
             // A JVM project host serving the folder runs its build code: it ends with the trust.
             IdeErrors.Observe(WayfarerWanderer.Jvm.ProjectHosts.EndServingAsync(taken, "trust in the folder was taken back"));
             kept = now.Untrusted.Contains(taken, PathNames.Comparer) ? kept.StoppedTrusting(taken) : kept.Forgotten(taken);
         }
         foreach (string forgotten in from.Untrusted.Where(f => !now.Untrusted.Contains(f, PathNames.Comparer) && !now.Trusted.Contains(f, PathNames.Comparer)))
         {
+            // A linked build's folder is held to that answer (HoldDeclinedLinksAsync); no other is.
+            WorkspaceTrust.ForgetAlone(forgotten);
             kept = kept.Forgotten(forgotten);
         }
         foreach (string declined in now.Untrusted.Where(f => !from.Untrusted.Contains(f, PathNames.Comparer) && !from.Trusted.Contains(f, PathNames.Comparer)))
         {
             kept = kept.Declined(declined);
         }
-        string[] added = [.. now.Trusted.Where(f => !from.Trusted.Contains(f, PathNames.Comparer)).Select(WorkspaceTrust.FolderToTrust)];
+        string[] chosen = [.. now.Trusted.Where(f => !from.Trusted.Contains(f, PathNames.Comparer))];
+        // A linked build's folder that was refused by itself is trusted by itself; any other with its repository.
+        string[] links = [.. chosen.Where(WorkspaceTrust.Refuses)];
+        foreach (string link in links)
+        {
+            WorkspaceTrust.TrustAlone(link);
+            kept = kept.WithAlone(link);
+        }
+        string[] added = [.. chosen.Except(links, PathNames.Comparer).Select(WorkspaceTrust.FolderToTrust)];
         if (added.Length > 0)
         {
             WorkspaceTrust.Trust(added);
@@ -395,9 +408,17 @@ public sealed partial class EditorWindow
     /// <summary>The folders the person trusted, as kept, trusted as the desktop app starts.</summary>
     public static void TrustKept(StateStore state)
     {
-        if (state.Trust.Value.Trusted is { Count: > 0 } trusted)
+        TrustState answers = state.Trust.Value;
+        // One trusted within a refused one was trusted alone (WithAlone), and not with the repository around it.
+        string[] alone = [.. answers.Trusted.Where(f => answers.Untrusted.Any(no => PathNames.IsUnder(f, no)))];
+        string[] trusted = [.. answers.Trusted.Except(alone, PathNames.Comparer)];
+        if (trusted.Length > 0)
         {
             WorkspaceTrust.Trust(trusted);
+        }
+        foreach (string folder in alone)
+        {
+            WorkspaceTrust.TrustAlone(folder);
         }
     }
 }

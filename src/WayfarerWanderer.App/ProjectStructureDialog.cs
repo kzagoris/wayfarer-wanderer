@@ -14,7 +14,7 @@ namespace WayfarerWanderer.App;
 /// with its problem count beside it; the project (its JDK, language level and, for an IntelliJ project, its output folder);
 /// the modules, a list beside the chosen module's JDK and its Sources, Paths and Dependencies (editable for an IntelliJ
 /// project, read-only with where each value came from for Maven or Gradle); the project libraries (IntelliJ projects); the
-/// JDKs, a list beside the chosen JDK's details and actions; and the problems, each with its fix. What it changes is written
+/// linked builds, where what is done is done at once and is no change of the project's; the JDKs, a list beside the chosen JDK's details and actions; and the problems, each with its fix. What it changes is written
 /// at once; <see cref="Changed"/> says the folder needs importing again when it closes.
 /// </summary>
 public sealed partial class ProjectStructureDialog : IdeWindow
@@ -22,6 +22,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     public const string ProjectPage = "Project";
     public const string ModulesPage = "Modules";
     public const string LibrariesPage = "Libraries";
+    public const string LinkedBuildsPage = "Linked Builds";
     public const string JdksPage = "JDKs";
     public const string ProblemsPage = "Problems";
 
@@ -43,7 +44,14 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     /// <summary>The dialog at <paramref name="page"/>, its Modules page showing <paramref name="module"/> (by id, and by
     /// <paramref name="key"/> where it is known) first.</summary>
     public ProjectStructureDialog(string root, WorkspaceSnapshot? snapshot, string? page = null, string? module = null, JvmModuleKey? key = null)
+        : this(root, snapshot, null, page, module, key)
     {
+    }
+
+    /// <summary>The same with the Linked Builds page, which shows <paramref name="links"/> as they are while it is open.</summary>
+    internal ProjectStructureDialog(string root, WorkspaceSnapshot? snapshot, LinkedBuildsState? links, string? page = null, string? module = null, JvmModuleKey? key = null)
+    {
+        this.links = links;
         this.root = Path.GetFullPath(root);
         this.snapshot = snapshot;
         (selectedModule, selectedKey) = (module, key);
@@ -62,6 +70,10 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         if (IsIdea)
         {
             pageRows.Add(new PageRow(LibrariesPage));
+        }
+        if (links is not null)
+        {
+            pageRows.Add(new PageRow(LinkedBuildsPage));
         }
         pageRows.Add(new PageRow("Platform Settings", heading: true));
         pageRows.Add(new PageRow(JdksPage));
@@ -101,6 +113,9 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     {
         if (WhyNotEdit?.Invoke(snapshot is null ? [] : JvmProjectStructure.IdeaFiles(snapshot)) is { } whyNot) throw new InvalidDataException(whyNot);
     }
+
+    /// <summary>The folder of the build it is of.</summary>
+    public string Root => root;
 
     /// <summary>Whether something the import reads changed: the folder is imported again when the dialog closes.</summary>
     public bool Changed { get; private set; }
@@ -153,6 +168,12 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         Choose ??= (title, text, items, ticked) => new ChooseDialog(title, text, items, ticked).ShowDialog<IReadOnlyList<string>?>(this);
         AskMaven ??= where => new MavenLibraryDialog(new MavenCentral(JdkDownloads.Http), where).ShowDialog<MavenChoice?>(this);
         AskDiskLibrary ??= () => new DiskLibraryDialog(root).ShowDialog<DiskLibrary?>(this);
+        ConfirmUnlink ??= row => UnlinkQuestion(row).ShowDialog<bool>(this);
+        ConfirmTrust ??= row => TrustQuestion(row).ShowDialog<bool>(this);
+        if (links is not null)
+        {
+            AskLink ??= changed => new LinkBuildDialog(links.Root, links.LookAsync, changed).ShowDialog<LinkCandidate?>(this);
+        }
     }
 
     private void ShowPage()
@@ -172,6 +193,9 @@ public sealed partial class ProjectStructureDialog : IdeWindow
                 break;
             case LibrariesPage:
                 ShowLibraries();
+                break;
+            case LinkedBuildsPage:
+                ShowLinkedBuilds();
                 break;
             case JdksPage:
                 ShowJdks();
@@ -236,10 +260,10 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     }
 
     /// <summary>The tag that marks something wrong (a count, missing): the badge's words on the error colour.</summary>
-    private static Border ProblemTag(string? words) => Tags.Of(words, TokenKeys.BadgeText, TokenKeys.Editor_Error);
+    internal static Border ProblemTag(string? words) => Tags.Of(words, TokenKeys.BadgeText, TokenKeys.Editor_Error);
 
     /// <summary>A tag of plain fact beside a name (a version, the project's JDK): its words on the hover tint.</summary>
-    private static Border FactTag(string words) => Tags.Of(words, TokenKeys.Text, TokenKeys.Hover);
+    internal static Border FactTag(string words) => Tags.Of(words, TokenKeys.Text, TokenKeys.Hover);
 
     // ---- Project ----
 

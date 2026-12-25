@@ -29,7 +29,7 @@ public sealed partial class EditorWindow
     private readonly Button menuButton = ToolButtons.Of(IconKeys.Menu, "Main menu");
 
     /// <summary>The menus the actions make, as they stand now.</summary>
-    public IReadOnlyList<MenuEntry> MainMenuEntries => MainMenu.Build(Actions.Registry.All.SelectMany(a => a.Menus.Select(place => (a.Id, place))));
+    public IReadOnlyList<MenuEntry> MainMenuEntries => MainMenu.Build(Actions.Registry.All.Where(a => a.IsInMenus?.Invoke() ?? true).SelectMany(a => a.Menus.Select(place => (a.Id, place))));
 
     /// <summary>One of the main menu's menus built as it would open now, for a test to read and click.</summary>
     public MenuItem MainMenuNamed(string title) =>

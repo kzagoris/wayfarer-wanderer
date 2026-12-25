@@ -28,6 +28,14 @@ public static class MainMenuPlaces
         [AppActions.LineSeparatorsCr] = [new("File/File Properties/Line Separators", 0, 2)],
         [AppActions.ShowSettings] = [new("File", 2, 0)],
         [EditorActions.ProjectStructure] = [new("File", 2, 1)],
+        // The linked builds after it: linking one and the page are there always, the others only while a build is linked.
+        [EditorActions.LinkBuild] = [new("File", 2, 2)],
+        [EditorActions.LinkedBuilds] = [new("File", 2, 3)],
+        [EditorActions.ReloadLinkedBuild] = [new("File", 2, 4)],
+        [EditorActions.ReloadLinkedBuilds] = [new("File", 2, 5)],
+        [EditorActions.CancelLinkedImport] = [new("File", 2, 6)],
+        [EditorActions.TrustLinkedBuild] = [new("File", 2, 7)],
+        [EditorActions.UnlinkBuild] = [new("File", 2, 8)],
         [AppActions.Exit] = [new("File", 3, 0)],
 
         // Edit: the editor's, or a text box's where one has the keys.

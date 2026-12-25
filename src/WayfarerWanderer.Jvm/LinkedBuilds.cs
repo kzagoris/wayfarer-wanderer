@@ -60,6 +60,9 @@ internal enum LinkRefusalKind
     /// <summary>The folder's build is of another system than the one asked for or kept.</summary>
     OtherSystem,
 
+    /// <summary>The folder leads elsewhere or has another build than was shown.</summary>
+    Changed,
+
     /// <summary>An accepted model has the folder as a build or module of its own.</summary>
     Covered,
 
@@ -93,4 +96,14 @@ internal sealed record RestoredLink(KeptLink Kept, LinkedBuild? Link, LinkRefusa
 /// <param name="Opened">The opened folder, by any of its paths.</param>
 /// <param name="Trusts">Whether a canonical folder is trusted (<see cref="Passenger.Core.WorkspaceTrust.Trusts"/>). Nothing here widens trust.</param>
 /// <param name="Accepted">The models accepted so far, the opened folder's own and the links'.</param>
-internal sealed record LinkScope(string Opened, Func<string, bool> Trusts, Func<IReadOnlyList<WorkspaceSnapshot>> Accepted);
+internal sealed record LinkScope(string Opened, Func<string, bool> Trusts, Func<IReadOnlyList<WorkspaceSnapshot>> Accepted)
+{
+    /// <summary>Whether the person's kept answer for a canonical folder that is to be linked is that it is not trusted. A link there is already is held to it by its trust.</summary>
+    public Func<string, bool> Refuses { get; init; } = _ => false;
+
+    /// <summary>The build that was shown, which alone is linked; null for whatever is there.</summary>
+    public LinkCandidate? Shown { get; init; }
+
+    /// <summary>Ends the judgement between two reads of the disk; one that has begun is waited for.</summary>
+    public CancellationToken Stop { get; init; }
+}

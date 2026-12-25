@@ -19,6 +19,9 @@ public sealed record IdeAction(string Id, string Title, string Group, Action<Act
 
     public IReadOnlyList<MenuPlace> Menus { get; init; } = [];
 
+    /// <summary>Whether the main menu lists it now, for one that is no use to most (the commands of linked builds); null for always. Find Action has it in any case.</summary>
+    public Func<bool>? IsInMenus { get; init; }
+
     /// <summary>Whether Find Action lists it in the order of its menu's run among the others of that run so marked, in the
     /// places their titles give them all (Open Folder and Open File, as the File menu lists them).</summary>
     public bool KeepsMenuOrder { get; init; }

@@ -101,15 +101,7 @@ internal sealed class LinkedBuildRegistry(string file)
     /// links, trust and models of the moment before it is written.</summary>
     public LinkDecision Add(LinkScope scope, string folder, JvmBuildSystem? stated = null, CancellationToken cancellationToken = default)
     {
-        LinkDecision Judge(KeptLinks kept)
-        {
-            if (kept.Problem is { } problem)
-            {
-                return new(null, new(LinkRefusalKind.Registry, problem));
-            }
-            LinkDecision decision = LinkAdmission.Admit(scope, folder, stated, [.. kept.Links.Select(link => link.Build).OfType<LinkedBuild>()]);
-            return decision.Link is null || kept.Links.Count < Most ? decision : new(null, new(LinkRefusalKind.TooMany, $"{Most} builds are linked, which is as many as a folder may have."));
-        }
+        LinkDecision Judge(KeptLinks kept) => Judged(kept, scope, folder, stated);
 
         LinkDecision first = Judge(Read());
         if (first.Refusal is not null)
@@ -119,6 +111,19 @@ internal sealed class LinkedBuildRegistry(string file)
         LinkDecision last = first;
         string? failed = Changing(kept => (last = Judge(kept)).Link is { } link ? [.. kept.Links.Select(one => one.Entry), Entry(link)] : null, cancellationToken);
         return last.Refusal is null && failed is not null ? new(null, new(LinkRefusalKind.Registry, failed)) : last;
+    }
+
+    /// <summary>What <see cref="Add"/> would come to now. Nothing is written.</summary>
+    public LinkDecision Judged(LinkScope scope, string folder) => Judged(Read(), scope, folder, null);
+
+    private static LinkDecision Judged(KeptLinks kept, LinkScope scope, string folder, JvmBuildSystem? stated)
+    {
+        if (kept.Problem is { } problem)
+        {
+            return new(null, new(LinkRefusalKind.Registry, problem));
+        }
+        LinkDecision decision = LinkAdmission.Admit(scope, folder, stated, [.. kept.Links.Select(link => link.Build).OfType<LinkedBuild>()]);
+        return decision.Link is null || kept.Links.Count < Most ? decision : new(null, new(LinkRefusalKind.TooMany, $"{Most} builds are linked, which is as many as a folder may have."));
     }
 
     /// <summary>Takes a link out, read or not, and leaves its folder as it is. The reason where that could not be written; null where the

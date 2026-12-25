@@ -252,18 +252,29 @@ public sealed partial class EditorWindow
         JvmLaunchConfiguration? launch = current?.Launch;
         GradleRunConfiguration? gradleRun = SelectedGradleRun();
         string? unread = WhyNotChosenRun();
-        string configuration = gradleRun?.Name ?? (unread is null && current is { } run && Session is not null
+        string configuration = (gradleRun is not null && Session is { } open ? RunCalled(open, gradleRun) : null) ?? (unread is null && current is { } run && Session is not null
             ? SelectionOwners.LaunchLabel(Session.Linked, run.Of.Snapshot, run.Launch)
             : NoConfiguration);
         if (runConfigName.Text != configuration)
         {
             runConfigName.Text = configuration;
         }
+        // The builds shown say which of them the selected configuration is of; two of one name may be of two builds.
+        (string, string?) selected = (configuration, gradleRun is not null ? gradleRun.Task + "\n" + gradleRun.Owner : launch?.MainClass + "\n" + launch?.Owner);
+        if (selected != shownSelection)
+        {
+            shownSelection = selected;
+            LinkedBuilds?.Ask();
+        }
         TrimmedTip.Set(RunConfigWidget, gradleRun?.Task ?? unread ?? launch?.MainClass ?? "Run configuration");
         FollowActionButtons();
+        ShowGradleRunsNotice();
         profilerMade?.Memory.OfferSnapshot(WhyNotMemorySnapshot());
         profilerMade?.RefreshRecordingActions();
     }
+
+    /// <summary>The run configuration that <see cref="LinkedBuilds"/> was last told of.</summary>
+    private (string, string?) shownSelection;
 
     /// <summary>The buttons bound to the window's actions, the toolbar's, greyed as their actions are, each tip saying why
     /// (<see cref="ActionButtons.Follow"/>): asked again as what greys a bound action changes (the run, the work, the trust,

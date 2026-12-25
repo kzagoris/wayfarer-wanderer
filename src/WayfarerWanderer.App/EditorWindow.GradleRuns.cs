@@ -35,6 +35,15 @@ public sealed partial class EditorWindow
     private static bool HasGradleRuns(ProjectSession session) => GradleBuilds(session).Count > 0 || session.GradleRuns.WhyNotRead is not null
         || session.GradleRuns.Read().Configurations.Any(configuration => configuration.Owner is not null || configuration.OwnerProblem is not null);
 
+    /// <summary>What a saved run is called among the others: with its build in brackets where builds are linked and another build has a run of the same name.</summary>
+    private static string RunCalled(ProjectSession session, GradleRunConfiguration run)
+    {
+        if (!session.Linked.HasLinks || run.OwnerProblem is not null) return run.Name;
+        JvmOwnerKey? owner = SelectionOwners.OfLink(session.Linked, run.Owner);
+        return session.GradleRuns.Read().Configurations.Any(other => other.OwnerProblem is null && string.Equals(other.Name, run.Name, StringComparison.CurrentCultureIgnoreCase)
+            && !SelectionOwners.Same(SelectionOwners.OfLink(session.Linked, other.Owner), owner)) ? $"{run.Name} ({SelectionOwners.Called(session.Linked, owner)})" : run.Name;
+    }
+
     private IReadOnlyList<object?> RunConfigurationMenu()
     {
         List<object?> items = [EditorActions.Run, EditorActions.Debug, null, EditorActions.ChooseRunJdk, EditorActions.EditVmOptions];
@@ -50,7 +59,7 @@ public sealed partial class EditorWindow
             () => ChangeGradleRuns(() => session.GradleRuns.Select(null))));
         foreach (GradleRunConfiguration configuration in runs.Configurations.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            string label = configuration.Id == runs.Selected ? $"✓ {configuration.Name}" : configuration.Name;
+            string name = RunCalled(session, configuration), label = configuration.Id == runs.Selected ? $"✓ {name}" : name;
             items.Add(new ListedItem(label, () => ChangeGradleRuns(() => session.GradleRuns.Select(configuration.Id))));
         }
         items.Add(null);

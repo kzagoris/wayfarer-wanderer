@@ -88,7 +88,7 @@ public sealed partial class EditorWindow
         }
         foreach (GradleRunConfiguration configuration in session.GradleRuns.Read().Configurations.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            yield return new RunOffer(configuration.Name, $"Gradle: {configuration.Task}", Configuration: configuration.Id.ToString());
+            yield return new RunOffer(RunCalled(session, configuration), $"Gradle: {configuration.Task}", Configuration: configuration.Id.ToString());
         }
     }
 

@@ -36,6 +36,9 @@ public sealed partial class EditorWindow
     /// <summary>What the banner's model asks for that no JDK meets, in the order the banner names them.</summary>
     public IReadOnlyList<MissingJdk> MissingJdkList { get; private set; } = [];
 
+    /// <summary>The linked build each of <see cref="MissingJdkList"/> is of; null for the opened folder's own.</summary>
+    private BuildStatus?[] missingJdksOf = [];
+
     /// <summary>The JDK the last import could not start without; null when it could.</summary>
     private MissingJdk? importMissing;
 
@@ -76,7 +79,7 @@ public sealed partial class EditorWindow
         };
         ChooseJdkButton.Click += (_, _) => UnawaitedWork.Observe(ChooseJdkAsync());
         DownloadJdkButton.Click += (_, _) => UnawaitedWork.Observe(DownloadMissingJdkAsync());
-        ProjectStructureButton.Click += (_, _) => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ProblemsPage));
+        ProjectStructureButton.Click += (_, _) => UnawaitedWork.Observe(ShowStructureOfMissingAsync());
         ShowStructure = dialog => dialog.ShowDialog<bool>(this);
         JdkBanner = new Border
         {
@@ -101,14 +104,44 @@ public sealed partial class EditorWindow
         Notices.Add(JdkBanner);
     }
 
-    /// <summary>Shows the banner for the session's accepted model, or puts it away when nothing is missing.</summary>
+    /// <summary>Shows the banner for the session's accepted model, or puts it away when nothing is missing. Where builds are linked it is for each of them that has a model or could not be
+    /// imported for want of a JDK: the opened folder's own first, then the links in their order.</summary>
     private void ShowMissingJdks()
     {
-        MissingJdkList = Session is { IsTrusted: true } session
-            ? [.. importMissing is { } import ? new[] { import } : [], .. JdkEnvironment.Current.Missing(session.Snapshot), .. launchMissing is { } launch ? new[] { launch } : []]
-            : [];
+        List<(BuildStatus? Link, MissingJdk Missing)> found = [];
+        if (Session is { IsTrusted: true } session)
+        {
+            if (importMissing is { } import) found.Add((null, import));
+            found.AddRange(JdkEnvironment.Current.Missing(session.Snapshot).Select(missing => ((BuildStatus?)null, missing)));
+            if (launchMissing is { } launch && launchMissingOf is null) found.Add((null, launch));
+            if (session.Linked.HasLinks) found.AddRange(MissingOfLinks(session));
+        }
+        (MissingJdkList, missingJdksOf) = ([.. found.Select(one => one.Missing)], [.. found.Select(one => one.Link)]);
         JdkBannerText.Text = JdkEnvironment.Current.SayMissing(MissingJdkList);
         JdkBanner.IsVisible = MissingJdkList.Count > 0;
+    }
+
+    /// <summary>What the linked builds lack, but for those that are not to be read: one not trusted, one in conflict and one that is not there.</summary>
+    private IEnumerable<(BuildStatus? Link, MissingJdk Missing)> MissingOfLinks(ProjectSession session)
+    {
+        IReadOnlyList<SelectedBuild> builds = session.Linked.Builds;
+        foreach (BuildStatus link in session.Linked.Statuses.Where(IsServed))
+        {
+            WorkspaceSnapshot? model = builds.FirstOrDefault(build => build.IsLink && PathNames.Same(build.Snapshot.Root, link.Root))?.Snapshot;
+            IEnumerable<MissingJdk> missing = [.. link.MissingJdk is { } import ? new[] { new MissingJdk(null, import) } : [], .. JdkEnvironment.Current.Missing(model),
+                .. launchMissing is { } launch && launchMissingOf is not null && SelectionOwners.Same(launchMissingOf, link.Owner) ? new[] { launch } : []];
+            foreach (MissingJdk one in missing) yield return (link, one with { Build = link.Called });
+        }
+    }
+
+    private static bool IsServed(BuildStatus link) => link is { IsOwn: false, Owner: not null, Condition: not (BuildCondition.Untrusted or BuildCondition.Conflict or BuildCondition.Unavailable or BuildCondition.Unread) };
+
+    /// <summary>Project Structure… of the build the banner names. A linked one without a model has none to show: the Linked Builds page says how it stands.</summary>
+    private Task ShowStructureOfMissingAsync()
+    {
+        if (missingJdksOf.FirstOrDefault() is not { } link) return ShowProjectStructureAsync(ProjectStructureDialog.ProblemsPage);
+        return Session?.Linked.Builds.FirstOrDefault(build => build.IsLink && SelectionOwners.Same(build.Owner, link.Owner)) is { } of ? ShowProjectStructureAsync(ProjectStructureDialog.ProblemsPage, of: of)
+            : ShowProjectStructureAsync(ProjectStructureDialog.LinkedBuildsPage);
     }
 
     /// <summary>Whether an import failed for want of a tooling JVM: the tooling banner shows until one is found.</summary>
@@ -125,12 +158,12 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        MissingJdk missing = MissingJdkList[0];
+        (MissingJdk missing, BuildStatus? link) = (MissingJdkList[0], missingJdksOf[0]);
         if (await PickJdk(missing) is not { } chosen || Session != session)
         {
             return;
         }
-        await UseJdkAsync(session, missing, chosen);
+        await UseJdkAsync(session, link, missing, chosen);
     }
 
     /// <summary>Download…: the Download JDK dialog for the first missing requirement; the JDK it downloads is put where
@@ -141,25 +174,65 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        MissingJdk missing = MissingJdkList[0];
+        (MissingJdk missing, BuildStatus? link) = (MissingJdkList[0], missingJdksOf[0]);
         if (await DownloadJdk(missing.Requirement) is not { } downloaded || Session != session)
         {
             return;
         }
-        await UseJdkAsync(session, missing, downloaded);
+        await UseJdkAsync(session, link, missing, downloaded);
     }
 
-    private async Task UseJdkAsync(ProjectSession session, MissingJdk missing, Jdk chosen)
+    /// <summary>Gives the build that was named as the button was pressed its JDK, whatever the banner names by now, and has that build alone read again. A linked one that is not to be read any
+    /// more is given none, nor one linked in its folder since; with links the opened folder's own is given none either once that folder is not trusted.</summary>
+    private async Task UseJdkAsync(ProjectSession session, BuildStatus? link, MissingJdk missing, Jdk chosen)
     {
-        JdkEnvironment.Current.ChooseMissing(session.Root, missing, chosen);
+        string root = session.Root;
+        BuildStatus? its = null;
+        if (link is not null)
+        {
+            // Another window may have changed the list.
+            string? whyNot = await Task.Run(() => session.Linked.WhyNotLinked(link));
+            if (Session != session) return;
+            its = session.Linked.Statuses.FirstOrDefault(build => build.Id == link.Id);
+            if (its is null || whyNot == BuildStatus.NotLinked)
+            {
+                StatusText = $"'{missing.Build}' is not linked any more, so no JDK was set for it";
+                return;
+            }
+            if (whyNot is not null || !IsServed(its))
+            {
+                StatusText = $"'{missing.Build}' cannot be read now, so no JDK was set for it";
+                return;
+            }
+            root = its.Root;
+        }
+        else if (session.Linked.HasLinks && !session.IsTrusted)
+        {
+            StatusText = "The opened folder is not trusted any more, so no JDK was set for it";
+            return;
+        }
+        JdkEnvironment.Current.ChooseMissing(root, missing, chosen);
         if (missing.Requirement.Source == JdkRequirement.Launch)
         {
             // A run configuration's JDK: nothing the import reads changed.
-            launchMissing = null;
+            if (!session.Linked.HasLinks || launchMissing?.Requirement == missing.Requirement) launchMissing = null;
             ShowMissingJdks();
             return;
         }
-        await ImportAgainAsync(session);
+        if (its is null)
+        {
+            await ImportAgainAsync(session);
+            return;
+        }
+        try
+        {
+            await session.Linked.ReloadAsync(its.Owner!, semanticLifetime.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (Session == session) ShowMissingJdks();
     }
 
     private async Task ImportAgainAsync(ProjectSession session, bool retryJava = false)
@@ -216,7 +289,8 @@ public sealed partial class EditorWindow
 
     /// <summary>Project Structure, at <paramref name="page"/> (and on the Modules page at <paramref name="module"/>, by its
     /// <paramref name="key"/> where that is known); what it changed is imported again as it closes. Of the opened folder's own build, or
-    /// of a linked one where <paramref name="of"/> is one: its files are edited then, and it alone is imported again.</summary>
+    /// of a linked one where <paramref name="of"/> is one: its files are edited then, and it alone is imported again. Where builds are linked, a JDK renamed or removed there has those that
+    /// use it imported again. A build asked for on its Linked Builds page is shown next.</summary>
     public async Task ShowProjectStructureAsync(string? page = null, string? module = null, JvmModuleKey? key = null, SelectedBuild? of = null)
     {
         if (Session is not { } session)
@@ -228,19 +302,52 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        if (of is { IsLink: true })
+        while (true)
         {
-            ProjectStructureDialog its = new(of.Snapshot.Root, of.Snapshot, page, module, key) { OpenFile = OpenSource, WhyNotEdit = of.WhyNotEditAsShown };
-            if (await ShowStructure(its) && Session == session && session.IsTrusted) await session.Linked.ReloadAsync(of.Owner!);
-            return;
-        }
-        SelectedBuild? own = session.Linked.HasLinks ? session.Linked.Builds.FirstOrDefault(build => !build.IsLink) : null;
-        ProjectStructureDialog dialog = new(session.Root, own?.Snapshot ?? session.Snapshot, page, module, key) { OpenFile = OpenSource, WhyNotEdit = own is null ? null : own.WhyNotEditAsShown };
-        if (await ShowStructure(dialog) && Session == session && session.IsTrusted)
-        {
-            await ImportAgainAsync(session);
+            // Builds that use a JDK renamed or removed there, by their folders. With no link the dialog's own Changed says all.
+            HashSet<string> users = new(PathNames.Comparer);
+            Func<string, Action>? jdkUsers = session.Linked.HasLinks ? name => UsersOfJdk(session, name, users) : null;
+            bool isLink = of is { IsLink: true };
+            SelectedBuild? its = isLink ? of : session.Linked.HasLinks ? session.Linked.Builds.FirstOrDefault(build => !build.IsLink) : null;
+            ProjectStructureDialog dialog = new(isLink ? its!.Snapshot.Root : session.Root, its?.Snapshot ?? session.Snapshot, LinkedBuilds, page, module, key)
+            {
+                OpenFile = OpenSource,
+                WhyNotEdit = its is null ? null : its.WhyNotEditAsShown,
+                TrustFolder = () => AskFolderTrustAsync(session),
+                JdkUsers = jdkUsers,
+            };
+            bool changed = await ShowStructure(dialog);
+            if (Session != session) return;
+            if (changed) users.Add(isLink ? its!.Snapshot.Root : session.Root);
+            Task importing = session.IsTrusted ? ImportChangedAsync(session, users) : Task.CompletedTask;
+            if (dialog.Next is not { } next)
+            {
+                await importing;
+                return;
+            }
+            // The next one opens while they are read.
+            UnawaitedWork.Observe(importing);
+            of = session.Linked.Builds.FirstOrDefault(build => build.IsLink && PathNames.Same(build.Snapshot.Root, next));
+            if (of is null && !PathNames.Same(next, session.Root)) return;
+            (page, module, key) = (null, null, null);
         }
     }
+
+    /// <summary>Notes the folders of the builds that go by a JDK now, by its name or by its home, to be added to <paramref name="users"/> once it changed.</summary>
+    private static Action UsersOfJdk(ProjectSession session, string name, HashSet<string> users)
+    {
+        string? home = JdkEnvironment.Current.Registry.Named(name)?.Home;
+        bool Has(JvmToolchain? jdk) => jdk?.Home is { Length: > 0 } its && home is not null && PathNames.Same(its, home);
+        string[] found = [.. session.Linked.Builds.Where(build => string.Equals(JvmProjectStructure.ProjectJdkName(build.Snapshot.Root, build.Snapshot), name, StringComparison.OrdinalIgnoreCase)
+            || build.Snapshot.Modules.Any(module => Has(module.CompileToolchain) || Has(module.RuntimeToolchain) || module.SourceSets.Any(set => Has(set.Jdk)) || module.Compilations.Any(one => Has(one.Jdk))))
+            .Select(build => build.IsLink ? build.Snapshot.Root : session.Root)];
+        return () => users.UnionWith(found);
+    }
+
+    /// <summary>Imports the builds of these folders again, those of them that are linked still, and no other.</summary>
+    private Task ImportChangedAsync(ProjectSession session, HashSet<string> folders) => Task.WhenAll([
+        .. folders.Contains(session.Root) ? [ImportAgainAsync(session)] : Array.Empty<Task>(),
+        .. session.Linked.Statuses.Where(build => !build.IsOwn && build.Owner is not null && folders.Any(folder => PathNames.Same(folder, build.Root))).Select(build => session.Linked.ReloadAsync(build.Owner!))]);
 
     /// <summary>Download Temurin 21…: the JDK downloaded becomes the tooling JDK, and the folder is read again.</summary>
     public async Task DownloadToolingJvmAsync()

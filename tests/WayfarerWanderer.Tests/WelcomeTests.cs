@@ -199,10 +199,10 @@ public class WelcomeTests
                 AppActions.SplitRight, AppActions.SplitDown, AppActions.Unsplit, AppActions.UnsplitAll, AppActions.NextSplit, AppActions.PreviousSplit],
                 Ids(editorTabs));
             // File: projects (Recent Projects among them, then Close Project), saving and the file's properties, settings,
-            // Exit; split by separators.
+            // Exit; split by separators. Of the linked builds only the two that lead to a first one.
             Assert.Equal([EditorActions.NewProject, EditorActions.OpenWorkspace, EditorActions.OpenSource, AppActions.CloneRepository,
                 MainMenu.RecentProjects, AppActions.CloseSolution, "-", EditorActions.SaveSource, AppActions.SaveAll, "File Properties", "-",
-                AppActions.ShowSettings, EditorActions.ProjectStructure, "Local History", "-", AppActions.Exit], Ids(MenuNamed(window, "File")));
+                AppActions.ShowSettings, EditorActions.ProjectStructure, EditorActions.LinkBuild, EditorActions.LinkedBuilds, "Local History", "-", AppActions.Exit], Ids(MenuNamed(window, "File")));
             MenuItem file = MenuNamed(window, "File");
             // Local History, as IntelliJ IDEA's: Show History, then the project's, Recent Changes and Put Label.
             MenuItem localHistory = file.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Local History");

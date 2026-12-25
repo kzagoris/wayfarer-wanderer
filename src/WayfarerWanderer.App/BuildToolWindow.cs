@@ -103,6 +103,42 @@ public sealed class BuildToolWindow : UserControl
     /// <summary>The action its empty state's link asks the window for (Build, while no output).</summary>
     public event EventHandler<string>? ActionRequested;
 
+    /// <summary>Raised by the strip's Manage…, for the page of the linked builds.</summary>
+    internal event EventHandler? ManageRequested;
+
+    /// <summary>Shows how the builds of the open folder stand above the output, for as long as one is linked; null with no folder open.</summary>
+    internal void Follow(LinkedBuildsState? builds)
+    {
+        if (following is not null) following.Changed -= ShowStrip;
+        following = builds;
+        if (builds is not null) builds.Changed += ShowStrip;
+        Take(null);
+        ShowStrip();
+    }
+
+    private LinkedBuildsState? following;
+    private BuildStrip? strip;
+
+    private void ShowStrip()
+    {
+        if (following is not { HasLinks: true } builds)
+        {
+            Take(null);
+            return;
+        }
+        if (strip is null) Take(new BuildStrip(builds, () => ManageRequested?.Invoke(this, EventArgs.Empty)));
+        strip!.Show();
+    }
+
+    private void Take(BuildStrip? next)
+    {
+        if (strip == next) return;
+        Controls parts = ((DockPanel)Content!).Children;
+        if (strip is not null) parts.Remove(strip);
+        strip = next;
+        if (next is not null) parts.Insert(0, next);
+    }
+
     public bool ActivateSelected()
     {
         if (lines.SelectedItem is not string line || OutputDiagnostics.Location(line) is not { } location)

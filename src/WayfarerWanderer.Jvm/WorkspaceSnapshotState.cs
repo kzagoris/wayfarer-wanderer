@@ -8,6 +8,8 @@ public sealed class WorkspaceSnapshotState
     private long requestedGeneration;
     private WorkspaceSnapshot? current;
     private bool stale;
+    /// <summary>Whether the model was stale before the imports that have not ended: what a cancelled one leaves it at.</summary>
+    private bool settled;
 
     public WorkspaceSnapshot? Current
     {
@@ -51,7 +53,7 @@ public sealed class WorkspaceSnapshotState
                 return false;
             }
             current = snapshot;
-            stale = false;
+            stale = settled = false;
             return true;
         }
     }
@@ -68,7 +70,7 @@ public sealed class WorkspaceSnapshotState
                 return false;
             }
             current = snapshot;
-            stale = !isCurrent;
+            stale = settled = !isCurrent;
             return true;
         }
     }
@@ -79,7 +81,7 @@ public sealed class WorkspaceSnapshotState
         lock (gate)
         {
             current = null;
-            stale = false;
+            stale = settled = false;
         }
     }
 
@@ -91,8 +93,20 @@ public sealed class WorkspaceSnapshotState
             {
                 return false;
             }
-            stale = true;
+            stale = settled = true;
             return true;
+        }
+    }
+
+    /// <summary>Takes back the beginning of an import that was cancelled: the model is as good as it was before. Nothing where a newer one began.</summary>
+    internal void Withdraw(long generation)
+    {
+        lock (gate)
+        {
+            if (generation == requestedGeneration)
+            {
+                stale = settled;
+            }
         }
     }
 }
@@ -131,6 +145,8 @@ public sealed class WorkspaceImportSession : IDisposable
     private long accepted;
     /// <summary>The epoch the model was accepted or restored in: once it is another, the model is of a folder that was let go.</summary>
     private int modelled;
+    /// <summary>When the model was accepted; null for one of an earlier run.</summary>
+    private DateTimeOffset? acceptedAt;
     /// <summary>What is kept of the model that is the workspace's, for the modules the next one may have to keep of it: the cache's
     /// file may not have been written, or be gone. It shares its text with the model, and costs what its lists take.</summary>
     private WorkspaceModelPayload? held;
@@ -233,6 +249,12 @@ public sealed class WorkspaceImportSession : IDisposable
         if (Trust is { IsLost: true }) throw new UntrustedFolderException(folder);
     }
 
+    /// <summary>Whether a cancelled import leaves the model as good as it was before, asked as one ends and with nothing held. Where not, or null, it counts as older from then on.</summary>
+    internal Func<bool>? KeepsFreshness { get; init; }
+
+    /// <summary>What time it is, asked with <see cref="gate"/> held.</summary>
+    internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+
     internal long LastBegun => Interlocked.Read(ref begun);
 
     /// <summary>
@@ -265,6 +287,7 @@ public sealed class WorkspaceImportSession : IDisposable
                     {
                         held = read.Payload;
                         modelled = epoch;
+                        acceptedAt = null;
                         (watcher, made) = (made, watcher);
                     }
                 }
@@ -367,6 +390,7 @@ public sealed class WorkspaceImportSession : IDisposable
                 run.IsAccepted = true;
                 accepted++;
                 modelled = epoch;
+                acceptedAt = Now();
                 held = payload;
                 (watcher, unused) = (unused, watcher);
                 if (cacheFile is not null && payload is not null)
@@ -381,12 +405,14 @@ public sealed class WorkspaceImportSession : IDisposable
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !Holds(run))
         {
+            if (KeepsFreshness?.Invoke() == true) State.Withdraw(run.Generation);
             End(run, run.Reason is null ? ImportOutcome.Superseded : ImportOutcome.Cancelled, run.Reason);
             return null;
         }
         catch (Exception failure)
         {
-            State.Reject(run.Generation);
+            if (failure is OperationCanceledException && KeepsFreshness?.Invoke() == true) State.Withdraw(run.Generation);
+            else State.Reject(run.Generation);
             if (failure is OperationCanceledException)
             {
                 End(run, ImportOutcome.Cancelled, run.Reason ?? "cancelled");
@@ -602,7 +628,7 @@ public sealed class WorkspaceImportSession : IDisposable
         lock (gate)
         {
             if (State.Current is not { } model) return null;
-            hold = new(this, model, modelled, accepted);
+            hold = new(this, model, modelled, accepted) { AcceptedAt = acceptedAt };
         }
         return hold.End == HoldEnd.None ? hold : null;
     }
@@ -612,6 +638,9 @@ public sealed class WorkspaceImportSession : IDisposable
     internal sealed class ModelHold(WorkspaceImportSession session, WorkspaceSnapshot snapshot, int opened, long revision)
     {
         public WorkspaceSnapshot Snapshot => snapshot;
+
+        /// <summary>When the session accepted it; null for one of an earlier run.</summary>
+        public DateTimeOffset? AcceptedAt { get; init; }
 
         internal WorkspaceImportSession Session => session;
 

@@ -86,6 +86,10 @@ public static partial class WorkspaceTrust
         Change(now => now.Only ? now : now.With(folders));
     }
 
+    /// <summary>One folder trusted from now on that was not, though it lies in one that is: never the repository that holds it, nor a folder
+    /// under it that the person said not to trust (<see cref="Decline"/>). A canonical path. None more in a process that trusts one folder alone.</summary>
+    public static void TrustAlone(string folder) => Change(now => now.Only ? now : now.WithAlone(folder));
+
     /// <summary>The folder trusting <paramref name="folder"/> trusts: the top of the Git repository holding it
     /// (<see cref="RepositoryOf"/>), as MSBuild takes the build files above a project (Directory.Build.props,
     /// Directory.Packages.props) from anywhere in it, else the folder itself. A canonical path.</summary>
@@ -119,6 +123,22 @@ public static partial class WorkspaceTrust
         string named = FolderToTrust(folder);
         Change(now => now with { Declined = [.. now.Declined.Where(f => !PathNames.Same(f, named))] });
     }
+
+    /// <summary>Folders the person said not to trust, each by itself with every folder under it: never the repository that holds it, as <see cref="Decline"/> takes it. Canonical paths.</summary>
+    public static void DeclineAlone(params IEnumerable<string> declined)
+    {
+        string[] given = [.. declined];
+        Change(now => now.Declining(given));
+    }
+
+    /// <summary>The answer for one folder (<see cref="DeclineAlone"/>) taken back, and none for another folder. A canonical path.</summary>
+    public static void ForgetAlone(string folder) => Change(now => now with { Declined = [.. now.Declined.Where(f => !PathNames.Same(f, folder))] });
+
+    /// <summary>Whether an answer that a folder is not trusted is in force for that very folder. A canonical path.</summary>
+    public static bool Refuses(string folder) => Volatile.Read(ref folders).Declined.Contains(folder, PathNames.Comparer);
+
+    /// <summary>Whether any such answer is in force.</summary>
+    public static bool HoldsRefusals => Volatile.Read(ref folders).Declined.Count > 0;
 
     /// <summary>This process trusts one folder alone from now on, not the repository that holds it, nor what its solution
     /// reaches outside it (<see cref="Lend"/>), though a build of that solution takes such a project in, as any trusted
@@ -355,6 +375,18 @@ public sealed record TrustedFolders
             }
         }
         return roots.SequenceEqual(Roots) && declined.Length == Declined.Count ? this : next;
+    }
+
+    /// <summary>These with one folder trusted, and no answer given for another folder changed.</summary>
+    public TrustedFolders WithAlone(string folder)
+    {
+        if (!Path.IsPathFullyQualified(folder))
+        {
+            return this;
+        }
+        string named = Path.TrimEndingDirectorySeparator(folder);
+        TrustedFolders next = this with { Declined = [.. Declined.Where(f => !PathNames.Same(f, named))] };
+        return next.Roots.Any(r => PathNames.Within(named, r)) && !next.Declines(named) ? next : next with { Roots = [.. Roots, named] };
     }
 
     /// <summary>These with more folders the person said not to trust.</summary>

@@ -65,7 +65,11 @@ public sealed partial class EditorWindow
 
         EventHandler changed = (_, _) => Dispatcher.UIThread.Post(() => UnawaitedWork.Observe(FollowTrustChangedAsync()));
         WorkspaceTrust.Changed += changed;
-        Closed += (_, _) => WorkspaceTrust.Changed -= changed;
+        Closed += (_, _) =>
+        {
+            WorkspaceTrust.Changed -= changed;
+            LinkedBuilds?.Dispose();
+        };
     }
 
     private Border TrustWorkspaceBanner()
@@ -476,6 +480,7 @@ public sealed partial class EditorWindow
         {
             RedrawFxmlPreview();
             Task git = OpenVcsAsync(session.Root);
+            await HoldDeclinedLinksAsync(session);
             await session.OpenAsync();
             ShowToolingJvmMissing(false);
             if (Session == session && request == workspaceRequest && !closing && session.IsTrusted)

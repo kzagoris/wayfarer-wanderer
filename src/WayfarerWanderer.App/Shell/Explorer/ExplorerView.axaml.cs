@@ -209,6 +209,7 @@ public partial class ExplorerView : UserControl
         StopUpdating();
         folder = PathNames.Canonical(root);
         Tree.Load(folder, snapshot);
+        markedBy = [snapshot];
         Rows.IsVisible = true;
         filterBar.IsVisible = true;
         indexed = null;
@@ -216,6 +217,15 @@ public partial class ExplorerView : UserControl
         ShowHint();
         Refilter();
     }
+
+    /// <summary>The models the marks are of, or are being made of: the opened folder's own, then those linked in it.</summary>
+    private IReadOnlyList<WorkspaceSnapshot?> markedBy = [];
+
+    /// <summary>Whether the rows are marked by these very models, or are about to be.</summary>
+    internal bool IsMarkedBy(WorkspaceSnapshot? snapshot, IReadOnlyList<WorkspaceSnapshot> links) => markedBy.SequenceEqual([snapshot, .. links], ReferenceEqualityComparer.Instance);
+
+    /// <summary>How often the marks were asked to be made anew, for tests.</summary>
+    internal int Updates { get; private set; }
 
     /// <summary>What stops the marks being made for the model told of last.</summary>
     private CancellationTokenSource? updating;
@@ -227,6 +237,8 @@ public partial class ExplorerView : UserControl
     public async Task UpdateAsync(WorkspaceSnapshot? snapshot, IReadOnlyList<WorkspaceSnapshot>? links = null)
     {
         UiThread.Check();
+        Updates++;
+        markedBy = [snapshot, .. links ?? []];
         StopUpdating();
         if (folder is null)
         {

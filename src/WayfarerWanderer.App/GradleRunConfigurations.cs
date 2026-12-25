@@ -63,7 +63,7 @@ internal sealed class GradleRunConfigurations
     private readonly string? file, linkedFile;
     /// <summary>The canonical opened folder, asked for once an owner is written or read.</summary>
     private readonly Lazy<string?> opened;
-    private readonly Func<bool>? hasLinks;
+    private readonly Func<bool>? hasLinks, keepsLinks;
     private Contents current;
 
     /// <summary>A test hold after each of the two files was written, with its path: one that throws stops the change there.</summary>
@@ -72,8 +72,10 @@ internal sealed class GradleRunConfigurations
     /// <param name="file">The first file; null to keep nothing.</param>
     /// <param name="folder">The opened folder, from which the files say where a build lies.</param>
     /// <param name="hasLinks">Whether builds are linked in it by now; null for never.</param>
-    public GradleRunConfigurations(string? file, string? folder = null, Func<bool>? hasLinks = null)
+    /// <param name="keepsLinks">Whether the kept list has a link by now, one of another window's too; read from the disk, and asked only where the first file does not read.</param>
+    public GradleRunConfigurations(string? file, string? folder = null, Func<bool>? hasLinks = null, Func<bool>? keepsLinks = null)
     {
+        this.keepsLinks = keepsLinks;
         this.hasLinks = hasLinks;
         this.file = file;
         linkedFile = file is null ? null : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, LinkedFileName);
@@ -104,7 +106,8 @@ internal sealed class GradleRunConfigurations
         GradleRunConfiguration[] runs = [.. linked.Entries.Select(entry => entry.Run).OfType<GradleRunConfiguration>().Where(run => !first.Contains(run.Id))];
         return (own with
         {
-            Configurations = [.. own.Configurations.Select(WithOwner), .. runs], LinkedProblem = linked.Problem, HasLinked = linked.Problem is not null || linked.Entries.Count > 0,
+            Configurations = [.. own.Configurations.Select(WithOwner), .. runs], LinkedProblem = linked.Problem,
+            HasLinked = linked.Problem is not null || linked.Entries.Count > 0 || own.OwnProblem is not null && keepsLinks?.Invoke() == true,
             IsSelectedDamaged = own.Selected is { } id && linked.Entries.Any(entry => entry.Run is null && IsOf(entry.Entry, id)),
         }, linked);
         static bool IsOf(JsonElement entry, Guid id) => entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("id", out JsonElement said)
@@ -132,7 +135,7 @@ internal sealed class GradleRunConfigurations
             return Unread(unreadable is JsonException ? "is damaged" : "cannot be opened");
         }
 
-        Contents Unread(string why) => new([], null) { OwnProblem = $"The file of the Gradle runs {why}: {file}. Which was chosen is not known until it is repaired or deleted." };
+        Contents Unread(string why) => new([], null) { OwnProblem = $"The file of the Gradle runs {why}: {file}. Which was chosen is not known until it is repaired or set aside." };
     }
 
     private Linked ReadLinked()
@@ -227,6 +230,29 @@ internal sealed class GradleRunConfigurations
     public void Remove(Guid id) => Change(current =>
         current with { Configurations = [.. current.Configurations.Where(item => item.Id != id)], Selected = current.Selected == id ? null : current.Selected });
 
+    /// <summary>Why the first file is not written over; null where it reads, and where nothing is linked.</summary>
+    public string? WhyNotOwn => Guarded(current);
+
+    /// <summary>The first file.</summary>
+    public string? OwnFile => file;
+
+    /// <summary>Gives a first file that does not read another name beside it, so that a new one is begun. It is never deleted, nor put over another.</summary>
+    /// <exception cref="IOException">It could not be renamed, and is where it was.</exception>
+    public void SetAside()
+    {
+        if (file is null) return;
+        lock (StateFile.Lock(file))
+        {
+            using FileStream held = StateFile.Hold(file, StateFile.HeldFor);
+            // Asked again under the lock: it may have been mended by now, and is left as it is then.
+            if (ReadFiles().All.OwnProblem is { } problem && !StateFile.SetAside(file, new IOException(problem), "the Gradle runs of this folder begin anew"))
+            {
+                throw new IOException($"{file} could not be given another name.");
+            }
+            current = ReadFiles().All;
+        }
+    }
+
     private void Change(Func<Contents, Contents> change)
     {
         if (file is null)
@@ -240,6 +266,8 @@ internal sealed class GradleRunConfigurations
             (Contents had, Linked linked) = ReadFiles();
             if (Guarded(had) is { } unread)
             {
+                // Another window may have linked a build: from here on it is said here too, with the ways out.
+                current = had;
                 throw new IOException(unread);
             }
             Contents updated = change(had);

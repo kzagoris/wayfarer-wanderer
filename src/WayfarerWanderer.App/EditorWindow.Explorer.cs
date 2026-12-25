@@ -294,7 +294,9 @@ public sealed partial class EditorWindow
 
     /// <summary>The tree's marks made anew, of the opened folder's own build and of each one linked in it.</summary>
     private Task MarkExplorerAsync(ProjectSession session) =>
-        Explorer.UpdateAsync(session.Snapshot, [.. session.Linked.Builds.Where(build => build.IsLink).Select(build => build.Snapshot)]);
+        Explorer.UpdateAsync(session.Snapshot, LinkedModels(session));
+
+    private static IReadOnlyList<WorkspaceSnapshot> LinkedModels(ProjectSession session) => [.. session.Linked.Builds.Where(build => build.IsLink).Select(build => build.Snapshot)];
 
     /// <summary>The keys the Explorer's rows take while they have them, by the keymap in force: the clipboard's and Delete
     /// (Backspace too) on the chosen rows, Rename, Copy Path and New.</summary>
@@ -328,7 +330,12 @@ public sealed partial class EditorWindow
         List<Control> items = [];
         if (ModuleOf(node) is not null)
         {
-            items.AddRange([Item(A.BuildSelected), Item(A.OpenModuleSettings), new Separator()]);
+            items.AddRange([Item(A.BuildSelected), Item(A.OpenModuleSettings)]);
+            if (BuildAt(node) is { Of.IsLink: true })
+            {
+                items.AddRange([Item(A.ProjectStructure), new Separator(), Item(A.ReloadLinkedBuild), Item(A.UnlinkBuild)]);
+            }
+            items.Add(new Separator());
         }
         if (node.Into is not null)
         {

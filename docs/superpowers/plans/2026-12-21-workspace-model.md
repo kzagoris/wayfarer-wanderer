@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A to E (phases 0–11) and phases 12 and 13 of batch F implemented on 2026-12-21 to 25. Phase 14 is next: see the [handoff](#handoff-from-phase-13-to-phase-14).
+**Status:** Batches A to E (phases 0–11) and phases 12 to 14 of batch F implemented on 2026-12-21 to 25. Phase 15 is next: see the [handoff](#handoff-from-phase-14-to-phase-15).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -207,9 +207,40 @@ A test run that the build tool itself runs is a test run from the moment its too
 
 ### Phase 14 — Expose link management and sync status
 
-- [ ] Use existing Project Structure and Build surfaces. Present side-by-side PNG alternatives for new layout choices before settling them. Include link, unlink, reload and cancel per owner, progress, failure reason, last successful state and active selection. Distinguish detaching a link from deleting files.
-- [ ] Wire `App/EditorActions.cs`, `ActionRegistry`, `MainMenuPlaces.cs`, Find Action and concrete `WhyNot` reasons. Reuse import progress and guard callbacks against closed or replaced sessions. Refresh only the affected tree. Make inaccessible or untrusted links inert.
+- [x] Use existing Project Structure and Build surfaces. Present side-by-side PNG alternatives for new layout choices before settling them. Include link, unlink, reload and cancel per owner, progress, failure reason, last successful state and active selection. Distinguish detaching a link from deleting files.
+- [x] Wire `App/EditorActions.cs`, `ActionRegistry`, `MainMenuPlaces.cs`, Find Action and concrete `WhyNot` reasons. Reuse import progress and guard callbacks against closed or replaced sessions. Refresh only the affected tree. Make inaccessible or untrusted links inert.
 - **Exit** — `ProjectStructureDialogTests`, `ImportStatusTests`, `EditorWindowTests` and new linked-build UI tests cover keyboard access, cancellation, failed refresh, recovery and reopen. Record a short demo of linking, resolving duplicate targets, refreshing and unlinking using the run-wayfarer skill. Remove any temporary capture test.
+
+#### Phase 14 decisions (written before its code)
+
+Chosen by the user on 2026-12-25 from side-by-side pictures.
+
+**Where.** Project Structure has a page "Linked Builds" after Modules (after Libraries in an IntelliJ project), there with no link too: it is the new entry point. It holds "Link Build…", "Reload All" (with a link) and a row a build, the opened folder's own first. What it does happens at once and outlives the dialog, which follows the state while it is open. Closing the dialog cancels nothing and imports nothing again for a link.
+
+**A row** says everything in words, never by colour alone: name (`OwnerName`), build tool, state, one line of detail, buttons.
+
+| State | Tag | Detail | Buttons |
+| --- | --- | --- | --- |
+| Current | Up to date | Imported 14:02 | Reload, Unlink… |
+| Importing | bar without a percentage, `Importing, 12 s` | Last imported 13:40, or nothing where it never was | Cancel, Unlink… |
+| Stale, retained, failed with a model | Import failed, or Out of date where nothing failed | The reason. Using the model from 14:02 | Reload, Unlink… |
+| Failed without a model | Import failed | The reason. No earlier model to use | Reload, Unlink… |
+| No model, cancelled or not read yet | Not imported | Nothing, or that its import was cancelled | Reload, Unlink… |
+| Conflict | Conflict | The reason, naming the other build | Unlink… |
+| Untrusted | Not trusted | Nothing of it is read or run until you trust it | Trust…, Unlink… |
+| Folder gone or unreadable | Unavailable | The reason | Reload, Unlink… |
+
+The opened folder's own row has no Unlink…. The build that the selected run configuration resolves to adds `Used by the selected run configuration`. A time is this run's; a model kept from an earlier run is `the model from an earlier run`. Reasons are bounded and hold no secrets, as the slice's health has them.
+
+**The Build window** gets a strip above its output only while there is a link: each build's name and state, Cancel at one that imports, and "Manage…", which opens the page. It wraps, and scrolls beyond three lines. Without links the window is the base's, control for control.
+
+**Words.** *Link Build*: a folder field with Browse…, the build found (`Maven build: server/pom.xml`) or the refusal in the resolver's words, `Its build scripts run when it is imported, with the trust you gave <folder>. Nothing in either folder is changed.`, Cancel and Link. Link stays off until a build is found. *Unlink*: `Unlink 'server'?`, `Its modules leave the project tree, and its run configurations wait until it is linked again. Programs that are running go on.`, `No file is deleted.`, Cancel and Unlink; the safe answer has the keys first. *Trust*: `Trust 'legacy'?`, `Importing it runs its build scripts, which can run any code on this computer. Trust it only if you know where it came from.`, its path, Leave Untrusted and Trust and Import.
+
+**Trust.** It is given to that link's folder alone, and never widens what else is trusted. Where the opened folder itself is not trusted, every link is inert, Link Build… says so, and Trust… is the folder's own prompt. Nothing of an untrusted or unavailable link is read, watched or started by showing it.
+
+**Cancel** is for one owner: the others' imports, waiting or running, go on, and the last good model stays. A cancelled import is no failure: the row says what it had before.
+
+**JDK banner.** One card. With links it names the build where the missing JDK is a link's: `Module 'core' of server needs JDK 21 (any vendor), and 1 more. No installed JDK matches.`, the requirement in the base's words. Choose… and Download… are for the build named, and reload that build alone; the next missing JDK then takes its place. Project Structure… opens on that build. With no link the words are the base's.
 
 ### Phase 15 — Publish meaningful changes and skip redundant work
 
@@ -331,7 +362,7 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
 | D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
 | E | Done | Phases 10–11, reviewed once each. The Kotlin server is given Wayfarer's model on Gradle and Maven, multiplatform and Android among them, and evaluates no build. Projects IntelliJ builds itself stay on the server's own import. See the handoffs below. |
-| F | Phases 12–13 written | Reviewed once each, 15 and 25 findings, all answered. Runs, debug, profile, tests, Gradle tasks, dependency edits, MCP and both language servers follow the owner of what was picked. Links still have no UI. See the handoffs below. Next: phase 14. |
+| F | Phases 12–14 written | Reviewed once each, 15, 25 and 15 blocking findings, all answered. Runs, debug, profile, tests, Gradle tasks, dependency edits, MCP and both language servers follow the owner of what was picked. Links are made, reloaded, cancelled, trusted and unlinked in Project Structure, the Build window and by commands. See the handoffs below. Next: phase 15. |
 | G | Pending | Requires completed consumer and link migrations. |
 
 ### Handoff from batch A to batch B
@@ -657,3 +688,22 @@ Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seve
 **Not verified** — Linux and macOS; two real windows at once; a real previewer losing trust; the wrapper in `LanguageServerModelTests` (it starts none).
 
 **Calibration** — 22 agents: 17 step parts of about 15–40 minutes where not interrupted; review 11; fixing 25, 18, 16, 22, 37; gate 81. 14–66 calls, 127–295k average and 170–398k peak context, about 112M cache reads.
+
+### Handoff from phase 14 to phase 15
+
+**Base / commit** — on `65b553f9`, "Expose linked builds and their status". Rollback: revert that commit alone; kept links stay in their list, and phase 13's code goes on reading them. Refusals given to one link then no longer hold it.
+
+**Works** — One state for all surfaces: `LinkedBuildsState` over `LinkedImports.Statuses`; rows are keyed by the link's instance. `CancelAsync(owner)`, `WorkspaceTrust.TrustAlone`/`DeclineAlone`. Page, dialogs, strip, seven actions, JDK banner and Refresh Problems follow it.
+
+**Phase 15 meets**
+- `LinksChanged` tells of progress too; `FollowLinks` passes over what only begins or ends an import.
+- A cancelled import gives back the model's freshness with links alone; without, the base's.
+- Limits: [to do](../../todo.md).
+
+**Changed without links** — Page "Linked Builds", and "Link Build…" and "Linked Builds…" in File.
+
+**Tests** — Full, twice: 3,913 passed and 2 failed, then 3,915 and 1; 152 skipped. Real servers: 619 passed, 1 failed, 4 skipped. jadx and dubbo passed. Two causes mended after they showed: Reload All passed over a build whose reload was ending; a test read a file held by another process. The others pass alone: a folder held after its program was killed, a Gradle daemon that vanished. After the last mend, in a test, its class ran, not the suite.
+
+**Not verified** — Linux and macOS; a screen reader; two real windows writing at once; the system's folder dialog; a program run to its end on the model from before a broken POM (Maven refuses the POM).
+
+**Calibration** — 11 agents: 7 step parts of 7–25 minutes, 4 for fixing of 11–25; review 7; gate 81, second full run 29. 27–36 tool calls, 130–209k average and 160–280k peak context, 32M cache reads.

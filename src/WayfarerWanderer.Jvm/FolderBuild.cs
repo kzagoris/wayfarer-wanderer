@@ -39,17 +39,23 @@ internal sealed record FolderBuild(JvmBuildSystem? System, string? EntryFile, st
 
     /// <summary>What a folder's build is: Maven's, else Gradle's, else IntelliJ's. Reads the disk, and an IntelliJ project's list of
     /// modules, so it is for a trusted folder only.</summary>
-    public static FolderBuild Of(string folder)
+    public static FolderBuild Of(string folder) => Until(folder, CancellationToken.None);
+
+    /// <summary><see cref="Of"/> for a look that may be given up.</summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="stop">Ends it between two entries read; one read that has begun is waited for.</param>
+    internal static FolderBuild Until(string folder, CancellationToken stop)
     {
         foreach ((string name, JvmBuildSystem system) in Files)
         {
+            stop.ThrowIfCancellationRequested();
             if (HasFile(Path.Combine(folder, name)) is var has && has != false)
             {
                 return has is null ? Unread($"has a {name} that cannot be read") : new(system, name, null);
             }
         }
         // As IdeaEvaluator.owns and evaluate: the project's list where it lists a module that is there, else the folder's one .iml.
-        return Listed(folder) ?? OfModuleFile(folder);
+        return Listed(folder, stop) ?? OfModuleFile(folder, stop);
     }
 
     /// <summary>Whether a path leads to a file, by its links; null where that cannot be told, as nobody may look.</summary>
@@ -76,13 +82,17 @@ internal sealed record FolderBuild(JvmBuildSystem? System, string? EntryFile, st
     }
 
     /// <summary>The build of the folder's .iml, where it has exactly one.</summary>
-    private static FolderBuild OfModuleFile(string folder)
+    private static FolderBuild OfModuleFile(string folder, CancellationToken stop)
     {
         // Java's glob tells case apart everywhere but on Windows, and takes entries of any kind.
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         try
         {
-            string[] found = [.. Directory.EnumerateFileSystemEntries(folder).Where(path => path.EndsWith(".iml", comparison)).Take(2)];
+            string[] found = [.. Directory.EnumerateFileSystemEntries(folder).Where(path =>
+            {
+                stop.ThrowIfCancellationRequested();
+                return path.EndsWith(".iml", comparison);
+            }).Take(2)];
             return found.Length == 1 ? new(JvmBuildSystem.Idea, Path.GetFileName(found[0]), null) : None;
         }
         catch (DirectoryNotFoundException)
@@ -98,7 +108,7 @@ internal sealed record FolderBuild(JvmBuildSystem? System, string? EntryFile, st
     /// <summary>The build of the folder's .idea/modules.xml where it lists a module whose .iml is there, as <c>IdeaEvaluator.listedModules</c>
     /// reads it, or the problem where that cannot be told here; null where it lists none. Where the host's own home folder and Maven repository
     /// are is known to the host alone, so a module named by either is not looked for.</summary>
-    private static FolderBuild? Listed(string folder)
+    private static FolderBuild? Listed(string folder, CancellationToken stop)
     {
         const string unread = $"has an {ModulesFile} that does not read";
         string file = Path.Combine(folder, ".idea", "modules.xml");
@@ -119,6 +129,7 @@ internal sealed record FolderBuild(JvmBuildSystem? System, string? EntryFile, st
             // To the end, though one is enough: the host refuses a file that is damaged further on.
             while (reader.Read())
             {
+                stop.ThrowIfCancellationRequested();
                 if (lists || reader.NodeType != XmlNodeType.Element || reader.Name != "module")
                 {
                     continue;

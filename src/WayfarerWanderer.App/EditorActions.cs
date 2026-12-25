@@ -25,6 +25,9 @@ public sealed record EditorAction(string Id, string Title, Func<bool> Available,
     /// bind it by the shell's id; its own id's otherwise.</summary>
     public string? KeysOf { get; init; }
 
+    /// <summary>What it does where it is asked for, when that matters (Project Structure… of the build in front), in place of <see cref="Execute"/>.</summary>
+    public Action<ActionContext>? ExecuteIn { get; init; }
+
     public bool TryExecute()
     {
         if (!Available())
@@ -79,6 +82,13 @@ public sealed class EditorActions
     public const string Stop = AppActions.Stop;
     public const string NewProject = AppActions.NewProject;
     public const string ProjectStructure = AppActions.ProjectStructure;
+    public const string LinkBuild = AppActions.LinkBuild;
+    public const string LinkedBuilds = AppActions.LinkedBuilds;
+    public const string ReloadLinkedBuild = AppActions.ReloadLinkedBuild;
+    public const string ReloadLinkedBuilds = AppActions.ReloadLinkedBuilds;
+    public const string CancelLinkedImport = AppActions.CancelLinkedImport;
+    public const string TrustLinkedBuild = AppActions.TrustLinkedBuild;
+    public const string UnlinkBuild = AppActions.UnlinkBuild;
     public const string ChooseRunJdk = "wayfarer.chooseRunJdk";
     public const string EditVmOptions = "wayfarer.editVmOptions";
     public const string RunWithHotReload = "wayfarer.runWithHotReload";
@@ -103,7 +113,11 @@ public sealed class EditorActions
         {
             throw new ArgumentException($"The action '{action.Id}' is already registered.", nameof(action));
         }
-        Registry.Add(new IdeAction(action.Id, action.Title, Group, _ => action.Execute())
+        Registry.Add(new IdeAction(action.Id, action.Title, Group, context =>
+        {
+            if (action.ExecuteIn is { } there) there(context);
+            else action.Execute();
+        })
         {
             WhyNot = _ => action.WhyNot?.Invoke() ?? (action.Available() ? null : $"{action.Title} is not available here"),
             KeepsMenuOrder = action.KeepsMenuOrder,

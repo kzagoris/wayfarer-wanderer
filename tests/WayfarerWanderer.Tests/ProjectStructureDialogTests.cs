@@ -223,8 +223,16 @@ public class ProjectStructureDialogTests
             Assert.True(dialog.Changed);
 
             // The window imports again as the dialog closes having changed something.
-            window.ShowStructure = shown => Task.FromResult(dialog.Changed);
+            IReadOnlyList<string> pages = [];
+            window.ShowStructure = shown =>
+            {
+                pages = shown.Pages;
+                return Task.FromResult(dialog.Changed);
+            };
             await window.ShowProjectStructureAsync();
+            // The window's own has the linked builds too, with none linked.
+            Assert.Equal([ProjectStructureDialog.ProjectPage, ProjectStructureDialog.ModulesPage, ProjectStructureDialog.LibrariesPage, ProjectStructureDialog.LinkedBuildsPage,
+                ProjectStructureDialog.JdksPage, ProjectStructureDialog.ProblemsPage], pages);
             // The build-input watcher may have started its own import of the changed files, which then wins.
             await Wait.UntilAsync(() => !(window.Session!.IsStale || window.Session.Snapshot!.Generation <= before.Generation));
             WorkspaceSnapshot after = window.Session!.Snapshot!;

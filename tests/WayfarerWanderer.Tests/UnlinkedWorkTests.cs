@@ -79,13 +79,15 @@ public sealed partial class UnlinkedWorkTests : IAsyncDisposable
     [AvaloniaTheory]
     [InlineData("Gradle debug")]
     [InlineData("Gradle debug test")]
+    [InlineData("Gradle debug test", true)]
     [InlineData("Gradle profile")]
     [InlineData("Gradle profile test")]
     [InlineData("Maven debug")]
     [InlineData("Maven debug test")]
+    [InlineData("Maven debug test", true)]
     [InlineData("Maven profile")]
     [InlineData("Maven profile test")]
-    public async Task WorkWithNothingLinkedIsAsItWas(string what)
+    public async Task WorkWithNothingLinkedIsAsItWas(string what, bool isToldEarly = false)
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "What is expected was taken on Windows, with its wrappers and folders.");
         JvmBuildSystem system = what.StartsWith("Maven", StringComparison.Ordinal) ? JvmBuildSystem.Maven : JvmBuildSystem.Gradle;
@@ -93,7 +95,8 @@ public sealed partial class UnlinkedWorkTests : IAsyncDisposable
         Directory.CreateDirectory(Path.Combine(root, "app"));
         WorkspaceTrust.Trust(root);
         bool debugsTest = what.EndsWith("debug test", StringComparison.Ordinal);
-        open = new(root, () => buildWindow, () => testWindow, () => debugWindow, null, () => new Model(system), new JvmBuild(runs))
+        JvmBuild builds = new(runs);
+        open = new(root, () => buildWindow, () => testWindow, () => debugWindow, null, () => new Model(system), builds)
         {
             DebugTransports = adapter,
             ProfilerState = Path.Combine(root, "state"),
@@ -105,6 +108,8 @@ public sealed partial class UnlinkedWorkTests : IAsyncDisposable
         };
         await open.ImportAsync(Cancel);
         open.BuildRan += () => Tell("event: build ran");
+        // The session posts the build's end to the window's thread. Held until that was told, the build's task ends after it, and not before as it mostly does.
+        if (isToldEarly) builds.Ended += () => { if (!Dispatcher.UIThread.CheckAccess()) Dispatcher.UIThread.Invoke(() => { }, DispatcherPriority.Background); };
         open.BuildEnded += well => Tell($"event: build ended {well}");
         open.TestsEnded += result => Tell($"event: tests ended {result.ExitCode}, cancelled {result.WasCancelled}: {string.Join(", ", result.Cases.Select(test => $"{test.Module} {test.ClassName}.{test.MethodName} {test.Outcome}"))}");
         open.TestOutcomesChanged += () => Tell("event: outcomes changed");
@@ -162,7 +167,20 @@ public sealed partial class UnlinkedWorkTests : IAsyncDisposable
             .Replace(root, "<root>", StringComparison.OrdinalIgnoreCase).Replace(root.Replace('\\', '/'), "<root>", StringComparison.OrdinalIgnoreCase);
         said = Toolchains().Replace(Port().Replace(Took().Replace(Id().Replace(When().Replace(said, "-<when>.jfr"), "<id>"), "in <time>"), "<port>"), "");
         if (Environment.GetEnvironmentVariable("WAYFARER_UNLINKED_DUMP") is { Length: > 0 } dump) File.WriteAllText(Path.Combine(dump, what + ".txt"), said + "\n");
-        Assert.Equal(AtTheBase[what], said);
+        // Two ends of a build are told, in the same words: the session's own, which has its place, and the one that is posted, which may be told any time after the debugger's end. Of a debugged
+        // test that one alone may be elsewhere than it was: with it left out, all that is left is what it was, in its order.
+        const string Posted = "event: build ran\n";
+        string expected = AtTheBase[what];
+        if (debugsTest && said != expected)
+        {
+            int from = said.IndexOf("event: debug ended\n", StringComparison.Ordinal);
+            Assert.True(from >= 0, said);
+            Assert.Equal(2, said.Split(Posted).Length - 1);
+            Assert.Equal(2, said[from..].Split(Posted).Length - 1);
+            expected = expected.Remove(expected.LastIndexOf(Posted, StringComparison.Ordinal), Posted.Length);
+            said = said.Remove(said.IndexOf(Posted, StringComparison.Ordinal), Posted.Length);
+        }
+        Assert.Equal(expected, said);
     }
 
     /// <summary>What Gradle is given in base64, as it reads.</summary>

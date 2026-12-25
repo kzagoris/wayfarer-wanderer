@@ -9,6 +9,7 @@ using Passenger.Editor;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Editors;
+using WayfarerWanderer.App.Shell.Explorer;
 using WayfarerWanderer.App.Testing;
 using WayfarerWanderer.Jvm;
 using WayfarerWanderer.Jvm.Profiling;
@@ -296,6 +297,146 @@ public sealed partial class LinkedWindowTests : IDisposable
         // Of a recording that is not known to be of either, it is asked.
         JvmSourceHit? either = await Window.CaptureProfileSourceResolver(Session)().ResolveAsync(main, Cancel);
         Assert.Equal((true, 2), (either!.Ambiguous, either.Candidates.Count));
+    });
+
+    /// <summary>The build that is said to be used is the selected run configuration's, and another as that changes.</summary>
+    [AvaloniaFact]
+    public Task TheBuildUsedFollowsTheSelectedRunConfiguration() => ClosedAfterAsync(async () =>
+    {
+        await OpenAsync(own: true, "server");
+        string own = Path.GetFileName(root);
+        string? Used() => Window.LinkedBuilds!.Builds.SingleOrDefault(item => item.Row.Used is not null)?.Row.Name;
+        foreach (string folder in new[] { "server", ".", "server" })
+        {
+            Window.OpenSource(Main(folder));
+            Window.UpdateToolbar();
+            await Wait.UntilAsync(() => Used() == (folder == "." ? own : folder), folder + " to be the one used");
+        }
+    });
+
+    /// <summary>One build is read again: the project tree keeps the rows of the others, open and chosen as they were, and none but that build is read. Where its model stays what it was the tree
+    /// is not marked again at all.</summary>
+    [AvaloniaFact]
+    public Task ReadingOneBuildAgainLeavesTheRowsOfTheOthers() => ClosedAfterAsync(async () =>
+    {
+        Directory.CreateDirectory(In("a", "more"));
+        await OpenAsync(own: true, "a", "b");
+        ExplorerNode At(params string[] parts) => Window.Explorer.Tree.Rows.Single(row => row.Path is { } path && PathNames.Same(path, In(parts)));
+        string TagOf(string name) => Window.LinkedBuilds!.Builds.Single(item => item.Row.Name == name).Row.Tag;
+        foreach (string folder in new[] { "a", "b" })
+        {
+            Window.Explorer.Tree.Expand(At(folder));
+            await Wait.UntilAsync(() => Window.Explorer.Tree.Rows.Any(row => row.Path is { } path && PathNames.Same(path, In(folder, "core"))));
+        }
+        await Wait.UntilAsync(() => At("b", "core").JvmFolder == JvmFolder.Module && TagOf("a") == "Up to date" && TagOf("b") == "Up to date");
+        ExplorerNode[] ofB = [At("b"), At("b", "core")];
+        Window.Explorer.RowList.SelectedItem = ofB[1];
+        int readB = models.Reads[In("b")], readOwn = models.Reads[root], updates = Window.Explorer.Updates, told = 0;
+        Session.Linked.LinksChanged += () => UiThread.Post(() => told++);
+
+        // It begins, fails, and keeps the model it had.
+        TaskCompletionSource go = new();
+        models.Hold = folder => PathNames.Same(folder, In("a")) ? go.Task : Task.CompletedTask;
+        models.Failing = In("a");
+        Task reading = Window.LinkedBuilds!.ReloadAsync(Window.LinkedBuilds.Builds.Single(item => item.Row.Name == "a").Row.Id);
+        await Wait.UntilAsync(() => told > 0 && TagOf("a").StartsWith("Importing", StringComparison.Ordinal));
+        int begun = told;
+        go.SetResult();
+        await reading;
+        await Wait.UntilAsync(() => told > begun && TagOf("a") == "Import failed");
+        Assert.Equal(updates, Window.Explorer.Updates);
+
+        // The control: another model of it is marked, and the rows of the other build are the very same.
+        (models.Failing, models.More) = (null, In("a"));
+        Assert.Equal(JvmFolder.None, At("a", "more").JvmFolder);
+        await Window.LinkedBuilds!.ReloadAsync(Window.LinkedBuilds.Builds.Single(item => item.Row.Name == "a").Row.Id);
+        await Wait.UntilAsync(() => At("a", "more").JvmFolder == JvmFolder.Module);
+        Assert.True(Window.Explorer.Updates > updates);
+        Assert.Equal(ofB, [At("b"), At("b", "core")]);
+        Assert.True(ofB[0].IsExpanded);
+        Assert.Same(ofB[1], Window.Explorer.Selected);
+        Assert.Equal((readB, readOwn), (models.Reads[In("b")], models.Reads[root]));
+
+        // One that goes takes its marks along, and nothing of the other's.
+        Assert.Null(await Window.LinkedBuilds.UnlinkAsync(Window.LinkedBuilds.Builds.Single(item => item.Row.Name == "a").Row.Id));
+        await Wait.UntilAsync(() => At("a", "more").JvmFolder == JvmFolder.None);
+        Assert.Equal(ofB, [At("b"), At("b", "core")]);
+        Assert.Same(ofB[1], Window.Explorer.Selected);
+        Assert.Equal((readB, readOwn), (models.Reads[In("b")], models.Reads[root]));
+    });
+
+    /// <summary>A file of Gradle runs that does not read keeps Run from starting anything where builds are linked. A notice says so and, once asked, gives the file another name: nothing is
+    /// deleted, nor put over what was set aside before.</summary>
+    [AvaloniaFact]
+    public Task ADamagedFileOfGradleRunsIsSetAsideOnceAsked() => ClosedAfterAsync(async () =>
+    {
+        await OpenAsync(own: true, "server");
+        Window.OpenSource(Main("."));
+        GradleRunConfiguration ofLink = new(Guid.NewGuid(), "Kept", "where", []) { Owner = Owner("server") };
+        Session.GradleRuns.Save(ofLink);
+        string file = Assert.Single(Directory.GetFiles(state, "gradle-runs.json", SearchOption.AllDirectories));
+        Window.UpdateToolbar();
+        Assert.False(Window.GradleRunsNotice.IsVisible);
+        void Damage(string text)
+        {
+            File.WriteAllText(file, text);
+            Session.GradleRuns.Reload();
+            Window.UpdateToolbar();
+        }
+        void Press(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        int asked = 0;
+        bool answer = false;
+        Window.ConfirmSetAside = () =>
+        {
+            asked++;
+            return Task.FromResult(answer);
+        };
+
+        Damage("{ one");
+        Assert.Contains("is damaged", WhyNot(EditorActions.Run), StringComparison.Ordinal);
+        Assert.True(Window.GradleRunsNotice.IsVisible);
+        Assert.Contains(file, Window.GradleRunsNoticeText.Text, StringComparison.OrdinalIgnoreCase);
+        Press(Window.SetGradleRunsAsideButton);
+        Assert.Equal((1, "{ one"), (asked, File.ReadAllText(file)));
+        Assert.True(Window.GradleRunsNotice.IsVisible);
+        answer = true;
+        Press(Window.SetGradleRunsAsideButton);
+        await Wait.UntilAsync(() => !Window.GradleRunsNotice.IsVisible);
+        Assert.False(File.Exists(file));
+        Assert.Equal("{ one", File.ReadAllText(file + ".bad"));
+        Assert.Null(WhyNot(EditorActions.Run));
+        Assert.Equal(["Kept"], Session.GradleRuns.Read().Configurations.Select(run => run.Name));
+
+        Damage("{ two");
+        Press(Window.SetGradleRunsAsideButton);
+        await Wait.UntilAsync(() => !Window.GradleRunsNotice.IsVisible);
+        Assert.Equal(("{ one", "{ two"), (File.ReadAllText(file + ".bad"), File.ReadAllText(file + ".2.bad")));
+
+        // Mended by hand and read again: left where it is, also when it was mended as the question stood.
+        Damage("{ three");
+        File.WriteAllText(file, "{ \"configurations\": [] }");
+        Press(Window.SetGradleRunsAsideButton);
+        await Wait.UntilAsync(() => !Window.GradleRunsNotice.IsVisible);
+        Assert.Equal("{ \"configurations\": [] }", File.ReadAllText(file));
+        Assert.False(File.Exists(file + ".3.bad"));
+        Damage("{ four");
+        File.WriteAllText(file, "{ \"configurations\": [] }");
+        Press(Window.ReadGradleRunsButton);
+        Assert.False(Window.GradleRunsNotice.IsVisible);
+    });
+
+    /// <summary>With no link such a file is an empty one, as at 65b553f9, and there is no notice.</summary>
+    [AvaloniaFact]
+    public Task WithNoLinkADamagedFileOfGradleRunsHasNoNotice() => ClosedAfterAsync(async () =>
+    {
+        await OpenAsync(true);
+        Window.OpenSource(Main("."));
+        Session.GradleRuns.Save(new(Guid.NewGuid(), "Kept", "where", []));
+        File.WriteAllText(Assert.Single(Directory.GetFiles(state, "gradle-runs.json", SearchOption.AllDirectories)), "{");
+        Assert.NotNull(Session.GradleRuns.Reload().OwnProblem);
+        Assert.Equal("Main", Toolbar);
+        Assert.Null(WhyNot(EditorActions.Run));
+        Assert.False(Window.GradleRunsNotice.IsVisible);
     });
 
     /// <summary>The exceptions offered for a breakpoint are those of the JDK that the open file's build runs on.</summary>

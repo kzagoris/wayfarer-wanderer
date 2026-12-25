@@ -473,6 +473,7 @@ public sealed class LinkedBuildTests : IAsyncLifetime
             };
         };
         ConcurrentQueue<LinkedWorkspace> changes = [];
+        imports.Changed += changes.Enqueue;
         try
         {
             string first = moment == "waiting" ? "other" : "going", second = moment == "waiting" ? "going" : "other";
@@ -490,7 +491,9 @@ public sealed class LinkedBuildTests : IAsyncLifetime
                 Assert.Equal([first], Asked());
             }
             JvmProjectHost host = Assert.Single(ProjectHosts.Current);
-            imports.Changed += changes.Enqueue;
+            // Told of before the end is asked for: the import of the second link has the links told of on a thread of its own, whenever that comes to run.
+            await Wait.UntilAsync(() => changes.LastOrDefault() is { } last && ReferenceEquals(last, imports.View), limit: Long);
+            changes.Clear();
 
             LinkedWorkspace before = imports.View;
             Task ending = unlinked ? imports.UnlinkAsync(Kept(imports, "going"), Cancel) : imports.DisposeAsync().AsTask();
@@ -865,6 +868,41 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         finally
         {
             ProjectHosts.Options = before;
+        }
+    }
+
+    /// <summary>A real build is held as it is evaluated, with another waiting, and one of the two is cancelled: that one alone stops, and is no failure.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACancelOfOneBuildStopsNoOther(bool waiting)
+    {
+        Maven(In("going"));
+        Maven(In("other"));
+        Holding held = WorkspaceImportTests.Hold(In("going"));
+        LinkedImports imports = Imports();
+        try
+        {
+            Assert.Null(await imports.LinkBuildAsync(In("going"), Cancel));
+            await EvaluatedAsync();
+            await Wait.UntilAsync(() => held.Beats > 2, limit: Long);
+            Assert.Null(await imports.LinkBuildAsync(In("other"), Cancel));
+            BuildStatus Of(string name) => imports.Statuses.Single(one => one.Called == name);
+            await Wait.UntilAsync(() => Of("other").ImportingSince is not null, limit: Long);
+            string cancelled = waiting ? "other" : "going", goesOn = waiting ? "going" : "other";
+            await imports.CancelAsync(Of(cancelled).Owner, "Cancel was pressed");
+            await Wait.UntilAsync(() => !Of(cancelled).IsImporting, limit: Long);
+            Assert.Equal((BuildCondition.NotImported, false), (Of(cancelled).Condition, Of(cancelled).HasFailed));
+            Assert.True(!waiting || Of(goesOn).IsImporting);
+            if (!waiting) await StopsAsync(held);
+            held.Release();
+            await UntilAsync(imports, goesOn, SliceState.Current);
+            Assert.Equal(waiting ? ["going"] : ["going", "other"], Asked());
+            Assert.Null(Slice(imports, cancelled)?.Snapshot);
+        }
+        finally
+        {
+            held.Release();
         }
     }
 

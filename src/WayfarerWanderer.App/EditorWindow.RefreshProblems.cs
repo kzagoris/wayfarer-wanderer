@@ -113,6 +113,7 @@ public sealed partial class EditorWindow
         int request = workspaceRequest;
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token, working.Stopping);
         CancellationToken token = linked.Token;
+        CancellationTokenSource? anew = null;
 
         bool StillSameWorkspace() => !token.IsCancellationRequested && !closing && Session == session && request == workspaceRequest;
 
@@ -127,65 +128,34 @@ public sealed partial class EditorWindow
 
                 // Stage 2: Check whether build inputs changed; reload the build only when they did and the folder is trusted.
                 bool reloadedBuild = false;
+                bool hasLinks = session is { IsTrusted: true, Linked.HasLinks: true };
+                // The builds that could not be read again, by what they are called, where some are linked.
+                List<string> failed = [];
                 if (session is { IsTrusted: true, Snapshot: { } snapshot })
                 {
-                    bool inputsChanged = session.IsStale || await Task.Run(() => BuildInputWatcher.HaveChanged(snapshot), token);
-                    if (!StillSameWorkspace())
+                    (bool goesOn, reloadedBuild) = await RereadOwnBuildAsync(session, snapshot, working, hasLinks ? failed : null, StillSameWorkspace, token);
+                    if (!goesOn)
                     {
                         return;
                     }
-                    if (inputsChanged)
+                    if (hasLinks && session.WhyNoBuild is not null)
                     {
-                        // Re-check trust right before importing (defence in depth).
-                        if (!session.IsTrusted)
-                        {
-                            working.Tell(false, Refusals.Untrusted);
-                            return;
-                        }
-                        working.Say("Reloading changed build files");
-                        try
-                        {
-                            await session.ImportOwnAsync(token);
-                            PutImportProblemAway(session);
-                            ShowToolingJvmMissing(false);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception failure) when (ToolingJvmMissing(failure))
-                        {
-                            ShowToolingJvmMissing(true);
-                            working.Tell(false, "Could not reload the project: no JVM to read it with");
-                            return;
-                        }
-                        catch (ProjectHostFailed)
-                        {
-                            working.Tell(false, "Could not reload the project");
-                            return;
-                        }
-                        if (Session == session && session.WhyNoBuild is { } none)
-                        {
-                            // Its language servers went with the model, and this was theirs to answer.
-                            working.Tell(false, none);
-                            return;
-                        }
-                        if (!StillSameWorkspace())
-                        {
-                            return;
-                        }
-                        await MarkExplorerAsync(session);
-                        if (!StillSameWorkspace())
-                        {
-                            return;
-                        }
-                        ShowMissingJdks();
-                        if (!session.IsStale && session.Snapshot is { } updated)
-                        {
-                            await ReloadLanguageModelsForRefreshAsync(updated, token);
-                            reloadedBuild = true;
-                        }
+                        // The language servers went with the opened folder's model, and what was asked of them: the rest is of the ones after them.
+                        anew = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token, working.Stopping);
+                        token = anew.Token;
                     }
+                }
+                if (hasLinks && await RereadLinksAsync(session!, working, failed, token))
+                {
+                    reloadedBuild = true;
+                }
+                if (!StillSameWorkspace())
+                {
+                    return;
+                }
+                if (reloadedBuild)
+                {
+                    await ReloadLanguageModelsForRefreshAsync(session!.Snapshot, token);
                 }
 
                 if (!StillSameWorkspace())
@@ -239,6 +209,12 @@ public sealed partial class EditorWindow
                 }
 
                 string counts = FormatRefreshedCounts();
+                if (failed.Count > 0)
+                {
+                    string names = string.Join(", ", failed.Take(3).Select(name => $"'{name}'")) + (failed.Count > 3 ? $" and {failed.Count - 3} more" : string.Empty);
+                    working.Tell(false, $"Could not reload {names}. Problems of the other builds refreshed: {counts}");
+                    return;
+                }
                 working.Tell(true, $"Problems refreshed: {counts}");
             }
             catch (OperationCanceledException) when (working.IsStopped)
@@ -254,7 +230,143 @@ public sealed partial class EditorWindow
                 BuildTool.AppendError($"Refresh Problems failed: {error.Message}");
                 working.Tell(false, $"Could not refresh problems: {error.Message}");
             }
+            finally
+            {
+                anew?.Dispose();
+            }
         }
+    }
+
+    /// <summary>Reads the opened folder's own build again where its files changed. The refresh ends where it does not go on, which was said then. A build that failed ends it too, unless there
+    /// are <paramref name="failed"/> to add it to, as there are where builds are linked: those are read all the same.</summary>
+    private async Task<(bool GoesOn, bool Reloaded)> RereadOwnBuildAsync(ProjectSession session, WorkspaceSnapshot snapshot, Working working, List<string>? failed, Func<bool> stillSameWorkspace, CancellationToken token)
+    {
+        bool inputsChanged = session.IsStale || await Task.Run(() => BuildInputWatcher.HaveChanged(snapshot), token);
+        if (!stillSameWorkspace())
+        {
+            return (false, false);
+        }
+        if (!inputsChanged)
+        {
+            return (true, false);
+        }
+        // Re-check trust right before importing (defence in depth).
+        if (!session.IsTrusted)
+        {
+            working.Tell(false, Refusals.Untrusted);
+            return (false, false);
+        }
+        working.Say("Reloading changed build files");
+        try
+        {
+            await session.ImportOwnAsync(token);
+            PutImportProblemAway(session);
+            ShowToolingJvmMissing(false);
+        }
+        // Its own import was cancelled, not the refresh: where builds are linked it is said, and those are read.
+        catch (OperationCanceledException) when (failed is not null && stillSameWorkspace())
+        {
+            if (!session.IsTrusted)
+            {
+                working.Tell(false, Refusals.Untrusted);
+                return (false, false);
+            }
+            SayNotReloaded(session.Linked.Statuses.FirstOrDefault(build => build.IsOwn)?.Called ?? Path.GetFileName(session.Root), "Its import was cancelled.", failed);
+            return (true, false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception failure) when (failure is ProjectHostFailed)
+        {
+            bool noJvm = ToolingJvmMissing(failure);
+            if (noJvm)
+            {
+                ShowToolingJvmMissing(true);
+            }
+            if (failed is null)
+            {
+                working.Tell(false, noJvm ? "Could not reload the project: no JVM to read it with" : "Could not reload the project");
+                return (false, false);
+            }
+            BuildStatus? own = session.Linked.Statuses.FirstOrDefault(build => build.IsOwn);
+            SayNotReloaded(own?.Called ?? Path.GetFileName(session.Root), noJvm ? "There is no JVM to read it with." : own?.Reason, failed);
+            return (stillSameWorkspace(), false);
+        }
+        if (Session == session && session.WhyNoBuild is { } none)
+        {
+            if (failed is not null)
+            {
+                BuildTool.Append($"Refresh Problems: {none}.");
+                return (true, false);
+            }
+            // Its language servers went with the model, and this was theirs to answer.
+            working.Tell(false, none);
+            return (false, false);
+        }
+        if (!stillSameWorkspace())
+        {
+            return (false, false);
+        }
+        await MarkExplorerAsync(session);
+        if (!stillSameWorkspace())
+        {
+            return (false, false);
+        }
+        ShowMissingJdks();
+        return (true, session is { IsStale: false, Snapshot: not null });
+    }
+
+    /// <summary>Reads each linked build again whose files changed, one after another, and says of each that is passed over or fails why. Whether one has another model now.</summary>
+    private async Task<bool> RereadLinksAsync(ProjectSession session, Working working, List<string> failed, CancellationToken token)
+    {
+        bool reloaded = false;
+        BuildStatus? Now(string id) => session.Linked.Statuses.FirstOrDefault(build => build.Id == id);
+        bool IsPassedOver(BuildStatus link)
+        {
+            if (WhyPassedOver(link) is not { } why) return false;
+            BuildTool.Append($"Refresh Problems passed over '{link.Called}': {why}.");
+            return true;
+        }
+        foreach (string id in session.Linked.Statuses.Where(build => !build.IsOwn).Select(build => build.Id).ToArray())
+        {
+            token.ThrowIfCancellationRequested();
+            if (Now(id) is not { } link || IsPassedOver(link)) continue;
+            if (session.Linked.Builds.FirstOrDefault(build => build.IsLink && PathNames.Same(build.Snapshot.Root, link.Root))?.Snapshot is not { } model) continue;
+            if (link.Condition != BuildCondition.Stale && !await Task.Run(() => BuildInputWatcher.HaveChanged(model), token)) continue;
+            token.ThrowIfCancellationRequested();
+            // It may have been unlinked, or its trust taken back, while its files were looked at.
+            if (Now(id) is not { Owner: { } owner } still || IsPassedOver(still)) continue;
+            working.Say("Reloading changed build files");
+            await session.Linked.ReloadAsync(owner, token);
+            token.ThrowIfCancellationRequested();
+            if (Now(id) is not { } after) continue;
+            if (after is { HasFailed: true, IsImporting: false }) SayNotReloaded(after.Called, after.Reason, failed);
+            else if (IsPassedOver(after)) continue;
+            // An import that was accepted has a model of its own, though nothing in it changed.
+            else if (ModelOf(session, owner) is { } now && !ReferenceEquals(now, model)) reloaded = true;
+            else SayNotReloaded(after.Called, "Its import was cancelled.", failed);
+        }
+        return reloaded;
+    }
+
+    /// <summary>Why Refresh Problems does not look whether a linked build's files changed; null where it does.</summary>
+    private static string? WhyPassedOver(BuildStatus link) => link switch
+    {
+        { Condition: BuildCondition.Untrusted } => "it is not trusted",
+        { Condition: BuildCondition.Unavailable } => "its folder is not there or cannot be read",
+        { Condition: BuildCondition.Conflict } => "another build has the same folder",
+        { Condition: BuildCondition.Unread } => "its entry in the list of linked builds does not read",
+        { IsImporting: true } => "it is being imported",
+        { HasModel: false } => "it has no model yet. Reload it first",
+        _ => null,
+    };
+
+    private void SayNotReloaded(string name, string? reason, List<string> failed)
+    {
+        failed.Add(name);
+        BuildTool.Append($"Could not reload '{name}': {reason ?? "The build tool gave no reason."}");
     }
 
     private void ReloadCleanOpenFilesFromDisk()
@@ -273,18 +385,24 @@ public sealed partial class EditorWindow
         }
     }
 
-    private async Task ReloadLanguageModelsForRefreshAsync(WorkspaceSnapshot snapshot, CancellationToken token)
+    private async Task ReloadLanguageModelsForRefreshAsync(WorkspaceSnapshot? snapshot, CancellationToken token)
     {
         ForgetConsoleLinks();
         if (RunningLanguageClient("java") is { } java)
         {
-            if (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || NeedsRestartFor(java, snapshot))
+            // Those of all builds where some are linked, which is all there is in a folder without a build of its own.
+            JavaModels? all = Session?.Linked.JavaModels;
+            if (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || (all is not null ? java.NeedsRestartFor(all) : snapshot is not null && java.NeedsRestartFor(snapshot)))
             {
                 await StartedClientAsync("java", restart: true).WaitAsync(token);
             }
-            else
+            else if (all is not null)
             {
-                await ReloadJavaAsync(java, snapshot, token);
+                await java.ReloadModelAsync(all, token);
+            }
+            else if (snapshot is not null)
+            {
+                await java.ReloadModelAsync(snapshot, token);
             }
         }
         if (RunningLanguageClient("kotlin") is { } kotlin)
@@ -339,7 +457,9 @@ public sealed partial class EditorWindow
         string[] openNow = [.. OpenSourcePaths.Where(path => Language(path) == "kotlin")], had = [.. workspaceDiagnostics.Keys.Where(path => Language(path) == "kotlin")];
         WorkspaceSnapshot? of = session is { IsTrusted: true } ? session.Snapshot : null;
         // Where builds are linked a file is left out by one that has its folder, and by none that has the file.
-        WorkspaceSnapshot[] models = of is not null && session is { Linked.HasLinks: false } ? [of] : session is { IsTrusted: true } ? [.. session.Linked.Builds.Select(build => build.Snapshot)] : [];
+        bool MayBeUsed(WorkspaceSnapshot model) => session is { Linked.HasLinks: false } || session?.Linked.Statuses.Any(build => PathNames.Same(build.Root, model.Root)
+            && build.Condition is BuildCondition.Untrusted or BuildCondition.Unavailable or BuildCondition.Conflict) == false;
+        WorkspaceSnapshot[] models = of is not null && session is { Linked.HasLinks: false } ? [of] : session is { IsTrusted: true } ? [.. session.Linked.Builds.Select(build => build.Snapshot).Where(MayBeUsed)] : [];
         bool IsLeftOut(string path)
         {
             JvmFileOwners[] owners = [.. models.Select(model => JvmFileOwners.Of(model, path))];
@@ -382,12 +502,20 @@ public sealed partial class EditorWindow
             if (seen.Add(path)) targets.Add(path);
         }
 
-        if (session is { IsTrusted: true, Snapshot: { } snapshot })
+        List<IReadOnlyList<string>> closed = [];
+        foreach (WorkspaceSnapshot model in models.Where(MayBeUsed))
         {
-            IReadOnlyList<string> closedWorkspaceFiles = await SourceScan.RunAsync(snapshot, () =>
-                CollectClosedKotlinFiles(snapshot, PathNames.Canonical(snapshot.Root), seen, MaxKotlinWorkspacePullFiles, token), token);
+            closed.Add(await SourceScan.RunAsync(model, () => CollectClosedKotlinFiles(model, PathNames.Canonical(model.Root), seen, MaxKotlinWorkspacePullFiles, token), token));
             if (!stillItsModel()) return false;
-            targets.AddRange(closedWorkspaceFiles);
+        }
+        // Each build has its turn, so that a large one does not leave the others unasked.
+        int most = targets.Count + MaxKotlinWorkspacePullFiles;
+        for (int at = 0; targets.Count < most && closed.Any(files => at < files.Count); at++)
+        {
+            foreach (IReadOnlyList<string> files in closed)
+            {
+                if (at < files.Count && targets.Count < most && (closed.Count == 1 || seen.Add(files[at]))) targets.Add(files[at]);
+            }
         }
 
         foreach (string path in targets)

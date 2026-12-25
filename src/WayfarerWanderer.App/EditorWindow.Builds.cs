@@ -133,22 +133,80 @@ public sealed partial class EditorWindow
     private static TestCaretTarget? Stating(SelectedBuild of, TestCaretTarget? target) =>
         of.Owner is not { } owner || target is null ? target : target with { Owner = owner, Selector = target.Selector is { } tests ? tests with { Owner = owner } : null };
 
+    /// <summary>The builds of the open folder as they are shown, and what can be done with them; null with no folder open.</summary>
+    internal LinkedBuildsState? LinkedBuilds
+    {
+        get;
+        private set
+        {
+            field = value;
+            buildTool?.Follow(value);
+        }
+    }
+
+    /// <summary>Whose the selected run configuration is, as things stand.</summary>
+    private (bool IsKnown, JvmOwnerKey? Owner) SelectedOwner(ProjectSession of)
+    {
+        if (Session != of || WhyNotChosenRun() is not null) return default;
+        WorkSelection? selection = SelectedGradleRun() is { } task ? WorkSelection.OfTask(task.Owner, task.OwnerProblem, task.Task) : CurrentLaunch() is { } launch ? WorkSelection.Of(launch) : null;
+        return selection is not null && of.Linked.Selected(selection).Build is { } build ? (true, build.IsLink ? build.Owner : null) : default;
+    }
+
+    /// <summary>Keeps the trust given to a linked build's folder alone among the person's answers.</summary>
+    private static void KeepTrustAlone(string folder)
+    {
+        if (EditorApplication.State is { } state) state.Trust.Set(state.Trust.Value.WithAlone(folder));
+    }
+
+    /// <summary>Holds the folders of linked builds to what the person last said of them, before anything of them is read: one they do not trust lies in a trusted folder, whose trust would
+    /// hold for it too. A folder that is not linked is trusted with the one around it, as it was before there were links.</summary>
+    /// <param name="also">A folder about to be linked.</param>
+    internal async Task HoldDeclinedLinksAsync(ProjectSession of, string? also = null)
+    {
+        if (EditorApplication.State is not { } state || state.Trust.Value.Untrusted.Count == 0 && !WorkspaceTrust.HoldsRefusals) return;
+        string[] links = await Task.Run(() => (string[])[.. of.Linked.KeptFolders(), .. also is null ? Array.Empty<string>() : [PathNames.Canonical(also)]]);
+        if (HoldingLinks is { } held) await held();
+        // The folder may have been closed meanwhile, and another answer given.
+        if (Session != of || closing) return;
+        var answers = state.Trust.Value;
+        string[] declined = [.. links.Where(answers.Declines)];
+        if (declined.Length > 0) WorkspaceTrust.DeclineAlone(declined);
+        // One that is declined no more, and one that lies in a declined one and was trusted alone.
+        string[] trusted = [.. links.Except(declined, PathNames.Comparer).Where(answers.Answered), .. answers.Trusted.Where(folder => declined.Any(no => PathNames.IsUnder(folder, no)))];
+        foreach (string one in trusted.Where(folder => !WorkspaceTrust.Trusts(folder))) WorkspaceTrust.TrustAlone(one);
+    }
+
+    /// <summary>For tests: awaited once the links were read and before they are held to an answer.</summary>
+    internal Func<Task>? HoldingLinks { get; set; }
+
+    /// <summary>Asks for the trust of the opened folder, without which no build linked in it is read, where that folder is still the one open.</summary>
+    private Task AskFolderTrustAsync(ProjectSession of) => Session == of ? EnsureTrustedAndRunAsync("import its linked builds", "Import", () => { }) : Task.CompletedTask;
+
     /// <summary>A linked build came, went or was read again: what the window shows of its files and offers to run is asked again.</summary>
     private void FollowLinks(ProjectSession opened)
     {
+        LinkedBuilds?.Dispose();
+        opened.Linked.Refuses = folder => EditorApplication.State?.Trust.Value.Declines(folder) == true;
+        LinkedBuilds = new(opened, () => SelectedOwner(opened), KeepTrustAlone) { BeforeLink = folder => HoldDeclinedLinksAsync(opened, folder), ReloadOwn = () => ImportAgainAsync(opened) };
         opened.WorkedOnChanged += () =>
         {
             if (Session == opened) ForgetConsoleLinks();
         };
+        object? followed = null;
         opened.Linked.LinksChanged += () => UiThread.Post(() =>
         {
             if (Session != opened || closing) return;
+            // An import that only began or ended changes nothing but how its build is said to stand (LinkedBuilds).
+            object now = opened.Linked.State;
+            if (ReferenceEquals(now, followed)) return;
+            followed = now;
             ForgetOwners();
             ForgetConsoleLinks();
-            IdeErrors.Observe(MarkExplorerAsync(opened));
+            if (!Explorer.IsMarkedBy(opened.Snapshot, LinkedModels(opened))) IdeErrors.Observe(MarkExplorerAsync(opened));
             AskOwnersAgain();
             JavaFollowsLinks(opened);
             KotlinFollowsLinks(opened);
+            if (opened.Linked.HasLinks || missingJdksOf.Any(link => link is not null)) ShowMissingJdks();
         });
     }
 }

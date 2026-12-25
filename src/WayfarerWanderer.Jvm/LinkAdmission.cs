@@ -90,15 +90,20 @@ internal static class LinkAdmission
         {
             return Refused(LinkRefusalKind.Duplicate, PathNames.Same(same.Path, path) ? $"{shown} is linked already." : $"{shown} is linked already, as {Shown(same.Path)}.");
         }
-        if (!scope.Trusts(opened) || !scope.Trusts(root))
+        if (!scope.Trusts(opened) || !scope.Trusts(root) || kept is null && scope.Refuses(root))
         {
             return Refused(LinkRefusalKind.Untrusted, $"{shown} is not trusted, so its build is not read.");
         }
+        scope.Stop.ThrowIfCancellationRequested();
         if (!Reads(root))
         {
             return Refused(LinkRefusalKind.Unreadable, $"The folder {shown} cannot be read.");
         }
-        FolderBuild build = FolderBuild.Of(root);
+        FolderBuild build = FolderBuild.Until(root, scope.Stop);
+        if (scope.Shown is { } seen && !(seen.Root is { } was && PathNames.Same(was, root) && seen.System == build.System && seen.EntryFile == build.EntryFile))
+        {
+            return Refused(LinkRefusalKind.Changed, LinkCandidate.Changed);
+        }
         if (build.Problem is { } problem)
         {
             return Refused(LinkRefusalKind.Unreadable, $"{shown} {problem}.");
@@ -111,6 +116,7 @@ internal static class LinkAdmission
         {
             return Refused(LinkRefusalKind.OtherSystem, $"{shown} is taken as {Said(system)}, by its {Shown(entry)}, not as {Said(other)}.");
         }
+        scope.Stop.ThrowIfCancellationRequested();
         if (Wrapper(root, system).FirstOrDefault(file => Folder(file) is var at && (!PathNames.IsUnder(at, opened) || !scope.Trusts(at))) is { } escaping)
         {
             return Refused(LinkRefusalKind.WrapperOutside, $"{Shown(PathNames.Route(escaping, root))} of {shown} leads outside the trusted folder, so its build is not run.");

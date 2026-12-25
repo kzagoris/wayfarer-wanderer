@@ -4,7 +4,11 @@ namespace WayfarerWanderer.Jvm;
 
 /// <summary>A JDK asked for that no JDK on this machine meets: the module that asked (null for the project's own
 /// requirement, which every module without one of its own shares) and what it asked for.</summary>
-public sealed record MissingJdk(string? Module, JdkRequirement Requirement);
+public sealed record MissingJdk(string? Module, JdkRequirement Requirement)
+{
+    /// <summary>What the linked build that asked is called; null for the opened folder's own.</summary>
+    public string? Build { get; init; }
+}
 
 /// <summary>A launch configuration names a JDK no JDK here meets: Run shows the missing-JDK banner for it rather than
 /// starting on another JDK.</summary>
@@ -204,10 +208,11 @@ public sealed class JdkEnvironment
             return string.Empty;
         }
         MissingJdk first = missing[0];
-        string who = first.Requirement.Source == JdkRequirement.GradleDaemon ? "Gradle"
-            : first.Module is null ? "The project"
-            : first.Requirement.Source == JdkRequirement.Launch ? $"The run configuration '{first.Module}'"
-            : $"Module '{first.Module}'";
+        string of = first.Build is { } build ? $" of {build}" : string.Empty;
+        string who = first.Requirement.Source == JdkRequirement.GradleDaemon ? first.Build is { } its ? $"Gradle for {its}" : "Gradle"
+            : first.Module is null ? first.Build is { } linked ? $"The linked build {linked}" : "The project"
+            : first.Requirement.Source == JdkRequirement.Launch ? $"The run configuration '{first.Module}'{of}"
+            : $"Module '{first.Module}'{of}";
         string more = missing.Count > 1 ? $", and {missing.Count - 1} more" : string.Empty;
         return $"{who} needs {first.Requirement.Describe()}{more}. No installed JDK matches.";
     }
