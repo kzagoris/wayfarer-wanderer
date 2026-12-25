@@ -1,6 +1,8 @@
 package wayfarer.host;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -40,6 +42,15 @@ class ImportReportsTest {
         reports.step("Evaluating the build with Gradle 9.7.1");
         assertEquals(List.of("Starting Gradle", "Configure project :b", "Evaluating the build with Gradle 9.7.1"),
                 sent.stream().map(step -> ((Protocol.StepTaken) step).step().text()).toList());
+    }
+
+    @Test
+    void aStepInGradlesOwnWordsKeepsNoPassword() {
+        List<Object> sent = new ArrayList<>();
+        new ImportReports(sent::add, () -> 0).status("Download http://someone:hunter2@127.0.0.1:59403/kept/a.pom");
+        String said = ((Protocol.StepTaken) sent.get(0)).step().text();
+        assertFalse(said.contains("hunter2"), said);
+        assertTrue(said.startsWith("Download http://") && said.contains("127.0.0.1:59403/kept/a.pom"), said);
     }
 
     @Test

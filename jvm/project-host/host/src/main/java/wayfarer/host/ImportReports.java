@@ -57,14 +57,17 @@ final class ImportReports {
         operation.addProgressListener((org.gradle.tooling.events.ProgressListener) this::download, EnumSet.of(OperationType.FILE_DOWNLOAD));
     }
 
-    /** The classic description ("Configure project :core"), unless a download speaks for itself; empty says nothing. */
+    /**
+     * The classic description ("Configure project :core"), unless a download speaks for itself; empty says nothing. It may name an
+     * address with its password, which goes no further ({@link Redaction}).
+     */
     void status(String description) {
         synchronized (gate) {
             if (downloading != null || description == null || description.isBlank()) {
                 return;
             }
         }
-        send(new Protocol.ImportStep(description.strip(), null, null), false);
+        send(new Protocol.ImportStep(Redaction.of(description.strip()), null, null), false);
     }
 
     void download(ProgressEvent event) {
