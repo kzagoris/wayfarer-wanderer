@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using System.Reflection;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Passenger.Core;
@@ -889,6 +890,59 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         string? whyNot = await imports.LinkBuildAsync(shown, Cancel);
         if (imports.Links.Count > 0) (await steered.NextAsync()).Fail(new ProjectHostFailed("It broke."));
         Assert.Equal(changed == "nothing" ? (null, 1) : (LinkCandidate.Changed, 0), (whyNot, imports.Links.Count));
+    }
+
+    /// <summary>A kept refusal that nobody put in force before the list was read, as the list did not read then or another window linked the folder since, holds the link all the same.</summary>
+    [Fact]
+    public async Task AKeptRefusalHoldsALinkThatIsFoundInTheList()
+    {
+        await (await OpenedAsync("a", "b")).DisposeAsync();
+        LinkedImports imports = Imports();
+        imports.Refuses = folder => PathNames.Same(folder, In("a"));
+        try
+        {
+            // Both are to be read anew, the refused one first; the opened folder's own model is kept.
+            foreach (string link in new[] { "a", "b" }) Pom(In(link), "<project><!-- another --></project>");
+            Task<WorkspaceSnapshot?> opening = imports.OpenAsync(Cancel);
+            await AnswerAsync(In("b"));
+            await opening.WaitAsync(Soon, Cancel);
+            await UntilAsync(imports, In("b"), one => one.Condition == BuildCondition.Current);
+            await UntilAsync(imports, In("a"), one => one.Condition == BuildCondition.Untrusted);
+        }
+        finally
+        {
+            WorkspaceTrust.ForgetAlone(In("a"));
+        }
+    }
+
+    /// <summary>A link trusted alone inside a refused folder stays trusted alone as the app starts, though the refusal around it was forgotten since: its repository is asked of.</summary>
+    [AvaloniaFact]
+    public void TrustForOneFolderStaysItsOwnOnceTheRefusalAroundItIsForgotten()
+    {
+        Directory.CreateDirectory(In(".git"));
+        string a = In("a"), inner = In("a", "inner");
+        FieldInfo folders = typeof(WorkspaceTrust).GetField("folders", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object? before = folders.GetValue(null);
+        StateStore store = StateStore.Open(Path.Combine(state, "alone"));
+        try
+        {
+            store.Trust.Set(new TrustState { Untrusted = [a] }.WithAlone(inner).Forgotten(a));
+            store.Release();
+            store = StateStore.Open(Path.Combine(state, "alone"));
+            folders.SetValue(null, TrustedFolders.None);
+            EditorWindow.TrustKept(store);
+            Assert.Equal((true, false, false), (WorkspaceTrust.Trusts(inner), WorkspaceTrust.Trusts(a), WorkspaceTrust.Trusts(root)));
+            // Trusted by itself from then on, it is trusted with its repository, as any folder is.
+            store.Trust.Set(store.Trust.Value.With(inner));
+            folders.SetValue(null, TrustedFolders.None);
+            EditorWindow.TrustKept(store);
+            Assert.True(WorkspaceTrust.Trusts(root));
+        }
+        finally
+        {
+            store.Release();
+            folders.SetValue(null, before);
+        }
     }
 
     /// <summary>In a Git repository, whose top is trusted: a refusal and its return, from Settings and as the app starts, are of the one folder.</summary>

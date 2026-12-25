@@ -13,11 +13,14 @@ public sealed record TrustState : IStateDocument<TrustState>
 
     public IReadOnlyList<string> Untrusted { get; init; } = [];
 
+    /// <summary>Those among <see cref="Trusted"/> that are trusted by themselves (<see cref="WithAlone"/>), and never with the Git repository around them.</summary>
+    public IReadOnlyList<string> Alone { get; init; } = [];
+
     public static IReadOnlyList<Action<JsonObject>> Upgrades { get; } = [StateStore.Unversioned];
 
-    public static IReadOnlyList<string> Sets => [nameof(Trusted), nameof(Untrusted)];
+    public static IReadOnlyList<string> Sets => [nameof(Trusted), nameof(Untrusted), nameof(Alone)];
 
-    public TrustState Clamped() => this with { Trusted = Folders(Trusted), Untrusted = Folders(Untrusted) };
+    public TrustState Clamped() => this with { Trusted = Folders(Trusted), Untrusted = Folders(Untrusted), Alone = Folders(Alone) };
 
     /// <summary>Whether the person answered for a folder: it, or one above it, was trusted or opened without trusting.</summary>
     public bool Answered(string folder) => Trusted.Concat(Untrusted).Any(f => PathNames.Within(folder, f));
@@ -31,6 +34,7 @@ public sealed record TrustState : IStateDocument<TrustState>
     {
         Trusted = [.. Trusted.Where(f => !PathNames.Within(f, trusted)), trusted],
         Untrusted = [.. Untrusted.Where(f => !PathNames.Within(f, trusted))],
+        Alone = [.. Alone.Where(f => !PathNames.Within(f, trusted))],
     };
 
     /// <summary>The state with one folder trusted, and no answer for another folder changed, one under it neither. It is kept by itself only where no answer around it trusts it already.</summary>
@@ -38,7 +42,7 @@ public sealed record TrustState : IStateDocument<TrustState>
     {
         TrustState next = this with { Untrusted = [.. Untrusted.Where(f => !PathNames.Same(f, trusted))] };
         return Trusted.Any(f => PathNames.Within(trusted, f)) && !next.Untrusted.Any(f => PathNames.Within(trusted, f)) ? next
-            : next with { Trusted = [.. Trusted.Where(f => !PathNames.Same(f, trusted)), trusted] };
+            : next with { Trusted = [.. Trusted.Where(f => !PathNames.Same(f, trusted)), trusted], Alone = [.. Alone.Where(f => !PathNames.Same(f, trusted)), trusted] };
     }
 
     /// <summary>The state with a folder opened without trusting.</summary>
@@ -52,6 +56,7 @@ public sealed record TrustState : IStateDocument<TrustState>
     {
         Trusted = [.. Trusted.Where(f => !PathNames.Same(f, folder))],
         Untrusted = [.. Untrusted.Where(f => !PathNames.Same(f, folder))],
+        Alone = [.. Alone.Where(f => !PathNames.Same(f, folder))],
     };
 
     private static IReadOnlyList<string> Folders(IReadOnlyList<string>? folders) =>

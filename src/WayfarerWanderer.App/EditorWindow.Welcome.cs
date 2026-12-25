@@ -409,8 +409,8 @@ public sealed partial class EditorWindow
     public static void TrustKept(StateStore state)
     {
         TrustState answers = state.Trust.Value;
-        // One trusted within a refused one was trusted alone (WithAlone), and not with the repository around it.
-        string[] alone = [.. answers.Trusted.Where(f => answers.Untrusted.Any(no => PathNames.IsUnder(f, no)))];
+        // One trusted alone (WithAlone) is trusted so again, and not with the repository around it; so is one within a refused one.
+        string[] alone = [.. answers.Trusted.Where(f => answers.Alone.Contains(f, PathNames.Comparer) || answers.Untrusted.Any(no => PathNames.IsUnder(f, no)))];
         string[] trusted = [.. answers.Trusted.Except(alone, PathNames.Comparer)];
         if (trusted.Length > 0)
         {

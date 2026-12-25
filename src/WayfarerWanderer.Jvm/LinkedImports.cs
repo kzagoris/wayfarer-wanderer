@@ -1150,6 +1150,12 @@ public sealed class LinkedImports : IAsyncDisposable
                 without = [.. links.Where(link => link.Session is null)];
             }
         }
+        // Held to a kept refusal here too, before the import of any of them begins: whoever put the refusals in force may have read the list before this one was in it, or while it did not read.
+        string[] refused = [.. added.Select(link => link.Root).Where(folder => Refuses?.Invoke(folder) == true && !WorkspaceTrust.Refuses(folder))];
+        if (refused.Length > 0)
+        {
+            WorkspaceTrust.DeclineAlone(refused);
+        }
         said.ForEach(Say);
         Settle();
         return (without, added);
