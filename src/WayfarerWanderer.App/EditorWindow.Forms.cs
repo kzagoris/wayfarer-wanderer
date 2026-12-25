@@ -201,13 +201,13 @@ public sealed partial class EditorWindow
     /// <summary>What the preview's header says of the form's build: a Maven or Gradle build does not compile forms (as
     /// IntelliJ itself does not when its build is delegated), so the form draws but its fields stay null when run; null
     /// for an IntelliJ project, which compiles them, or for a form outside the open folder.</summary>
-    private string? FormBuildNotice(string? path)
+    internal string? FormBuildNotice(string? path)
     {
         if (path is null || Session is not { } session || !PathNames.IsUnder(path, session.Root))
         {
             return null;
         }
-        JvmBuildSystem? system = session.Snapshot?.BuildSystem ?? BuildSystemByFiles(path, session.Root);
+        JvmBuildSystem? system = ModelAt(path)?.BuildSystem ?? BuildSystemByFiles(path, session.Root);
         string? build = system switch
         {
             JvmBuildSystem.Maven => "Maven",
@@ -258,7 +258,7 @@ public sealed partial class EditorWindow
         {
             return $"{Path.GetFileName(request.Path)} is outside the open folder";
         }
-        WorkspaceSnapshot? snapshot = session.Snapshot;
+        WorkspaceSnapshot? snapshot = ModelAt(request.Path);
         JvmTarget? held = snapshot is null ? null : JvmTarget.OfFile(snapshot, request.Path);
         PreviewTarget target = DrawnOf(session, request.Path, held);
         return FormPreviews.Send(target, snapshot is null || held is null

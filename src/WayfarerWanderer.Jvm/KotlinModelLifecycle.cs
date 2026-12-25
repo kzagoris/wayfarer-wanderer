@@ -28,7 +28,7 @@ public sealed record KotlinModelState(long InForce, long Asked, bool IsWorking, 
 /// <param name="make">Makes the export, as the first model is to be written.</param>
 /// <param name="longest">How long a server may take over one model (<see cref="KotlinServerModel"/>).</param>
 /// <param name="newest">The model the session has now, for when one is asked something before it was given that; null where there is none it may be given.</param>
-internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, TimeSpan? longest = null, Func<WorkspaceImportSession.ModelHold?>? newest = null) : IAsyncDisposable
+internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, TimeSpan? longest = null, Func<WorkspaceHold?>? newest = null) : IAsyncDisposable
 {
     private const int MostGaps = 200, MostWords = 1000;
 
@@ -38,8 +38,8 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         Replaced = "The Kotlin language server was let go.", GivenUp = "Giving the project's model to the Kotlin server was cancelled.",
         Behind = "The project was read again, and the Kotlin language server does not have that model yet.", Older = "The Kotlin language server answers by an older model of the project, so nothing is changed by what it says.";
 
-    /// <summary>A model that was written, and what tells its bytes from others.</summary>
-    private sealed record Told(long Revision, string Print, string? Note, IReadOnlyList<string> Gaps, string? LeftOut);
+    /// <summary>A model that was written, what tells its bytes from others, and the builds it is of.</summary>
+    private sealed record Told(long Revision, string Print, string? Note, IReadOnlyList<string> Gaps, string? LeftOut, WorkspaceHold Of);
 
     private readonly Lock gate = new();
     private readonly SemaphoreSlim turn = new(1);
@@ -54,10 +54,10 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     /// <summary>The last server that was to be started.</summary>
     private object? connecting;
     private CancellationTokenSource? writing;
-    private (WorkspaceImportSession.ModelHold Hold, IReadOnlyDictionary<JvmSourceSetKey, string>? Classes)? given;
+    private (WorkspaceHold Hold, IReadOnlyDictionary<JvmSourceSetKey, string>? Classes)? given;
 
     /// <summary>The model that was given for want of anyone giving it as the server was asked something: whoever comes to give it has that.</summary>
-    private WorkspaceImportSession.ModelHold? caught;
+    private WorkspaceHold? caught;
 
     // Only with the turn: the export; what is in its file; what a server last took; what the last one written waits for; and what tells the bytes a server last refused.
     // A server whose model is current has what is in the file.
@@ -83,10 +83,24 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     {
         get
         {
-            WorkspaceImportSession.ModelHold? hold;
+            WorkspaceHold? hold;
             lock (gate) hold = given?.Hold;
             return hold is { IsReplaced: true };
         }
+    }
+
+    /// <summary>Whether a build of the model last given was unlinked, is in conflict or lost its trust since: the model without it is to be given at once.</summary>
+    public bool HasGone { get { WorkspaceHold? hold; lock (gate) hold = given?.Hold; return hold is { HasGone: true }; } }
+
+    /// <summary>Whether the model last given is of several builds, or of linked ones alone.</summary>
+    public bool HasLinked { get { lock (gate) return given is { Hold.IsAlone: false }; } }
+
+    /// <summary>Whether that is the model last given, whatever became of it: one of the very models of the very builds.</summary>
+    public bool WasGiven(WorkspaceHold hold)
+    {
+        WorkspaceHold? last;
+        lock (gate) last = given?.Hold;
+        return last is not null && last.IsSame(hold);
     }
 
     /// <summary>Why nothing may be changed, nor called free of problems, by what a server says: it has not the newest model of the project. Null where it has.</summary>
@@ -99,6 +113,9 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
 
     /// <summary>Told as a model is in the file and a server is about to be asked to read it, before the last look at whether the project is trusted, or to be started with it, after that look; for tests.</summary>
     internal Action? Asking { get; set; }
+
+    /// <summary>Waited for before a model is written, as for one that takes long to be made; for tests.</summary>
+    internal Func<Task>? Writing { get; set; }
 
     /// <summary>Puts the state together again, with the gate held. What is returned is to be told once it is let go.</summary>
     private Action? Publish()
@@ -139,20 +156,21 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     /// <param name="hold">The model, of <see cref="WorkspaceImportSession.Hold"/>; null where the session has none that may be given.</param>
     /// <param name="classes">The folders of classes compiled of other languages, by their source set.</param>
     /// <param name="cancel">Gives up the wait, and the write; what the server was asked for already it still reads.</param>
-    public Task<KotlinModelState> GiveAsync(WorkspaceImportSession.ModelHold? hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null, CancellationToken cancel = default) => GiveAsync(hold, classes, false, cancel);
+    public Task<KotlinModelState> GiveAsync(WorkspaceHold? hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null, CancellationToken cancel = default) => GiveAsync(hold, classes, false, cancel);
 
-    private async Task<KotlinModelState> GiveAsync(WorkspaceImportSession.ModelHold? hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, bool isCatchingUp, CancellationToken cancel)
+    private async Task<KotlinModelState> GiveAsync(WorkspaceHold? hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, bool isCatchingUp, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        WorkspaceImportSession.ModelHold? last;
+        WorkspaceHold? last;
         lock (gate) last = given?.Hold;
         // Whoever has none looked before that one was accepted. The session is asked without the gate held.
-        bool isLate = hold is null && last?.End == HoldEnd.None, isCaught = false;
+        bool isLate = hold is null && last?.End == HoldEnd.None, isCaught = false, hasGone = last is { HasGone: true };
+        KotlinServerModel? asking = null;
         long revision = 0;
         CancellationTokenSource? before = null, mine = CancellationTokenSource.CreateLinkedTokenSource(cancel, stop.Token);
         Set(() =>
         {
-            WorkspaceImportSession.ModelHold? newest = given?.Hold;
+            WorkspaceHold? newest = given?.Hold;
             if (hold is not null ? newest is not null && hold.IsBefore(newest) : isLate || !ReferenceEquals(newest, last)) return;
             if (hold is not null && caught is { } had && had.IsSame(hold) && newest is not null && newest.IsSame(hold))
             {
@@ -166,6 +184,10 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             (before, writing) = (writing, mine);
             queued++;
             if (hold is not null) given = (hold, classes);
+            // The last linked build went, and the folder has none of its own: nothing is to come that this would be behind of.
+            else if (last is { IsAlone: false }) given = null;
+            // What the server has is of a build that went: that counts no more from here on, however long the next takes.
+            if (hasGone) (inForce, asking) = (0, server);
         });
         if (revision == 0)
         {
@@ -174,6 +196,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             return State;
         }
         Stop(before);
+        asking?.Changing();
         Task run = InTurnAsync(() =>
         {
             lock (gate) queued--;
@@ -183,7 +206,8 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         return State;
     }
 
-    private async Task WhenIdleAsync(CancellationToken cancel)
+    /// <summary>Done once nothing is written or read any more.</summary>
+    public async Task WhenIdleAsync(CancellationToken cancel)
     {
         while (true)
         {
@@ -229,7 +253,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         {
             if (!awaited.Any(one => Directory.Exists(one.Path) || File.Exists(one.Path))) return;
             long revision = 0;
-            (WorkspaceImportSession.ModelHold Hold, IReadOnlyDictionary<JvmSourceSetKey, string>? Classes)? last = null;
+            (WorkspaceHold Hold, IReadOnlyDictionary<JvmSourceSetKey, string>? Classes)? last = null;
             Set(() =>
             {
                 // Another waits for its turn: it reads the disk as it is by then.
@@ -281,18 +305,20 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
 
     // ---- with the turn ------------------------------------------------------------------------------
 
-    private async Task WriteAsync(long revision, WorkspaceImportSession.ModelHold? hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, bool isAgain, CancellationToken cancel)
+    private async Task WriteAsync(long revision, WorkspaceHold? hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, bool isAgain, CancellationToken cancel)
     {
-        string? why = hold is null ? "The project has no model that may be given to the Kotlin server: it was not imported, or it is not trusted." : KotlinWorkspaceExport.Ended(hold.End);
+        string? why = hold is null ? "The project has no model that may be given to the Kotlin server: it was not imported, or it is not trusted." : Ended(hold);
         KotlinServerModel? asking;
         lock (gate) asking = server;
+        // Before anything that takes long.
+        LetGoneGo(asking);
         Told? put = null;
         bool isKnown = false;
         // With all written and nothing in the file yet: from here on it is put there and asked for, or neither.
         string? WhyNot(KotlinWritten made, string print)
         {
             if (!IsLast(revision)) return GivenUp;
-            Told next = new(revision, print, made.Why, Gaps(made.Projection), made.Projection is { } projected ? KotlinLeftOutWords.Of(projected.Gaps) : null);
+            Told next = new(revision, print, made.Why, Gaps(made.Projection), made.Projection is { } projected ? KotlinLeftOutWords.Of(projected.Gaps) : null, hold!);
             awaited = made.Projection?.Awaited ?? [];
             if (isKnown = isAgain && IsKnown(next, asking)) return None;
             lock (gate) asking = server;
@@ -304,6 +330,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         {
             try
             {
+                if (Writing is { } slow) await slow().ConfigureAwait(false);
                 export ??= make();
                 why = Secure();
                 if (why is null)
@@ -311,7 +338,8 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
                     KotlinWritten made = await export.WriteAsync(hold!, classes, WhyNot, cancel).ConfigureAwait(false);
                     if (isKnown) return;
                     if (made.Written) file = put;
-                    else why = made.Why ?? None;
+                    // That a linked build is not trusted is no word on the project.
+                    else why = made.Why == Untrusted && hold!.Over == HoldEnd.None ? Behind : made.Why ?? None;
                 }
             }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested) { why = GivenUp; }
@@ -323,6 +351,8 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         if (why is null && asking is not null) Asking?.Invoke();
         // It gives way to the one that waits, but where it is in the file: that the server may have read already.
         if (why is not null && !IsLast(revision)) return;
+        // A build that went stays in no file that a server is to read, whatever became of the model without it.
+        if (LetGoneGo(asking)) why ??= Behind;
         // What there was to say stands until it is known what becomes of this one.
         if (why is not null || asking is null) Set(() => (shortfall, problem) = (why, asking is null ? null : problem));
         // Asked again right before the server is.
@@ -390,6 +420,16 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     /// <summary>The server has what is in the file.</summary>
     private void Took(KotlinServerModel asking, Told told)
     {
+        // A build of it went as the server read it: it is not kept to be put back, nor in force, and the one without that build is on its way.
+        if (told.Of.HasGone)
+        {
+            LetGoneGo(asking);
+            Set(() =>
+            {
+                if (ReferenceEquals(server, asking)) (inForce, needsRestart, problem, shortfall) = (0, asking.IsSilent, null, Behind);
+            });
+            return;
+        }
         if (taken != told)
         {
             taken = told;
@@ -416,6 +456,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         // It may be reading the file by itself, and have it after that.
         await asking.WhenReadAsync().ConfigureAwait(false);
         if (asking.IsSilent || !IsServer(asking)) return;
+        if (IsLast(revision)) LetGoneGo(asking);
         string? there = export?.Print();
         if (asking.IsCurrent && file is { } has && there == has.Print)
         {
@@ -458,6 +499,11 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             if (late == Untrusted) LetGo();
             return;
         }
+        if (LetGoneGo(asking))
+        {
+            Set(() => (inForce, problem) = (0, Behind));
+            return;
+        }
         KotlinApplied how = await asking.ApplyAsync(++asks).ConfigureAwait(false);
         if (how == KotlinApplied.Superseded) return;
         if (how == KotlinApplied.InForce)
@@ -485,6 +531,17 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         file = null;
     }
 
+    /// <summary>Takes away what is of a build that is none of the workspace's any more, in the file or kept to be put back: neither is for a server then, though the builds that
+    /// are left have one. Whether the file went. The server is not let go: it is given the model of those that are left.</summary>
+    private bool LetGoneGo(KotlinServerModel? asking = null)
+    {
+        if (taken is { Of.HasGone: true }) taken = null;
+        if (file is not { Of.HasGone: true }) return false;
+        Withdraw(asking);
+        Set(() => inForce = 0);
+        return true;
+    }
+
     /// <summary>The project is not trusted any more: neither a file nor a server's answers stay of it.</summary>
     private void LetGo()
     {
@@ -503,10 +560,14 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     /// <summary>Why what is in the file may not be given to a server any more; null where it may. That a newer model was accepted is no reason: it is given in its turn.</summary>
     private string? MayNot()
     {
-        WorkspaceImportSession.ModelHold? hold;
+        WorkspaceHold? hold;
         lock (gate) hold = given?.Hold;
-        return hold is null ? None : hold.End is HoldEnd.Replaced ? null : KotlinWorkspaceExport.Ended(hold.End);
+        // A linked build that went is no reason either: the next model is without it.
+        return hold is null ? None : hold.Over is HoldEnd.Replaced ? null : KotlinWorkspaceExport.Ended(hold.Over);
     }
+
+    /// <summary>Why a hold is not to be written, in words; null where it is.</summary>
+    private static string? Ended(WorkspaceHold hold) => hold.End == HoldEnd.None ? null : KotlinWorkspaceExport.Ended(hold.Over is not HoldEnd.None and var over ? over : HoldEnd.Replaced);
 
     private bool IsServer(KotlinServerModel asking) { lock (gate) return !closed && ReferenceEquals(server, asking); }
 
@@ -581,6 +642,15 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
                     Set(() => shortfall = Untrusted);
                     LetGo();
                     return (null, Untrusted);
+                }
+                if (LetGoneGo())
+                {
+                    Set(() =>
+                    {
+                        if (ReferenceEquals(server, made)) (server, problem) = (null, Behind);
+                    });
+                    made.Close();
+                    return (null, Behind);
                 }
                 long revision;
                 lock (gate) revision = asked;

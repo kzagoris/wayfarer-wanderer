@@ -1,3 +1,9 @@
+using System.Text.Json;
+using Avalonia.Headless.XUnit;
+using ModelContextProtocol.Client;
+using WayfarerWanderer.App.Mcp;
+using WayfarerWanderer.Jvm;
+using WayfarerWanderer.Jvm.Profiling;
 using System.Diagnostics;
 using Passenger.Core;
 using WayfarerWanderer.App;
@@ -7,6 +13,7 @@ namespace WayfarerWanderer.Tests;
 /// <summary>The command line's Model Context Protocol flags: <c>--mcp-attach [PID] [FOLDER]</c> read as Passenger reads it
 /// and refusing every other flag, <c>--no-mcp</c> a window that never lets agents in, and an agent's server leaving its
 /// standard output to the agent, nothing of git's helpers, Velopack or Avalonia started.</summary>
+[Collection(JvmTrustCollection.Name)]
 public class McpLaunchTests
 {
     [Fact]
@@ -320,4 +327,95 @@ public class McpLaunchTests
         }
         return (await output, await error, process.ExitCode);
     }
+
+    /// <summary>What an agent launches of linked builds, by the real wrappers: the program and the test of <c>core (server)</c> and <c>core (desktop)</c> each say the folder, JDK and
+    /// class path of their own build; so does each saved configuration once the window was opened again; and one whose link is gone launches nothing.</summary>
+    [AvaloniaFact]
+    [Trait("Category", "JVM")]
+    public Task AnAgentLaunchesEachLinkedCoreInItsBuildOnItsJdk() => RealBuilds.InAsync(async (root, state) =>
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        int[] jdks = RealBuilds.Jdks();
+        RealBuilds.Make(root, jdks[0], jdks[1]);
+        foreach (string build in new[] { "desktop", "server" }) RealBuilds.Busy(root, build);
+        (string Build, string Other, int Jdk)[] builds = [("server", "desktop", jdks[1]), ("desktop", "server", jdks[0])];
+        EditorWindow window = await RealBuilds.OpenAsync(root, state, link: true, "desktop", "server");
+        try
+        {
+            await using (McpClient agent = await McpWindowTests.ConnectAsync(window))
+            {
+                foreach ((string build, string other, int jdk) in builds)
+                {
+                    (int Own, int Others) before = (RealBuilds.Ran(root, build), RealBuilds.Ran(root, other));
+                    RealBuilds.Is(await RanAsync(agent, $"core ({build}): example.Main"), window.Session!.Linked, root, build, other, jdk);
+                    JsonElement tests = McpWindowTests.Json(await McpWindowTests.CallAsync(agent, McpTools.TestsRun, new() { ["module"] = $"core ({build})", ["filter"] = "example.MainTest" }, Long));
+                    Assert.Equal(1, tests.GetProperty("passed").GetInt32());
+                    RealBuilds.Is(RealBuilds.Said(File.ReadAllText(Path.Combine(root, build, "core", "seen.txt")), "test"), window.Session!.Linked, root, build, other, jdk, "test");
+                    Assert.Equal((true, before.Others), (RealBuilds.Ran(root, build) >= before.Own + 2, RealBuilds.Ran(root, other)));
+                    await ProfiledAsync(agent, build, other, jdk);
+                }
+                string refused = McpWindowTests.Text(await McpWindowTests.Refused(agent, McpTools.Run, new() { ["configuration"] = "core: example.Main" }, Long));
+                Assert.True(refused.Contains("core (desktop)", StringComparison.Ordinal) && refused.Contains("core (server)", StringComparison.Ordinal), refused);
+            }
+            foreach ((string build, _, _) in builds)
+                await window.Session!.Launches.SaveAsync(new JvmLaunchConfiguration { Name = "Mine", Module = "core", MainClass = "example.Main", Owner = RealBuilds.Owner(window.Session.Linked, root, build) }, cancel);
+            await RealBuilds.CloseAsync(window);
+
+            window = await RealBuilds.OpenAsync(root, state, link: false, "desktop", "server");
+            await using McpClient again = await McpWindowTests.ConnectAsync(window);
+            IReadOnlyList<JvmLaunchConfiguration> saved = await window.Session!.Launches.ListAsync(cancel);
+            foreach ((string build, string other, int jdk) in builds)
+            {
+                JvmLaunchConfiguration mine = Assert.Single(saved, one => one.Name == "Mine" && PathNames.Same(one.Owner!.Root, Path.Combine(root, build)));
+                Assert.True((await window.Session.RunAsync(mine, cancel)).ExitCode == 0, string.Join('\n', window.BuildTool.Output));
+                RealBuilds.Is(RealBuilds.Said(McpWindowTests.Text(await McpWindowTests.CallAsync(again, McpTools.Output, new() { ["of"] = "run" }))), window.Session!.Linked, root, build, other, jdk);
+                RealBuilds.Is(await RanAsync(again, $"core ({build}): example.Main"), window.Session!.Linked, root, build, other, jdk);
+            }
+
+            Assert.Null(await RealBuilds.UnlinkAsync(window.Session.Linked, root, "server"));
+            (int, int) ran = (RealBuilds.Ran(root, "desktop"), RealBuilds.Ran(root, "server"));
+            await McpWindowTests.Refused(again, McpTools.Run, new() { ["configuration"] = "core (server): example.Main" }, Long);
+            Assert.NotEqual(0, (await window.Session.RunAsync(saved.Single(one => one.Name == "Mine" && PathNames.Same(one.Owner!.Root, Path.Combine(root, "server"))), cancel)).ExitCode);
+            Assert.Contains("The build in server is not linked now", string.Join('\n', window.BuildTool.Output), StringComparison.Ordinal);
+            Assert.Equal(ran, (RealBuilds.Ran(root, "desktop"), RealBuilds.Ran(root, "server")));
+            RealBuilds.Is(await RanAsync(again, "core: example.Main"), window.Session!.Linked, root, "desktop", "server", jdks[0]);
+        }
+        finally
+        {
+            await RealBuilds.CloseAsync(window);
+        }
+
+        // The program is the build's own, and the recording is that program's: its class and work, and the build's name.
+        async Task ProfiledAsync(McpClient agent, string build, string other, int jdk)
+        {
+            ProjectSession session = window.Session!;
+            JvmProfilingSession? recorded = null;
+            string? file = null;
+            void Ended(JvmProfilingSession recording, string? written) => (recorded, file) = (recording, written);
+            (int Own, int Others) before = (RealBuilds.Ran(root, build), RealBuilds.Ran(root, other));
+            session.ProfilingEnded += Ended;
+            JsonElement profiled = McpWindowTests.Json(await McpWindowTests.CallAsync(agent, McpTools.Profile, new() { ["configuration"] = $"core ({build}): example.Busy" }, Long));
+            await Wait.UntilAsync(() => recorded is not null && !session.IsRunning, "the recording's end", limit: Long);
+            session.ProfilingEnded -= Ended;
+            RealBuilds.Is(RealBuilds.Said(McpWindowTests.Text(await McpWindowTests.CallAsync(agent, McpTools.Output, new() { ["of"] = "run" })), "busy"), session.Linked, root, build, other, jdk);
+            Assert.Equal((before.Own + 1, before.Others), (RealBuilds.Ran(root, build), RealBuilds.Ran(root, other)));
+            Assert.Equal($"Busy ({build})", recorded!.Target);
+            Assert.True(PathNames.Same(file!, profiled.GetProperty("snapshotPath").GetString()!), file);
+            string spots = profiled.GetProperty("hotSpots").GetRawText();
+            Assert.Contains($"{build}Work", spots, StringComparison.Ordinal);
+            Assert.Contains($"{build}/core/src/main/java/example/Busy.java:", spots, StringComparison.Ordinal);
+            Assert.DoesNotContain($"{other}Work", spots, StringComparison.Ordinal);
+            JvmProfileSnapshot profile = await JfrSnapshotReader.ReadAsync(file!, cancel);
+            Assert.Contains(profile.HotSpots, spot => spot.Method.ToString().Contains($"{build}Work", StringComparison.Ordinal));
+        }
+
+        static async Task<RealBuilds.Seen> RanAsync(McpClient agent, string configuration)
+        {
+            JsonElement ran = McpWindowTests.Json(await McpWindowTests.CallAsync(agent, McpTools.Run, new() { ["configuration"] = configuration }, Long));
+            Assert.True(ran.GetProperty("exitCode").GetInt32() == 0, ran.GetRawText());
+            return RealBuilds.Said(ran.GetProperty("output").GetString()!);
+        }
+    });
+
+    private static readonly TimeSpan Long = TimeSpan.FromMinutes(3);
 }

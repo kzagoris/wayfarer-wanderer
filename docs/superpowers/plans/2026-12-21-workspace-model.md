@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A to E (phases 0–11) implemented on 2026-12-21 to 23. Phase 12 is next: see the [handoff](#handoff-from-phase-11-to-phase-12).
+**Status:** Batches A to E (phases 0–11) and phases 12 and 13 of batch F implemented on 2026-12-21 to 25. Phase 14 is next: see the [handoff](#handoff-from-phase-13-to-phase-14).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -169,9 +169,41 @@ Paths below use `Jvm` for `src/WayfarerWanderer.Jvm`, `App` for `src/WayfarerWan
 
 ### Phase 13 — Route linked builds end to end
 
-- [ ] Carry owner identity into saved run and task configurations, test discovery, profile selection, debug, MCP target lookup, project tree and dependency edits. Preserve older unique selectors on load. Reject ambiguous legacy selections with the candidate builds listed. No implicit cross-build dependency by matching coordinates or names.
-- [ ] Qualify server project identities and outputs. Use a single workspace projection where compatible. Isolate incompatible server settings per owner only with demonstrated need and bounded lifetime. Test cross-build navigation with a real declared dependency and its absence. Reapply combined Kotlin and Java views after unlink.
+- [x] Carry owner identity into saved run and task configurations, test discovery, profile selection, debug, MCP target lookup, project tree and dependency edits. Preserve older unique selectors on load. Reject ambiguous legacy selections with the candidate builds listed. No implicit cross-build dependency by matching coordinates or names.
+- [x] Qualify server project identities and outputs. Use a single workspace projection where compatible. Isolate incompatible server settings per owner only with demonstrated need and bounded lifetime. Test cross-build navigation with a real declared dependency and its absence. Reapply combined Kotlin and Java views after unlink.
 - **Exit** — `LinkedBuildTests`, `McpLaunchTests`, `TestRunAndDebugTests`, `LanguageServerModelTests` and `GradleTaskConfigurationTests` demonstrate selected wrapper, directory, JDK and classpath, including duplicate module names, differing JDKs and stale selections. Keep mixed Kotlin links unavailable until phase 11 passes.
+
+#### Phase 13 decisions (written before its code)
+
+**How a selection names its owner.** In memory by `JvmOwnerKey`: `JvmLaunchConfiguration`, `GradleRunConfiguration`, `TestSelector`, `JvmBuildRequest` and `TestCaretTarget` get an owner beside their module, null where none was stated. In files by the link's folder relative to the opened one, with forward slashes (`.` for the opened folder's own build), and its build system. Never an absolute path, so a move of the opened folder and a restart keep it. The folder finds the owner, compared as `PathNames` does. Another build system there is a stale selection, refused in words. Neither the path nor the file's word is authority: the owner is one of the slices there are, or none.
+
+- **Written** for a new selection only while the workspace has a link, so without one a file has the base's very bytes. An owner that was read from a file is kept and written back whether or not its link is there, and is refused as unlinked meanwhile: launch files lie in the project and reach people without the link, and a plain `core` saved after an unlink would run the opened folder's.
+- **An older file, or one without an owner**: with no link, the opened folder's build, as today. With links, the one owner that has the module and main class (for a Gradle task, the one Gradle owner that has its project). Several: refused with the candidate builds listed, the opened folder's own among them, never guessed. None: today's words. A slice without a model counts as "cannot be told", not as "has it not". Loading writes nothing back.
+- **An older Wayfarer with a new file** must never run another build's module of the same name. A launch file of the opened folder's own build keeps its plain `module` with an extra property, which older versions pass over: right, as that is the build they run. One of a link has in `module` words that no build has (`core (linked build //server)`: no name or path that an importer gives has two slashes together) and the plain id in the new property: older versions list it and refuse to run it, by those words. Gradle runs of links are kept in a file of their own beside `gradle-runs.json`, versioned, which older versions neither show nor write over; the selected id stays in the old file, where an unknown one is none.
+
+**What a selection runs with.** Resolved once to an owner and its `JvmTarget`, whose snapshot is the slice's. Wrapper, folder, JDK, classpath, trust, import wait and staleness are asked of that slice, and again just before a process starts. A stale or retained slice works on and says so, as today. Failed, conflict, untrusted, unlinked and still importing without a model each refuse in words of their own.
+
+**Labels** (chosen by the user). The linked folder in brackets, `core · Main (server)`, only where two builds would otherwise read alike; the opened folder's own build by its folder name. Refusal: `Which 'core' is meant cannot be told. 2 builds have it: desktop (Gradle), server (Maven). Choose it again.` An agent may give a name as it is labelled (`core (server)`), and refusals to it list those labels: no tool gets a new parameter for it. Where the opened folder's name is also a link's path, its label is `(opened folder)`.
+
+**Running work** (chosen by the user).
+
+| | Program, debug session, tests that run | Build under way before its program starts | Run again |
+| --- | --- | --- | --- |
+| Unlinked or in conflict | go on, and the Run window says so | cancelled | refused with the reason |
+| Trust in the link or the opened folder taken back | stopped | stopped | refused with the reason |
+
+A test run that the build tool itself runs is a test run from the moment its tool starts. So is a Gradle task that a person named, as it may be a program (`:run`): it goes on after an unlink, and a build that Wayfarer asked for is cancelled. An attached program is not Wayfarer's to end: trust lost detaches from it. A stale or failed reload ends nothing. Trust counts as lost if it was at any moment since the start (`WorkspaceTrust.Watch`), given again since or not. A link lies in the opened folder, whose trust covers it, so a link alone loses it only by `WorkspaceTrust.Decline`, which nothing in the window calls yet: tests do. What runs keeps the snapshot it was started with, for its sources and frames.
+
+**Shared builds** (chosen by the user). Two links whose models share a third build stay in conflict, the later losing. A build and a module have one owner. A source folder outside both builds may still be in sets of two owners, which is no conflict: such a file is run, tested or debugged only by a selection that names the owner, and is refused with the candidates otherwise, as `JvmFileOwners.WhyNotRun` does within one build. Two linked projects that share a `common` build are not supported yet: in [to do](../../todo.md).
+
+**Servers.** One Java and one Kotlin server, each with one projection of all slices that have a model. No per-JDK or per-level server, as both are per project in a projection; a second server only where a test shows two owners' settings cannot stand together.
+- The opened folder's own projects keep their names, byte for byte. A linked project is `<plain name>@<folder>`, `@` being in no plain name; where the folder's text had to be changed for a name, a hash of the folder is always added, never by who came first. So no link renames another owner's project.
+- Project entries are made within one owner. Between owners there is one only where the build itself says so: an entry whose path is an output or artifact that another owner's model declares as its own. Equal coordinates, names or a jar in a repository never make one.
+- Kotlin: the opened folder's route decides. In one IntelliJ builds, the server reads that itself, and Kotlin of links is left out, saying so. A link IntelliJ builds is left out of a given model, saying so.
+
+**Order.** The hold of several owners is a `LinkedWorkspace` with each shown slice's own `ModelHold`. It is before another by workspace revision; the same where it has the same holds, so a change of health alone writes nothing again; replaced as soon as any session accepted another model or the set of shown owners is another; and ended by the first of its holds that is closed or untrusted. An owner that goes makes a next hold without it: it ends no server while another owner is left. With no link it is the opened session's `ModelHold` alone, as at the base. Revisions and sessions' own numbers are never compared.
+
+**Second opinion.** Passenger's own answers were read before the code (a local checkout of October 2026): one server for all, relative project paths and refusing what is gone agree with the above. It takes the first of two equal names and the nearest project folder for a shared file, both guesses, so neither was taken over. An owner kept after an unlink, names as labelled for agents, files of two owners and trust watched from the start came of that reading.
 
 ### Phase 14 — Expose link management and sync status
 
@@ -299,7 +331,7 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
 | D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
 | E | Done | Phases 10–11, reviewed once each. The Kotlin server is given Wayfarer's model on Gradle and Maven, multiplatform and Android among them, and evaluates no build. Projects IntelliJ builds itself stay on the server's own import. See the handoffs below. |
-| F | Phase 12 written | Reviewed once, 15 findings fixed. Links have no UI and nothing reads them but tests. Two failures and dubbo are open: see the handoff below. Next: phase 13. |
+| F | Phases 12–13 written | Reviewed once each, 15 and 25 findings, all answered. Runs, debug, profile, tests, Gradle tasks, dependency edits, MCP and both language servers follow the owner of what was picked. Links still have no UI. See the handoffs below. Next: phase 14. |
 | G | Pending | Requires completed consumer and link migrations. |
 
 ### Handoff from batch A to batch B
@@ -605,3 +637,23 @@ Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seve
 **Not verified** — Two evaluations that both await their merge (turns forbid it); a folder swapped between the last look and the build tool's own read; Linux and macOS.
 
 **Calibration** — Steps 11, 35, 21, 26 and 52 minutes, review 5, fixing 30, 26, 34 and 23, gate 83: nine agents, 21–36 calls, 172–276k average and 227–360k peak context, 68M cache reads. The review found 15 blocking: all fixed.
+
+### Handoff from phase 13 to phase 14
+
+**Base / commit** — on `2f4b112b`, "Route linked builds end to end". Host protocol 6, cache 13. Rollback: revert that commit alone; `linked-gradle-runs.json` then lies unread, and launch files of links are refused as in no project.
+
+**Works** — One way in: `WorkSelection` to `LinkedImports.SelectedAsync` to `SelectedBuild` (snapshot, `Now`, `WhyNotEdit`). `SelectionOwners` resolves names, `OwnerName` labels them. Each server has one projection of all owners. Unlinked behaviour is pinned to the base's values.
+
+**Phase 14 meets**
+- `LinkAsync`, `UnlinkAsync`, `ReloadAsync(owner)`, `Standings` and `Labels` are there; no user can reach them.
+- Project Structure opens on a link only from its module's row. The missing-JDK banner knows the opened build alone.
+- With links, a damaged `gradle-runs.json` blocks Run until it is mended; closing with links may wait 10 s for a command to end.
+- Refresh Problems rereads the opened build alone. All limits: [to do](../../todo.md).
+
+**Changed without links** — Stop pressed as a debug's compile ends starts nothing now.
+
+**Tests** — Full: 3,780 passed, 152 skipped, 1 failed. Real servers: 617 passed, 4 skipped, 3 failed. jadx and dubbo passed. Two failures were races in new tests, mended after the run and green with their class; the signpost timing and `RelatedSymbolsTests` pass alone.
+
+**Not verified** — Linux and macOS; two real windows at once; a real previewer losing trust; the wrapper in `LanguageServerModelTests` (it starts none).
+
+**Calibration** — 22 agents: 17 step parts of about 15–40 minutes where not interrupted; review 11; fixing 25, 18, 16, 22, 37; gate 81. 14–66 calls, 127–295k average and 170–398k peak context, about 112M cache reads.

@@ -38,6 +38,9 @@ internal sealed class KotlinStandIn
     /// <summary>Whether a server never says what became of a model of these libraries.</summary>
     public Func<string, bool> IsSilentOn { get; set; } = _ => false;
 
+    /// <summary>Told of the libraries of each model a server reads.</summary>
+    public Action<string>? Read { get; set; }
+
     /// <summary>What it says as it imports, and of a model it refuses: a build's own words, for all the IDE knows.</summary>
     public string Says { get; set; } = "bad library";
 
@@ -85,6 +88,7 @@ internal sealed class KotlinStandIn
             {
                 using JsonDocument file = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(folder, "workspace.json"), cancel));
                 has = string.Join(',', file.RootElement.GetProperty("libraries").EnumerateArray().Select(library => library.GetProperty("name").GetString()!.Split(':')[1]));
+                Read?.Invoke(has);
             }
             bool isRefused = has != "own" && Refuses(has);
             lock (servers) servers[at] = (transport, isRefused ? null : has);
@@ -102,9 +106,10 @@ internal sealed class KotlinStandIn
 /// <param name="imports">What imports it.</param>
 /// <param name="server">The server to start, asked at each start; the installed one where null.</param>
 /// <param name="options">How its model is kept; as usual where null.</param>
-internal sealed class KotlinOfSession(string root, WorkspaceImportSession imports, Func<KotlinServerInstall>? server = null, KotlinModelOptions? options = null) : IAsyncDisposable
+/// <param name="linked">The project with the builds linked in it; null for the one session.</param>
+internal sealed class KotlinOfSession(string root, WorkspaceImportSession imports, Func<KotlinServerInstall>? server = null, KotlinModelOptions? options = null, LinkedImports? linked = null) : IAsyncDisposable
 {
-    private readonly JvmLanguageSession session = new(root, "", null, (_, _) => throw new InvalidOperationException("Nothing asks for a server here."), _ => null, _ => null, imports) { KotlinServer = server, KotlinModelOptions = options };
+    private readonly JvmLanguageSession session = new(root, "", null, (_, _) => throw new InvalidOperationException("Nothing asks for a server here."), _ => null, _ => null, imports) { KotlinServer = server, KotlinModelOptions = options, Linked = linked };
 
     public Task<JvmLanguageClient> StartAsync(string? state, CancellationToken cancel) => session.StartKotlinAsync(state, cancel);
 

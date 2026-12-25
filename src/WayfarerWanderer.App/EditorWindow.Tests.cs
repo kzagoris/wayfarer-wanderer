@@ -24,6 +24,9 @@ internal sealed record TestCaretTarget(TestSelector? Selector, string? MainClass
     /// <summary>The source set of the file a main class is in; empty where it was not begun from one.</summary>
     public string SourceSet { get; init; } = string.Empty;
 
+    /// <summary>The build the module is of, where that was stated: one of several in the opened folder.</summary>
+    public JvmOwnerKey? Owner { get; init; }
+
     /// <summary>Why nothing of the file or module it was begun from can be run (<see cref="JvmFileOwners.WhyNotRun"/>); null where it can.</summary>
     public string? WhyNot { get; init; }
 }
@@ -38,7 +41,7 @@ public sealed partial class EditorWindow
     internal ContextMenu? RunMarkMenu { get; private set; }
 
     /// <summary>Where the tests asked for were found in the sources, in the snapshot they were found in, against the file's stamp.</summary>
-    private readonly Dictionary<(string Module, string SourceSet, string ClassName, string MethodName), (WorkspaceSnapshot? Of, string Path, int Line, DateTime Written)> resolvedTestCases = [];
+    private readonly Dictionary<(JvmOwnerKey? Owner, string Module, string SourceSet, string ClassName, string MethodName), (WorkspaceSnapshot? Of, string Path, int Line, DateTime Written)> resolvedTestCases = [];
 
     private CancellationTokenSource? sourceOfTest;
 
@@ -85,14 +88,14 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        WorkspaceSnapshot? snapshot = session.Snapshot;
-        string root = session.Root;
+        WorkspaceSnapshot? snapshot = ModelOf(session, chosen.Owner);
+        string root = snapshot?.Root ?? session.Root;
         Func<string, string?> open = OpenSourcesNow();
-        var key = (chosen.Module ?? string.Empty, chosen.SourceSet ?? string.Empty, chosen.ClassName.Replace('$', '.'), chosen.BaseMethodName);
+        var key = (chosen.Owner, chosen.Module ?? string.Empty, chosen.SourceSet ?? string.Empty, chosen.ClassName.Replace('$', '.'), chosen.BaseMethodName);
         (string Path, int Line)? kept = resolvedTestCases.TryGetValue(key, out var had) && ReferenceEquals(had.Of, snapshot) ? (had.Path, had.Line) : null;
         (string Path, int Line, DateTime Written)? found = snapshot is null ? await Task.Run(Look, cancel) : await SourceScan.RunAsync(snapshot, Look, cancel);
         cancel.ThrowIfCancellationRequested();
-        if (Session != session || !ReferenceEquals(session.Snapshot, snapshot))
+        if (Session != session || !ReferenceEquals(ModelOf(session, chosen.Owner), snapshot))
         {
             return null;
         }
@@ -102,7 +105,7 @@ public sealed partial class EditorWindow
             return null;
         }
         // What was found in a model that is gone keeps it in memory no longer.
-        if (resolvedTestCases.Values.Any(one => !ReferenceEquals(one.Of, snapshot)))
+        if (resolvedTestCases.Any(one => !ReferenceEquals(one.Value.Of, snapshot) && !ReferenceEquals(one.Value.Of, ModelOf(session, one.Key.Owner))))
         {
             resolvedTestCases.Clear();
         }
@@ -150,6 +153,12 @@ public sealed partial class EditorWindow
             return null;
         }
         JvmFileOwners? owners = OwnersOf(mark.Path);
+        if (owners is null && session.Linked.HasLinks)
+        {
+            // Of no build that is known, so no build's result is its.
+            return null;
+        }
+        JvmOwnerKey? build = BuildOf(mark.Path).Build?.Owner;
         // Results name a module by its id: of a file of one of two modules of an id none is known. Of a file that several sets have, the first of them it ran in.
         bool Known(JvmModule module) => owners.Snapshot.Only(module.Id) is not null;
         return owners is not { All.Count: > 0 } ? owners?.Module is { } around && !Known(around) ? null : Of(owners?.Module?.Id, null)
@@ -157,8 +166,8 @@ public sealed partial class EditorWindow
 
         TestOutcome? Of(string? module, string? set) => mark.Kind switch
         {
-            RunMarkKind.TestMethod => session.TestOutcomeFor(mark.ClassName, mark.MethodName ?? string.Empty, module, set),
-            RunMarkKind.TestClass => session.TestOutcomeForClass(mark.ClassName, module, set),
+            RunMarkKind.TestMethod => session.TestOutcomeFor(mark.ClassName, mark.MethodName ?? string.Empty, module, set, build),
+            RunMarkKind.TestClass => session.TestOutcomeForClass(mark.ClassName, module, set, build),
             _ => null,
         };
     }
@@ -175,7 +184,8 @@ public sealed partial class EditorWindow
         debug.Click += (_, _) => StartMark(mark, LaunchMode.Debug);
         MenuItem profile = new() { Header = $"Profile '{mark.Label}'" };
         profile.Click += (_, _) => StartMark(mark, LaunchMode.Profile);
-        if ((WhyNotProfile() ?? (Session?.Snapshot is { } snapshot ? WhyNotProfileTarget(snapshot, TargetForMark(snapshot, mark)) : null)) is { } refused)
+        (SelectedBuild? of, string? whyNoBuild) = BuildOf(mark.Path);
+        if ((WhyNotProfile() ?? whyNoBuild?.TrimEnd('.') ?? (of is not null ? WhyNotProfileTarget(of.Snapshot, Stating(of, TargetForMark(of.Snapshot, mark))) : null)) is { } refused)
         {
             profile.IsEnabled = false;
             ToolTip.SetTip(profile, refused);
@@ -215,23 +225,23 @@ public sealed partial class EditorWindow
     /// asked for with <see cref="ResolveCaretTargetAsync"/>.</summary>
     internal TestCaretTarget? ResolveCaretTarget()
     {
-        if (Session?.Snapshot is not { } snapshot)
+        if (Session is null)
         {
             return null;
         }
         if (ExplorerHasKeys() && Explorer.Selected?.Path is { } chosen)
         {
-            return KnownTargetForPath(snapshot, chosen, Explorer.Selected.Kind == Shell.Explorer.NodeKind.Folder);
+            return TargetIn(chosen, snapshot => KnownTargetForPath(snapshot, chosen, Explorer.Selected.Kind == Shell.Explorer.NodeKind.Folder));
         }
         if (SourcePath is { } path && Path.GetExtension(path).ToLowerInvariant() is ".java" or ".kt" or ".kts")
         {
             RunMarks.Rescan();
             if (RunMarks.AtCaret(Editor.CaretPosition.Line) is { } mark)
             {
-                return TargetForMark(snapshot, mark);
+                return TargetIn(path, snapshot => TargetForMark(snapshot, mark));
             }
         }
-        return ActiveTests(snapshot);
+        return ActiveTests();
     }
 
     /// <summary>As <see cref="ResolveCaretTarget"/>, with the files an Explorer row holds read now, off the window's thread. A model that is another by then
@@ -240,18 +250,18 @@ public sealed partial class EditorWindow
     internal async Task<TestCaretTarget?> ResolveCaretTargetAsync(CancellationToken cancel)
     {
         UiThread.Check();
-        if (Session is not { Snapshot: { } snapshot } session || !ExplorerHasKeys() || Explorer.Selected?.Path is not { } chosen)
+        if (Session is not { } session || !ExplorerHasKeys() || Explorer.Selected?.Path is not { } chosen || BuildOf(chosen).Build is not { } of)
         {
             return ResolveCaretTarget();
         }
         bool folder = Explorer.Selected.Kind == Shell.Explorer.NodeKind.Folder;
-        TestCaretTarget? target = await LookForTargetAsync(snapshot, chosen, folder, cancel);
+        TestCaretTarget? target = Stating(of, await LookForTargetAsync(of.Snapshot, chosen, folder, cancel));
         cancel.ThrowIfCancellationRequested();
         if (Session != session)
         {
             throw new OperationCanceledException("The folder is another now.");
         }
-        return ReferenceEquals(session.Snapshot, snapshot) ? target
+        return ReferenceEquals(BuildOf(chosen).Build?.Snapshot, of.Snapshot) ? target
             : CannotRun($"The project changed while {Path.GetFileName(chosen)} was looked at. Run it again.");
     }
 
@@ -274,10 +284,22 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The tests a run with nothing chosen is of: the open file's module's, which may have none, and with no file open those of the first module that
-    /// has any. A file of no module has none.</summary>
-    private TestCaretTarget? ActiveTests(WorkspaceSnapshot snapshot) =>
-        SourcePath is { } path ? snapshot.Modules.Count == 0 ? null : JvmFileOwners.Of(snapshot, path).Module is { } own ? OfModule(snapshot, own) : InNoModule(path)
-            : (snapshot.Modules.FirstOrDefault(HasTests) ?? snapshot.Modules.FirstOrDefault()) is { } first ? OfModule(snapshot, first) : null;
+    /// has any, of the opened folder's own build before the one linked build that has one. A file of no module has none.</summary>
+    internal TestCaretTarget? ActiveTests()
+    {
+        if (SourcePath is { } path)
+        {
+            return TargetIn(path, snapshot => snapshot.Modules.Count == 0 ? null : JvmFileOwners.Of(snapshot, path).Module is { } own ? OfModule(snapshot, own) : InNoModule(path));
+        }
+        IReadOnlyList<SelectedBuild> builds = Session!.Linked.Builds;
+        SelectedBuild[] having = [.. builds.Where(build => build.Snapshot.Modules.Any(HasTests))];
+        if (having is [{ IsLink: true }, _, ..])
+        {
+            return CannotRun($"Several builds have tests: {string.Join(", ", having.Select(build => build.Called))}. Open a file of the one that is meant.");
+        }
+        return (builds.FirstOrDefault(build => build.Snapshot.Modules.Any(HasTests)) ?? builds.FirstOrDefault(build => build.Snapshot.Modules.Count > 0)) is { Snapshot: { } its } of
+            ? Stating(of, OfModule(its, its.Modules.FirstOrDefault(HasTests) ?? its.Modules[0])) : null;
+    }
 
     /// <summary>Whether a module has a set of tests with code, whatever it is called.</summary>
     internal static bool HasTests(JvmModule module) => module.SourceSets.Count == 0 ? module.SourceRoots.Any(root => SourceScan.HoldsTests(module, null, root.Kind))
@@ -445,10 +467,14 @@ public sealed partial class EditorWindow
     private string RunTestsTitleNow(bool debug) =>
         ResolveCaretTarget()?.Label is { } label ? $"{(debug ? "Debug" : "Run")} '{label}'" : debug ? "Debug Tests" : "Run Tests";
 
-    private string? WhyNotTests() =>
+    private string? WhyNotTests() => WhyNotTestsNow() ?? (((ExplorerHasKeys() ? Explorer.Selected?.Path : null) ?? SourcePath) is { } path ? BuildOf(path).WhyNot : null);
+
+    private string? WhyNotAllTests() => WhyNotTestsNow() ?? ProjectBuild().WhyNot;
+
+    private string? WhyNotTestsNow() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning ? "A build or run is under way"
-        : session.WhyNoBuild;
+        : WhyNoBuilds(session);
 
     private CancellationTokenSource? runUntilFailureCancel;
 
@@ -476,10 +502,10 @@ public sealed partial class EditorWindow
             WhyNot = WhyNotRerunFailedTests,
             Words = ["Rerun failed", "Run failed tests again"],
         });
-        Actions.Add(new EditorAction(EditorActions.RunAllTests, "Run All Tests", () => WhyNotTests() is null,
+        Actions.Add(new EditorAction(EditorActions.RunAllTests, "Run All Tests", () => WhyNotAllTests() is null,
             RunAllTestsNow)
         {
-            WhyNot = WhyNotTests,
+            WhyNot = WhyNotAllTests,
             Words = ["Run all", "All tests"],
         });
         Actions.Add(new EditorAction(EditorActions.StopTests, "Stop Tests", () => WhyNotStopTests() is null,
@@ -499,14 +525,26 @@ public sealed partial class EditorWindow
     private string? WhyNotRerunTests() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning || session.IsTestRunActive ? "A build or run is under way"
-        : session.LastTestSelector is null ? "No tests have run yet"
-        : null;
+        : session.LastTestSelector is not { } last ? "No tests have run yet"
+        : session.Linked.Selected(WorkSelection.Of(last)).WhyNot;
 
     private string? WhyNotRerunFailedTests() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning || session.IsTestRunActive ? "A build or run is under way"
-        : session.LastTestCases.Any(test => test.Outcome == TestOutcome.Failed) ? null
+        : session.LastTestCases.Any(test => test.Outcome == TestOutcome.Failed) ? WhyNoneRunsAgain(session)
         : "No failed tests in the last run";
+
+    /// <summary>Why none of the failed tests can be run again; null where the build of one of them can. What of the others cannot is told as they are run.</summary>
+    private static string? WhyNoneRunsAgain(ProjectSession session)
+    {
+        string? first = null;
+        foreach ((JvmOwnerKey? owner, string? module) in session.LastTestCases.Where(test => test.Outcome == TestOutcome.Failed).Select(test => (test.Owner, test.Module)).Distinct())
+        {
+            if (owner is null || session.Linked.Selected(WorkSelection.OfModule(owner, module ?? string.Empty)).WhyNot is not { } whyNot) return null;
+            first ??= whyNot;
+        }
+        return first;
+    }
 
     private string? WhyNotStopTests() =>
         Session is null && !IsRunUntilFailureActive ? Refusals.NoFolder
@@ -517,7 +555,7 @@ public sealed partial class EditorWindow
     private string? WhyNotRunUntilFailure() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning || session.IsTestRunActive ? "A build or run is under way"
-        : session.WhyNoBuild is { } none ? none
+        : WhyNoBuilds(session) is { } none ? none
         : session.LastTestSelector is null && ResolveCaretTarget() is var target && target?.Selector is null
             ? target?.WhyNot?.TrimEnd('.') ?? "Run a test first, or place the caret in a test"
         : null;
@@ -528,16 +566,18 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        StartTarget(LaunchMode.Run, new TestCaretTarget(selector, null, selector.Module, null));
+        StartTarget(LaunchMode.Run, new TestCaretTarget(selector, null, selector.Module, null) { Owner = selector.Owner });
     }
 
     /// <summary>Rerun Failed Tests: every method that failed in the last run, as one multi-target selector per module.</summary>
     private async Task RerunFailedTestsAsync()
     {
-        if (Session is not { } session || session.Snapshot is not { } snapshot)
+        if (Session is not { } session || session.Linked.Builds is not [var any, ..])
         {
             return;
         }
+        // The opened folder's own, for what states no build; in a folder without one what ran states its own.
+        WorkspaceSnapshot snapshot = session.Snapshot ?? any.Snapshot;
         List<JunitCase> failed = [.. session.LastTestCases.Where(test => test.Outcome == TestOutcome.Failed)];
         if (failed.Count == 0)
         {
@@ -546,21 +586,24 @@ public sealed partial class EditorWindow
         // One task runs the tests of one source set: each failed test is run of the module and set it ran of. What is gone is said to be, and what is not known of
         // a result is refused, unless there is only the one module.
         string ModuleOf(JunitCase test) => test.Module is { Length: > 0 } ran ? ran : session.LastTestSelector?.Module is { Length: > 0 } asked ? asked
-            : snapshot.Modules is [var only] ? only.Id : string.Empty;
-        string SetOf(string module, JunitCase test) => JvmTarget.SetRan(JvmTarget.Named(snapshot, module).Module, test.SourceSet ?? session.LastTestSelector?.SourceSet) ?? string.Empty;
-        List<IGrouping<(string Module, string Set), JunitCase>> groups =
+            : SelectionOwners.OfLink(session.Linked, OwnerOf(test)) is null && snapshot.Modules is [var only] ? only.Id : string.Empty;
+        // A test of a linked build is run again of that build, by its own model and build system.
+        JvmOwnerKey? OwnerOf(JunitCase test) => test.Owner ?? session.LastTestSelector?.Owner;
+        string SetOf(string module, JunitCase test) => (test.SourceSet ?? session.LastTestSelector?.SourceSet) is var ran && SelectionOwners.OfLink(session.Linked, OwnerOf(test)) is { } link
+            ? SelectionOwners.SetRan(session.Linked, link, module, ran) ?? string.Empty : JvmTarget.SetRan(JvmTarget.Named(snapshot, module).Module, ran) ?? string.Empty;
+        List<IGrouping<(JvmOwnerKey? Owner, string Module, string Set), JunitCase>> groups =
         [
             .. failed.Select(test => (Case: test, Module: ModuleOf(test)))
-                .GroupBy(test => (test.Module, SetOf(test.Module, test.Case)), test => test.Case),
+                .GroupBy(test => (OwnerOf(test.Case), test.Module, SetOf(test.Module, test.Case)), test => test.Case),
         ];
         if (groups.Count == 1)
         {
-            IGrouping<(string Module, string Set), JunitCase> only = groups[0];
+            IGrouping<(JvmOwnerKey? Owner, string Module, string Set), JunitCase> only = groups[0];
             TestTarget[] targets = [.. only
                 .GroupBy(test => (test.ClassName, MethodName: test.BaseMethodName))
                 .Select(each => new TestTarget(each.Key.ClassName, each.Key.MethodName))];
-            TestSelector selector = TestSelector.ForTargets(snapshot.BuildSystem, only.Key.Module, targets) with { SourceSet = only.Key.Set };
-            await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, only.Key.Module, null));
+            TestSelector selector = TestSelector.ForTargets(only.Key.Owner?.System ?? snapshot.BuildSystem, only.Key.Module, targets) with { SourceSet = only.Key.Set, Owner = only.Key.Owner };
+            await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, only.Key.Module, null) { Owner = only.Key.Owner });
             return;
         }
         List<JunitCase> combined = [];
@@ -568,16 +611,16 @@ public sealed partial class EditorWindow
         int exitCode = 0;
         bool wasCancelled = false;
         TestSelector? lastSelector = null;
-        foreach (IGrouping<(string Module, string Set), JunitCase> group in groups)
+        foreach (IGrouping<(JvmOwnerKey? Owner, string Module, string Set), JunitCase> group in groups)
         {
             TestTarget[] targets = [.. group
                 .GroupBy(test => (test.ClassName, MethodName: test.BaseMethodName))
                 .Select(each => new TestTarget(each.Key.ClassName, each.Key.MethodName))];
-            TestSelector selector = TestSelector.ForTargets(snapshot.BuildSystem, group.Key.Module, targets) with { SourceSet = group.Key.Set };
+            TestSelector selector = TestSelector.ForTargets(group.Key.Owner?.System ?? snapshot.BuildSystem, group.Key.Module, targets) with { SourceSet = group.Key.Set, Owner = group.Key.Owner };
             lastSelector = selector;
             try
             {
-                await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, group.Key.Module, null));
+                await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, group.Key.Module, null) { Owner = group.Key.Owner });
             }
             catch (OperationCanceledException)
             {
@@ -607,12 +650,15 @@ public sealed partial class EditorWindow
     /// <summary>Run All Tests: every test in the workspace (the root build runs each module's tests).</summary>
     private void RunAllTestsNow()
     {
-        if (Session?.Snapshot is not { } snapshot)
+        (SelectedBuild? of, string? whyNot) = ProjectBuild();
+        if (of is not null)
         {
-            return;
+            StartTarget(LaunchMode.Run, Stating(of, new TestCaretTarget(TestSelector.ForModule(of.Snapshot.BuildSystem, string.Empty), null, string.Empty, null)));
         }
-        TestSelector selector = TestSelector.ForModule(snapshot.BuildSystem, string.Empty);
-        StartTarget(LaunchMode.Run, new TestCaretTarget(selector, null, string.Empty, null));
+        else if (whyNot is not null)
+        {
+            SayWhyNotRun(whyNot);
+        }
     }
 
     private void StopTestsNow()
@@ -760,12 +806,7 @@ public sealed partial class EditorWindow
 
     private void StartMark(RunMark mark, LaunchMode mode)
     {
-        if (Session?.Snapshot is not { } snapshot)
-        {
-            return;
-        }
-        TestCaretTarget? target = TargetForMark(snapshot, mark);
-        StartTarget(mode, target);
+        StartTarget(mode, TargetIn(mark.Path, snapshot => TargetForMark(snapshot, mark)));
     }
 
     private void StartTarget(LaunchMode mode, TestCaretTarget? target)
@@ -788,7 +829,7 @@ public sealed partial class EditorWindow
 
     private async Task StartTargetAsync(LaunchMode mode, TestCaretTarget? target)
     {
-        if (Session is not { } session || session.Snapshot is not { } snapshot || target is null)
+        if (Session is not { } session || target is null || session.Linked.Builds.Count == 0 && target.Owner is null)
         {
             return;
         }
@@ -806,10 +847,10 @@ public sealed partial class EditorWindow
         }
         if (target.MainClass is { } mainClass)
         {
-            await RunMainTargetAsync(session, snapshot, target, mainClass, mode);
+            await RunMainTargetAsync(session, target, mainClass, mode);
             return;
         }
-        if (snapshot.BuildSystem == JvmBuildSystem.Idea)
+        if ((target.Owner?.System ?? session.Snapshot?.BuildSystem) == JvmBuildSystem.Idea)
         {
             StatusText = "IntelliJ projects have no Maven or Gradle JUnit runner";
             return;
@@ -835,17 +876,19 @@ public sealed partial class EditorWindow
 
     /// <summary>Runs (or debugs, or profiles) a <c>main</c> target: the saved configuration for its class, else one made for it
     /// named as IntelliJ names it (the class's own name) and saved.</summary>
-    private async Task RunMainTargetAsync(ProjectSession session, WorkspaceSnapshot snapshot, TestCaretTarget target, string mainClass, LaunchMode mode)
+    private async Task RunMainTargetAsync(ProjectSession session, TestCaretTarget target, string mainClass, LaunchMode mode)
     {
-        (JvmModule? module, string? whyNot) = ModuleOf(snapshot, target);
-        if (module is null)
+        // The build as it is by now: what was chosen of it is started of no other.
+        (SelectedBuild? of, string? whyNot) = target.Owner is null ? (session.Linked.Builds.FirstOrDefault(build => !build.IsLink), null) : session.Linked.Selected(WorkSelection.OfModule(target.Owner, target.ModuleId));
+        JvmModule? module = null;
+        if (of is not null) (module, whyNot) = ModuleOf(of.Snapshot, target);
+        if (of is null || module is null)
         {
-            ToolDock.ShowBehind(ToolWindowIds.Build);
-            BuildTool.Reset();
-            BuildTool.AppendError(whyNot!);
+            SayWhyNotRun(whyNot ?? $"No build here has {mainClass}.");
             return;
         }
-        JvmLaunchConfiguration configuration = await MainConfigurationAsync(session, snapshot, module, mainClass, target.SourceSet);
+        WorkspaceSnapshot snapshot = of.Snapshot;
+        JvmLaunchConfiguration configuration = await MainConfigurationAsync(session, snapshot, module, mainClass, target.SourceSet, target.Owner);
         await ShellReady.Landed;
         if (Session != session)
         {
@@ -866,6 +909,7 @@ public sealed partial class EditorWindow
         {
             ToolDock.ShowBehind(ToolWindowIds.Debug);
             DebugTool.Console.Reset();
+            lastOfBuild = configuration.Owner is null ? null : configuration;
             await session.DebugAsync(configuration);
         }
         else
@@ -874,7 +918,7 @@ public sealed partial class EditorWindow
         }
     }
 
-    private static async Task<JvmLaunchConfiguration> MainConfigurationAsync(ProjectSession session, WorkspaceSnapshot snapshot, JvmModule module, string mainClass, string sourceSet)
+    private static async Task<JvmLaunchConfiguration> MainConfigurationAsync(ProjectSession session, WorkspaceSnapshot snapshot, JvmModule module, string mainClass, string sourceSet, JvmOwnerKey? owner)
     {
         JvmLaunchConfiguration created = new()
         {
@@ -882,9 +926,10 @@ public sealed partial class EditorWindow
             Module = module.Id,
             MainClass = mainClass,
             SourceSet = sourceSet,
+            Owner = owner,
             WorkingDirectory = module.Root,
         };
-        if (JvmTarget.Saved(await session.Launches.ListAsync(), snapshot, created) is { } found)
+        if (JvmTarget.Saved(await session.Launches.ListAsync(), snapshot, created, session.Linked) is { } found)
         {
             return found;
         }

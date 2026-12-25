@@ -214,10 +214,12 @@ public sealed partial class EditorWindow
 
     private string? WhyNotProfileCurrent() =>
         WhyNotProfile()
+        ?? WhyNotChosenRun()?.TrimEnd('.')
         ?? (SelectedGradleRun() is not null ? "A Gradle task configuration runs its own programs: choose a main class, or use Attach Profiler"
-            : Session!.Snapshot is not { } snapshot ? Session.WhyNoBuild
-            : CurrentLaunch() is not { } launch ? "No main class was found in this workspace"
-            : WhyNotCurrentFile()?.TrimEnd('.') ?? WhyNotProfileLaunch(snapshot, launch));
+            : Session is { IsTrusted: true, Linked.HasLinks: true } && WhyNotCurrentFile() is { } refused ? refused.TrimEnd('.')
+            : Session!.Linked.Builds.Count == 0 ? Session.WhyNoBuild
+            : CurrentRun() is not var (of, launch) ? "No main class was found in this workspace"
+            : WhyNotCurrentFile()?.TrimEnd('.') ?? WhyNotProfileLaunch(of.Snapshot, launch));
 
     /// <summary>Why a main class cannot be profiled as it is launched: by the configuration saved for it, where one is.</summary>
     private string? WhyNotProfileLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration launch) =>
@@ -226,7 +228,7 @@ public sealed partial class EditorWindow
     /// <summary>Why a <c>main</c>, a test class or a test method cannot be profiled, whatever else the window does.</summary>
     private string? WhyNotProfileTarget(WorkspaceSnapshot snapshot, TestCaretTarget? target) =>
         target?.WhyNot is { } whyNot ? whyNot.TrimEnd('.')
-        : target?.MainClass is { } main ? WhyNotProfileLaunch(snapshot, new JvmLaunchConfiguration { Module = target.ModuleId, MainClass = main, SourceSet = target.SourceSet })
+        : target?.MainClass is { } main ? WhyNotProfileLaunch(snapshot, new JvmLaunchConfiguration { Module = target.ModuleId, MainClass = main, SourceSet = target.SourceSet, Owner = target.Owner })
         : target?.Selector is { } selector ? JvmProfilingLaunch.WhyNotTests(snapshot, selector)
         : null;
 
@@ -234,9 +236,10 @@ public sealed partial class EditorWindow
     private string? WhyNotProfileHere() =>
         WhyNotProfile()
         ?? (!Session!.IsTrusted ? null
-            : Session.Snapshot is not { } snapshot ? Session.WhyNoBuild ?? "The project is not imported yet"
+            : Session.Linked.Builds.Count == 0 ? Session.WhyNoBuild ?? "The project is not imported yet"
             : ProfileHereTarget() is not { } target ? "Place the caret in a main method, a test method or a test class"
-            : WhyNotProfileTarget(snapshot, target));
+            : target.WhyNot is { } whyNot ? whyNot.TrimEnd('.')
+            : ModelOf(Session, target.Owner) is { } snapshot ? WhyNotProfileTarget(snapshot, target) : "The project is not imported yet");
 
     /// <summary>What the caret is in that runs in one JVM: a <c>main</c>, or one test class or method.</summary>
     private TestCaretTarget? ProfileHereTarget() =>
@@ -250,6 +253,7 @@ public sealed partial class EditorWindow
         UiThread.Check();
         ToolDock.ShowBehind(ToolWindowIds.Profiler);
         lastLaunch = LaunchMode.Profile;
+        lastOfBuild = configuration.Owner is null ? null : configuration;
         RunTool.Console.Reset();
         ProfilingCoordinator.Launch running = session.StartProfile(configuration, preset, cancel);
         UpdateToolbar();
@@ -335,7 +339,7 @@ public sealed partial class EditorWindow
                 string snapshot = await session.SnapshotProfilingAsync();
                 if (Session == session && session.Profiling == recorded)
                 {
-                    await OpenProfileSnapshotAsync(snapshot);
+                    await OpenRecordingAsync(snapshot, null, session.BuildRecorded(recorded));
                 }
                 break;
             // What ends a recording has its file opened as the recording's end is heard of (FollowProfiling).

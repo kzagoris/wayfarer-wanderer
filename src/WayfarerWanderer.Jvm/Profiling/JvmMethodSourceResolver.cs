@@ -61,6 +61,10 @@ public sealed class JvmMethodSourceResolver
     {
     }
 
+    /// <summary>One over several builds, for a method that may be of any: it is in as many files as they have for it.</summary>
+    public static JvmMethodSourceResolver OfAll(IReadOnlyList<WorkspaceSnapshot> snapshots, string workspaceRoot, JvmSymbolLookup? symbols = null) =>
+        new([.. snapshots.SelectMany(snapshot => Roots(snapshot, null))], [.. snapshots.SelectMany(Outputs)], symbols, workspaceRoot);
+
     public JvmMethodSourceResolver(IReadOnlyList<string> sourceRoots, IReadOnlyList<string> outputDirs, JvmSymbolLookup? symbols = null)
         : this(sourceRoots, outputDirs, symbols, null)
     {

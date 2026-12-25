@@ -4,12 +4,14 @@ using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.Jvm;
 using FileLink = WayfarerWanderer.App.Shell.ToolWindows.FileLink;
 using FolderLink = WayfarerWanderer.App.Shell.ToolWindows.FolderLink;
 using LibraryLink = WayfarerWanderer.App.Shell.ToolWindows.LibraryLink;
 using LinkTarget = WayfarerWanderer.App.Shell.ToolWindows.LinkTarget;
 using ProgramFileLink = WayfarerWanderer.App.Shell.ToolWindows.ProgramFileLink;
+using SeveralFilesLink = WayfarerWanderer.App.Shell.ToolWindows.SeveralFilesLink;
 using ConsoleWebLink = WayfarerWanderer.App.Shell.ToolWindows.WebLink;
 using TerminalPanel = WayfarerWanderer.App.Shell.Terminal.TerminalPanel;
 
@@ -45,16 +47,18 @@ public sealed partial class EditorWindow
     /// <summary>Makes a links finder for a console or the terminal: frames are found under the open folder's source
     /// roots (the snapshot's modules once it is read, the customary layouts before), relative paths under the folders
     /// <see cref="ConsoleFolders"/> names, and a class neither holds is resolved through <see cref="ResolveConsoleClassAsync"/>.</summary>
-    private WayfarerWanderer.App.Shell.ToolWindows.ConsoleLinks MakeConsoleLinks(bool filePaths, TerminalPanel? panel = null)
+    private WayfarerWanderer.App.Shell.ToolWindows.ConsoleLinks MakeConsoleLinks(bool filePaths, TerminalPanel? panel = null, Func<JvmOwnerKey?>? wrote = null)
     {
+        JvmOwnerKey? Wrote() => panel is null ? wrote?.Invoke() ?? Session?.WorkedOn : LinkAround(panel.ActiveFolder);
         WayfarerWanderer.App.Shell.ToolWindows.ConsoleLinks links = new()
         {
             FilePaths = filePaths,
             Remote = () => panel?.ActiveTab?.Elsewhere == true,
-            SourceRoots = ConsoleSourceRoots,
-            Folders = () => panel?.ActiveTab?.Elsewhere == true ? [] : ConsoleFolders(panel),
-            TrustedFolders = WorkspaceFolders,
-            ResolveClass = (name, file, cancel) => ResolveConsoleClassAsync(name, file, cancel),
+            SourceRoots = () => ConsoleSourceRoots(Wrote()),
+            Folders = () => panel?.ActiveTab?.Elsewhere == true ? [] : ConsoleFolders(panel, Wrote()),
+            TrustedFolders = () => WorkspaceFolders(null),
+            ResolveClass = (name, file, cancel) => ResolveConsoleClassAsync(name, file, cancel, wrote: Wrote),
+            OfEachBuild = files => OfEachBuild(files, Wrote()),
         };
         consoleLinksAttached.Add(links);
         return links;
@@ -63,7 +67,17 @@ public sealed partial class EditorWindow
     /// <summary>Attaches a links finder to a Run or Debug console and routes its clicks to <see cref="OpenConsoleLink"/>.</summary>
     private void AttachConsoleLinks(ProgramConsole console)
     {
-        console.AttachLinks(MakeConsoleLinks(filePaths: false));
+        // What a program wrote stays its build's while another build is worked on.
+        JvmOwnerKey? wrote = null;
+        WayfarerWanderer.App.Shell.ToolWindows.ConsoleLinks links = MakeConsoleLinks(filePaths: false, wrote: () => wrote);
+        console.Started += (_, _) =>
+        {
+            JvmOwnerKey? now = Session?.WorkedOn;
+            if (SelectionOwners.Same(wrote, now)) return;
+            wrote = now;
+            links.Forget();
+        };
+        console.AttachLinks(links);
         console.View.LinkClicked += (_, target) => OpenConsoleLink(target);
     }
 
@@ -84,13 +98,37 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The snapshot's module source roots; before a model is read, the customary Maven and Gradle layouts
-    /// under the open folder, so a frame in terminal output links while the import is still running.</summary>
-    private IReadOnlyList<string> ConsoleSourceRoots()
+    /// <summary>The builds there are, the one that wrote what is read first: two may have a class of one name, and what is shown is that one's.</summary>
+    private IReadOnlyList<SelectedBuild> ConsoleBuilds(JvmOwnerKey? wrote) => Session is { } session
+        ? [.. session.Linked.Builds.OrderByDescending(build => build.Owner is not null && SelectionOwners.Same(build.Owner, wrote))] : [];
+
+    /// <summary>The linked build whose folder a terminal is in, the innermost; null for none, as in the opened folder any build may be run.</summary>
+    private JvmOwnerKey? LinkAround(string? folder) => folder is null || Session is not { Linked.HasLinks: true } session ? null
+        : session.Linked.Builds.Where(build => build.IsLink && PathNames.Within(PathNames.Canonical(folder), build.Snapshot.Root)).MaxBy(build => build.Snapshot.Root.Length)?.Owner;
+
+    /// <summary>Of files that have one class, the first of each build; null where nothing is linked or the build that wrote its name is known.</summary>
+    private IReadOnlyList<string>? OfEachBuild(IReadOnlyList<string> files, JvmOwnerKey? wrote) => Session is not { Linked.HasLinks: true } session
+        || wrote is not null && session.Linked.Builds.Any(build => SelectionOwners.Same(build.Owner, wrote)) ? null
+        : [.. files.DistinctBy(file => session.Linked.BuildOfFile(file).Build?.Snapshot.Root ?? string.Empty, PathNames.Comparer)];
+
+    /// <summary>Lists the file of each build that has a class, where nothing tells which is meant: none is opened by itself.</summary>
+    private async Task ListSeveralAsync(SeveralFilesLink link)
     {
-        if (Session?.Snapshot is { } snapshot)
+        long generation = WorkspaceGeneration;
+        List<SearchMatch> rows = await ToSearchMatchesAsync([.. link.Files.Select(file => (file, link.Position, link.Position.Line, link.Position.Column + 1))], semanticLifetime.Token);
+        if (WorkspaceGeneration != generation || closing) return;
+        FindTool.ShowUsages($"'{link.ClassName}'", rows, Session?.Root);
+        ToolDock.Show(ToolWindowIds.Find);
+        StatusText = $"{link.Files.Count} builds have '{link.ClassName}', and which is meant cannot be told: choose it in Find";
+    }
+
+    /// <summary>The snapshots' module source roots; before a model is read, the customary Maven and Gradle layouts
+    /// under the open folder, so a frame in terminal output links while the import is still running.</summary>
+    internal IReadOnlyList<string> ConsoleSourceRoots(JvmOwnerKey? wrote = null)
+    {
+        if (ConsoleBuilds(wrote ?? Session?.WorkedOn) is { Count: > 0 } builds)
         {
-            return [.. snapshot.Modules.SelectMany(m => m.SourceRoots).Select(r => r.Path)
+            return [.. builds.SelectMany(build => build.Snapshot.Modules).SelectMany(m => m.SourceRoots).Select(r => r.Path)
                 .Where(p => !string.IsNullOrEmpty(p)).Distinct(PathNames.Comparer)];
         }
         if (Session?.Root is not { } root)
@@ -108,7 +146,7 @@ public sealed partial class EditorWindow
 
     /// <summary>Trusted workspace folders (the open folder and its module roots), excluding output-derived
     /// terminal directories such as OSC 7.</summary>
-    private IReadOnlyList<string> WorkspaceFolders()
+    private IReadOnlyList<string> WorkspaceFolders(JvmOwnerKey? wrote)
     {
         List<string> folders = [];
         void Add(string? folder)
@@ -118,11 +156,14 @@ public sealed partial class EditorWindow
                 folders.Add(folder);
             }
         }
+        IReadOnlyList<SelectedBuild> builds = ConsoleBuilds(wrote);
+        // A path that a link's program wrote is of its folder before the opened one's.
+        if (wrote is not null && builds is [{ IsLink: true } first, ..] && SelectionOwners.Same(first.Owner, wrote)) Add(first.Snapshot.Root);
         Add(Session?.Root);
-        if (Session?.Snapshot is { } snapshot)
+        foreach (SelectedBuild build in builds)
         {
-            Add(snapshot.Root);
-            foreach (JvmModule module in snapshot.Modules)
+            Add(build.Snapshot.Root);
+            foreach (JvmModule module in build.Snapshot.Modules)
             {
                 Add(module.Root);
             }
@@ -133,7 +174,7 @@ public sealed partial class EditorWindow
     /// <summary>Where a relative path is looked for, in order: the Terminal's active folder first (the folder
     /// its shell reported by OSC 7, else the tab's starting folder), then the open folder and each module's
     /// folder. Null and empty folders are skipped, each once.</summary>
-    private IReadOnlyList<string> ConsoleFolders(TerminalPanel? panel)
+    private IReadOnlyList<string> ConsoleFolders(TerminalPanel? panel, JvmOwnerKey? wrote)
     {
         List<string> folders = [];
         void Add(string? folder)
@@ -144,7 +185,7 @@ public sealed partial class EditorWindow
             }
         }
         Add(panel?.ActiveFolder);
-        foreach (string folder in WorkspaceFolders())
+        foreach (string folder in WorkspaceFolders(wrote))
         {
             Add(folder);
         }
@@ -209,7 +250,7 @@ public sealed partial class EditorWindow
 
     /// <summary>The source of a class a console names, as the running servers know it; null where none does. One a person <paramref name="isAsked"/> for throws instead where the Kotlin
     /// server has no answer yet.</summary>
-    private async Task<LinkTarget?> ResolveConsoleClassAsync(string className, string file, CancellationToken cancel, bool isAsked = false)
+    private async Task<LinkTarget?> ResolveConsoleClassAsync(string className, string file, CancellationToken cancel, bool isAsked = false, Func<JvmOwnerKey?>? wrote = null)
     {
         (List<JvmLanguageClient> clients, _, CancellationToken lifetime) = await CaptureConsoleClientsAsync();
         if (clients.Count == 0 || lifetime.IsCancellationRequested || cancel.IsCancellationRequested)
@@ -263,8 +304,8 @@ public sealed partial class EditorWindow
                     notYet ??= error as KotlinAnswerNotCurrentException;
                     continue;
                 }
-                LinkTarget? found = ConsoleClassTarget(answer, className, file);
-                if (found is FileLink)
+                LinkTarget? found = ConsoleClassTarget(answer, className, file, files => AmongBuilds(files, className, wrote?.Invoke() ?? Session?.WorkedOn));
+                if (found is FileLink or SeveralFilesLink)
                 {
                     return found;
                 }
@@ -278,18 +319,27 @@ public sealed partial class EditorWindow
         return isAsked && notYet is not null ? throw notYet : library;
     }
 
+    /// <summary>Which of the files that name a class alike is meant: that of the build that wrote its name, else each build's; null where nothing is linked.</summary>
+    private LinkTarget? AmongBuilds(IReadOnlyList<string> files, string className, JvmOwnerKey? wrote)
+    {
+        if (Session is not { Linked.HasLinks: true } session) return null;
+        if (OfEachBuild(files, wrote) is { } each) return each.Count > 1 ? new SeveralFilesLink(className, each, default) : null;
+        return files.FirstOrDefault(file => SelectionOwners.Same(session.Linked.BuildOfFile(file).Build?.Owner, wrote)) is { } its ? new FileLink(its, default) : null;
+    }
+
     /// <summary>A <c>workspace/symbol</c> answer's place for <paramref name="className"/>: a file on disk as a
     /// <see cref="FileLink"/> at the origin (the frame's line is put in by the finder), a <c>jdt://</c> or other
     /// library address as a <see cref="LibraryLink"/>, or null where no symbol names that class. An inner class
     /// (<c>Outer$Inner</c>) matches its container's member, and a Kotlin facade (<c>GreetingKt</c>) the name without
     /// its <c>Kt</c> in the same package.</summary>
-    internal static LinkTarget? ConsoleClassTarget(JsonElement answer, string className, string file)
+    internal static LinkTarget? ConsoleClassTarget(JsonElement answer, string className, string file, Func<IReadOnlyList<string>, LinkTarget?>? among = null)
     {
         if (answer.ValueKind != JsonValueKind.Array)
         {
             return null;
         }
         FileLink? bestFile = null;
+        List<string> alike = [];
         int bestFileScore = 0;
         LibraryLink? library = null;
         int libraryScore = 0;
@@ -314,8 +364,14 @@ public sealed partial class EditorWindow
             {
                 // A file address a share's, device's or automounted path names is not a target at all:
                 // <see cref="FoundPaths.OfFileAddress"/> refuses it, and it is not reconstructed here.
-                if (FoundPaths.OfFileAddress(uri) is { } path && score > bestFileScore)
+                if (FoundPaths.OfFileAddress(uri) is { } path && score >= bestFileScore)
                 {
+                    if (score == bestFileScore)
+                    {
+                        alike.Add(path);
+                        continue;
+                    }
+                    alike = [path];
                     bestFile = new FileLink(path, default);
                     bestFileScore = score;
                 }
@@ -329,7 +385,7 @@ public sealed partial class EditorWindow
         // An exact qualified match beats a looser one in either kind; a file beats a library at the same score.
         if (bestFile is not null && (library is null || bestFileScore >= libraryScore))
         {
-            return bestFile;
+            return alike.Count > 1 && among?.Invoke(alike) is { } meant ? meant : bestFile;
         }
         return library ?? (LinkTarget?)bestFile;
     }
@@ -409,6 +465,9 @@ public sealed partial class EditorWindow
             case FileLink file:
                 NavigateTo(file.Path, file.Position);
                 break;
+            case SeveralFilesLink several:
+                IdeErrors.Observe(ListSeveralAsync(several));
+                break;
             case LibraryLink library:
                 IdeErrors.Observe(OpenLibraryLinkAsync(library));
                 break;
@@ -478,6 +537,9 @@ public sealed partial class EditorWindow
                             NavigateTo(file.Path, new TextPosition(line, 0));
                         }
                         return;
+                    case SeveralFilesLink several:
+                        await ListSeveralAsync(several with { Position = new TextPosition(line, 0) });
+                        return;
                     case LibraryLink resolved:
                         uri = resolved.Uri;
                         break;
@@ -545,7 +607,7 @@ public sealed partial class EditorWindow
         CancellationToken lifetime = semanticLifetime.Token;
         int request = workspaceRequest;
         string? root = Session?.Root;
-        IReadOnlyList<string> trusted = WorkspaceFolders();
+        IReadOnlyList<string> trusted = WorkspaceFolders(null);
         string full = path;
         if (!Path.IsPathFullyQualified(path) && !Path.IsPathRooted(path))
         {

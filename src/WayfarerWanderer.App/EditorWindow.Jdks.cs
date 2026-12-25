@@ -198,7 +198,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        await Explorer.UpdateAsync(session.Snapshot);
+        await MarkExplorerAsync(session);
         if (Session != session || lifetime.IsCancellationRequested)
         {
             return;
@@ -207,12 +207,17 @@ public sealed partial class EditorWindow
         {
             ReloadLanguageModels(snapshot, restartJava: retryJava);
         }
+        else if (retryJava && session.Snapshot is null && HasModelFor(session, "java"))
+        {
+            UnawaitedWork.Observe(RestartJavaAfterImportAsync(semanticLifetime.Token));
+        }
         ShowMissingJdks();
     }
 
     /// <summary>Project Structure, at <paramref name="page"/> (and on the Modules page at <paramref name="module"/>, by its
-    /// <paramref name="key"/> where that is known); what it changed is imported again as it closes.</summary>
-    public async Task ShowProjectStructureAsync(string? page = null, string? module = null, JvmModuleKey? key = null)
+    /// <paramref name="key"/> where that is known); what it changed is imported again as it closes. Of the opened folder's own build, or
+    /// of a linked one where <paramref name="of"/> is one: its files are edited then, and it alone is imported again.</summary>
+    public async Task ShowProjectStructureAsync(string? page = null, string? module = null, JvmModuleKey? key = null, SelectedBuild? of = null)
     {
         if (Session is not { } session)
         {
@@ -223,7 +228,14 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        ProjectStructureDialog dialog = new(session.Root, session.Snapshot, page, module, key) { OpenFile = OpenSource };
+        if (of is { IsLink: true })
+        {
+            ProjectStructureDialog its = new(of.Snapshot.Root, of.Snapshot, page, module, key) { OpenFile = OpenSource, WhyNotEdit = of.WhyNotEditAsShown };
+            if (await ShowStructure(its) && Session == session && session.IsTrusted) await session.Linked.ReloadAsync(of.Owner!);
+            return;
+        }
+        SelectedBuild? own = session.Linked.HasLinks ? session.Linked.Builds.FirstOrDefault(build => !build.IsLink) : null;
+        ProjectStructureDialog dialog = new(session.Root, own?.Snapshot ?? session.Snapshot, page, module, key) { OpenFile = OpenSource, WhyNotEdit = own is null ? null : own.WhyNotEditAsShown };
         if (await ShowStructure(dialog) && Session == session && session.IsTrusted)
         {
             await ImportAgainAsync(session);

@@ -79,10 +79,10 @@ public sealed partial class EditorWindow
     /// main class to run, then a Gradle build's own by name.</summary>
     private IEnumerable<RunOffer> ConfigurationOffers(ProjectSession session)
     {
-        JvmLaunchConfiguration? launch = CurrentLaunch();
-        yield return new RunOffer("Current File", launch is not null && session.Snapshot is { } snapshot ? FormatLaunchLabel(snapshot, launch) : "Run configuration",
-            Configuration: CurrentFileOffer, Refused: launch is null ? session.WhyNoBuild ?? "No main class to run: open a file with a main method" : null);
-        if (session.Snapshot?.BuildSystem != JvmBuildSystem.Gradle)
+        (SelectedBuild Of, JvmLaunchConfiguration Launch)? current = CurrentRun();
+        yield return new RunOffer("Current File", current is { } run ? SelectionOwners.LaunchLabel(session.Linked, run.Of.Snapshot, run.Launch) : "Run configuration",
+            Configuration: CurrentFileOffer, Refused: current is null ? WhyNotCurrentFile()?.TrimEnd('.') ?? WhyNoBuilds(session) ?? "No main class to run: open a file with a main method" : null);
+        if (!HasGradleRuns(session))
         {
             yield break;
         }
@@ -103,11 +103,11 @@ public sealed partial class EditorWindow
         }
         if (chosen?.Configuration is { } id && Session is { } session)
         {
-            if (session.Snapshot?.BuildSystem == JvmBuildSystem.Gradle)
+            if (HasGradleRuns(session))
             {
                 Guid? selected = id == CurrentFileOffer ? null : Guid.Parse(id);
                 // A choice that could not be kept runs nothing: Run would launch the one chosen before.
-                if (session.GradleRuns.Read().Selected != selected && !ChangeGradleRuns(() => session.GradleRuns.Select(selected)))
+                if ((session.GradleRuns.Read().Selected != selected || WhyNotChosenRun() is not null) && !ChangeGradleRuns(() => session.GradleRuns.Select(selected)))
                 {
                     return;
                 }

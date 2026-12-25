@@ -335,7 +335,7 @@ public sealed partial class EditorWindow : Window
         ForgetLeave();
         ResetSemanticSession();
         ResetBreakpoints();
-        jdkExceptions = null;
+        jdkExceptions.Clear();
         ForgetOwners();
         ForgetPlaces();
         ResetOpenDocuments(keepReleaseNotes: previous is null);
@@ -344,6 +344,7 @@ public sealed partial class EditorWindow : Window
         findTool?.Reset();
         CloseInlineDiff();
         lastLaunch = null;
+        lastOfBuild = null;
         ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool, evaluates: WorkspaceImporter, cache: WorkspaceCache);
         opened.DebuggerSettingsProvider = () => SettingsKept.Value;
         Session = opened;
@@ -386,12 +387,13 @@ public sealed partial class EditorWindow : Window
         {
             if (Session == opened && !closing) AskOwnersAgain();
         };
+        FollowLinks(opened);
         opened.SnapshotChanged += () =>
         {
             if (Session != opened) return;
             ForgetConsoleLinks();
             PutImportProblemAway(opened);
-            IdeErrors.Observe(Explorer.UpdateAsync(opened.Snapshot));
+            IdeErrors.Observe(MarkExplorerAsync(opened));
             ShowMissingJdks();
             // The running language servers learn the new model; a failed import leaves them on the last good one.
             if (!opened.IsStale && opened.Snapshot is { } snapshot) ReloadLanguageModels(snapshot);
@@ -437,7 +439,7 @@ public sealed partial class EditorWindow : Window
         }
         await git;
         if (request != workspaceRequest || closing) return;
-        await Explorer.UpdateAsync(opened.Snapshot);
+        await MarkExplorerAsync(opened);
         if (request != workspaceRequest || closing) return;
         ShowMissingJdks();
         // A first start shows Build as the folder opens, unless a bottom window already is; after that the layout kept says
@@ -704,10 +706,13 @@ public sealed partial class EditorWindow : Window
         });
         AddTestActions();
         Actions.Add(new EditorAction(EditorActions.Run, "Run",
-            () => Session is { IsRunning: false } session && (!session.IsImporting || SelectedGradleRun() is null), RunCurrent));
-        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false } && SelectedGradleRun() is null, DebugCurrent)
+            () => Session is { IsRunning: false } session && (!session.IsImporting || SelectedGradleRun() is null) && WhyNotRunOfBuild() is null, RunCurrent)
         {
-            WhyNot = () => SelectedGradleRun() is null ? null : "Gradle task configurations support Run",
+            WhyNot = WhyNotRunOfBuild,
+        });
+        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false } && SelectedGradleRun() is null && WhyNotRunOfBuild() is null, DebugCurrent)
+        {
+            WhyNot = () => SelectedGradleRun() is null ? WhyNotRunOfBuild() : "Gradle task configurations support Run",
         });
         bool CanStop() => TrashWork is not null || Session is { IsRunning: true } or { IsImporting: true };
         Actions.Add(new EditorAction(EditorActions.Stop, "Stop", CanStop, () =>
@@ -745,6 +750,11 @@ public sealed partial class EditorWindow : Window
             UnawaitedWork.Observe(EnsureTrustedAndRunAsync("run", "Run", RunCurrent));
             return;
         }
+        if (WhyNotChosenRun() is { } unread)
+        {
+            SayWhyNotLaunched(unread);
+            return;
+        }
         if (SelectedGradleRun() is { } configuration)
         {
             RunBuild(session => RunGradleConfigurationAsync(session, configuration));
@@ -756,7 +766,8 @@ public sealed partial class EditorWindow : Window
         }
         if (CurrentLaunch() is not { } launch)
         {
-            StatusText = $"{session.WhyNoBuild ?? "No main class was found in this workspace"}.";
+            if (WhyNotCurrentFile() is { } refused) SayWhyNotLaunched(refused);
+            else StatusText = $"{WhyNoBuilds(session) ?? "No main class was found in this workspace"}.";
             return;
         }
         // A launch that compiles first shows Build until the program starts; a build tool's own run (Gradle's

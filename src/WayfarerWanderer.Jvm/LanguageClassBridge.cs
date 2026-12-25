@@ -22,6 +22,10 @@ public sealed class LanguageClassBridge : IDisposable
     private readonly SemaphoreSlim gate = new(1);
     private long generation;
 
+    /// <summary>The server that has the classes, and the folder they are in.</summary>
+    private JvmLanguageClient? givenTo;
+    private string? givenFolder;
+
     public LanguageClassBridge(JvmBuild? build = null, string? cacheRoot = null)
     {
         this.build = build ?? new JvmBuild();
@@ -112,8 +116,12 @@ public sealed class LanguageClassBridge : IDisposable
     /// the same before that is thrown.</summary>
     /// <param name="now">The project's snapshot as it is when asked, for who keeps one: the build does not start for one that was replaced
     /// by another without its sets.</param>
+    /// <param name="beside">Whether the server has the projects of several builds, this one of them: only its own classes are given then, and only where the
+    /// server has not those very ones.</param>
+    /// <param name="compiled">Told once nothing more is compiled, before the server is waited for.</param>
     public async Task<IReadOnlyList<string>> RefreshAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot,
-        Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false, Func<WorkspaceSnapshot?>? now = null)
+        Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false, Func<WorkspaceSnapshot?>? now = null,
+        bool beside = false, Action? compiled = null)
     {
         if (!Applies(snapshot)) return [];
         if (java.BundleProblem is { } problem) throw new InvalidOperationException("Java cannot see other languages' classes: " + problem);
@@ -178,11 +186,14 @@ public sealed class LanguageClassBridge : IDisposable
                 if (!attached.Contains(root, PathNames.Comparer)) attached.Add(root);
             }
 
+            compiled?.Invoke();
             // The folders go with the projects (JdtWorkspaceModel), which the server has once it is ready. Of a snapshot the server
             // has since left for a newer one they are not given: the refresh asked for with that one gives its own.
             await java.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
-            if (java.Snapshot is { } served && JvmLanguageClient.IsOlder(snapshot, served)) return [];
-            bool taken = await java.TakeLanguageClassesAsync(given, cancel).ConfigureAwait(false);
+            if (beside ? !java.HasModelOf(snapshot) : java.Snapshot is { } served && JvmLanguageClient.IsOlder(snapshot, served)) return [];
+            bool taken = beside && ReferenceEquals(java, givenTo) && folder == givenFolder && failed is null
+                || await java.TakeLanguageClassesAsync(given, cancel, beside ? snapshot.Root : null).ConfigureAwait(false);
+            (givenTo, givenFolder) = taken ? (java, folder) : (null, null);
             if (taken)
                 foreach (string old in Directory.EnumerateDirectories(state).Where(path => !PathNames.Same(path, folder)))
                     try { Directory.Delete(old, true); } catch (IOException) { }

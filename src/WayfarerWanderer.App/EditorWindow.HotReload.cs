@@ -57,7 +57,8 @@ public sealed partial class EditorWindow
         {
             return "Open a Gradle project to run it with Compose Hot Reload";
         }
-        if (session.Snapshot is { BuildSystem: not JvmBuildSystem.Gradle })
+        (SelectedBuild Of, JvmLaunchConfiguration Launch)? current = CurrentRun();
+        if ((current?.Of.Snapshot ?? session.Snapshot) is { BuildSystem: not JvmBuildSystem.Gradle })
         {
             return "Compose Hot Reload runs through Gradle";
         }
@@ -65,10 +66,11 @@ public sealed partial class EditorWindow
         {
             return "Something is running: stop it first";
         }
-        if (CurrentLaunch() is not { } launch || session.Snapshot is not { } snapshot || JvmTarget.Named(snapshot, launch.Module).Module is not { } module)
+        if (current is not var (of, launch) || JvmTarget.Named(of.Snapshot, launch.Module).Module is not { } module)
         {
-            return "Open a file with a main function to run it";
+            return (session.Linked.HasLinks ? WhyNotCurrentFile()?.TrimEnd('.') : null) ?? "Open a file with a main function to run it";
         }
+        WorkspaceSnapshot snapshot = of.Snapshot;
         return WhyNotCurrentFile() is { } alike ? alike.TrimEnd('.')
             : !ComposeHotReload.UsesCompose(module) ? $"{module.Name} does not use Compose"
             : JvmTarget.ForLaunch(snapshot, launch with { BuildTask = string.Empty }) is ({ } target, _) ? ComposeHotReload.WhyNot(target, launch.MainClass) : null;
@@ -107,6 +109,7 @@ public sealed partial class EditorWindow
             return;
         }
         lastLaunch = LaunchMode.Run;
+        lastOfBuild = configuration.Owner is null ? null : configuration;
         ShowHotReload("⚡ Starting…");
         try
         {
@@ -116,7 +119,7 @@ public sealed partial class EditorWindow
         {
             // Stopped.
         }
-        catch (Exception notRun) when (notRun is InvalidDataException or LaunchJdkMissingException or TargetChangedException)
+        catch (Exception notRun) when (notRun is InvalidDataException or LaunchJdkMissingException or TargetChangedException or SelectionRefusedException)
         {
             BuildTool.AppendError(notRun.Message);
         }

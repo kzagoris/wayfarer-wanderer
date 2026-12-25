@@ -191,6 +191,7 @@ public sealed partial class ProjectStructureDialog
                     {
                         Try(() =>
                         {
+                            Look();
                             IdeaProjectWriter.SetModuleJdk(iml, name is null ? null : JvmProjectStructure.KeptName(name));
                             Changed = true;
                         });
@@ -278,6 +279,7 @@ public sealed partial class ProjectStructureDialog
     /// <see cref="IdeaProjectWriter.FolderKinds"/>), or unmarks it when null.</summary>
     public void MarkFolder(string iml, string folder, string? kind)
     {
+        Look();
         IdeaProjectWriter.SetSourceFolder(iml, folder, kind);
         Changed = true;
         ShowPage();
@@ -588,6 +590,7 @@ public sealed partial class ProjectStructureDialog
             {
                 end = RemoveButton($"Remove {name} from {module.Name}", () => Try(() =>
                 {
+                    Look();
                     IdeaProjectWriter.RemoveDependency(iml, name);
                     Changed = true;
                     ShowPage();
@@ -604,6 +607,7 @@ public sealed partial class ProjectStructureDialog
     /// <summary>Changes the scope of a module's dependency on a library or another module.</summary>
     public void SetDependencyScope(string iml, string type, string name, string scope)
     {
+        Look();
         IdeaProjectWriter.SetDependencyScope(iml, type, name, scope);
         Changed = true;
     }
@@ -623,6 +627,7 @@ public sealed partial class ProjectStructureDialog
     {
         foreach (string iml in imls)
         {
+            Look();
             IdeaProjectWriter.AddDependency(iml, library, scope);
         }
         Changed = true;
@@ -646,6 +651,7 @@ public sealed partial class ProjectStructureDialog
         {
             foreach (string name in chosen)
             {
+                Look();
                 IdeaProjectWriter.AddDependency(iml, name, scope);
             }
             Changed = true;
@@ -678,6 +684,7 @@ public sealed partial class ProjectStructureDialog
     /// <summary>Adds a Maven library to the project and to a module's dependencies.</summary>
     public void AddMavenLibrary(string iml, string coordinates, bool transitive, string scope, bool sources = false, bool javadoc = false)
     {
+        Look();
         JvmProjectStructure.AddMavenLibrary(root, iml, coordinates, scope, transitive, sources, javadoc);
         Changed = true;
     }
@@ -685,6 +692,7 @@ public sealed partial class ProjectStructureDialog
     /// <summary>Adds a library of jars and folders to the project and to a module's dependencies.</summary>
     public void AddJarsLibrary(string iml, string name, IReadOnlyList<string> paths, string scope)
     {
+        Look();
         JvmProjectStructure.AddJarsLibrary(root, iml, name, paths, scope);
         Changed = true;
     }
@@ -703,6 +711,7 @@ public sealed partial class ProjectStructureDialog
         {
             if (iml is null)
             {
+                Look();
                 added = IdeaProjectWriter.AddMavenLibrary(root, choice.Coordinates, choice.Transitive, choice.Sources, choice.Javadoc).Name;
                 Changed = true;
             }
@@ -731,6 +740,7 @@ public sealed partial class ProjectStructureDialog
         {
             if (iml is null)
             {
+                Look();
                 added = IdeaProjectWriter.AddJarsLibrary(root, name, paths).Name;
                 Changed = true;
             }

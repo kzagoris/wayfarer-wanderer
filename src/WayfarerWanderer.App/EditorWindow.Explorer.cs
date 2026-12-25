@@ -166,12 +166,12 @@ public sealed partial class EditorWindow
                     BuildTool.AppendError(unsaved);
                     return;
                 }
-                IdeErrors.Observe(Session!.BuildModuleAsync(ModuleOf(row)!.Id, "classes"));
+                IdeErrors.Observe(Session!.BuildModuleAsync(ModuleOf(row)!.Id, "classes", owner: BuildAt(row)!.Value.Of.Owner));
             },
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : Session is not { IsTrusted: true } ? "The folder is not trusted"
                 : Session.IsRunning ? "A build or run is under way" : null);
         Row(A.OpenModuleSettings, "Open Module Settings",
-            row => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ModulesPage, ModuleOf(row)!.Id, ModuleOf(row)!.Key)),
+            row => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ModulesPage, ModuleOf(row)!.Id, ModuleOf(row)!.Key, BuildAt(row)!.Value.Of)),
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : null);
         AddExistingItemActions();
         Actions.Registry.Add(new IdeAction(A.SelectOpenedFile, SelectOpenedFileTitle, ExplorerGroup, SelectOpenedFile)
@@ -279,8 +279,22 @@ public sealed partial class EditorWindow
     private ActionContext ExplorerContext() => Actions.Registry.Context().In(ExplorerWindow);
 
     /// <summary>The module whose folder a row is, if the import named one there.</summary>
-    private JvmModule? ModuleOf(ExplorerNode row) => row is { JvmFolder: JvmFolder.Module, Path: { } folder }
-        && Explorer.Tree.ModuleAt(folder) is { } key ? Session?.Snapshot?.Module(key) : null;
+    private JvmModule? ModuleOf(ExplorerNode row) => BuildAt(row)?.Module;
+
+    /// <summary>The module whose folder a row is, with the build that has it: the opened folder's own or a linked one.</summary>
+    private (SelectedBuild Of, JvmModule Module)? BuildAt(ExplorerNode row)
+    {
+        if (row is not { JvmFolder: JvmFolder.Module, Path: { } folder } || Explorer.Tree.ModuleAt(folder) is not { } key) return null;
+        foreach (SelectedBuild build in Session?.Linked.Builds ?? [])
+        {
+            if (build.Snapshot.Module(key) is { } module) return (build, module);
+        }
+        return null;
+    }
+
+    /// <summary>The tree's marks made anew, of the opened folder's own build and of each one linked in it.</summary>
+    private Task MarkExplorerAsync(ProjectSession session) =>
+        Explorer.UpdateAsync(session.Snapshot, [.. session.Linked.Builds.Where(build => build.IsLink).Select(build => build.Snapshot)]);
 
     /// <summary>The keys the Explorer's rows take while they have them, by the keymap in force: the clipboard's and Delete
     /// (Backspace too) on the chosen rows, Rename, Copy Path and New.</summary>
@@ -713,7 +727,7 @@ public sealed partial class EditorWindow
     /// set that holds the folder, with the first root of the other kind in that set (Maven's and Gradle's own where it has
     /// none), and the package the folder is under it; null outside one, or for a folder whose path is no package. Before
     /// the import has named the roots, Maven's and Gradle's own are taken.</summary>
-    private (string Java, string Resources, string Package)? FxmlViewFolders(string folder)
+    internal (string Java, string Resources, string Package)? FxmlViewFolders(string folder)
     {
         string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         string? root = null;
@@ -730,7 +744,7 @@ public sealed partial class EditorWindow
             resources = held.Kind == JvmSourceKind.MainResources ? root : roots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainResources)?.Path ?? Path.Combine(main, "resources");
         }
         // The convention stands in only until the import names the roots: a folder the build leaves out takes no view.
-        if (root is null && Session?.Snapshot is null)
+        if (root is null && ModelAt(canonical) is null)
         {
             for (string? at = canonical; at is not null; at = Path.GetDirectoryName(at))
             {

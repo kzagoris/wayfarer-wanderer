@@ -60,11 +60,30 @@ internal sealed class KotlinWorkspaceExport : IDisposable
     /// <param name="classes">The folders of classes compiled of other languages, by their source set.</param>
     /// <param name="whyNot">Asked with all written, right before it takes the file's place, of what is to come of this and what tells its bytes: why it may not, or null.</param>
     /// <param name="cancel">Gives it up.</param>
-    public async Task<KotlinWritten> WriteAsync(WorkspaceImportSession.ModelHold hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null, Func<KotlinWritten, string, string?>? whyNot = null, CancellationToken cancel = default)
+    public Task<KotlinWritten> WriteAsync(WorkspaceImportSession.ModelHold hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null, Func<KotlinWritten, string, string?>? whyNot = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(hold);
+        return WriteAsync(new Held([(hold.Snapshot, OwnerName.Alone)], hold.Snapshot.Root, () => hold.End, () => hold.IsStale, hold.Put), classes, whyNot, cancel);
+    }
+
+    /// <summary>The same of the models of all builds the opened folder shows, in the one file: it is put there only while every one of them stands and no build came or went.</summary>
+    public Task<KotlinWritten> WriteAsync(WorkspaceHold hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes = null, Func<KotlinWritten, string, string?>? whyNot = null, CancellationToken cancel = default)
+    {
+        ArgumentNullException.ThrowIfNull(hold);
+        return WriteAsync(new Held([.. hold.Owners.Select(owner => (owner.Snapshot, owner.Name))], hold.Opened, () => hold.End, () => hold.IsStale, hold.Put), classes, whyNot, cancel);
+    }
+
+    /// <summary>What a write asks of what it is of.</summary>
+    private sealed record Held(IReadOnlyList<(WorkspaceSnapshot Snapshot, OwnerName Name)> Owners, string Opened, Func<HoldEnd> EndNow, Func<bool> IsStaleNow, Func<Action, HoldEnd> Put)
+    {
+        public HoldEnd End => EndNow();
+        public bool IsStale => IsStaleNow();
+    }
+
+    private async Task<KotlinWritten> WriteAsync(Held hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, Func<KotlinWritten, string, string?>? whyNot, CancellationToken cancel)
+    {
         cancel.ThrowIfCancellationRequested();
-        string? why = !PathNames.Same(PathNames.Canonical(hold.Snapshot.Root), root) ? "The model is another project's." : Ended(hold.End);
+        string? why = !PathNames.Same(PathNames.Canonical(hold.Opened), root) ? "The model is another project's." : Ended(hold.End);
         long revision = 0;
         lock (gate)
         {
@@ -74,8 +93,9 @@ internal sealed class KotlinWorkspaceExport : IDisposable
         if (why is not null) return Not(why);
         try
         {
-            WorkspaceQueries queries = await JvmLanguageClient.QueriesAsync(hold.Snapshot, cancel).ConfigureAwait(false);
-            return await Task.Run(() => Write(hold, queries, classes, revision, whyNot, cancel), cancel).ConfigureAwait(false);
+            List<KotlinOwner> owners = [];
+            foreach ((WorkspaceSnapshot snapshot, OwnerName name) in hold.Owners) owners.Add(new(await JvmLanguageClient.QueriesAsync(snapshot, cancel).ConfigureAwait(false), name));
+            return await Task.Run(() => Write(hold, owners, classes, revision, whyNot, cancel), cancel).ConfigureAwait(false);
         }
         // What an import says of a build may be anything; the last good file stands.
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException)
@@ -89,14 +109,15 @@ internal sealed class KotlinWorkspaceExport : IDisposable
         lock (gate) return new(last, false, why, made);
     }
 
-    private KotlinWritten Write(WorkspaceImportSession.ModelHold hold, WorkspaceQueries queries, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, long revision, Func<KotlinWritten, string, string?>? whyNot, CancellationToken cancel)
+    private KotlinWritten Write(Held hold, IReadOnlyList<KotlinOwner> owners, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, long revision, Func<KotlinWritten, string, string?>? whyNot, CancellationToken cancel)
     {
-        KotlinProjection made = KotlinWorkspaceModels.Of(queries.Observing(JvmObserved.Read(hold.Snapshot, classes: classes, cancel: cancel), cancel), cancel: cancel);
+        KotlinProjection made = KotlinWorkspaceModels.Of([.. owners.Select(owner => owner with { Queries = owner.Queries.Observing(JvmObserved.Read(owner.Queries.Snapshot, classes: classes, cancel: cancel), cancel) })], hold.Opened, cancel: cancel);
         if (made.Workspace is not { } workspace)
-            return Not(hold.Snapshot.Modules.Any(module => module.Failed) ? "No Kotlin of the project is known, as not all of it could be imported. " + Old : "The project has no Kotlin, so the Kotlin server is given nothing.", made);
+            return Not(made.Gaps.Any(gap => gap.Build is not null) ? $"None of the project's Kotlin can be told to the Kotlin server. {string.Join("; ", made.Gaps)}. {Old}"
+                : hold.Owners.Any(owner => owner.Snapshot.Modules.Any(module => module.Failed)) ? "No Kotlin of the project is known, as not all of it could be imported. " + Old : "The project has no Kotlin, so the Kotlin server is given nothing.", made);
         // Kotlin, and none of it to tell: an empty workspace takes the place of a good one only where it is known that there is nothing to have.
         string? none = workspace.Modules.Count > 0 ? null : "None of the project's Kotlin can be told to the Kotlin server. " + string.Join("; ", made.Gaps);
-        if (none is not null && !HasNoSuchVariant(hold.Snapshot)) return Not($"{none}. {Old}", made);
+        if (none is not null && !hold.Owners.All(owner => HasNoSuchVariant(owner.Snapshot))) return Not($"{none}. {Old}", made);
         string? late = Ended(hold.End) ?? folder.WhyNot() ?? (none is not null && hold.IsStale ? Stale : null);
         lock (gate) late ??= WhyNot(revision);
         if (late is not null) return Not(late, made);

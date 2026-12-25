@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using Avalonia.Headless.XUnit;
 using Passenger.Core;
+using WayfarerWanderer.App;
 using WayfarerWanderer.Jvm;
 using Holding = WayfarerWanderer.Tests.WorkspaceImportTests.Holding;
 
@@ -915,4 +917,162 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         await Wait.ForAsync(TimeSpan.FromSeconds(2.5), "whether a script goes on is seen by what it writes", Cancel);
         Assert.True(beats == held.Beats, $"the build wrote {held.Beats - beats} times after it was to have stopped");
     }
+
+    /// <summary>Two real builds as they were read: the core chosen of either is built by its own wrapper and launched by the product's launcher on the JDK and class path its model gives. A
+    /// build that no longer reads is worked on as it last read, saying so. A launch that was made ready before its model was replaced still runs, and once its build is unlinked it is refused
+    /// with nothing started, as a new selection is; a plain name is the other's, whose own launch of then runs.</summary>
+    [Fact]
+    [Trait("Category", "JVM")]
+    public async Task TheCoreChosenIsBuiltAndRunAsItsOwnModelSays()
+    {
+        int[] jdks = RealBuilds.Jdks();
+        string real = PathNames.Canonical(root);
+        RealBuilds.Make(real, jdks[0], jdks[1]);
+        LinkedImports imports = Imports();
+        RecordedRuns runs = new() { Real = new ChildProcessRunner() };
+        JvmBuild builds = new(runs);
+        JvmLaunch launch = new(builds);
+        await LinkAsync(imports, "desktop");
+        await LinkAsync(imports, "server");
+        JvmOwnerKey desktop = Kept(imports, "desktop").Build!.Key, server = Kept(imports, "server").Build!.Key;
+        (SelectedBuild? none, string? which) = imports.Selected(WorkSelection.OfModule(null, "core"));
+        Assert.Null(none);
+        Assert.Contains("2 builds have it: desktop (Gradle), server (Maven)", which, StringComparison.Ordinal);
+        await WorksAsync(desktop, "desktop", "server", "classes", jdks[0], isOld: false);
+        await WorksAsync(server, "server", "desktop", "compile", jdks[1], isOld: false);
+        Made ofDesktop = await MadeAsync(desktop), ofServer = await MadeAsync(server);
+
+        string pom = In("server", "pom.xml"), reads = File.ReadAllText(pom);
+        File.WriteAllText(pom, reads.Replace("<module>core</module>", "<module>core</module><module>gone</module>", StringComparison.Ordinal));
+        await UntilAsync(imports, "server", SliceState.Stale);
+        Made old = await MadeAsync(server);
+        Assert.Contains("server", old.Of.Older, StringComparison.Ordinal);
+        // Maven itself does not read it now, so the program is started without a build: with the product's own command of the older model.
+        ProcessResult ran = await runs.RunAsync(new DirectJvmLaunchAdapter { Jdks = JdkEnvironment.Current }.Command(old.Target, old.Launch), JvmLaunch.Ready(old.Target, old.Launch, direct: true, old.Of.Now, Cancel), null, Cancel);
+        Runs(Seen(ran), "server", "desktop", jdks[1]);
+        await WorksAsync(desktop, "desktop", "server", "classes", jdks[0], isOld: false);
+
+        // Replaced by a model that reads: what was made ready of the first one is still the same launch.
+        File.WriteAllText(pom, reads.Replace("</modules>", "</modules><properties><replaced>1</replaced></properties>", StringComparison.Ordinal));
+        await UntilAsync(imports, "server", SliceState.Current);
+        Assert.NotSame(ofServer.Of.Snapshot, (await MadeAsync(server)).Of.Snapshot);
+        await LaunchedAsync(ofServer, "server", "desktop", jdks[1]);
+
+        Assert.Null(await imports.UnlinkAsync(Kept(imports, "server"), Cancel));
+        (SelectedBuild? gone, string? why) = imports.Selected(WorkSelection.OfModule(server, "core"));
+        Assert.Null(gone);
+        Assert.Contains("The build in server is not linked now", why, StringComparison.Ordinal);
+        int[] before = Counts();
+        runs.Starts.Clear();
+        TargetChangedException refused = await Assert.ThrowsAsync<TargetChangedException>(() => launch.RunAsync(ofServer.Target, ofServer.Launch, null, ofServer.Of.Now, Cancel));
+        Assert.Contains("The build in server is not linked now", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(runs.Starts);
+        Assert.Equal(before, Counts());
+        Assert.Equal(desktop, imports.Selected(WorkSelection.OfModule(null, "core")).Build!.Owner);
+        await LaunchedAsync(ofDesktop, "desktop", "server", jdks[0]);
+        Assert.NotEmpty(runs.Starts);
+
+        int[] Counts() => [RealBuilds.Ran(real, "desktop"), RealBuilds.Ran(real, "server"), RealBuilds.Mains(real, "desktop"), RealBuilds.Mains(real, "server")];
+
+        async Task<Made> MadeAsync(JvmOwnerKey owner)
+        {
+            JvmLaunchConfiguration main = new() { Name = "Main", Module = "core", MainClass = "example.Main", Owner = owner };
+            SelectedBuild of = imports.Selected(WorkSelection.Of(main)).Build!;
+            return new(of, await JvmTarget.ResolveAsync(of.Snapshot, main, Cancel), main);
+        }
+
+        async Task WorksAsync(JvmOwnerKey owner, string build, string other, string task, int jdk, bool isOld)
+        {
+            Made made = await MadeAsync(owner);
+            SelectedBuild of = made.Of;
+            Assert.Equal(isOld, of.Older is not null);
+            (int, int) before = (RealBuilds.Ran(real, build) + 1, RealBuilds.Ran(real, other));
+            ProcessResult built = await builds.RunAsync(of.Snapshot, new JvmBuildRequest(of.Snapshot.Root, "core", task, []), cancellationToken: Cancel);
+            Assert.True(built.ExitCode == 0, string.Join('\n', built.Output.Select(line => line.Line)));
+            Assert.Equal(before, (RealBuilds.Ran(real, build), RealBuilds.Ran(real, other)));
+            await LaunchedAsync(made, build, other, jdk);
+        }
+
+        async Task LaunchedAsync(Made made, string build, string other, int jdk)
+        {
+            int[] before = Counts();
+            int own = build == "desktop" ? 0 : 1;
+            Runs(Seen(await launch.RunAsync(made.Target, made.Launch, null, made.Of.Now, Cancel)), build, other, jdk);
+            before[own]++;
+            before[own + 2]++;
+            Assert.Equal(before, Counts());
+        }
+
+        void Runs(RealBuilds.Seen seen, string build, string other, int jdk) => RealBuilds.Is(seen, imports, real, build, other, jdk);
+
+        static RealBuilds.Seen Seen(ProcessResult ran)
+        {
+            string output = string.Join('\n', ran.Output.Select(line => line.Line));
+            Assert.True(ran.ExitCode == 0, output);
+            return RealBuilds.Said(output);
+        }
+    }
+
+    /// <summary>A launch as it was made ready: its build, what it resolved to there, and what was asked for.</summary>
+    private sealed record Made(SelectedBuild Of, JvmTarget Target, JvmLaunchConfiguration Launch);
+
+    /// <summary>The same in a window: Run and Rerun of server, whose model is replaced between, and once it is unlinked neither Rerun nor its saved run starts anything, in its own build or
+    /// the other's; Run and Rerun of the other go on.</summary>
+    [AvaloniaFact]
+    [Trait("Category", "JVM")]
+    public Task RerunOfABuildThatWasReplacedAndUnlinkedStartsNothing() => RealBuilds.InAsync(async (real, kept) =>
+    {
+        int[] jdks = RealBuilds.Jdks();
+        RealBuilds.Make(real, jdks[0], jdks[1]);
+        EditorWindow window = await RealBuilds.OpenAsync(real, kept, link: true, "desktop", "server");
+        try
+        {
+            ProjectSession session = window.Session!;
+            WorkspaceSlice Server() => session.Linked.View.Slices.Single(slice => PathNames.Same(slice.Root, Path.Combine(real, "server")));
+            Open("server");
+            await RunsAsync(EditorActions.Run, "server", "desktop", jdks[1]);
+
+            WorkspaceSnapshot first = Server().Snapshot!;
+            string pom = Path.Combine(real, "server", "pom.xml");
+            File.WriteAllText(pom, File.ReadAllText(pom).Replace("</modules>", "</modules><properties><replaced>1</replaced></properties>", StringComparison.Ordinal));
+            await Wait.UntilAsync(() => Server() is { Health.State: SliceState.Current, Snapshot: { } now } && now != first, "server to be read again", () => $"{Server().Health}", Long);
+            Open("desktop");
+            await RunsAsync(EditorActions.Rerun, "server", "desktop", jdks[1]);
+
+            JvmLaunchConfiguration saved = new() { Name = "Main", Module = "core", MainClass = "example.Main", Owner = RealBuilds.Owner(session.Linked, real, "server") };
+            Assert.Null(await RealBuilds.UnlinkAsync(session.Linked, real, "server"));
+            int[] before = Counts();
+            await window.RerunAsync();
+            Assert.Equal(before, Counts());
+            Assert.Contains("The build in server is not linked now", window.Actions.Registry.WhyNot(EditorActions.Rerun, window.Actions.Registry.Context()), StringComparison.Ordinal);
+            Assert.Contains("The build in server is not linked now", window.StatusText, StringComparison.Ordinal);
+            Assert.NotEqual(0, (await session.RunAsync(saved, Cancel)).ExitCode);
+            Assert.False(session.IsRunning);
+            Assert.Equal(before, Counts());
+
+            await RunsAsync(EditorActions.Run, "desktop", "server", jdks[0]);
+            await RunsAsync(EditorActions.Rerun, "desktop", "server", jdks[0]);
+        }
+        finally
+        {
+            await RealBuilds.CloseAsync(window);
+        }
+
+        int[] Counts() => [RealBuilds.Ran(real, "desktop"), RealBuilds.Ran(real, "server"), RealBuilds.Mains(real, "desktop"), RealBuilds.Mains(real, "server")];
+        void Open(string build) => window.OpenSource(Path.Combine(real, build, "core", "src", "main", "java", "example", "Main.java"));
+
+        // Each start is one of the build's own wrapper and one of its program, and none of the other's.
+        async Task RunsAsync(string action, string build, string other, int jdk)
+        {
+            int[] expected = Counts();
+            int own = build == "desktop" ? 0 : 1;
+            expected[own]++;
+            expected[own + 2]++;
+            Assert.Null(window.Actions.Registry.Run(action));
+            await Wait.UntilAsync(() => Counts()[own + 2] == expected[own + 2] && !window.Session!.IsRunning, $"{action} of {build} to have run",
+                () => $"{window.StatusText}\n{string.Join('\n', window.BuildTool.Output)}\n{window.RunTool.Console.Text}", Long);
+            Assert.Equal(expected, Counts());
+            RealBuilds.Is(RealBuilds.Said(window.RunTool.Console.Text), window.Session!.Linked, real, build, other, jdk);
+        }
+    });
 }

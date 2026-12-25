@@ -13,6 +13,9 @@ public interface ILaunchConfigurationStore
     Task DeleteAsync(string id, CancellationToken cancellationToken = default);
 }
 
+/// <summary>The launch configurations of an opened folder, a file each in its <c>.wayfarer/launches</c>, which travels with the project. One that
+/// states no owner has a file as before builds could be linked. One of the opened folder's own build has the owner beside its plain module. One of
+/// a linked build has a module in words that no build has (two slashes together are in no name and no relative path, which is all that ids are), which an older Wayfarer lists and refuses to run, and the plain id with the owner.</summary>
 public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -23,16 +26,21 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
 
     private readonly string root;
 
+    /// <summary>The canonical opened folder, two above the files. It is asked for once an owner is written or read.</summary>
+    private readonly Lazy<string> opened;
+
     public LaunchConfigurationStore(string root)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         this.root = Path.GetFullPath(root);
+        opened = new(() => LinkAdmission.Folder(Path.Combine(this.root, "..", "..")));
     }
 
     public async Task SaveAsync(JvmLaunchConfiguration configuration, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         Validate(configuration);
+        JvmLaunchConfiguration written = Written(configuration);
         Directory.CreateDirectory(root);
         string destination = FileOf(configuration.Id);
         string staging = destination + ".new";
@@ -41,7 +49,7 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
             await using (FileStream stream = new(staging, FileMode.Create, FileAccess.Write, FileShare.None, 4096,
                              FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
-                await JsonSerializer.SerializeAsync(stream, configuration, JsonOptions, cancellationToken).ConfigureAwait(false);
+                await JsonSerializer.SerializeAsync(stream, written, JsonOptions, cancellationToken).ConfigureAwait(false);
             }
             File.Move(staging, destination, overwrite: true);
         }
@@ -97,9 +105,9 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
 
     /// <summary>The configuration saved for a main class, as <see cref="ListAsync"/> would have it first, for what is asked
     /// again and again of the window's thread: the files are read only where one changed, and one that does not read is
-    /// none.</summary>
-    public JvmLaunchConfiguration? Find(string module, string mainClass) =>
-        Kept().FirstOrDefault(item => item.MainClass == mainClass && item.Module == module);
+    /// none. Null for the <paramref name="owner"/> finds those that state none.</summary>
+    public JvmLaunchConfiguration? Find(string module, string mainClass, JvmOwnerKey? owner = null) =>
+        Kept().FirstOrDefault(item => item.MainClass == mainClass && item.Module == module && item.OwnerProblem is null && SelectionOwners.Same(item.Owner, owner));
 
     /// <summary>Every configuration that reads, as <see cref="ListAsync"/> would have them, by the rule of <see cref="Find"/>.</summary>
     public IReadOnlyList<JvmLaunchConfiguration> Kept()
@@ -123,11 +131,11 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
             return found.Saved;
         }
 
-        static JvmLaunchConfiguration? Read(FileInfo file)
+        JvmLaunchConfiguration? Read(FileInfo file)
         {
             try
             {
-                return JsonSerializer.Deserialize<JvmLaunchConfiguration>(File.ReadAllText(file.FullName), JsonOptions) is { } read ? read with { IsSaved = true } : null;
+                return JsonSerializer.Deserialize<JvmLaunchConfiguration>(File.ReadAllText(file.FullName), JsonOptions) is { } read ? WithOwner(read) with { IsSaved = true } : null;
             }
             catch (JsonException)
             {
@@ -165,9 +173,40 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
         ArgumentException.ThrowIfNullOrWhiteSpace(configuration.MainClass);
     }
 
-    private static JvmLaunchConfiguration ValidateAndReturn(JvmLaunchConfiguration configuration)
+    private JvmLaunchConfiguration ValidateAndReturn(JvmLaunchConfiguration configuration)
     {
         Validate(configuration);
-        return configuration with { IsSaved = true };
+        return WithOwner(configuration) with { IsSaved = true };
+    }
+
+    /// <summary>A configuration as its file has it. What names no owner is written as it was read.</summary>
+    private JvmLaunchConfiguration Written(JvmLaunchConfiguration configuration)
+    {
+        if (configuration.Owner is not { } owner)
+        {
+            return configuration;
+        }
+        bool isLink = OwnerInFiles.IsLink(owner, opened.Value);
+        return configuration with
+        {
+            KeptOwner = OwnerInFiles.Entry(owner, opened.Value, isLink ? configuration.Module : null),
+            Module = isLink ? $"{configuration.Module} (linked build //{OwnerInFiles.Folder(owner, opened.Value)})" : configuration.Module,
+        };
+    }
+
+    /// <summary>A configuration as it was read, with the owner its file names, or why that is none.</summary>
+    private JvmLaunchConfiguration WithOwner(JvmLaunchConfiguration read)
+    {
+        if (read.KeptOwner is not { } entry)
+        {
+            return read;
+        }
+        (JvmOwnerKey? owner, string? module, string? problem) = OwnerInFiles.Read(entry, opened.Value);
+        if (owner is not null && OwnerInFiles.IsLink(owner, opened.Value) && module is null)
+        {
+            (owner, problem) = (null, "The configuration does not say which module of a linked build it is of, so it is not run. Choose it again.");
+        }
+        return owner is null ? read with { OwnerProblem = problem }
+            : read with { Owner = owner, KeptOwner = null, Module = OwnerInFiles.IsLink(owner, opened.Value) ? module! : read.Module };
     }
 }

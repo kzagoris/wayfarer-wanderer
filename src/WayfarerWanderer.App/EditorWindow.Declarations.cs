@@ -203,7 +203,7 @@ public sealed partial class EditorWindow
     /// (<see cref="KotlinDeclarationAsync"/>); null for any other, or where which declaration it is stays in doubt.</summary>
     private async Task<(string Path, int Line, int Column)?> KotlinSourceAsync(string path, TextPosition at, string address, CancellationToken cancel)
     {
-        if (KotlinClassOf(address) is not { } compiled || Session?.Snapshot is not { } model || !LanguageClassBridge.Applies(model)
+        if (KotlinClassOf(address) is not { } compiled || !HasLanguageClasses
             || RunningServerFor(path) is not { } server)
         {
             return null;
@@ -211,7 +211,7 @@ public sealed partial class EditorWindow
         string card = JvmInlayHints.Hover(await server.RequestAsync("textDocument/hover", new { textDocument = DocumentId(path), position = Point(at) }, cancel));
         try
         {
-            return await KotlinDeclarationAsync(compiled, card, cancel) is { } kotlin ? (kotlin.Path, kotlin.At.Line, kotlin.At.Column) : null;
+            return await KotlinDeclarationAsync(path, compiled, card, cancel) is { } kotlin ? (kotlin.Path, kotlin.At.Line, kotlin.At.Column) : null;
         }
         catch (InvalidOperationException)
         {

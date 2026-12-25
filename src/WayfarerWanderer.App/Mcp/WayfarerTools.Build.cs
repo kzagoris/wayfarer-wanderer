@@ -25,22 +25,29 @@ public sealed partial class WayfarerTools
         string? task = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, module), cancel);
         if (session.IsRunning)
         {
             throw new InvalidOperationException("A build or run is already under way: stop ends it");
         }
-        WorkspaceSnapshot snapshot = session.Snapshot!;
         EnsureAllSaved();
         window.ToolDock.ShowBehind(ToolWindowIds.Build);
 
         JvmModule? targetModule = null;
+        SelectedBuild of;
         if (!string.IsNullOrWhiteSpace(module))
         {
-            targetModule = ResolveModule(snapshot, module);
+            (of, targetModule, _) = ModuleNamed(session, module);
         }
+        else
+        {
+            // A task says its project, and with that its build, as Gradle has it: :core:check.
+            of = session.Linked.HasLinks && task?.Trim() is [':', ..] path && path.Split(' ')[0] is var first && first.LastIndexOf(':') is > 0 and var end
+                ? EditorWindow.AgentBuild(session, WorkSelection.OfTask(null, null, first), first[1..end]) : window.AgentProjectBuild(session);
+        }
+        WorkspaceSnapshot snapshot = of.Snapshot;
 
-        string label = targetModule?.Name ?? session.Name;
+        string whole = of.IsLink ? of.Called : session.Name, label = targetModule is null ? whole : EditorWindow.Said(of, targetModule);
         AgentCall.Say(string.IsNullOrWhiteSpace(task) ? $"Building {label}" : $"Building {label} ({task.Trim()})");
         try
         {
@@ -50,33 +57,33 @@ public sealed partial class WayfarerTools
             {
                 if (trimmedTask.Length == 0 || trimmedTask.Equals("build", StringComparison.OrdinalIgnoreCase))
                 {
-                    built = await session.BuildModuleAsync(targetModule.Id, "classes", cancellationToken: cancel);
+                    built = await session.BuildModuleAsync(targetModule.Id, "classes", cancellationToken: cancel, owner: of.Owner);
                 }
                 else
                 {
                     IReadOnlyList<string> words = VmOptionsLine.Split(trimmedTask);
-                    built = await session.BuildModuleAsync(targetModule.Id, words[0], [.. words.Skip(1)], cancel);
+                    built = await session.BuildModuleAsync(targetModule.Id, words[0], [.. words.Skip(1)], cancel, owner: of.Owner, isNamed: true);
                 }
             }
             else if (trimmedTask.Length == 0 || trimmedTask.Equals("build", StringComparison.OrdinalIgnoreCase))
             {
                 (string Task, IReadOnlyList<string> Arguments) run = ProjectBuildTasks.Of(ProjectBuildKind.Build, snapshot.BuildSystem)
                     ?? throw new InvalidOperationException($"Build is not available for {snapshot.BuildSystem}");
-                built = await session.BuildAsync(".", run.Task, run.Arguments, cancel, heading: $"Building {session.Name}…");
+                built = await session.BuildAsync(".", run.Task, run.Arguments, cancel, heading: $"Building {whole}…", owner: of.Owner);
             }
             else if (NamedBuildKind(trimmedTask) is { } kind)
             {
                 (string Task, IReadOnlyList<string> Arguments) run = ProjectBuildTasks.Of(kind, snapshot.BuildSystem)
                     ?? throw new InvalidOperationException($"{trimmedTask} is not available for {snapshot.BuildSystem} projects");
-                built = await session.BuildAsync(".", run.Task, run.Arguments, cancel);
+                built = await session.BuildAsync(".", run.Task, run.Arguments, cancel, owner: of.Owner);
             }
             else
             {
                 IReadOnlyList<string> words = VmOptionsLine.Split(trimmedTask);
-                built = await session.BuildAsync(".", words[0], [.. words.Skip(1)], cancel, heading: $"Running {trimmedTask}…");
+                built = await session.BuildAsync(".", words[0], [.. words.Skip(1)], cancel, heading: $"Running {trimmedTask}…", owner: of.Owner, isNamed: true);
             }
 
-            List<Finding> problems = ParseBuildFindings(built.Output, session.Root);
+            List<Finding> problems = ParseBuildFindings(built.Output, of.IsLink ? of.Snapshot.Root : session.Root);
             int errors = problems.Count(p => p.Severity == "error");
             int warnings = problems.Count(p => p.Severity == "warning");
             string summary = built.ExitCode == 0
@@ -109,7 +116,7 @@ public sealed partial class WayfarerTools
         int waitSeconds = 30,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, configuration), cancel);
         if (session.IsRunning)
         {
             throw new InvalidOperationException("A build or run is already under way: stop ends it");
@@ -246,20 +253,20 @@ public sealed partial class WayfarerTools
 
         List<TestInfoRow> rows = [];
         // Where each test is from, by its name: two modules, or two sets of one, may have a class of one name.
-        List<(string Module, string SourceSet)> places = [];
+        List<(string Module, string SourceSet, SelectedBuild? Of)> places = [];
         Dictionary<string, List<int>> byFullName = new(StringComparer.Ordinal);
-        void Add(string name, string key, string state, string? at, string? module, string? set)
+        void Add(string name, string key, string state, string? at, string? module, string? set, SelectedBuild? build)
         {
             if (!byFullName.TryGetValue(key, out List<int>? of)) byFullName[key] = of = [];
             of.Add(rows.Count);
             rows.Add(new TestInfoRow(name, state, at));
-            places.Add((module ?? string.Empty, set ?? string.Empty));
+            places.Add((module ?? string.Empty, set ?? string.Empty, build));
         }
-        if (session.Snapshot is not null)
+        if (session.Linked.Builds.Count > 0)
         {
-            foreach (JunitTestSource test in (await window.DiscoverTestsForAgentAsync(session, cancel)).Tests)
+            foreach ((SelectedBuild build, JunitTestSource test) in (await window.DiscoverTestsForAgentAsync(session, cancel)).SelectMany(one => one.Tests.Select(test => (one.Of, test))))
             {
-                Add(test.FullName, test.FullName, "notRun", string.Create(CultureInfo.InvariantCulture, $"{Relative(test.Path)}:{test.Line}"), test.ModuleId, test.SourceSet);
+                Add(test.FullName, test.FullName, "notRun", string.Create(CultureInfo.InvariantCulture, $"{Relative(test.Path)}:{test.Line}"), test.ModuleId, test.SourceSet, build);
             }
         }
         // A test that ran and was not found in the sources is a row of its own, as each run of one with parameters is.
@@ -280,9 +287,11 @@ public sealed partial class WayfarerTools
                 : null;
             // Of those of the name, the one it ran as: of its module and set, as far as the result says them. One of a module or set that is gone, or of one of two
             // modules of an id, is a row of its own.
-            JvmModule? of = ran.Module is { Length: > 0 } id ? session.Snapshot?.Only(id) : null;
+            // Tests that ran before a build was linked state none: they are the opened folder's own.
+            SelectedBuild? its = session.Linked.Builds.FirstOrDefault(build => ran.Owner is null ? !build.IsLink : SelectionOwners.Same(build.Owner, ran.Owner));
+            JvmModule? of = ran.Module is { Length: > 0 } id ? its?.Snapshot.Only(id) : null;
             string? set = JvmTarget.SetRan(of, ran.SourceSet);
-            int[] same = [.. (byFullName.GetValueOrDefault(canonicalKey) ?? []).Where(at => at < discovered && (string.IsNullOrEmpty(ran.Module) || of is not null && places[at].Module == of.Id)
+            int[] same = [.. (byFullName.GetValueOrDefault(canonicalKey) ?? []).Where(at => at < discovered && SelectionOwners.Same(places[at].Of?.Owner, its?.Owner) && (string.IsNullOrEmpty(ran.Module) || of is not null && places[at].Module == of.Id)
                 && (set is null || places[at].SourceSet.Length == 0 || places[at].SourceSet == set))];
             if (same is [int existing])
             {
@@ -290,12 +299,13 @@ public sealed partial class WayfarerTools
             }
             else
             {
-                Add(full, canonicalKey, outcome, loc, ran.Module, ran.SourceSet);
+                Add(full, canonicalKey, outcome, loc, ran.Module, ran.SourceSet, its);
             }
         }
         foreach (int at in byFullName.Values.Where(of => of.Any(at => at < discovered) && of.Count > 1).SelectMany(of => of))
         {
-            (string module, string set) = places[at];
+            (string module, string set, SelectedBuild? build) = places[at];
+            if (build?.Owner is not null && build.Snapshot.Only(module) is { } known) module = EditorWindow.Said(build, known);
             rows[at] = rows[at] with { Module = set.Length > 0 ? $"{module}:{set}" : module.Length > 0 ? module : null };
         }
 
@@ -320,36 +330,47 @@ public sealed partial class WayfarerTools
         bool debug = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, module), cancel);
         if (session.IsRunning)
         {
             throw new InvalidOperationException("A build or run is already under way: stop ends it");
         }
-        WorkspaceSnapshot snapshot = session.Snapshot!;
-        if (snapshot.BuildSystem == JvmBuildSystem.Idea)
+        static void EnsureRuns(SelectedBuild of)
         {
-            throw new InvalidOperationException("IntelliJ projects have no Maven or Gradle JUnit runner");
+            if (of.Snapshot.BuildSystem == JvmBuildSystem.Idea)
+            {
+                throw new InvalidOperationException("IntelliJ projects have no Maven or Gradle JUnit runner");
+            }
+        }
+        if (!session.Linked.HasLinks)
+        {
+            EnsureRuns(window.AgentProjectBuild(session));
         }
         EnsureAllSaved();
 
-        JvmModule? targetModule = string.IsNullOrWhiteSpace(module) ? null : ResolveModule(snapshot, module);
+        (SelectedBuild Of, JvmModule Module, string? Set)? target = string.IsNullOrWhiteSpace(module) ? null : ModuleNamed(session, module);
+        SelectedBuild of = target?.Of ?? (string.IsNullOrWhiteSpace(filter) || !session.Linked.HasLinks ? window.AgentProjectBuild(session) : session.Linked.Builds[0]);
         IReadOnlyList<JunitTestSource> found = [];
         if (!string.IsNullOrWhiteSpace(filter))
         {
-            (snapshot, found) = await window.DiscoverTestsForAgentAsync(session, cancel);
+            (of, found) = OfBuildMeant(session, filter, await window.DiscoverTestsForAgentAsync(session, cancel, target?.Of));
             // The module is meant as the model has it that the tests were found in.
-            targetModule = targetModule is null ? null : ResolveModule(snapshot, targetModule.Id);
+            target = target is not { } named ? null : (of, ResolveModule(of.Snapshot, named.Module.Id), named.Set);
+            if (target?.Set is { } ofSet) found = [.. found.Where(test => test.SourceSet == ofSet)];
             if (session.IsRunning)
             {
                 throw new InvalidOperationException("A build or run is already under way: stop ends it");
             }
         }
-        TestSelector selector = TestsCalled(snapshot, targetModule, filter, found);
+        EnsureRuns(of);
+        JvmModule? targetModule = target?.Module;
+        TestSelector selector = TestsCalled(of.Snapshot, targetModule, filter, found) with { Owner = of.Owner };
+        if (target?.Set is { } set) selector = selector with { SourceSet = set };
 
         window.ToolDock.ShowBehind(debug ? ToolWindowIds.Debug : ToolWindowIds.Tests);
         window.BuildTool.Reset();
         AgentCall.Say(string.IsNullOrWhiteSpace(filter)
-            ? $"{(debug ? "Debugging" : "Running")} unit tests{(targetModule is null ? string.Empty : $" in {targetModule.Name}")}"
+            ? $"{(debug ? "Debugging" : "Running")} unit tests{(targetModule is null ? string.Empty : $" in {EditorWindow.Said(of, targetModule)}")}"
             : $"{(debug ? "Debugging" : "Running")} unit tests matching '{filter.Trim()}'");
         try
         {
@@ -488,6 +509,42 @@ public sealed partial class WayfarerTools
         {
             throw new InvalidOperationException($"Could not save modified files first: {string.Join(", ", failed.Select(f => $"{Relative(f.Path)} ({f.Why})"))}");
         }
+    }
+
+    /// <summary>The module of a name, and the build it is of (<see cref="EditorWindow.AgentModule"/> where builds are linked).</summary>
+    private static (SelectedBuild Of, JvmModule Module, string? Set) ModuleNamed(ProjectSession session, string name) => session.Linked.HasLinks ? EditorWindow.AgentModule(session, name.Trim())
+        : session.Linked.Builds is [var own, ..] ? (own, ResolveModule(own.Snapshot, name), null) : throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
+
+    /// <summary>Of the builds whose tests were looked for, the one a filter means: that with its class, whole before simple, else that with a test that holds the text; the build that work on
+    /// the project is of where none has any.</summary>
+    /// <exception cref="ArgumentException">Several have it, which are named.</exception>
+    private (SelectedBuild Of, IReadOnlyList<JunitTestSource> Tests) OfBuildMeant(ProjectSession session, string filter, IReadOnlyList<(SelectedBuild Of, IReadOnlyList<JunitTestSource> Tests)> found)
+    {
+        if (found.Count == 1)
+        {
+            return found[0];
+        }
+        string query = filter.Trim(), type = query.IndexOf('#') is > 0 and var hash ? query[..hash].Trim() : query, method = type.Length < query.Length ? query[(type.Length + 1)..].Trim(' ', '#') : string.Empty;
+        foreach (Func<JunitTestSource, bool> means in new Func<JunitTestSource, bool>[]
+        {
+            test => test.ClassName.Equals(type, StringComparison.OrdinalIgnoreCase) && (method.Length == 0 || test.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase)),
+            test => test.ClassName.EndsWith("." + type, StringComparison.OrdinalIgnoreCase) && (method.Length == 0 || test.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase)),
+            test => method.Length == 0 && test.FullName.Contains(query, StringComparison.OrdinalIgnoreCase),
+        })
+        {
+            (SelectedBuild Of, IReadOnlyList<JunitTestSource> Tests)[] having = [.. found.Where(one => one.Tests.Any(means))];
+            if (having is [var only])
+            {
+                return only;
+            }
+            if (having.Length > 1)
+            {
+                string[] places = [.. having.SelectMany(one => one.Tests.Where(means).Select(test => $"{(one.Of.Snapshot.Only(test.ModuleId) is { } module ? EditorWindow.Said(one.Of, module) : test.ModuleId)}{(test.SourceSet.Length > 0 ? ":" + test.SourceSet : "")}: {test.ClassName}")).Distinct()];
+                throw new ArgumentException($"More than one test class matches '{query}': {string.Join(", ", places.Take(8))}{(places.Length > 8 ? "…" : "")}. Name its module with module");
+            }
+        }
+        SelectedBuild project = window.AgentProjectBuild(session);
+        return found.First(one => SelectionOwners.Same(one.Of.Owner, project.Owner));
     }
 
     private static JvmModule ResolveModule(WorkspaceSnapshot snapshot, string name) =>

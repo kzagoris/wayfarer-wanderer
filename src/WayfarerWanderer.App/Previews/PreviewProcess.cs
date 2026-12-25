@@ -27,6 +27,10 @@ public record PreviewTarget(string Path, string Root, JvmModule? Module, JvmSour
     /// <summary>Whether a previewer may start for it, asked just before it does: what it throws keeps it from starting.</summary>
     public Action? Ready { get; init; }
 
+    /// <summary>Whose trust a previewer started for it needs for as long as it runs: the opened folder and the linked build's own. None for the opened folder's own build,
+    /// whose previewers the window ends itself.</summary>
+    public IReadOnlyList<string> Trusted { get; init; } = [];
+
     /// <summary>Whether a previewer started for this target draws another's file as well: one of the same module and set, which have
     /// the same JDK and classpath now.</summary>
     public bool Serves(PreviewTarget other)

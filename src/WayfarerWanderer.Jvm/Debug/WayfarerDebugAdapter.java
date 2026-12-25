@@ -31,6 +31,7 @@ class WayfarerDebugAdapter {
     // Paused by the person (vm.suspend()), not by an event: resumed with vm.resume().
     private boolean paused;
     private final List<Path> roots = new ArrayList<>();
+    private final List<Path> others = new ArrayList<>();
     private final Map<Path, List<Point>> breakpoints = new LinkedHashMap<>();
     private final Map<Path, ClassPrepareRequest> onPrepare = new HashMap<>();
     private final List<String> stepFilters =
@@ -163,6 +164,8 @@ class WayfarerDebugAdapter {
             case "attach":
                 for (Object root : (List<?>) args.get("sourcePaths"))
                     roots.add(Path.of((String) root));
+                if (args.get("otherPaths") instanceof List<?> foreign)
+                    for (Object root : foreign) others.add(Path.of((String) root).normalize());
                 if (args.get("port") instanceof Number portNum) {
                     AttachingConnector connector =
                             Bootstrap.virtualMachineManager().attachingConnectors().stream()
@@ -3604,6 +3607,11 @@ class WayfarerDebugAdapter {
         event("output", map("category", "console", "output", text + "\n"));
     }
 
+    // Another build's file may have this one's name and package.
+    private boolean isOfOthers(Path path) {
+        return others.stream().anyMatch(path::startsWith) && roots.stream().noneMatch(path::startsWith);
+    }
+
     private Object setBreakpoints(Map<String, Object> args) throws Exception {
         Path path = Path.of((String) object(args.get("source")).get("path")).normalize();
         var manager = vm.eventRequestManager();
@@ -3821,7 +3829,7 @@ class WayfarerDebugAdapter {
             String type = location.declaringType().name();
             String pkg = type.substring(0, Math.max(0, type.lastIndexOf('.')));
             for (Path path : breakpoints.keySet()) {
-                if (!path.getFileName().toString().equals(name)) continue;
+                if (!path.getFileName().toString().equals(name) || isOfOthers(path)) continue;
                 Matcher declaration =
                         Pattern.compile("(?m)^\\s*package\\s+([\\w.]+)")
                                 .matcher(Files.readString(path));

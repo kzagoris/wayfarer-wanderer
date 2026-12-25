@@ -212,7 +212,7 @@ public sealed partial class EditorWindow
         }
         if (OfFile(session, path) is null)
         {
-            ComposePreviewModel.Show("The preview draws once the project is read");
+            ComposePreviewModel.Show((session.Linked.HasLinks ? BuildOf(path).WhyNot : null) ?? "The preview draws once the project is read");
             return;
         }
         if (session.IsRunning)
@@ -247,13 +247,21 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>What a file is drawn with, which is looked at once more as its previewer starts.</summary>
-    private static PreviewTarget DrawnOf(ProjectSession session, string path, JvmTarget? held) => new(path, session.Root, held?.Of, held?.In)
+    private static PreviewTarget DrawnOf(ProjectSession session, string path, JvmTarget? held)
     {
-        Ready = held is null ? null : () => held.Check(() => session.Snapshot, of => [of.RuntimeJdk ?? "-", .. of.Outputs, .. of.Classpath], CancellationToken.None),
-    };
+        // The build as it was chosen, asked for again as the previewer starts: not whichever has the file by then.
+        SelectedBuild? link = held is not null && session.Linked.HasLinks && session.Linked.BuildOfFile(path).Build is { IsLink: true } its && ReferenceEquals(its.Snapshot, held.Snapshot) ? its : null;
+        Func<WorkspaceSnapshot?> now = link is null ? () => session.Snapshot : link.Now;
+        return new(path, session.Root, held?.Of, held?.In)
+        {
+            Trusted = link is null ? [] : [session.Root, link.Snapshot.Root],
+            Ready = held is null ? null : () => held.Check(now, of => [of.RuntimeJdk ?? "-", .. of.Outputs, .. of.Classpath], CancellationToken.None),
+        };
+    }
 
     /// <summary>The module and source set of a file (<see cref="JvmTarget.OfFile"/>); null where the project has not been read, or has not the file.</summary>
-    private static JvmTarget? OfFile(ProjectSession session, string path) => session.Snapshot is { } snapshot ? JvmTarget.OfFile(snapshot, path) : null;
+    private static JvmTarget? OfFile(ProjectSession session, string path) =>
+        (session.Linked.HasLinks ? session.Linked.BuildOfFile(path).Build?.Snapshot : session.Snapshot) is { } snapshot ? JvmTarget.OfFile(snapshot, path) : null;
 
     /// <summary>Sends a file's previews to the previewer of its module; why not where the folder is not trusted (no
     /// previewer is started), not open, or does not hold the file.</summary>

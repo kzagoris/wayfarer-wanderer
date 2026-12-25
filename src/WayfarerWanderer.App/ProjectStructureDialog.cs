@@ -92,6 +92,16 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         FirstKeys = pages;
     }
 
+    /// <summary>Asked just before the project's files are written, with those an edit may write: why none is; null, or not given, where they may be.</summary>
+    internal Func<IEnumerable<string>, string?>? WhyNotEdit { get; init; }
+
+    /// <summary>The last look before a write of the project's files.</summary>
+    /// <exception cref="InvalidDataException">They are not to be edited, and why.</exception>
+    private void Look()
+    {
+        if (WhyNotEdit?.Invoke(snapshot is null ? [] : JvmProjectStructure.IdeaFiles(snapshot)) is { } whyNot) throw new InvalidDataException(whyNot);
+    }
+
     /// <summary>Whether something the import reads changed: the folder is imported again when the dialog closes.</summary>
     public bool Changed { get; private set; }
 
@@ -284,6 +294,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
                 {
                     Try(() =>
                     {
+                        Look();
                         IdeaProjectWriter.SetOutput(root, output.Text);
                         Changed = true;
                     });
@@ -328,6 +339,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     {
         if (MavenProfiles.Of(root, snapshot).FirstOrDefault(profile => profile.Id == id) is { } profile && profile.Active != active)
         {
+            Look();
             MavenProfiles.Choose(root, profile, active);
             Changed = true;
         }
@@ -348,12 +360,14 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     /// choice for the project.</summary>
     public void ChooseProjectJdk(string name)
     {
+        Look();
         JvmProjectStructure.ChooseProjectJdk(root, IsIdea, name);
         Changed = true;
     }
 
     public void SetLanguageLevel(string jdkName, int level)
     {
+        Look();
         JvmProjectStructure.SetLanguageLevel(root, jdkName, level);
         Changed = true;
     }
@@ -399,6 +413,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         }
         Try(() =>
         {
+            Look();
             IdeaProjectWriter.RemoveLibrary(root, name, (snapshot?.Modules ?? []).Select(JvmProjectStructure.ImlOf).Where(File.Exists));
             Changed = true;
             ShowPage();

@@ -10,8 +10,10 @@ namespace WayfarerWanderer.App;
 public sealed partial class ProjectSession
 {
     /// <summary>A program that runs with Hot Reload: its module, what ends its reloads as it ends, and the reload under way.</summary>
-    private sealed class HotProgram(JvmTarget target, CancellationTokenSource ended)
+    private sealed class HotProgram(SelectedBuild build, JvmTarget target, CancellationTokenSource ended)
     {
+        public SelectedBuild Build { get; } = build;
+
         public JvmTarget Target { get; } = target;
 
         public CancellationTokenSource Ended { get; } = ended;
@@ -41,19 +43,23 @@ public sealed partial class ProjectSession
         HotProgram? mine = null;
         try
         {
-            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
-            JvmTarget target = await JvmTarget.ResolveAsync(snapshot, configuration with { BuildTask = string.Empty }, running.Token);
+            SelectedBuild of = await BuildForWorkAsync(WorkSelection.Of(configuration), running);
+            JvmTarget target = await JvmTarget.ResolveAsync(of.Snapshot, configuration with { BuildTask = string.Empty }, running.Token);
             string? javaHome = configuration.Jdk.Length > 0 ? JdkEnvironment.Current.ResolveLaunchHome(target.Of, configuration) : null;
             ProcessStartInfo start = ComposeHotReload.RunCommand(target, mainClass, configuration.Arguments, javaHome);
-            void Ready() => target.Check(() => Snapshot, made: null, running.Token);
+            void Ready()
+            {
+                target.Check(of.Now, made: null, running.Token);
+                Starts(running, RunWindow is { } window ? window.Console.SayBelow : BuildWindow.Append);
+            }
             OnUi(() =>
             {
-                hotProgram = mine = new HotProgram(target, ended);
+                hotProgram = mine = new HotProgram(of, target, ended);
                 HotReloadChanged?.Invoke();
                 BuildWindow.Reset();
                 BuildWindow.Append($"Running {mainClass[(mainClass.LastIndexOf('.') + 1)..]} with Compose Hot Reload…");
             });
-            SayOlderModel(snapshot, target.Module);
+            SayOlderModel(of, target.Module);
             if (RunWindow is null)
             {
                 return await build.Runner.RunAsync(start, Ready, output => OnUi(() => BuildWindow.Append(output.Line)), running.Token);
@@ -62,6 +68,10 @@ public sealed partial class ProjectSession
             programStop = StopOf(() => Task.FromResult(program.AskToEnd()), RunWindow.Console.SayBelow, program.Exited);
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
+        }
+        catch (OperationCanceledException) when (EndedBefore(running) is { } why)
+        {
+            throw why;
         }
         finally
         {
@@ -89,7 +99,7 @@ public sealed partial class ProjectSession
     /// else the task's result, its output in the Build tool window.</summary>
     public async Task<ProcessResult?> HotReloadAsync(CancellationToken cancellationToken = default)
     {
-        if (hotProgram is not { Ended.IsCancellationRequested: false } program || Snapshot is not { } snapshot)
+        if (hotProgram is not { Ended.IsCancellationRequested: false } program || program.Build.Now() is not { } snapshot)
         {
             return null;
         }
@@ -131,7 +141,7 @@ public sealed partial class ProjectSession
                 BuildWindow.Reset();
                 BuildWindow.Append($"Reloading {module.Name}…");
             });
-            return build.Runner.RunAsync(start, () => target.Check(() => Snapshot, made: null, combined.Token),
+            return build.Runner.RunAsync(start, () => target.Check(program.Build.Now, made: null, combined.Token),
                 output => OnUi(() => BuildWindow.Append(output.Line)), combined.Token);
         }
     }

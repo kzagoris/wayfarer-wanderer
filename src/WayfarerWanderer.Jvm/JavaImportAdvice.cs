@@ -36,10 +36,17 @@ public sealed record JavaImportAdvice(string Key, string Title, string Explanati
     /// <summary>The advice for a workspace, or null where nothing is wrong.</summary>
     public static JavaImportAdvice? For(WorkspaceSnapshot snapshot, IReadOnlyList<JavaImportProblem> problems, JdtlsInstall? install)
     {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return For(snapshot.Root, problems, install);
+    }
+
+    /// <summary>The same for a folder, whichever builds are in it.</summary>
+    public static JavaImportAdvice? For(string root, IReadOnlyList<JavaImportProblem> problems, JdtlsInstall? install)
+    {
         JavaImportProblem? problem = problems.FirstOrDefault(p => p.ModuleRoot is null)
             ?? problems.FirstOrDefault(p => p.Cause is ServerTooOldForJava) ?? problems.FirstOrDefault();
         if (problem is null) return null;
-        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(snapshot.Root));
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
         string server = install?.Description ?? "the Java language server";
         string key = $":{problem.ModuleRoot}:{install?.Home}";
         if (problem.Cause is not ServerTooOldForJava tooOld)

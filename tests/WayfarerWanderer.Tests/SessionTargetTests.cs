@@ -605,6 +605,39 @@ public sealed class SessionTargetTests : IAsyncDisposable
         Free();
     }
 
+    /// <summary>Stop tells what is linked to the operation on a thread of its own, which may come late: a debug whose compile ends in between starts nothing.</summary>
+    [AvaloniaFact]
+    public async Task ADebugStoppedStartsNothingThoughItsOwnTokenHearsOfItLate()
+    {
+        await OpenAsync(JvmBuildSystem.Maven, Module("app"));
+        using ManualResetEventSlim told = new();
+        Task? stopping = null;
+        runs.Answer = (_, _) =>
+        {
+            if (runs.Starts.Count == 1)
+            {
+                CancellationTokenSource operation = (CancellationTokenSource)typeof(ProjectSession).GetField("operation", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(Session)!;
+                // The last to ask is told first, so whoever is linked to the operation waits for this one.
+                operation.Token.Register(() => told.Wait(Limit));
+                stopping = Session.CancelAsync();
+                Assert.True(operation.IsCancellationRequested);
+            }
+            return Task.FromResult(new ProcessResult(0, [], TimeSpan.Zero));
+        };
+        try
+        {
+            await EndAsync(Ask(Request.Debug));
+            Assert.Single(runs.Starts);
+            Assert.Equal(0, adapter.Started);
+        }
+        finally
+        {
+            told.Set();
+        }
+        await Wait.ForTaskAsync(stopping!, Limit);
+        Free();
+    }
+
     /// <summary>The debug adapter takes its time to start: a debug stopped, no longer trusted or of another project by then has no debuggee,
     /// and leaves no adapter.</summary>
     [AvaloniaTheory]
@@ -802,7 +835,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
     }
 
     /// <summary>A debug adapter that starts, and whose conversation is over at once: no debuggee is started for it.</summary>
-    private sealed class NoAdapter : IDapTransportFactory
+    internal sealed class NoAdapter : IDapTransportFactory
     {
         private int open;
 

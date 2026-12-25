@@ -56,7 +56,7 @@ public sealed partial class EditorWindow
     private bool SemanticAvailable() => SemanticAvailable(SourcePath);
 
     private bool SemanticAvailable(string? path) => !semanticBusy && path is not null && Language(path) != null && (languageSessionInjected ||
-        Session is { IsTrusted: true, Snapshot: not null } session && PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root)));
+        Session is { IsTrusted: true } session && HasModelFor(session, Language(path)!) && PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root)));
 
     /// <summary>The text last sent to a file's server, with its version: what a query must match to be asked of it.</summary>
     internal (int Version, string Text)? SentSourceFor(string path) =>
@@ -170,6 +170,7 @@ public sealed partial class EditorWindow
             UnawaitedWork.Observe(stoppedLanguageClients);
         }
         languageClients.Clear();
+        (javaAskedFor, javaRetriedFor) = (null, null);
         javaImportCarryOver.Clear();
         sentSources.Clear();
         ForgetSentTexts(_ => true);
@@ -196,10 +197,10 @@ public sealed partial class EditorWindow
         bool reloadJava = !retryingJavaImport && !restartJava;
         languageClients.TryGetValue("java", out var java);
         bool freshJava = restartJava || reloadJava && java is not null
-            && (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || java.NeedsRestartFor(snapshot));
+            && (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || NeedsRestartFor(java, snapshot));
         foreach (var (language, client) in languageClients)
             if (!client.HasExited && (language != "java" || reloadJava && !freshJava))
-                UnawaitedWork.Observe(language == "kotlin" ? ReloadKotlinAsync(client, snapshot, token) : client.ReloadModelAsync(snapshot, token));
+                UnawaitedWork.Observe(language == "kotlin" ? ReloadKotlinAsync(client, snapshot, token) : ReloadJavaAsync(client, snapshot, token));
         if (freshJava)
             UnawaitedWork.Observe(RestartJavaAfterImportAsync(token));
         RefreshLanguageClasses(forceCompile: true);
@@ -302,7 +303,7 @@ public sealed partial class EditorWindow
         get => languageSession ??= Following(new JvmLanguageSession(Session?.Root ?? Folder ?? "", JdtSources, WorkspaceCacheRoot(),
             (path, cancel) => LanguageClientAsync(path, cancel),
             language => languageClients.TryGetValue(language, out JvmLanguageClient? client) && !client.HasExited ? client : null,
-            path => sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) ? (sent.Version, sent.Text.ToString()) : null, Session?.Imports) { KotlinServer = KotlinServer, KotlinModelOptions = KotlinModelOptions });
+            path => sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) ? (sent.Version, sent.Text.ToString()) : null, Session?.Imports) { KotlinServer = KotlinServer, KotlinModelOptions = KotlinModelOptions, Linked = Session?.Linked });
         set
         {
             languageSession = value;
@@ -324,7 +325,8 @@ public sealed partial class EditorWindow
     private void StartLanguageServers()
     {
         StartKotlinWithItsModel();
-        if (!StartsLanguageServersOnOpen || Session is not { IsTrusted: true, Snapshot: { } snapshot } session) return;
+        if (!StartsLanguageServersOnOpen || Session is not { IsTrusted: true } session || !HasModelFor(session, "java")) return;
+        WorkspaceSnapshot? snapshot = session.Snapshot;
         CancellationToken lifetime = semanticLifetime.Token;
         UnawaitedWork.Observe(StartAsync());
 
@@ -332,9 +334,10 @@ public sealed partial class EditorWindow
         {
             try
             {
-                IReadOnlyList<string> languages = (await SourceLanguagesAsync(snapshot, lifetime)).Languages;
+                IReadOnlyList<string> languages = snapshot is null ? [] : (await SourceLanguagesAsync(snapshot, lifetime)).Languages;
                 // A newer model asks for itself.
                 if (!ReferenceEquals(session.Snapshot, snapshot)) return;
+                if (!languages.Contains("java", StringComparer.Ordinal) && await LinksHaveJavaAsync(session, lifetime)) languages = ["java", .. languages];
                 bool hasJava = languages.Contains("java", StringComparer.Ordinal);
                 foreach (string language in languages)
                 {
@@ -355,8 +358,8 @@ public sealed partial class EditorWindow
     /// startup is enabled, so deferred servers (such as Kotlin in a mixed project) warm up as soon as a file opens.</summary>
     private void EnsureLanguageServerStarted(string path)
     {
-        if (!StartsLanguageServersOnOpen || Session is not { IsTrusted: true, Snapshot: not null } session) return;
-        if (Language(path) is not { } language || !PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root))) return;
+        if (!StartsLanguageServersOnOpen || Session is not { IsTrusted: true } session) return;
+        if (Language(path) is not { } language || !HasModelFor(session, language) || !PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root))) return;
         if (languageClients.TryGetValue(language, out var running) && !running.HasExited) return;
         if (startingClients.TryGetValue(language, out var starting) && !starting.IsCompleted) return;
         UnawaitedWork.Observe(StartSilentlyAsync());
@@ -370,7 +373,7 @@ public sealed partial class EditorWindow
 
     private void StartLanguageServerAfterInstall(string language)
     {
-        if (Session is not { IsTrusted: true, Snapshot: not null }) return;
+        if (Session is not { IsTrusted: true } session || !HasModelFor(session, language)) return;
         UnawaitedWork.Observe(StartSilentlyAsync());
 
         async Task StartSilentlyAsync()
@@ -510,11 +513,13 @@ public sealed partial class EditorWindow
             bool wasStarting = was is not null && liveStartingWords.Contains(was);
             liveStartingWords.Add(message);
             StatusText = message;
+            JavaModels? tried = null;
             try
             {
                 // A server that could not take the project at all is followed by one with a fresh workspace.
                 JvmLanguageClient client = language == "kotlin" ? await LanguageSession.StartKotlinAsync(WorkspaceCacheRoot(), lifetime)
-                    : await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap);
+                    : (tried = Session!.Linked.JavaModels) is { } models ? await JvmLanguageClient.StartAsync(Session.Root, models, lifetime, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap)
+                    : await JvmLanguageClient.StartAsync(Session.Root, language, lifetime, Session.Snapshot, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
@@ -537,7 +542,15 @@ public sealed partial class EditorWindow
                 {
                     javaImportCarryOver.Clear();
                     // A project imported again while the server started: it was told of the one before.
-                    if (Session?.Snapshot is { } latest && !ReferenceEquals(latest, client.Snapshot))
+                    if (Session is { } opened && (client.HasLinked || opened.Linked.HasLinks))
+                    {
+                        // Once this start is over, as it may have to be started again or to go.
+                        Shell.UiThread.Post(() =>
+                        {
+                            if (!lifetime.IsCancellationRequested && Session == opened) JavaFollowsLinks(opened);
+                        });
+                    }
+                    else if (Session?.Snapshot is { } latest && !ReferenceEquals(latest, client.Snapshot))
                     {
                         // Started again for another Lombok, once this start is over: until then it answers for that one too.
                         if (client.NeedsRestartFor(latest)) Shell.UiThread.Post(() => UnawaitedWork.Observe(RestartJavaAfterImportAsync(lifetime)));
@@ -603,25 +616,43 @@ public sealed partial class EditorWindow
                 liveStartingWords.Remove(message);
                 if (StatusText == message) StatusText = wasStarting && !liveStartingWords.Contains(was!) ? null : was;
                 Shell.UiThread.Post(LanguageServerChanged);
+                // It did not start, and the links that changed meanwhile were left to its end.
+                if (tried is not null && !languageClients.ContainsKey(language))
+                {
+                    Shell.UiThread.Post(() =>
+                    {
+                        if (!lifetime.IsCancellationRequested && Session is { } opened && opened.Linked.JavaModels?.IsSame(tried) != true) JavaFollowsLinks(opened);
+                    });
+                }
             }
         }
     }
 
     /// <summary>On Maven and Gradle, ensures Kotlin classes are compiled and handed to the Java server, so Java sees Kotlin
-    /// declarations. Saves during a refresh coalesce into one more refresh.</summary>
-    private void RefreshLanguageClasses(bool forceCompile = false)
+    /// declarations. Saves during a refresh coalesce into one more refresh. Where builds are linked each has its own.</summary>
+    /// <param name="saved">Whether that is for files that were saved: of several builds only those whose files they are, are compiled.</param>
+    /// <param name="forceLinks">Whether linked builds are compiled again too, not only the opened folder's.</param>
+    private void RefreshLanguageClasses(bool forceCompile = false, bool saved = false, bool forceLinks = false)
     {
-        if (Session is not { IsTrusted: true, Snapshot: { } snapshot })
-            return;
+        if (Session is not { IsTrusted: true } session) return;
+        JavaModels? all = session.Linked.JavaModels;
+        // With no build there is nothing to compile; what was compiled of a link that went still goes.
+        if (all is null && session.Snapshot is null && languageSession is null) return;
         CancellationToken lifetime = semanticLifetime.Token;
+        JvmLanguageClient? java = languageClients.GetValueOrDefault("java");
+        if (all is not null) LanguageSession.RefreshLanguageClasses(all, java, forceCompile && !saved, forceLinks, lifetime, Report);
+        else LanguageSession.RefreshLanguageClasses(session.Snapshot, java, forceCompile, lifetime, Report);
+
         // The session reports from its refresh's continuation, off the UI thread; the build output is the UI's, and a
         // workspace closed meanwhile has no refresh left to report.
-        LanguageSession.RefreshLanguageClasses(snapshot, languageClients.GetValueOrDefault("java"), forceCompile,
-            lifetime, error => Shell.UiThread.Post(() =>
-            {
-                if (!lifetime.IsCancellationRequested) BuildTool.AppendError(error.Message);
-            }));
+        void Report(Exception error) => Shell.UiThread.Post(() =>
+        {
+            if (!lifetime.IsCancellationRequested) BuildTool.AppendError(error.Message);
+        });
     }
+
+    /// <summary>Whether Java sees classes of other languages of any build by the bridge.</summary>
+    private bool HasLanguageClasses => Session is { } session && session.Linked.Builds.Any(build => LanguageClassBridge.Applies(build.Snapshot));
 
     private void NotifyDocumentClosed(string path)
     {
@@ -930,10 +961,11 @@ public sealed partial class EditorWindow
     /// refused for another file, or where the text is no longer what the server last read.</summary>
     private bool ApplyCompletionEdit(CodeEditor editor, CompletionSession session, JsonElement item, JsonElement edit)
     {
-        if (SourcePath != session.Path || !Shows(editor, session.Document) || session.Mark?.WhyNot is not null || Session?.Snapshot is not { } snapshot ||
+        if (SourcePath != session.Path || !Shows(editor, session.Document) || session.Mark?.WhyNot is not null || ModelAt(session.Path) is not { } model ||
             !sentSources.TryGetValue(session.Path, out var sent) || sent.Text.ToString() != session.Document.Snapshot.ToString())
             return false;
-        Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(edit, snapshot.Root, path => sentSources.TryGetValue(path, out var known) ? known.Version : null);
+        // The one file is in the opened folder, also where that has no build of its own.
+        Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(edit, Session?.Snapshot?.Root ?? Session?.Root ?? model.Root, path => sentSources.TryGetValue(path, out var known) ? known.Version : null);
         if (files.Count != 1 || !files.TryGetValue(session.Path, out JsonElement changes))
             return false;
         TextSnapshot text = session.Document.Snapshot;
@@ -991,8 +1023,9 @@ public sealed partial class EditorWindow
         var origin = Editor;
         var document = origin.Document;
         var token = semanticLifetime.Token;
-        var snapshot = Session!.Snapshot;
-        string root = Session.Root;
+        // Where builds are linked it is the model of the file's own, as an agent's rename is.
+        var snapshot = RenamedIn(Session!, path) ?? Session!.Snapshot;
+        string root = Session!.Root;
         var versions = OpenSourcePaths.ToDictionary(p => p, p => FindOpenDocument(p)!.Version, PathNames.Comparer);
         List<JvmAnswerMark> marks = [];
         Validate();
@@ -1024,7 +1057,7 @@ public sealed partial class EditorWindow
         {
             // What was found is added where all of it was.
             Dictionary<string, List<TextEdit>> found = files.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), PathNames.Comparer);
-            (bool coordinated, string? note, bool whole) = await CoordinateMixedRenameAsync(snapshot, root, found, texts, newName, marks, token);
+            (bool coordinated, string? note, bool whole) = await CoordinateMixedRenameAsync(snapshot, BuildOf(path).Build is { IsLink: true } ? snapshot.Root : root, found, texts, newName, marks, token);
             if (coordinated)
             {
                 files = found;
@@ -1092,7 +1125,7 @@ public sealed partial class EditorWindow
                 throw new InvalidOperationException($"Nothing was renamed. {older}.");
             if (Gone(marks) is { } gone)
                 throw new KotlinAnswerNotCurrentException($"Nothing was renamed. {gone}");
-            if (!ReferenceEquals(Session?.Snapshot, snapshot) || SourcePath != path || !Shows(origin, document) ||
+            if (!ReferenceEquals(Session is { } now ? RenamedIn(now, path) ?? now.Snapshot : null, snapshot) || SourcePath != path || !Shows(origin, document) ||
                 OpenSourcePaths.Count != versions.Count ||
                 versions.Any(kv => FindOpenDocument(kv.Key)?.Version != kv.Value))
                 throw new InvalidOperationException("The workspace changed. Request a new preview.");

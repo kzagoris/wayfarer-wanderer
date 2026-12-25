@@ -613,6 +613,8 @@ public sealed class WorkspaceImportSession : IDisposable
     {
         public WorkspaceSnapshot Snapshot => snapshot;
 
+        internal WorkspaceImportSession Session => session;
+
         private (WorkspaceImportSession Session, int Opened, long Revision) Place => (session, opened, revision);
 
         /// <summary>Whether the session accepted this model before that one, or had this one's folder open before: whichever of the two is asked with later.</summary>

@@ -68,6 +68,9 @@ public sealed partial class KotlinCutoverServerTests
         }
     }
 
+    internal static KotlinProblem[] ErrorsOf(IReadOnlyList<JvmDiagnostic> of) => [.. of.Where(one => one.Severity == JvmDiagnosticSeverity.Error).Select(one => new KotlinProblem(one.StartLine + 1, one.Code ?? "-"))
+        .Distinct().OrderBy(one => one.Line).ThenBy(one => one.Code, StringComparer.Ordinal)];
+
     /// <summary>One session on a project with its Kotlin server, from its opening to its close.</summary>
     private sealed class Running : IAsyncDisposable
     {
@@ -182,8 +185,7 @@ public sealed partial class KotlinCutoverServerTests
             return Client.NotifyAsync("textDocument/didClose", new { textDocument = new { uri = new Uri(project.At(file)).AbsoluteUri } }, Cancel);
         }
 
-        public static KotlinProblem[] Errors(IReadOnlyList<JvmDiagnostic> of) => [.. of.Where(one => one.Severity == JvmDiagnosticSeverity.Error).Select(one => new KotlinProblem(one.StartLine + 1, one.Code ?? "-"))
-            .Distinct().OrderBy(one => one.Line).ThenBy(one => one.Code, StringComparer.Ordinal)];
+        public static KotlinProblem[] Errors(IReadOnlyList<JvmDiagnostic> of) => ErrorsOf(of);
 
         /// <summary>A file's errors as they are now; null where there is no full answer.</summary>
         public async Task<KotlinProblem[]?> PullAsync(string file) =>

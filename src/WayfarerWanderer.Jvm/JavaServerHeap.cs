@@ -22,8 +22,11 @@ public static class JavaServerHeap
     private const int Ordinary = 200, More = 5;
 
     /// <summary>The heap for <paramref name="snapshot"/> on this machine.</summary>
-    public static int For(WorkspaceSnapshot? snapshot) =>
-        For(snapshot?.Modules.SelectMany(module => module.SourceSets).Count(set => set.Roots.Any(root => Directory.Exists(root.Path))) ?? 0, HelperWatchdog.Bound);
+    public static int For(WorkspaceSnapshot? snapshot) => For(snapshot is null ? [] : [snapshot]);
+
+    /// <summary>The same for the builds of one server together.</summary>
+    internal static int For(IReadOnlyList<WorkspaceSnapshot> snapshots) =>
+        For(snapshots.SelectMany(snapshot => snapshot.Modules).SelectMany(module => module.SourceSets).Count(set => set.Roots.Any(root => Directory.Exists(root.Path))), HelperWatchdog.Bound);
 
     /// <summary>The heap for a project of <paramref name="sourceSets"/> where a helper may hold <paramref name="bound"/> bytes.</summary>
     internal static int For(int sourceSets, long bound) =>

@@ -85,7 +85,7 @@ public sealed partial class EditorWindow
     {
         if (!source.HoldsText) return;
         WriteDocument(source);
-        if (LanguageClassBridge.Compiles(source.Path)) RefreshLanguageClasses(forceCompile: true);
+        if (LanguageClassBridge.Compiles(source.Path)) RefreshLanguageClasses(forceCompile: true, saved: true);
     }
 
     /// <summary>Writes a document's text over its file through the one path explicit Save and autosave share,
@@ -564,7 +564,7 @@ public sealed partial class EditorWindow
         }
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         DebugTool.Console.Reset();
-        await session.AttachDebugAsync(target.Host, target.Port);
+        await session.AttachDebugAsync(target.Host, target.Port, owner: session.LastAttachOwner);
     }
 
     /// <summary>Save and Save All: the file <paramref name="diffed"/> a diff's window edits, else the one the diff shown
@@ -628,8 +628,7 @@ public sealed partial class EditorWindow
         Editor.GoTo(new TextPosition(frame.Line - 1, 0));
     }
 
-    private JvmLaunchConfiguration? CurrentLaunch() =>
-        Session?.Snapshot is { } snapshot ? SelectLaunch(snapshot, SourcePath) : null;
+    private JvmLaunchConfiguration? CurrentLaunch() => CurrentRun()?.Launch;
 
     /// <summary>The launch target Run, Debug and the toolbar pick for <paramref name="sourcePath"/>: an exact active-file
     /// match, else the runnable module the file is of (<see cref="JvmFileOwners"/>; preferring a configured
@@ -676,11 +675,21 @@ public sealed partial class EditorWindow
                 .Take(2).ToArray() is [var listed] ? LaunchFor(listed.Module, listed.Main) : null;
     }
 
-    /// <summary>Why the file worked in cannot be run, though it has a main class: two modules or sets have it alike, or the build leaves it out. Null where it can, and
+    /// <summary>Why the file worked in cannot be run, though it has a main class: two modules or sets have it alike, or the build leaves it out; or why nothing of its build can. Null where it can, and
     /// where what runs is not chosen by the file.</summary>
-    private string? WhyNotCurrentFile() =>
-        Session?.Snapshot is { } snapshot && SourcePath is { Length: > 0 } path && LaunchOfFile(snapshot, path) is not null && OwnersOf(path) is { All.Count: > 0 } owners
-            ? owners.WhyNotRun : null;
+    private string? WhyNotCurrentFile()
+    {
+        if (SourcePath is not { Length: > 0 } path) return null;
+        (SelectedBuild? of, string? whyNot) = Session?.Linked.HasLinks == true ? RunBuildAt(path) : BuildOf(path);
+        return whyNot ?? (of is not null && LaunchOfFile(of.Snapshot, path) is not null && OwnersOf(path) is { All.Count: > 0 } owners ? owners.WhyNotRun : null);
+    }
+
+    private void SayWhyNotLaunched(string refused)
+    {
+        StatusText = refused;
+        ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
+        BuildTool.AppendError(refused);
+    }
 
     /// <summary>Whether a file is at the place in its set that a main class's file has in the set the class is listed in.</summary>
     private static bool IsShadowOf(JvmTarget held, JvmMainClass main, string path)
@@ -706,21 +715,19 @@ public sealed partial class EditorWindow
     /// next; null where another folder was opened meanwhile.</summary>
     private async Task<JvmLaunchConfiguration?> CurrentLaunchAsync(CancellationToken cancel = default)
     {
-        if (CurrentLaunch() is not { } current || Session is not { } session)
-        {
-            return null;
-        }
         if (WhyNotCurrentFile() is { } refused)
         {
-            StatusText = refused;
-            ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
-            BuildTool.AppendError(refused);
+            SayWhyNotLaunched(refused);
+            return null;
+        }
+        if (CurrentLaunch() is not { } current || Session is not { } session)
+        {
             return null;
         }
         IReadOnlyList<JvmLaunchConfiguration> saved = await session.Launches.ListAsync(cancel);
         await ShellReady.Landed.WaitAsync(cancel);
         return Session != session ? null
-            : session.Snapshot is { } snapshot ? JvmTarget.Saved(saved, snapshot, current) ?? current : current;
+            : ModelOf(session, current) is { } snapshot ? JvmTarget.Saved(saved, snapshot, current, session.Linked) ?? current : current;
     }
 
     /// <summary>Asks the person for a JDWP host and port to attach to; a test may replace this.</summary>
@@ -746,7 +753,14 @@ public sealed partial class EditorWindow
         }
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         DebugTool.Console.Reset();
-        await session.AttachDebugAsync(target.Host, target.Port);
+        try
+        {
+            await AttachAsync(session, target.Host, target.Port);
+        }
+        catch (SelectionRefusedException refused)
+        {
+            DebugTool.Status = refused.Message;
+        }
     }
 
     internal Task StartAttachDebugForAgentAsync(ProjectSession session, string host, int port, int timeoutMs = 15000,
@@ -755,7 +769,7 @@ public sealed partial class EditorWindow
         Shell.UiThread.Check();
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         DebugTool.Console.Reset();
-        return session.AttachDebugAsync(host, port, timeoutMs: timeoutMs, startupCancel: startupCancel);
+        return AttachAsync(session, host, port, timeoutMs, startupCancel);
     }
 
     private void DebugCurrent()
@@ -767,14 +781,14 @@ public sealed partial class EditorWindow
         }
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         if (Session is not { } session) return;
-        if (CurrentLaunch() is not { } configuration)
-        {
-            DebugTool.Status = $"{session.WhyNoBuild ?? "No main class was found in this workspace"}.";
-            return;
-        }
-        if (WhyNotCurrentFile() is { } refused)
+        if ((WhyNotChosenRun() ?? WhyNotCurrentFile()) is { } refused)
         {
             DebugTool.Status = refused;
+            return;
+        }
+        if (CurrentLaunch() is not { } configuration)
+        {
+            DebugTool.Status = $"{WhyNoBuilds(session) ?? "No main class was found in this workspace"}.";
             return;
         }
         if (SaveAllModified() is { } unsaved)

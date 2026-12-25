@@ -74,7 +74,7 @@ public sealed partial class EditorWindow
                 view.Memory.ShowBusy(warning, over: true);
             }
         }
-        view.OpenMethodRequested += (_, request) => UnawaitedWork.Observe(OpenProfiledAsync(request));
+        view.OpenMethodRequested += (_, request) => UnawaitedWork.Observe(OpenProfiledAsync(request, of: profileShownOf));
         return view;
     }
 
@@ -88,7 +88,10 @@ public sealed partial class EditorWindow
     internal Task<JvmProfileSnapshot> AnalyzeRecordingAsync(JvmProfilingSession recording, string path, CancellationToken cancel) =>
         profileAnalysis.ReadAsync(recording, path, ReadProfile, cancel);
 
-    private async Task OpenRecordingAsync(string? path, JvmProfilingSession? recording)
+    /// <summary>The build that the recording shown is of; null for a file that is not known to be of any.</summary>
+    private SelectedBuild? profileShownOf;
+
+    private async Task OpenRecordingAsync(string? path, JvmProfilingSession? recording, SelectedBuild? of = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -130,11 +133,13 @@ public sealed partial class EditorWindow
             if (recording is not null && Session?.Profiling != recording)
             {
                 // A manual open is independent of the workspace. A final recording belongs to its launch.
+                profileShownOf = null;
                 Profiler.Show(null);
                 return;
             }
             if (come.Snapshot is { } snapshot)
             {
+                profileShownOf = of ?? Session?.BuildRecorded(recording);
                 Profiler.Show(snapshot);
                 return;
             }
@@ -164,7 +169,8 @@ public sealed partial class EditorWindow
     /// <summary>Opens a profiled method's source at its line. The newest method asked for is the one opened, and none is
     /// once another folder is open.</summary>
     /// <param name="what">What it is said to be where its source is not found.</param>
-    internal Task OpenProfiledAsync(ProfileOpenRequest request, string what = "method")
+    /// <param name="of">The build it is of; null where that is not known.</param>
+    internal Task OpenProfiledAsync(ProfileOpenRequest request, string what = "method", SelectedBuild? of = null)
     {
         if ((request.Location ?? (request.Method is { } method
             ? new JvmExecutionLocation(method, JvmExecutionLocation.UnknownLine, JvmExecutionLocation.UnknownBytecode, null)
@@ -177,7 +183,7 @@ public sealed partial class EditorWindow
             StatusText = $"Open a folder to jump to this {what}'s source.";
             return Task.CompletedTask;
         }
-        Func<JvmMethodSourceResolver> resolver = CaptureProfileSourceResolver(asked);
+        Func<JvmMethodSourceResolver> resolver = CaptureProfileSourceResolver(asked, of);
         string? notYet = null;
         return openingProfiled.Start(
             cancel => Task.Run(async () =>
@@ -254,8 +260,9 @@ public sealed partial class EditorWindow
     internal Func<ProjectSession, JvmMethodSourceResolver>? ProfileSourceResolverFactory { get; set; }
 
     /// <summary>Creates a source resolver for profiled methods in <paramref name="session"/>, using its source roots and
-    /// falling back to trusted language servers when running.</summary>
-    internal Func<JvmMethodSourceResolver> CaptureProfileSourceResolver(ProjectSession session)
+    /// falling back to trusted language servers when running. Where builds are linked they are those of the build it was recorded in, by the model it
+    /// was started with, or of every build where that is not known.</summary>
+    internal Func<JvmMethodSourceResolver> CaptureProfileSourceResolver(ProjectSession session, SelectedBuild? of = null)
     {
         if (ProfileSourceResolverFactory is { } factory)
         {
@@ -264,6 +271,21 @@ public sealed partial class EditorWindow
         WorkspaceSnapshot? workspace = session.Snapshot;
         string root = session.Root;
         JvmLanguageClient[] clients = session.IsTrusted ? [.. languageClients.Values] : [];
+        if (session.Linked.HasLinks || of is { Owner: not null })
+        {
+            SelectedBuild[] builds = [.. session.Linked.Builds];
+            if (of is { Owner: { } owner })
+            {
+                // The opened folder holds its links: a file of one is none of its own build's.
+                string[] others = [.. builds.Where(build => !SelectionOwners.Same(build.Owner, owner)).Select(build => build.Snapshot.Root).Where(other => PathNames.IsUnder(other, of.Snapshot.Root))];
+                return () => new JvmMethodSourceResolver(of.Snapshot, of.Snapshot.Root,
+                    async (query, stop) => [.. (await ProfileSymbolsAsync(clients, root, query, stop)).Where(hit => !others.Any(other => PathNames.IsUnder(hit.Path, other)))]);
+            }
+            if (builds.Length > 0)
+            {
+                return () => JvmMethodSourceResolver.OfAll([.. builds.Select(build => build.Snapshot)], root, (query, stop) => ProfileSymbolsAsync(clients, root, query, stop));
+            }
+        }
         return () => new JvmMethodSourceResolver(workspace, root, (query, stop) => ProfileSymbolsAsync(clients, root, query, stop));
     }
 

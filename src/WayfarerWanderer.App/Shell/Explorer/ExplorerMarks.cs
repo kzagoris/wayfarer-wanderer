@@ -15,10 +15,44 @@ internal sealed class ExplorerMarks
     /// <summary>The folders the build writes, dimmed with all they hold.</summary>
     private readonly IReadOnlyCollection<string> output;
 
-    private ExplorerMarks(IReadOnlyDictionary<string, ExplorerMark> folders, IReadOnlyCollection<string> output)
+    /// <summary>The marks of each linked build by its folder, the innermost first.</summary>
+    private readonly IReadOnlyList<(string Root, ExplorerMarks Marks)> links;
+
+    private ExplorerMarks(IReadOnlyDictionary<string, ExplorerMark> folders, IReadOnlyCollection<string> output, IReadOnlyList<(string Root, ExplorerMarks Marks)>? links = null)
     {
         Folders = folders;
         this.output = output;
+        this.links = links ?? [];
+    }
+
+    /// <summary>The marks of the opened folder's own model and of those linked in it: what is in a linked build's folder is as that build says, whatever another says of it.</summary>
+    public static ExplorerMarks Of(WorkspaceSnapshot? own, IReadOnlyList<WorkspaceSnapshot> links, CancellationToken cancel = default)
+    {
+        ExplorerMarks first = Of(own, cancel);
+        if (links.Count == 0)
+        {
+            return first;
+        }
+        (string Root, ExplorerMarks Marks)[] linked = [.. links.Select(link => (Root: PathNames.Canonical(link.Root), Marks: Of(link, cancel))).OrderByDescending(link => link.Root.Length)];
+        Dictionary<string, ExplorerMark> marked = new(PathNames.Comparer);
+        foreach ((string root, ExplorerMarks marks) in linked)
+        {
+            Add(marks, folder => PathNames.Within(folder, root));
+        }
+        Add(first, folder => !linked.Any(link => PathNames.Within(folder, link.Root)));
+        foreach ((_, ExplorerMarks marks) in linked)
+        {
+            Add(marks, folder => !linked.Any(link => PathNames.Within(folder, link.Root)));
+        }
+        return new(marked, first.output, linked);
+
+        void Add(ExplorerMarks of, Func<string, bool> has)
+        {
+            foreach ((string folder, ExplorerMark mark) in of.Folders)
+            {
+                if (has(folder)) marked.TryAdd(folder, mark);
+            }
+        }
     }
 
     /// <summary>The import's folders, by canonical path.</summary>
@@ -112,6 +146,11 @@ internal sealed class ExplorerMarks
     /// <summary>Whether the build writes a folder, or it is inside one.</summary>
     public bool IsOutput(string path)
     {
+        foreach ((string root, ExplorerMarks marks) in links)
+        {
+            if (PathNames.Within(path, root)) return marks.IsOutput(path);
+        }
+        if (links.Any(link => link.Marks.IsOutput(path))) return true;
         foreach (string folder in output)
         {
             if (PathNames.Within(path, folder))

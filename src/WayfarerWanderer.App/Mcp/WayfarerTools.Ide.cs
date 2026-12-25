@@ -144,6 +144,10 @@ public sealed partial class WayfarerTools
         }
         string? projectName = module ?? project;
         string kind = scope ?? (projectName is not null ? "module" : directory is not null ? "directory" : "project");
+        if (kind == "module" && session.IsTrusted && projectName is not null && session.Linked.Named(projectName).Count > 0)
+        {
+            await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, projectName), cancel);
+        }
         SearchScope asked = kind switch
         {
             "project" or "solution" => new(SearchScopeKind.Project, null, null, recursive, null, mask),
@@ -204,6 +208,7 @@ public sealed partial class WayfarerTools
 
     /// <summary>A module's folder by its name, as workspace lists it.</summary>
     private static string ModuleFolder(ProjectSession session, string? module) =>
+        module is not null && session.Linked.HasLinks ? EditorWindow.AgentModule(session, module.Trim()).Module.Root :
         module is not null && session.Snapshot is { } snapshot && snapshot.Called(module) is { Count: > 0 } called
         ? called.Count == 1 ? called[0].Root : throw new ArgumentException($"Which module {module} is cannot be told.{snapshot.Meant(module)}")
         : throw new ArgumentException(module is null ? "scope module takes module, a name workspace lists"

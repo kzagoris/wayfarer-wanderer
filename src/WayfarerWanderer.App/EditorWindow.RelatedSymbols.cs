@@ -157,7 +157,7 @@ public sealed partial class EditorWindow
                 {
                     try
                     {
-                        return await ResolveRelatedAsync(places, found?.Member, found?.Signature, ask!, notes);
+                        return await ResolveRelatedAsync(path, places, found?.Member, found?.Signature, ask!, notes);
                     }
                     catch (OperationCanceledException) when (deadline!.IsCancellationRequested && !cancel.IsCancellationRequested)
                     {
@@ -423,13 +423,26 @@ public sealed partial class EditorWindow
         }
     }
 
+    /// <summary><see cref="KotlinFoundAsync"/>, with none where several builds have it: the compiled class is shown then.</summary>
+    private async Task<(string Path, KotlinDeclarations.Found Found)?> KotlinForRelatedAsync(string from, (string Package, string Class) named, string? member, IReadOnlyList<string>? parameters, CancellationToken cancel)
+    {
+        try
+        {
+            return await KotlinFoundAsync(from, named, member, parameters, cancel);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The places of related symbols in files on disk, each once: a project's file as it is; a class the Kotlin
     /// class bridge made, at the Kotlin declaration of the class or <paramref name="member"/> (every one in doubt, where its
     /// parameters tell none apart); a JDK's or library's class from the Java server, at its type or member by the class's
     /// outline, as Go to Declaration writes it; a Kotlin library's source out of its sources jar. A place in a compiled class
     /// with no source (kotlin-lsp's <c>jrt:</c>), or one in a class whose outline does not show it, is left out, and why
     /// is added to <paramref name="notes"/>.</summary>
-    private async Task<List<(string Path, TextPosition At, int EndLine, int EndColumn)>> ResolveRelatedAsync(IReadOnlyList<JvmLocation> places, string? member,
+    private async Task<List<(string Path, TextPosition At, int EndLine, int EndColumn)>> ResolveRelatedAsync(string from, IReadOnlyList<JvmLocation> places, string? member,
         RelatedSymbols.Member? signature, RelatedAsk ask, List<string> notes)
     {
         List<(string Path, TextPosition At, int EndLine, int EndColumn)> targets = [];
@@ -454,8 +467,8 @@ public sealed partial class EditorWindow
                 {
                     (string Package, string Class)? named = KotlinClassOf(place.Uri);
                     string? className = named?.Class.Split('$')[^1];
-                    if (named is { } compiled && Session?.Snapshot is { } model && LanguageClassBridge.Applies(model)
-                        && await KotlinFoundAsync(compiled, member, member is null ? null : signature?.Parameters,
+                    if (named is { } compiled && HasLanguageClasses
+                        && await KotlinForRelatedAsync(from, compiled, member, member is null ? null : signature?.Parameters,
                             ask.For($"Finding the Kotlin declaration of {className} took too long")) is { } kotlin)
                     {
                         foreach (TextPosition at in kotlin.Found.At is { } one ? [one] : kotlin.Found.DoubtfulAt ?? [])

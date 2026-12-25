@@ -222,7 +222,9 @@ public partial class ExplorerView : UserControl
 
     /// <summary>The import read the folder again: its modules and source roots marked anew, the rows read, open and chosen kept as they are. The marks are made off the
     /// window's thread; those of an older model, or of another folder, never take the place of newer ones.</summary>
-    public async Task UpdateAsync(WorkspaceSnapshot? snapshot)
+    /// <param name="snapshot">The opened folder's own model; null for none.</param>
+    /// <param name="links">Those of the builds linked in it.</param>
+    public async Task UpdateAsync(WorkspaceSnapshot? snapshot, IReadOnlyList<WorkspaceSnapshot>? links = null)
     {
         UiThread.Check();
         StopUpdating();
@@ -235,7 +237,7 @@ public partial class ExplorerView : UserControl
         ExplorerMarks marks;
         try
         {
-            marks = await Task.Run(() => ExplorerMarks.Of(snapshot, stopped), stopped);
+            marks = await Task.Run(() => ExplorerMarks.Of(snapshot, links ?? [], stopped), stopped);
         }
         catch (OperationCanceledException) when (stopped.IsCancellationRequested)
         {

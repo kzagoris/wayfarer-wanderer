@@ -18,6 +18,9 @@ public sealed partial class EditorWindow
     /// <summary>The project as it was when a server that said nothing of its model was replaced, which is done once: not again until the project is read again, or a server takes its model.</summary>
     private WorkspaceSnapshot? kotlinReplacedFor;
 
+    /// <summary>The same where builds are linked: the models of all of them.</summary>
+    private JavaModels? kotlinReplacedForAll;
+
     /// <summary>What was last said of the Kotlin the server does not have.</summary>
     private string? kotlinLeftOut;
 
@@ -45,7 +48,7 @@ public sealed partial class EditorWindow
     /// <summary>The folder is left: nothing of its Kotlin server is shown any more. Done once the model's file is gone.</summary>
     private Task LetKotlinModelGo()
     {
-        (kotlinWithoutModel, kotlinReplacedFor) = (null, null);
+        (kotlinWithoutModel, kotlinReplacedFor, kotlinReplacedForAll) = (null, null, null);
         SayWhatKotlinLeavesOut(null);
         return languageSession?.CloseKotlinModelAsync().AsTask() ?? Task.CompletedTask;
     }
@@ -53,7 +56,7 @@ public sealed partial class EditorWindow
     /// <summary>The project was read: a Kotlin server that was wanted, and had no model to start with, starts now.</summary>
     private void StartKotlinWithItsModel()
     {
-        if (kotlinWithoutModel is null || Session is not { IsTrusted: true, Snapshot: not null }) return;
+        if (kotlinWithoutModel is null || Session is not { IsTrusted: true } session || !HasModelFor(session, "kotlin")) return;
         kotlinWithoutModel = null;
         StartLanguageServerAfterInstall("kotlin");
     }
@@ -62,7 +65,7 @@ public sealed partial class EditorWindow
     private void KotlinNotStarted(KotlinAnswerNotCurrentException none, CancellationToken lifetime)
     {
         kotlinWithoutModel = (none, none.Of);
-        if (!LanguageSession.KotlinHasNewerThan(none.Of)) return;
+        if (!LanguageSession.KotlinHasNewerSince(none)) return;
         // Once this start is over.
         Shell.UiThread.Post(() =>
         {
@@ -75,14 +78,19 @@ public sealed partial class EditorWindow
     private void ReplaceSilentKotlin()
     {
         if (languageSession?.KotlinState is not { IsWorking: false } state) return;
-        if (state is { InForce: > 0, IsStale: false }) kotlinReplacedFor = null;
+        if (state is { InForce: > 0, IsStale: false }) (kotlinReplacedFor, kotlinReplacedForAll) = (null, null);
         if (state.NeedsRestart && Session is { IsTrusted: true } && languageClients.GetValueOrDefault("kotlin") is { HasGivenModel: true, HasExited: false } client)
             UnawaitedWork.Observe(ReplaceKotlinAsync(client, semanticLifetime.Token));
     }
 
     private Task ReplaceKotlinAsync(JvmLanguageClient client, CancellationToken token)
     {
-        if (Session?.Snapshot is { } now)
+        if (Session?.Linked.JavaModels is { } all)
+        {
+            if (kotlinReplacedForAll?.IsSame(all) == true) return Task.CompletedTask;
+            kotlinReplacedForAll = all;
+        }
+        else if (Session?.Snapshot is { } now)
         {
             if (ReferenceEquals(now, kotlinReplacedFor)) return Task.CompletedTask;
             kotlinReplacedFor = now;
@@ -102,12 +110,28 @@ public sealed partial class EditorWindow
         if (LanguageSession.KotlinIsBehind(client))
             Shell.UiThread.Post(() =>
             {
-                if (!lifetime.IsCancellationRequested && Session?.Snapshot is { } latest && LanguageSession.KotlinIsBehind(client)) UnawaitedWork.Observe(ReloadKotlinAsync(client, latest, lifetime));
+                if (!lifetime.IsCancellationRequested && LanguageSession.KotlinIsBehind(client)) UnawaitedWork.Observe(ReloadKotlinAsync(client, Session?.Snapshot, lifetime));
             });
     }
 
+    /// <summary>A linked build came, went or is another by now: a running Kotlin server is given the models of those there are, and one that had none to start with starts. A build that
+    /// only could not be read again changes nothing.</summary>
+    private void KotlinFollowsLinks(ProjectSession session)
+    {
+        // One that starts looks for itself once it has (KotlinStarted).
+        if (!session.IsTrusted || startingClients.TryGetValue("kotlin", out Task<JvmLanguageClient>? starting) && !starting.IsCompleted) return;
+        if (languageClients.GetValueOrDefault("kotlin") is { HasExited: false } kotlin)
+        {
+            if (LanguageSession.KotlinIsBehind(kotlin)) UnawaitedWork.Observe(ReloadKotlinAsync(kotlin, session.Snapshot, semanticLifetime.Token));
+        }
+        else if (kotlinWithoutModel is { } none && LanguageSession.KotlinHasNewerSince(none.Why))
+        {
+            StartKotlinWithItsModel();
+        }
+    }
+
     /// <summary>Has the Kotlin server answer by the project as it was read now, by a new server where the running one cannot: once, whatever becomes of that.</summary>
-    private async Task ReloadKotlinAsync(JvmLanguageClient client, WorkspaceSnapshot snapshot, CancellationToken token)
+    private async Task ReloadKotlinAsync(JvmLanguageClient client, WorkspaceSnapshot? snapshot, CancellationToken token)
     {
         try
         {
@@ -170,7 +194,7 @@ public sealed partial class EditorWindow
     /// <summary>What there is to say of the Kotlin server's model while it runs: null where it has the newest and nothing is to be said of it.</summary>
     private (string? State, string Tip)? KotlinServerState(string name)
     {
-        if (!LanguageSession.KotlinRoute.IsGiven) return Session is null ? null : (null, $"{name}: the language server is ready. {LanguageSession.KotlinRoute.Why}");
+        if (LanguageSession.KotlinRoute is { IsGiven: false } route) return Session is null ? null : (null, $"{name}: the language server is ready. {route.Why}{(route.LeftOut is { } links ? " " + links : "")}");
         if (LanguageSession.KotlinState is not { } state) return null;
         if (state.IsWorking) return ("Importing…", $"{name}: the language server is reading the project");
         string why = (state.Reason is { } reason ? " " + reason : "") + (state is { InForce: > 0, LeftOut: { } left } ? " " + left : "");

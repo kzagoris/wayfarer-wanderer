@@ -177,6 +177,9 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
         set => Interlocked.Exchange(ref thread, value);
     }
 
+    /// <summary>Source roots of builds that the program is not of: a file in one is not taken for the program's by its name and package. Set before the start.</summary>
+    public IReadOnlyList<string> SourcesOfOthers { get; set; } = [];
+
     /// <summary>Starts what a configuration names in <paramref name="snapshot"/> (<see cref="JvmTarget.Resolve"/>) under the debugger.</summary>
     public async Task StartAsync(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration,
         IReadOnlyDictionary<string, int[]> breakpoints, CancellationToken cancellationToken = default) =>
@@ -189,6 +192,9 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(configuration);
         return JvmTarget.ResolveAsync(snapshot, configuration with { BuildTask = string.Empty }, cancel);
     }
+
+    /// <summary>Told last of all before the program of a target is started, after it was asked whether it may; what it throws keeps it from starting.</summary>
+    public Action? ProgramStarts { get; set; }
 
     /// <summary>Compiles a target and starts its program under the debugger. Whether it may still start is asked, of the snapshot there is
     /// <paramref name="now"/>, where the adapter starts and again where the program does (<see cref="JvmLaunch.Ready"/>).</summary>
@@ -223,10 +229,11 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
             {
                 launch.ArgumentList.Insert(1, uiInspectorAgent);
             }
-            target = await host.StartAsync(launch, ready, cancel).ConfigureAwait(false);
+            target = await host.StartAsync(launch, ProgramStarts is { } starts ? ready + starts : ready, cancel).ConfigureAwait(false);
             Task exited = target.Exited;
 
-            Task<JsonElement> attach = dap.RequestAsync<JsonElement>("attach", new { sourcePaths = roots }, cancel);
+            Task<JsonElement> attach = dap.RequestAsync<JsonElement>("attach",
+                SourcesOfOthers.Count == 0 ? new { sourcePaths = roots } : (object)new { sourcePaths = roots, otherPaths = SourcesOfOthers }, cancel);
             if (await Task.WhenAny(attach, exited).WaitAsync(TimeSpan.FromSeconds(45), cancel).ConfigureAwait(false) == exited)
             {
                 _ = attach.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
@@ -253,9 +260,10 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
     }
 
     /// <summary>Attaches to an already-running JVM listening for JDWP connections at
-    /// <paramref name="host"/>:<paramref name="port"/> (e.g. <c>-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005</c>). Where what runs in it is known (<paramref name="debugged"/>, a test's), its own sources are looked in first.</summary>
+    /// <paramref name="host"/>:<paramref name="port"/> (e.g. <c>-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005</c>). Where what runs in it is known (<paramref name="debugged"/>, a test's), its own sources are looked in first.
+    /// <paramref name="look"/> is asked where the adapter starts, beside trust in the model's folder: what it throws keeps it from starting.</summary>
     public async Task AttachAsync(WorkspaceSnapshot snapshot, string host, int port,
-        IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs = 15000, CancellationToken cancellationToken = default, JvmTarget? debugged = null)
+        IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs = 15000, CancellationToken cancellationToken = default, JvmTarget? debugged = null, Action? look = null)
     {
         WorkspaceTrust.Check(snapshot.Root);
         if (string.IsNullOrWhiteSpace(host))
@@ -273,6 +281,7 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
             {
                 cancel.ThrowIfCancellationRequested();
                 WorkspaceTrust.Check(snapshot.Root);
+                look?.Invoke();
             }, cancel).ConfigureAwait(false);
             TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Listen(dap);
@@ -288,7 +297,8 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
                 : await Task.Run(debugged.SourceFolders, cancel).ConfigureAwait(false);
             int clampedTimeout = Math.Clamp(timeoutMs, 1000, 60000);
             CaptureCapabilities(await dap.RequestAsync<JsonElement>("attach",
-                new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots }, cancel).ConfigureAwait(false));
+                SourcesOfOthers.Count == 0 ? new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots }
+                    : (object)new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots, otherPaths = SourcesOfOthers }, cancel).ConfigureAwait(false));
             AttachedHost = host.Trim();
             AttachedPort = port;
             await SendDebuggerSettingsAsync(dap, cancel).ConfigureAwait(false);

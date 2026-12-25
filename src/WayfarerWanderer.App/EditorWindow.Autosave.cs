@@ -137,7 +137,7 @@ public sealed partial class EditorWindow
         }
         if (savedKotlin)
         {
-            RefreshLanguageClasses(forceCompile: true);
+            RefreshLanguageClasses(forceCompile: true, saved: true);
         }
         if (failed is not null)
         {
@@ -177,7 +177,7 @@ public sealed partial class EditorWindow
     /// loaded or saved; the same text there (a different encoding, say) is taken as how it is stored now. A
     /// file that cannot be read as text (binary, or a read that fails) counts as changed: an autosave never
     /// replaces what it could not read against the saved text.</summary>
-    private static bool ChangedOnDisk(OpenDocument document)
+    internal static bool ChangedOnDisk(OpenDocument document)
     {
         FileText? disk;
         try

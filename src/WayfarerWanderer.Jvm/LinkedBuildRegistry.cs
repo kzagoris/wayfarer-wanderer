@@ -213,13 +213,7 @@ internal sealed class LinkedBuildRegistry(string file)
     {
         string? path = Text(entry, "path"), root = Text(entry, "root"), file = Text(entry, "entryFile");
         string name = path is null ? $"number {at + 1}" : LinkAdmission.Shown(path);
-        JvmBuildSystem? system = Text(entry, "buildSystem") switch
-        {
-            "maven" => JvmBuildSystem.Maven,
-            "gradle" => JvmBuildSystem.Gradle,
-            "idea" => JvmBuildSystem.Idea,
-            _ => null,
-        };
+        JvmBuildSystem? system = SystemOf(Text(entry, "buildSystem"));
         string? problem = path is null || Path.IsPathRooted(path) ? "has no path inside the opened folder"
             : root is null || !Path.IsPathFullyQualified(root) ? "does not say which folder it was"
             : system is null ? "has no build system that is known here"
@@ -228,8 +222,20 @@ internal sealed class LinkedBuildRegistry(string file)
         return new(problem is null ? new(root!, path!, system!.Value, file!) : null, name, problem, entry);
     }
 
+    /// <summary>What a build system is called in a file.</summary>
+    internal static string Word(JvmBuildSystem system) => system switch { JvmBuildSystem.Maven => "maven", JvmBuildSystem.Gradle => "gradle", _ => "idea" };
+
+    /// <summary>The build system a file's word is for; null for none that is known here.</summary>
+    internal static JvmBuildSystem? SystemOf(string? word) => word switch
+    {
+        "maven" => JvmBuildSystem.Maven,
+        "gradle" => JvmBuildSystem.Gradle,
+        "idea" => JvmBuildSystem.Idea,
+        _ => null,
+    };
+
     /// <summary>A text of an entry that may be a path; null where it has none.</summary>
-    private static string? Text(JsonElement entry, string name)
+    internal static string? Text(JsonElement entry, string name)
     {
         if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
         {
@@ -251,7 +257,7 @@ internal sealed class LinkedBuildRegistry(string file)
     {
         ["root"] = link.Root,
         ["path"] = link.Path,
-        ["buildSystem"] = link.System switch { JvmBuildSystem.Maven => "maven", JvmBuildSystem.Gradle => "gradle", _ => "idea" },
+        ["buildSystem"] = Word(link.System),
         ["entryFile"] = link.EntryFile,
     }, AsTheyAre);
 

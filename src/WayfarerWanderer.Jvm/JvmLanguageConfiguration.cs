@@ -36,19 +36,22 @@ public sealed class JvmLanguageConfiguration
     private static readonly Lazy<Dictionary<string, object>> Kotlin = new(BuildKotlin);
 
     private readonly WorkspaceSnapshot? snapshot;
+    private readonly string? folder;
     private readonly string language;
     private readonly JavaFormatterSelection choice;
     private readonly string formatterCache;
     private readonly Lock formatterGate = new();
     private (object? Stamp, string? Url, string? Profile, string? FellBack)? resolvedFormatter;
 
+    /// <param name="folder">What a relative path is of where there is no snapshot.</param>
     /// <param name="formatterChoice">The Java formatter choice this configuration is for, passed explicitly by
     /// whoever owns it (the window's Settings, for its client): IntelliJ IDEA's style where none is given, as a
     /// configuration nobody owns one for (a JDK table's settings) is given.</param>
     public JvmLanguageConfiguration(WorkspaceSnapshot? snapshot, string language, string? formatterCache = null,
-        JavaFormatterSelection? formatterChoice = null)
+        JavaFormatterSelection? formatterChoice = null, string? folder = null)
     {
         this.snapshot = snapshot;
+        this.folder = snapshot?.Root ?? folder;
         this.language = language;
         choice = formatterChoice ?? new(JavaFormatterChoice.IntelliJ, null, null);
         this.formatterCache = formatterCache ?? DefaultFormatterCache;
@@ -63,7 +66,7 @@ public sealed class JvmLanguageConfiguration
         {
             return null;
         }
-        string full = JavaFormatterFiles.FullPath(choice.File!.Trim(), snapshot?.Root);
+        string full = JavaFormatterFiles.FullPath(choice.File!.Trim(), folder);
         try
         {
             FileInfo info = new(full);
@@ -108,9 +111,9 @@ public sealed class JvmLanguageConfiguration
             case JavaFormatterChoice.Eclipse:
                 return (null, null, null);
             case JavaFormatterChoice.File:
-                if (JavaFormatterFiles.TryResolveProfile(choice.File, choice.Profile, snapshot?.Root, out string? profile, out string why))
+                if (JavaFormatterFiles.TryResolveProfile(choice.File, choice.Profile, folder, out string? profile, out string why))
                 {
-                    return (new Uri(JavaFormatterFiles.FullPath(choice.File!.Trim(), snapshot?.Root)).AbsoluteUri, profile, null);
+                    return (new Uri(JavaFormatterFiles.FullPath(choice.File!.Trim(), folder)).AbsoluteUri, profile, null);
                 }
                 string? fallback = WriteFormatter(cache);
                 return (fallback, fallback is null ? null : FormatterProfile, why);

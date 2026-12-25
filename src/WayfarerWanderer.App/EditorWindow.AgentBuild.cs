@@ -1,6 +1,7 @@
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
+using WayfarerWanderer.Jvm.Profiling;
 
 namespace WayfarerWanderer.App;
 
@@ -12,6 +13,9 @@ public sealed partial class EditorWindow
     /// <summary>A test hold after an agent's launch preparation, before it saves files or starts work.</summary>
     internal Func<Task>? AgentLaunchPrepared { get; set; }
 
+    /// <summary>Where builds are linked, between what is to be written into a build file and the last look before it is: for tests, which change something there.</summary>
+    internal Func<Task>? BuildFileEditing { get; set; }
+
     /// <summary>Resolves a launch target for an agent's run or debug_start: a saved Gradle configuration (run only), a
     /// module:class or class name from the snapshot, or the window's current selection when <paramref name="configuration"/>
     /// is null. Optional <paramref name="arguments"/> replace the configuration's program arguments.</summary>
@@ -21,18 +25,26 @@ public sealed partial class EditorWindow
         UiThread.Check();
         await ShellReady.Landed.WaitAsync(cancel);
         ProjectSession session = Session ?? throw new InvalidOperationException(Refusals.NoFolder);
-        WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException(session.WhyNoBuild ?? $"{session.Name}'s project has not been imported yet");
+        if (session.Linked.Builds.Count == 0)
+        {
+            throw NotImported(session);
+        }
         IReadOnlyList<string>? parsedArgs = arguments is null ? null : VmOptionsLine.Split(arguments);
-        GradleRunConfigurations.Contents? gradleRuns = snapshot.BuildSystem == JvmBuildSystem.Gradle ? session.GradleRuns.Read() : null;
+        GradleRunConfigurations.Contents? gradleRuns = HasGradleRuns(session) ? session.GradleRuns.Read() : null;
 
         if (string.IsNullOrWhiteSpace(configuration))
         {
-            if (gradleRuns is not null && gradleRuns.Configurations.FirstOrDefault(c => c.Id == gradleRuns.Selected) is { } selectedGradle)
+            if (WhyNotChosenRun() is { } unread)
+            {
+                throw new InvalidOperationException(unread);
+            }
+            if (SelectedGradleRun() is { } selectedGradle)
             {
                 if (forDebug)
                 {
                     throw new InvalidOperationException($"'{selectedGradle.Name}' is a Gradle task configuration, which supports run rather than debug_start: name a main class configuration instead");
                 }
+                CheckGradleRun(session, selectedGradle);
                 GradleRunConfiguration adjusted = parsedArgs is null ? selectedGradle : selectedGradle with { Arguments = [.. parsedArgs] };
                 return (adjusted, null, selectedGradle.Name);
             }
@@ -43,34 +55,233 @@ public sealed partial class EditorWindow
             JvmLaunchConfiguration current = await CurrentLaunchAsync(cancel)
                 ?? throw new InvalidOperationException("No main class was found in this workspace");
             JvmLaunchConfiguration adjustedMain = parsedArgs is null ? current : current with { Arguments = parsedArgs };
-            return (null, adjustedMain, current.MainClass);
+            return (null, adjustedMain, session.Linked.HasLinks && ModelOf(session, current) is { } model
+                && session.Linked.Builds.FirstOrDefault(build => ReferenceEquals(build.Snapshot, model)) is { } its && model.Module(current.Module) is { } module ? $"{Said(its, module)}: {current.MainClass}" : current.MainClass);
         }
 
         string wanted = configuration.Trim();
-        if (gradleRuns is not null && gradleRuns.Configurations.FirstOrDefault(c => string.Equals(c.Name, wanted, StringComparison.OrdinalIgnoreCase)) is { } namedGradle)
+        (GradleRunConfiguration? saved, wanted) = GradleRunNamed(session, gradleRuns, wanted);
+        if (saved is { } namedGradle)
         {
             if (forDebug)
             {
                 throw new InvalidOperationException($"'{namedGradle.Name}' is a Gradle task configuration, which supports run rather than debug_start: name a main class configuration instead");
             }
+            CheckGradleRun(session, namedGradle);
             GradleRunConfiguration adjusted = parsedArgs is null ? namedGradle : namedGradle with { Arguments = [.. parsedArgs] };
             return (adjusted, null, namedGradle.Name);
         }
 
-        if (snapshot.MainClasses.Count == 0)
+        if (session.GradleRuns.WhyNotRead is { } runsUnread && !wanted.Contains(':', StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Whether '{wanted}' is a saved Gradle run cannot be told. {runsUnread} A main class is named as module: class.");
+        }
+        if (session.Linked.Builds.All(build => build.Snapshot.MainClasses.Count == 0))
         {
             throw new InvalidOperationException("No main class was found in this workspace");
         }
-        if (MainCalled(snapshot, wanted) is not { } unsaved)
+        SelectedBuild of = session.Linked.Builds[0];
+        JvmLaunchConfiguration? called = null;
+        if (!session.Linked.HasLinks)
+        {
+            called = MainCalled(of.Snapshot, wanted);
+        }
+        else if (LinkedMain(session, wanted) is { } main)
+        {
+            (of, called) = main;
+        }
+        if (called is not { } unsaved)
         {
             IReadOnlyList<string> known = AgentRunConfigurations();
             throw new ArgumentException(known.Count == 0
                 ? $"No run configuration '{wanted}' was found"
                 : $"No run configuration '{wanted}' was found; workspace lists: {string.Join(", ", known)}");
         }
-        JvmLaunchConfiguration baseConfig = JvmTarget.Saved(await session.Launches.ListAsync(cancel), snapshot, unsaved) ?? unsaved;
+        JvmLaunchConfiguration baseConfig = JvmTarget.Saved(await session.Launches.ListAsync(cancel), of.Snapshot, unsaved, session.Linked) ?? unsaved;
         JvmLaunchConfiguration finalConfig = parsedArgs is null ? baseConfig : baseConfig with { Arguments = parsedArgs };
-        return (null, finalConfig, $"{snapshot.Module(unsaved.Module)!.Name}: {unsaved.MainClass}");
+        return (null, finalConfig, $"{Said(of, of.Snapshot.Module(unsaved.Module)!)}: {unsaved.MainClass}");
+    }
+
+    /// <summary>Refuses a saved Gradle run whose build is gone or cannot be told, before anything is made ready for it.</summary>
+    private static void CheckGradleRun(ProjectSession session, GradleRunConfiguration run)
+    {
+        if (session.Linked.Selected(WorkSelection.OfTask(run.Owner, run.OwnerProblem, run.Task)).WhyNot is { } whyNot)
+        {
+            throw new InvalidOperationException(whyNot);
+        }
+    }
+
+    private static InvalidOperationException NotImported(ProjectSession session) => new(session.WhyNoBuild ?? $"{session.Name}'s project has not been imported yet");
+
+    /// <summary>A module as an agent is told it, and may give it back: by its name, with its build's in brackets where builds are linked and another has one that reads alike.</summary>
+    internal static string Said(SelectedBuild of, JvmModule module) => of.Owner is null ? module.Name : of.Label(of.Snapshot.Called(module.Name) is [var only] && ReferenceEquals(only, module) ? module.Name : module.Id);
+
+    /// <summary>The build that work of an agent's which names no module is of (<see cref="ProjectBuild"/>).</summary>
+    internal SelectedBuild AgentProjectBuild(ProjectSession session)
+    {
+        UiThread.Check();
+        (SelectedBuild? of, string? whyNot) = ProjectBuild();
+        return of ?? throw (whyNot is null ? NotImported(session) : session.Linked.Builds.Count > 1 ? new InvalidOperationException($"{whyNot.TrimEnd('.')}, or name a module of it") : new InvalidOperationException(whyNot));
+    }
+
+    /// <summary>The build that what an agent names is of.</summary>
+    /// <exception cref="ArgumentException">It cannot be told, or there is none: with the names to give where several have it.</exception>
+    internal static SelectedBuild AgentBuild(ProjectSession session, WorkSelection asked, string name)
+    {
+        (SelectedBuild? of, string? whyNot) = session.Linked.Selected(asked);
+        IReadOnlyList<string> labels = of is null ? session.Linked.Labels(asked, name) : [];
+        return of ?? throw new ArgumentException(whyNot is null ? NotImported(session).Message : labels.Count > 0 ? $"{whyNot} Name it as {string.Join(" or ", labels)}." : whyNot);
+    }
+
+    /// <summary>Refuses a module's name that is as well how a source set of another module is told (<c>core:test</c>).</summary>
+    /// <exception cref="ArgumentException">It is both.</exception>
+    private static void CheckNoSet(ProjectSession session, string name, WorkSelection asked)
+    {
+        if (name.LastIndexOf(':') is not (> 0 and var colon)) return;
+        string[] having = [.. session.Linked.Builds.Where(build => build.Snapshot.Called(name).Count > 0).Select(build => $"{name} ({build.Called})")];
+        if (having.Length == 0 && session.Linked.Selected(asked).Build is null) return;
+        SelectedBuild? labelled = session.Linked.Selected(WorkSelection.OfModule(null, name[..colon])).Build;
+        if (session.Linked.Builds.Any(build => HasSet(build, name[..colon])) || labelled is not null && HasSet(labelled, labelled.Name))
+        {
+            throw new ArgumentException($"Which '{name}' is meant cannot be told: a module is called that, and a module '{name[..colon]}' has a source set '{name[(colon + 1)..]}'. Name the module as {string.Join(" or ", having.DefaultIfEmpty(name))}.");
+        }
+        bool HasSet(SelectedBuild build, string module) => build.Snapshot.Called(module).Any(one => one.SourceSets.Any(set => set.Key.Name == name[(colon + 1)..]));
+    }
+
+    /// <summary>Where builds are linked, the module an agent names as workspace or tests_list does, alone or with its build (<c>core (server)</c>) and its source set (<c>core (server):test</c>).</summary>
+    /// <exception cref="ArgumentException">It cannot be told, or there is none.</exception>
+    internal static (SelectedBuild Of, JvmModule Module, string? Set) AgentModule(ProjectSession session, string name)
+    {
+        WorkSelection asked = WorkSelection.OfModule(null, name);
+        string? set = null;
+        CheckNoSet(session, name, asked);
+        if (session.Linked.Selected(asked).Build is null && session.Linked.Labels(asked, name).Count == 0 && name.LastIndexOf(':') is > 0 and var colon)
+        {
+            WorkSelection whole = WorkSelection.OfModule(null, name[..colon]);
+            if (session.Linked.Labels(whole, string.Empty).Count > 0
+                || session.Linked.Selected(whole).Build is { } its && its.Snapshot.Called(its.Name).Any(module => module.SourceSets.Any(one => one.Key.Name == name[(colon + 1)..])))
+            {
+                (asked, set, name) = (whole, name[(colon + 1)..], name[..colon]);
+            }
+        }
+        SelectedBuild of;
+        try
+        {
+            of = AgentBuild(session, asked, name);
+        }
+        catch (ArgumentException none) when (session.Linked.Labels(asked, name).Count == 0)
+        {
+            throw new ArgumentException($"{none.Message} workspace lists: {string.Join(", ", session.Linked.Builds.SelectMany(build => build.Snapshot.Modules.Select(module => Said(build, module))))}");
+        }
+        return of.Snapshot.Called(of.Name) is [var only] ? (of, only, set) : throw new ArgumentException($"Which module '{name}' is cannot be told.{of.Snapshot.Meant(of.Name)}");
+    }
+
+    /// <summary>The saved Gradle run of a name, and the name without what workspace adds to it. Where builds are linked a run is taken by all it is told by, as it stands in workspace's list
+    /// too, and refused where that tells another as well.</summary>
+    /// <exception cref="ArgumentException">Several have it.</exception>
+    private static (GradleRunConfiguration? Run, string Wanted) GradleRunNamed(ProjectSession session, GradleRunConfigurations.Contents? runs, string wanted)
+    {
+        if (!session.Linked.HasLinks)
+        {
+            return (runs?.Configurations.FirstOrDefault(run => string.Equals(run.Name, wanted, StringComparison.OrdinalIgnoreCase)), wanted);
+        }
+        string plain = wanted.EndsWith(ChosenRun, StringComparison.Ordinal) ? wanted[..^ChosenRun.Length] : wanted;
+        bool Is(string text) => string.Equals(text, wanted, StringComparison.OrdinalIgnoreCase) || string.Equals(text, plain, StringComparison.OrdinalIgnoreCase);
+        GradleRunConfiguration[] named = [.. (runs?.Configurations ?? []).Where(run => Is(run.Name) || Is(GradleRunSaid(session, runs!, run)) || Is(GradleRunListed(session, runs!, run)))];
+        string[] mains = [.. LinkedMains(session).Select(one => one.Said).Where(Is)];
+        return named.Length + (mains.Length > 0 ? 1 : 0) > 1
+            ? throw new ArgumentException($"More than one run configuration is named '{wanted}': {string.Join(", ", [.. named.Select(run => GradleRunListed(session, runs!, run)), .. mains])}")
+            : (named.FirstOrDefault(), mains.Length > 0 ? plain : wanted);
+    }
+
+    /// <summary>A saved Gradle run as workspace lists it where builds are linked: with its task and the names of its arguments, but no value of one.</summary>
+    private static string GradleRunListed(ProjectSession session, GradleRunConfigurations.Contents runs, GradleRunConfiguration run)
+    {
+        List<string> shown = [];
+        bool isValue = false;
+        foreach (string argument in run.Arguments)
+        {
+            int equals = argument.IndexOf('=', StringComparison.Ordinal);
+            shown.Add(equals >= 0 ? argument[..(equals + 1)] + CommandLineSecrets.Hidden : isValue ? CommandLineSecrets.Hidden : argument);
+            isValue = argument == "--args";
+        }
+        return $"{GradleRunSaid(session, runs, run)} (Gradle: {CommandLineSecrets.Redact(string.Join(' ', [run.Task, .. shown]))})";
+    }
+
+    /// <summary>The main classes of every build, each as an agent is told it.</summary>
+    private static IEnumerable<(SelectedBuild Of, JvmModule Module, JvmMainClass Main, string Said)> LinkedMains(ProjectSession session) =>
+        session.Linked.Builds.SelectMany(build => build.Snapshot.Modules.SelectMany(module => module.MainClasses.Select(main => (build, module, main, $"{Said(build, module)}: {main.ClassName}"))));
+
+    /// <summary>The links that an agent's module or run configuration names: by a label, or as a saved Gradle run of one.</summary>
+    private static IReadOnlyList<JvmOwnerKey> AgentLinksNamed(ProjectSession session, string name)
+    {
+        GradleRunConfigurations.Contents? runs = HasGradleRuns(session) ? session.GradleRuns.Read() : null;
+        GradleRunConfiguration[] called = [.. (runs?.Configurations ?? []).Where(run => string.Equals(run.Name, name, StringComparison.OrdinalIgnoreCase))];
+        return called is [{ Owner: { } owner }] && SelectionOwners.OfLink(session.Linked, owner) is { } link ? [link] : session.Linked.Named(name);
+    }
+
+    private static string GradleRunSaid(ProjectSession session, GradleRunConfigurations.Contents runs, GradleRunConfiguration run) =>
+        runs.Configurations.Any(other => other.Id != run.Id && string.Equals(other.Name, run.Name, StringComparison.OrdinalIgnoreCase)) ? $"{run.Name} ({SelectionOwners.Called(session.Linked, run.Owner)})" : run.Name;
+
+    /// <summary>The run configurations where builds are linked: those of each build, its modules as <see cref="Said"/> has them.</summary>
+    private IReadOnlyList<string> LinkedRunConfigurations(ProjectSession session)
+    {
+        GradleRunConfigurations.Contents? runs = HasGradleRuns(session) ? session.GradleRuns.Read() : null;
+        JvmLaunchConfiguration? current = WhyNotChosenRun() is null ? CurrentLaunch() : null;
+        return RunConfigurationsOf(runs, run => GradleRunListed(session, runs!, run), LinkedMains(session).Select(one =>
+            (one.Said, current is not null && SelectionOwners.Same(current.Owner, one.Of.Owner) && current.Module == one.Module.Id && current.MainClass == one.Main.ClassName)));
+    }
+
+    /// <summary>Where builds are linked, the run of a main class said as <see cref="MainCalled"/> takes it, its module as <see cref="AgentModule"/> does, and the build it is of; null where none is called so.</summary>
+    /// <exception cref="ArgumentException">Several are, or the module or its build cannot be told.</exception>
+    private static (SelectedBuild Of, JvmLaunchConfiguration Launch)? LinkedMain(ProjectSession session, string wanted)
+    {
+        int colon = wanted.LastIndexOf(':');
+        string named = colon > 0 ? wanted[..colon].Trim() : string.Empty, type = wanted[(colon + 1)..].Trim();
+        IReadOnlyList<SelectedBuild> having = session.Linked.Builds;
+        if (named.Length > 0)
+        {
+            // A module that several builds have is told by the class where one of them has that.
+            having = [.. having.Where(build => build.Snapshot.Called(named).Count > 0)];
+            CheckNoSet(session, named, WorkSelection.OfModule(null, named));
+            if (having.Count < 2 || session.Linked.Named(named).Count > 0)
+            {
+                (SelectedBuild its, JvmModule module, string? set) = AgentModule(session, named);
+                return MainCalled(its.Snapshot, $"{module.Id}{(set is null ? string.Empty : ":" + set)}: {type}") is { } launch ? (its, launch with { Owner = its.Owner }) : null;
+            }
+        }
+        (SelectedBuild Of, JvmModule Module, JvmMainClass Main)[] called = Called([.. having.SelectMany(build => (named.Length > 0 ? build.Snapshot.Called(named) : build.Snapshot.Modules)
+            .SelectMany(module => module.MainClasses.Select(main => (build, module, main))))], one => one.main.ClassName, type);
+        if (called.Length == 0)
+        {
+            return null;
+        }
+        if (called.Length > 1)
+        {
+            throw new ArgumentException($"More than one main class matches '{wanted}': {string.Join(", ", called.Select(one => $"{Said(one.Of, one.Module)}{(called.Count(other => other.Module == one.Module && other.Main.ClassName == one.Main.ClassName) > 1 ? ":" + (JvmTarget.SetOf(one.Module, one.Main)?.Key.Name ?? one.Main.SourceSet) : string.Empty)}: {one.Main.ClassName}"))}");
+        }
+        // A build that could not be asked may have it too.
+        JvmLaunchConfiguration only = LaunchFor(called[0].Module, called[0].Main);
+        return (AgentBuild(session, WorkSelection.Of(only), $"{only.Module}"), only with { Owner = called[0].Of.Owner });
+    }
+
+    /// <summary>Those of a class name: whole, else whole in another case, else by the simple name.</summary>
+    private static T[] Called<T>(IReadOnlyList<T> listed, Func<T, string> className, string name)
+    {
+        T[] called = [.. listed.Where(one => string.Equals(className(one), name, StringComparison.Ordinal))];
+        if (called.Length == 0) called = [.. listed.Where(one => string.Equals(className(one), name, StringComparison.OrdinalIgnoreCase))];
+        return called.Length > 0 ? called : [.. listed.Where(one => string.Equals(SimpleName(className(one)), name, StringComparison.OrdinalIgnoreCase))];
+    }
+
+    /// <summary>The model a rename in a file is of: the opened folder's own, and where builds are linked that of the file's build.</summary>
+    private WorkspaceSnapshot? RenamedIn(ProjectSession session, string file)
+    {
+        if (!session.Linked.HasLinks)
+        {
+            return session.Snapshot;
+        }
+        (SelectedBuild? of, string? whyNot) = session.Linked.BuildOfFile(file);
+        return (whyNot ?? of?.Older) is { } refused ? throw new InvalidOperationException($"Rename was not applied: {refused}") : of?.Snapshot;
     }
 
     /// <summary>The run of a main class said as <c>module: class</c>, <c>module:set: class</c> for one of several source sets that have it, or by
@@ -107,9 +318,7 @@ public sealed partial class EditorWindow
     /// <summary>The run of the one class of a name, whole or simple, among those listed; null for none.</summary>
     private static JvmLaunchConfiguration? Only(IReadOnlyList<(JvmModule Module, JvmMainClass Main)> listed, string name, string wanted)
     {
-        (JvmModule Module, JvmMainClass Main)[] called = [.. listed.Where(one => string.Equals(one.Main.ClassName, name, StringComparison.Ordinal))];
-        if (called.Length == 0) called = [.. listed.Where(one => string.Equals(one.Main.ClassName, name, StringComparison.OrdinalIgnoreCase))];
-        if (called.Length == 0) called = [.. listed.Where(one => string.Equals(SimpleName(one.Main.ClassName), name, StringComparison.OrdinalIgnoreCase))];
+        (JvmModule Module, JvmMainClass Main)[] called = Called(listed, one => one.Main.ClassName, name);
         // With the set where one module has the class in two.
         string Said((JvmModule Module, JvmMainClass Main) one) => called.Count(other => other.Module == one.Module && other.Main.ClassName == one.Main.ClassName) > 1
             ? $"{one.Module.Id}:{JvmTarget.SetOf(one.Module, one.Main)?.Key.Name ?? one.Main.SourceSet}: {one.Main.ClassName}" : $"{one.Module.Id}: {one.Main.ClassName}";
@@ -150,7 +359,8 @@ public sealed partial class EditorWindow
         UiThread.Check();
         ToolDock.ShowBehind(ToolWindowIds.Build);
         lastLaunch = LaunchMode.Run;
-        Task<ProcessResult> running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…");
+        RemembersTask(session, configuration);
+        Task<ProcessResult> running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…", owner: configuration.Owner, ownerProblem: configuration.OwnerProblem);
         UpdateToolbar();
         _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
         return running;
@@ -162,6 +372,7 @@ public sealed partial class EditorWindow
         UiThread.Check();
         ToolDock.ShowBehind(RunStartWindow(session, configuration));
         lastLaunch = LaunchMode.Run;
+        lastOfBuild = configuration.Owner is null ? null : configuration;
         RunTool.Console.Reset();
         Task<ProcessResult> running = session.RunAsync(configuration);
         UpdateToolbar();
@@ -175,6 +386,7 @@ public sealed partial class EditorWindow
         UiThread.Check();
         ToolDock.ShowBehind(ToolWindowIds.Debug);
         lastLaunch = LaunchMode.Debug;
+        lastOfBuild = configuration.Owner is null ? null : configuration;
         DebugTool.Console.Reset();
         Task running = session.DebugAsync(configuration, useGiven: true);
         UpdateToolbar();
@@ -206,20 +418,29 @@ public sealed partial class EditorWindow
 
     /// <summary>The JUnit test methods (<c>@Test</c>, <c>@ParameterizedTest</c>, <c>@RepeatedTest</c>, <c>@TestFactory</c>) of the snapshot's test sets, whatever
     /// those are called, reading open documents where open. The files are read off the window's thread. Where the project was read again meanwhile the tests are
-    /// looked for in the model there is then; another folder ends the look.</summary>
-    internal async Task<(WorkspaceSnapshot Of, IReadOnlyList<JunitTestSource> Tests)> DiscoverTestsForAgentAsync(ProjectSession session, CancellationToken cancel)
+    /// looked for in the model there is then; another folder ends the look. They are those of each build there is, or of <paramref name="only"/>.</summary>
+    internal async Task<IReadOnlyList<(SelectedBuild Of, IReadOnlyList<JunitTestSource> Tests)>> DiscoverTestsForAgentAsync(ProjectSession session, CancellationToken cancel, SelectedBuild? only = null)
     {
         UiThread.Check();
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, semanticLifetime.Token);
         while (true)
         {
-            WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException(session.WhyNoBuild ?? $"{session.Name}'s project has not been imported yet");
+            SelectedBuild[] Asked() => [.. session.Linked.Builds.Where(build => only is null || SelectionOwners.Same(build.Owner, only.Owner))];
+            SelectedBuild[] builds = Asked();
+            if (builds.Length == 0)
+            {
+                throw only?.WhyLeft() is { } left ? new InvalidOperationException(left) : NotImported(session);
+            }
             string? folder = Folder;
             Func<string, string?> open = OpenSourcesNow();
-            IReadOnlyList<JunitTestSource> found = [];
+            List<(SelectedBuild Of, IReadOnlyList<JunitTestSource> Tests)> found = [];
             try
             {
-                found = await SourceScan.RunAsync(snapshot, () => SourceScan.Tests(snapshot, open, file => Mcp.AgentReach.Reads(file, folder), linked.Token), linked.Token);
+                foreach (SelectedBuild build in builds)
+                {
+                    WorkspaceSnapshot snapshot = build.Snapshot;
+                    found.Add((build, await SourceScan.RunAsync(snapshot, () => SourceScan.Tests(snapshot, open, file => Mcp.AgentReach.Reads(file, folder), linked.Token), linked.Token)));
+                }
             }
             catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
             {
@@ -229,9 +450,9 @@ public sealed partial class EditorWindow
             {
                 throw new InvalidOperationException("The open folder changed meanwhile");
             }
-            if (ReferenceEquals(session.Snapshot, snapshot))
+            if (Asked().Select(build => build.Snapshot).SequenceEqual(builds.Select(build => build.Snapshot), ReferenceEqualityComparer.Instance))
             {
-                return (snapshot, found);
+                return found;
             }
             // Read again while an import runs, the project has its model once that ends.
             if (session.IsImporting)

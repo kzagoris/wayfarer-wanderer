@@ -13,20 +13,32 @@ namespace WayfarerWanderer.App;
 
 public sealed partial class EditorWindow
 {
+    /// <summary>The Gradle run that Run starts. One of a linked build stays chosen while that build cannot run it: Run says why, and starts nothing else for it.</summary>
     private GradleRunConfiguration? SelectedGradleRun()
     {
-        if (Session is not { Snapshot.BuildSystem: JvmBuildSystem.Gradle } session)
+        if (Session is not { } session)
         {
             return null;
         }
         GradleRunConfigurations.Contents runs = session.GradleRuns.Read();
-        return runs.Configurations.FirstOrDefault(configuration => configuration.Id == runs.Selected);
+        return runs.Configurations.FirstOrDefault(configuration => configuration.Id == runs.Selected) is { } selected
+            && (session.Linked.HasLinks || selected.Owner is not null || selected.OwnerProblem is not null || GradleBuilds(session).Count > 0) ? selected : null;
     }
+
+    /// <summary>Why it is not known which Gradle run was chosen, so that Run and Debug start nothing in its place.</summary>
+    private string? WhyNotChosenRun() => Session?.GradleRuns.WhyNotSelected;
+
+    /// <summary>The builds that have Gradle tasks to run.</summary>
+    private static IReadOnlyList<SelectedBuild> GradleBuilds(ProjectSession session) => [.. session.Linked.Builds.Where(build => build.Snapshot.BuildSystem == JvmBuildSystem.Gradle)];
+
+    /// <summary>Whether Gradle runs are offered: there is a Gradle build, or one of those kept is of a build that is no Gradle build by now, or is gone, or it is not known which there are.</summary>
+    private static bool HasGradleRuns(ProjectSession session) => GradleBuilds(session).Count > 0 || session.GradleRuns.WhyNotRead is not null
+        || session.GradleRuns.Read().Configurations.Any(configuration => configuration.Owner is not null || configuration.OwnerProblem is not null);
 
     private IReadOnlyList<object?> RunConfigurationMenu()
     {
         List<object?> items = [EditorActions.Run, EditorActions.Debug, null, EditorActions.ChooseRunJdk, EditorActions.EditVmOptions];
-        if (Session is not { Snapshot.BuildSystem: JvmBuildSystem.Gradle } session)
+        if (Session is not { } session || !HasGradleRuns(session))
         {
             return items;
         }
@@ -34,7 +46,7 @@ public sealed partial class EditorWindow
         GradleRunConfigurations.Contents runs = session.GradleRuns.Reload();
         UpdateToolbar();
         items.Add(null);
-        items.Add(new ListedItem(runs.Selected is null ? "✓ Current File" : "Current File",
+        items.Add(new ListedItem(runs.Selected is null && WhyNotChosenRun() is null ? "✓ Current File" : "Current File",
             () => ChangeGradleRuns(() => session.GradleRuns.Select(null))));
         foreach (GradleRunConfiguration configuration in runs.Configurations.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
         {
@@ -42,8 +54,8 @@ public sealed partial class EditorWindow
             items.Add(new ListedItem(label, () => ChangeGradleRuns(() => session.GradleRuns.Select(configuration.Id))));
         }
         items.Add(null);
-        bool canEdit = !session.IsRunning;
-        string? editWhyNot = canEdit ? null : "A build or run is under way";
+        string? editWhyNot = session.IsRunning ? "A build or run is under way" : GradleBuilds(session).Count == 0 ? "No Gradle build is open here" : null;
+        bool canEdit = editWhyNot is null;
         // Defer past MenuItem.Click so the MenuFlyout closes before the dialog opens.
         items.Add(new ListedItem("New Gradle Configuration…",
             () => Dispatcher.UIThread.Post(() => UnawaitedWork.Observe(EditGradleRunAsync(null))),
@@ -60,7 +72,7 @@ public sealed partial class EditorWindow
 
     private async Task EditGradleRunAsync(GradleRunConfiguration? configuration)
     {
-        if (Session is not { Snapshot.BuildSystem: JvmBuildSystem.Gradle, IsRunning: false } session)
+        if (Session is not { IsRunning: false } session || GradleBuilds(session) is not { Count: > 0 } builds)
         {
             return;
         }
@@ -77,7 +89,7 @@ public sealed partial class EditorWindow
         }
 
         using CancellationTokenSource closed = new();
-        GradleRunDialog dialog = new(session, configuration, closed.Token);
+        GradleRunDialog dialog = new(session, builds, configuration, closed.Token);
         dialog.Closed += (_, _) => closed.Cancel();
         if (await dialog.ShowDialog<GradleRunConfiguration?>(this) is { } saved && Session == session)
         {
@@ -103,7 +115,8 @@ public sealed partial class EditorWindow
 
     private async Task RunGradleConfigurationAsync(ProjectSession session, GradleRunConfiguration configuration)
     {
-        Task running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…");
+        RemembersTask(session, configuration);
+        Task running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…", owner: configuration.Owner, ownerProblem: configuration.OwnerProblem);
         UpdateToolbar();
         try
         {
@@ -122,6 +135,7 @@ public sealed partial class EditorWindow
 internal sealed class GradleRunDialog : IdeWindow
 {
     private readonly TextBox name = new() { Classes = { StyleClasses.Form }, PlaceholderText = "Configuration name" };
+    private readonly ComboBox build = new FormDropDown { [AutomationProperties.NameProperty] = "Build" };
     private readonly TextBox arguments = new() { Classes = { StyleClasses.Form }, PlaceholderText = "Optional flags, e.g. --info --stacktrace" };
     private readonly TextBox search = new()
     {
@@ -140,13 +154,31 @@ internal sealed class GradleRunDialog : IdeWindow
     private readonly Button save = DialogFooter.Default("Save");
     private readonly Button refresh = new() { Content = "Refresh Tasks" };
     private readonly GradleRunConfiguration? existing;
+    /// <summary>The opened folder's build where nothing is linked and the edited run states that build; null else.</summary>
+    private readonly SelectedBuild? kept;
     private IReadOnlyList<string> discovered = [];
     private bool loading;
     private string? selectedTask;
 
-    public GradleRunDialog(ProjectSession session, GradleRunConfiguration? configuration, CancellationToken cancellationToken)
+    private readonly IReadOnlyList<SelectedBuild> builds;
+    private int asked;
+    private CancellationTokenSource? asking;
+
+    /// <param name="session">The open folder.</param>
+    /// <param name="builds">Its Gradle builds, one at least; it is asked which only where there are several.</param>
+    /// <param name="configuration">The one that is edited; null for a new one.</param>
+    /// <param name="cancellationToken">Ends what the dialog asks Gradle.</param>
+    public GradleRunDialog(ProjectSession session, IReadOnlyList<SelectedBuild> builds, GradleRunConfiguration? configuration, CancellationToken cancellationToken)
     {
         existing = configuration;
+        this.builds = builds;
+        build.ItemsSource = builds.Select(one => one.Called).ToArray();
+        // One of a build that is not among these is edited only by choosing one that is; an older one states none, and is of the only build that has its task's project.
+        JvmOwnerKey? its = configuration?.Owner ?? (configuration is null ? null : session.Linked.Selected(WorkSelection.OfTask(null, configuration.OwnerProblem, configuration.Task)).Build?.Owner);
+        // With no link left the opened folder's build states no owner, and one that was kept is still its.
+        kept = configuration?.Owner is { } stated ? builds.FirstOrDefault(one => one is { IsLink: false, Owner: null } && stated.System == one.Snapshot.BuildSystem && !OwnerInFiles.IsLink(stated, OwnerInFiles.Opened(session.Root))) : null;
+        int at = builds.ToList().FindIndex(one => kept is not null ? ReferenceEquals(one, kept) : SelectionOwners.Same(one.Owner, its));
+        build.SelectedIndex = at >= 0 ? at : configuration is null || builds.Count == 1 && configuration is { Owner: null, OwnerProblem: null } ? 0 : -1;
         Title = configuration is null ? "New Gradle Configuration" : "Edit Gradle Configuration";
         Width = DialogWidths.Form;
         Height = 520;
@@ -205,6 +237,7 @@ internal sealed class GradleRunDialog : IdeWindow
         name.TextChanged += (_, _) => UpdateSave();
         save.Click += (_, _) => TrySave();
         refresh.Click += (_, _) => UnawaitedWork.Observe(LoadAsync(session, cancellationToken));
+        build.SelectionChanged += (_, _) => UnawaitedWork.Observe(LoadAsync(session, cancellationToken));
 
         StackPanel form = new()
         {
@@ -215,6 +248,10 @@ internal sealed class GradleRunDialog : IdeWindow
                 FormRows.Of("Gradle arguments", arguments),
             },
         };
+        if (builds.Count > 1 || build.SelectedIndex < 0)
+        {
+            form.Children.Insert(1, FormRows.Of("Build", build));
+        }
         FormRows.Scope(form);
 
         StackPanel header = new()
@@ -252,12 +289,18 @@ internal sealed class GradleRunDialog : IdeWindow
 
     private void TrySave()
     {
-        if (!loading && name.Text?.Trim() is { Length: > 0 } title && tasks.SelectedItem is string task)
+        if (!loading && Chosen is { } of && name.Text?.Trim() is { Length: > 0 } title && tasks.SelectedItem is string task)
         {
             Close(new GradleRunConfiguration(existing?.Id ?? Guid.NewGuid(), title, task,
-                [.. VmOptionsLine.Split(arguments.Text ?? string.Empty)]));
+                [.. VmOptionsLine.Split(arguments.Text ?? string.Empty)]) { Owner = Stated });
         }
     }
+
+    /// <summary>The build whose tasks are shown; null where the one it was of is not here and no other was chosen.</summary>
+    private SelectedBuild? Chosen => builds.ElementAtOrDefault(build.SelectedIndex);
+
+    /// <summary>The owner that is kept with what is saved: the chosen build's, and what the run stated before where that is the build it still is of.</summary>
+    internal JvmOwnerKey? Stated => Chosen is not { } of ? null : of.Owner ?? (ReferenceEquals(of, kept) ? existing?.Owner : null);
 
     private void SetStatus(string text, bool isError = false)
     {
@@ -280,14 +323,27 @@ internal sealed class GradleRunDialog : IdeWindow
 
     private async Task LoadAsync(ProjectSession session, CancellationToken cancellationToken)
     {
+        int mine = ++asked;
+        // What was asked of the build chosen before is of no use any more.
+        asking?.Cancel();
+        if (Chosen is not { } of)
+        {
+            SetStatus($"{session.Linked.Selected(WorkSelection.OfTask(existing?.Owner, existing?.OwnerProblem, existing?.Task ?? string.Empty)).WhyNot} Choose the build it is to run in.".TrimStart(), isError: true);
+            return;
+        }
         loading = true;
         refresh.IsEnabled = false;
         progress.IsVisible = true;
         UpdateSave();
         SetStatus("Discovering Gradle tasks…");
+        using CancellationTokenSource mineAlone = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        asking = mineAlone;
         try
         {
-            discovered = await session.DiscoverGradleTasksAsync(cancellationToken);
+            IReadOnlyList<string> found = await session.DiscoverGradleTasksAsync(mineAlone.Token, of.IsLink ? of.Owner : null);
+            // Another build was chosen meanwhile: its tasks are shown, whichever answers last.
+            if (mine != asked) return;
+            discovered = found;
             SetStatus(discovered.Count == 0 ? "Gradle reported no tasks." : string.Empty);
         }
         catch (OperationCanceledException)
@@ -296,13 +352,15 @@ internal sealed class GradleRunDialog : IdeWindow
         }
         catch (Exception failure) when (failure is IOException or InvalidOperationException or ProjectHostFailed)
         {
+            if (mine != asked) return;
             discovered = [];
             SetStatus($"Could not discover Gradle tasks. {failure.Message}", isError: true);
         }
         finally
         {
-            loading = false;
-            if (!cancellationToken.IsCancellationRequested)
+            if (asking == mineAlone) asking = null;
+            if (mine == asked) loading = false;
+            if (mine == asked && !cancellationToken.IsCancellationRequested)
             {
                 progress.IsVisible = false;
                 refresh.IsEnabled = true;

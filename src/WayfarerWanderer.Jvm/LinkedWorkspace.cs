@@ -82,6 +82,12 @@ internal sealed record LinkedWorkspace(long Revision, string Opened, IReadOnlyLi
     /// <summary>Why the list of linked builds does not read, so that none is linked, for a person; null where it does, or there is none.</summary>
     public string? ListProblem { get; private init; }
 
+    /// <summary>The builds that are linked, as they were linked: those too that have no slice yet, as none of their imports has ended.</summary>
+    public IReadOnlyList<JvmOwnerKey> Links { get; private init; } = [];
+
+    /// <summary>This workspace, with these builds linked; this very one where they are already. Nothing was merged, so the revision is the same.</summary>
+    public LinkedWorkspace Linking(IReadOnlyList<JvmOwnerKey> links) => Links.SequenceEqual(links) ? this : this with { Links = links };
+
     /// <summary>The next workspace, of a list of links that does not read, or does again; this very one where that is so already.</summary>
     public LinkedWorkspace WithList(string? problem) => ListProblem == problem ? this : this with { Revision = Revision + 1, ListProblem = problem };
 

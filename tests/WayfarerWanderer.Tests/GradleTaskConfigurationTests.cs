@@ -10,6 +10,7 @@ using Xunit;
 
 namespace WayfarerWanderer.Tests;
 
+[Collection(JvmTrustCollection.Name)]
 public sealed class GradleTaskConfigurationTests
 {
     [Fact]
@@ -179,4 +180,57 @@ public sealed class GradleTaskConfigurationTests
     }
 
     private sealed class TestModalDialog : IdeWindow;
+
+    /// <summary>One saved task of one name for each of two linked Gradle builds: each runs by its own wrapper in its folder, on its JDK with its classes, also once the window was
+    /// opened again; with its link gone it is refused, and so is one that does not say which build it is of.</summary>
+    [AvaloniaFact]
+    [Trait("Category", "JVM")]
+    public Task ASavedTaskOfEachLinkedBuildRunsInItsOwn() => RealBuilds.InAsync(async (root, state) =>
+    {
+        int[] jdks = RealBuilds.Jdks();
+        RealBuilds.Gradle(root, "desktop", jdks[0]);
+        RealBuilds.Gradle(root, "server", jdks[1]);
+        EditorWindow window = await RealBuilds.OpenAsync(root, state, link: true, "desktop", "server");
+        try
+        {
+            foreach (string build in new[] { "desktop", "server" })
+                window.Session!.GradleRuns.Save(new(Guid.NewGuid(), "Say", ":core:say", []) { Owner = RealBuilds.Owner(window.Session.Linked, root, build) });
+            for (int opened = 1; opened <= 2; opened++)
+            {
+                foreach ((string build, string other, int jdk) in new[] { ("server", "desktop", jdks[1]), ("desktop", "server", jdks[0]) })
+                {
+                    (int, int) before = (RealBuilds.Ran(root, build) + 1, RealBuilds.Ran(root, other));
+                    Assert.Equal(0, await RunAsync(Saved(build)));
+                    RealBuilds.Is(RealBuilds.Said(Output()), window.Session!.Linked, root, build, other, jdk);
+                    Assert.Equal(before, (RealBuilds.Ran(root, build), RealBuilds.Ran(root, other)));
+                }
+                if (opened == 2) break;
+                await RealBuilds.CloseAsync(window);
+                window = await RealBuilds.OpenAsync(root, state, link: false, "desktop", "server");
+            }
+
+            (int, int) ran = (RealBuilds.Ran(root, "desktop"), RealBuilds.Ran(root, "server"));
+            Assert.NotEqual(0, await RunAsync(Saved("desktop") with { Owner = null }));
+            Assert.Contains("2 builds have it: desktop (Gradle), server (Gradle)", Output(), StringComparison.Ordinal);
+            GradleRunConfiguration gone = Saved("server");
+            Assert.Null(await RealBuilds.UnlinkAsync(window.Session!.Linked, root, "server"));
+            Assert.NotEqual(0, await RunAsync(gone));
+            Assert.Contains("The build in server is not linked now", Output(), StringComparison.Ordinal);
+            Assert.Equal(ran, (RealBuilds.Ran(root, "desktop"), RealBuilds.Ran(root, "server")));
+        }
+        finally
+        {
+            await RealBuilds.CloseAsync(window);
+        }
+
+        string Output() => string.Join('\n', window.BuildTool.Output);
+        GradleRunConfiguration Saved(string build) => window.Session!.GradleRuns.Reload().Configurations.Single(run => run.Owner is { } owner && Passenger.Core.PathNames.Same(owner.Root, Path.Combine(root, build)));
+        async Task<int> RunAsync(GradleRunConfiguration run)
+        {
+            int exit = (await window.Session!.RunSavedGradleTaskAsync(run.Task, run.Arguments, "Running " + run.Name, TestContext.Current.CancellationToken, run.Owner)).ExitCode;
+            // The run's last lines may still be queued for the window as its task ends: whatever was queued before this has run after it.
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
+            return exit;
+        }
+    });
 }

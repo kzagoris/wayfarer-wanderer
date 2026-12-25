@@ -34,6 +34,9 @@ public sealed record TestSelector(
     /// the one that has the class.</summary>
     public string SourceSet { get; init; } = string.Empty;
 
+    /// <summary>The build the module is of, where that was stated: one of several in the opened folder.</summary>
+    public JvmOwnerKey? Owner { get; init; }
+
     public TestSelectorScope Scope => Targets is { Count: > 0 }
         ? TestSelectorScope.Multi
         : !string.IsNullOrWhiteSpace(Package)
@@ -228,7 +231,8 @@ public sealed class TestInvocation
     private IReadOnlyList<JunitCase> ReadReport(TextReader report, string path)
     {
         IReadOnlyList<JunitCase> read = JunitResults.Read(report, ModuleForReportPath(path));
-        return SetForReportPath(path) is { } set ? [.. read.Select(test => test with { SourceSet = set })] : read;
+        string? set = SetForReportPath(path);
+        return set is null && Selector.Owner is null ? read : [.. read.Select(test => test with { SourceSet = set, Owner = Selector.Owner })];
     }
 
     private IReadOnlyList<JunitCase> ReadReportCached(string path, string? module)
@@ -471,7 +475,7 @@ public sealed class TestInvocation
                 arguments.Add("-DreuseForks=true");
             }
         }
-        return new JvmBuildRequest(WorkspaceRoot, module, task, arguments) { Targets = target is null ? [] : [target] };
+        return new JvmBuildRequest(WorkspaceRoot, module, task, arguments) { Targets = target is null ? [] : [target], Owner = Selector.Owner };
     }
 
     /// <summary>A JVM option as Surefire splits a line of them: whole in the quotes it does not hold.</summary>

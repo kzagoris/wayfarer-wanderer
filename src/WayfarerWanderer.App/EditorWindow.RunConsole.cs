@@ -86,9 +86,43 @@ public sealed partial class EditorWindow
     {
         Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false, IsShuttingDown: false },
             () => UnawaitedWork.Observe(Session!.PauseAsync())));
-        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is not null && lastLaunch is not null,
-            () => UnawaitedWork.Observe(RerunAsync())));
+        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is not null && lastLaunch is not null && WhyNotRerun() is null,
+            () => UnawaitedWork.Observe(RerunAsync()))
+        {
+            WhyNot = WhyNotRerun,
+        });
     }
+
+    /// <summary>What was started last, where it stated its build, as it does while builds are linked: Rerun is of that build and no other, whatever file is open by then.</summary>
+    private JvmLaunchConfiguration? lastOfBuild
+    {
+        get;
+        set
+        {
+            field = value;
+            lastTask = null;
+        }
+    }
+
+    /// <summary>The Gradle run that was started last, as it was then, where that was the last start and builds are linked; Rerun is of it, whatever is selected by then.</summary>
+    private GradleRunConfiguration? lastTask;
+
+    /// <summary>A Gradle run is started. With nothing linked Rerun starts what is selected, as it did before there were links.</summary>
+    private void RemembersTask(ProjectSession session, GradleRunConfiguration started)
+    {
+        lastOfBuild = null;
+        if (!session.Linked.HasLinks && started.Owner is null) return;
+        lastTask = started;
+        lastLaunch = LaunchMode.Run;
+    }
+
+    /// <summary>Why the build of what ran last can run nothing now; null where it can, and with nothing linked.</summary>
+    private string? WhyNotRerun() => WhyNotRerun(lastOfBuild, lastTask);
+
+    private string? WhyNotRerun(JvmLaunchConfiguration? launch, GradleRunConfiguration? task) =>
+        Session is not { } session ? null
+        : task is not null ? session.Linked.Selected(WorkSelection.OfTask(task.Owner, task.OwnerProblem, task.Task)).WhyNot
+        : launch is not null ? session.Linked.Selected(WorkSelection.Of(launch)).WhyNot : null;
 
     /// <summary>The Rerun that waits for the program to shut down, which Stop gives up; null while none does.</summary>
     private object? rerunWaits;
@@ -111,7 +145,7 @@ public sealed partial class EditorWindow
 
     /// <summary>Rerun: the running program asked to end, then started again as it was: run, debugged or profiled. Pressed
     /// again while it shuts down, the program is ended and started again at once.</summary>
-    private async Task RerunAsync()
+    internal async Task RerunAsync()
     {
         if (Session is not { } session || lastLaunch is not { } mode) return;
         if (!session.IsTrusted)
@@ -122,6 +156,13 @@ public sealed partial class EditorWindow
         if (rerunWaits is not null)
         {
             await session.StopAsync();
+            return;
+        }
+        // What runs of a build that is linked no more goes on: it is not stopped for a start that is refused.
+        (JvmLaunchConfiguration? its, GradleRunConfiguration? task) = (lastOfBuild, lastTask);
+        if (WhyNotRerun(its, task) is { } gone)
+        {
+            SayWhyNotLaunched(gone);
             return;
         }
         if (session.RunningStop is { } stop)
@@ -146,7 +187,22 @@ public sealed partial class EditorWindow
             StatusText = "The profiled program did not stop, so it was not started again.";
             return;
         }
-        StartCurrent(mode);
+        if (its is null && task is null)
+        {
+            StartCurrent(mode);
+        }
+        else if (WhyNotRerun(its, task) is { } refused)
+        {
+            SayWhyNotLaunched(refused);
+        }
+        else if (its is null)
+        {
+            RunBuild(on => RunGradleConfigurationAsync(on, task!));
+        }
+        else
+        {
+            await StartLaunchAsync(session, ModelOf(session, its) is { } model ? session.SavedLaunch(model, its) ?? its : its, mode);
+        }
     }
 
     /// <summary>Starts the current launch target as the toolbar's Run, Debug or Profile does.</summary>

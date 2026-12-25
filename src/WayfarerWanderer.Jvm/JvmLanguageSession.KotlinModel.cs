@@ -7,6 +7,9 @@ namespace WayfarerWanderer.Jvm;
 /// <param name="Parent">The folder the models are written under; the usual one where null.</param>
 public sealed record KotlinModelOptions(TimeSpan? Longest = null, string? Parent = null)
 {
+    /// <summary>How long a start waits for linked builds that are read for the first time: one that hangs keeps no server from the others, whose model it is given once it is read.</summary>
+    public TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(20);
+
     public TimeSpan? Longest { get; } = Longest is not { } given || given > TimeSpan.Zero && given <= TimeSpan.FromHours(1) ? Longest
         : throw new ArgumentOutOfRangeException(nameof(Longest), Longest, "A server may take over one model for some time, up to an hour.");
 }
@@ -18,6 +21,9 @@ public sealed partial class JvmLanguageSession
     private readonly Lock modelGate = new();
     private KotlinModelLifecycle? kotlinModel;
     private bool modelClosed;
+
+    /// <summary>The opened folder's build with those linked in it, whose models the Kotlin server has together; null where there is but the one session.</summary>
+    public LinkedImports? Linked { get; init; }
 
     /// <summary>The Kotlin server to start; the installed one by default.</summary>
     public Func<KotlinServerInstall>? KotlinServer { get; init; }
@@ -35,7 +41,7 @@ public sealed partial class JvmLanguageSession
                 ObjectDisposedException.ThrowIf(modelClosed, this);
                 if (kotlinModel is null)
                 {
-                    kotlinModel = new(() => new KotlinWorkspaceExport(root, KotlinModelOptions?.Parent), KotlinModelOptions?.Longest, () => KotlinRoute.IsGiven ? imports?.Hold() : null);
+                    kotlinModel = new(() => new KotlinWorkspaceExport(root, KotlinModelOptions?.Parent), KotlinModelOptions?.Longest, () => KotlinRoute.IsGiven ? Held() : null);
                     WorkspaceTrust.Changed += OnTrustChanged;
                     kotlinModel.Changed += () => KotlinModelChanged?.Invoke();
                 }
@@ -46,10 +52,11 @@ public sealed partial class JvmLanguageSession
 
     private void OnTrustChanged(object? sender, EventArgs e)
     {
-        if (WorkspaceTrust.Trusts(root)) return;
         KotlinModelLifecycle? models;
         lock (modelGate) models = modelClosed ? null : kotlinModel;
-        models?.Distrust();
+        if (!WorkspaceTrust.Trusts(root)) models?.Distrust();
+        // A linked build lost it: its modules leave the file before anything else is written, and the server goes on with the others'.
+        else if (models is { HasGone: true }) UnawaitedWork.Observe(models.GiveAsync(Held()));
     }
 
     /// <summary>What the Kotlin server has of the project's model; null where it was never to be given one.</summary>
@@ -59,7 +66,20 @@ public sealed partial class JvmLanguageSession
     public event Action? KotlinModelChanged;
 
     /// <summary>By which route the Kotlin server has the project as it is known now.</summary>
-    public KotlinModelRoute KotlinRoute => KotlinModelRoute.Of(imports?.State.Current, root);
+    public KotlinModelRoute KotlinRoute => Linked is { HasLinks: true } all ? KotlinModelRoute.Of(all) : KotlinModelRoute.Of(imports?.State.Current, root);
+
+    /// <summary>The models the Kotlin server is to have: those of all builds, which with nothing linked is the opened folder's own.</summary>
+    private WorkspaceHold? Held() => Linked is { } all ? all.Hold() : imports?.Hold();
+
+    /// <summary>Whether builds are linked, or were as the server's model was last given.</summary>
+    private bool IsLinked
+    {
+        get
+        {
+            if (Linked is not { } all) return false;
+            lock (modelGate) return all.HasLinks || kotlinModel is { HasLinked: true };
+        }
+    }
 
     /// <summary>Starts the Kotlin server. Where it is given the project's model it waits for an import that is under way, writes the model that came of it, and starts the server with that:
     /// with no model there is no server, and <see cref="KotlinAnswerNotCurrentException"/> says why. A server too old to take one is not started either
@@ -69,11 +89,17 @@ public sealed partial class JvmLanguageSession
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
         KotlinServerInstall install = KotlinServer?.Invoke() ?? KotlinServerInstall.Find();
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             while (true)
             {
                 cancel.ThrowIfCancellationRequested();
+                if (Linked is { HasLinks: true } all && KotlinRoute is { IsGiven: true } shared)
+                {
+                    if (await StartLinkedAsync(all, shared, install, began, stateFolder, cancel).ConfigureAwait(false) is { } started) return started;
+                    continue;
+                }
                 WorkspaceSnapshot? known = imports?.State.Current;
                 KotlinModelRoute route = KotlinModelRoute.Of(known, root);
                 if (!route.IsGiven)
@@ -95,15 +121,15 @@ public sealed partial class JvmLanguageSession
                     await imports.WhenIdleAsync(cancel).ConfigureAwait(false);
                     continue;
                 }
-                WorkspaceImportSession.ModelHold? hold = imports?.Hold();
+                WorkspaceHold? hold = Held();
                 KotlinModelLifecycle models = KotlinModel;
                 await models.GiveAsync(hold, cancel: cancel).ConfigureAwait(false);
                 // Read again as it was written: that one is the model to start with.
                 if (hold?.End == HoldEnd.Replaced) continue;
-                try { return await JvmLanguageClient.StartAsync(root, "kotlin", new(install, route, models), cancel, hold?.Snapshot, stateFolder).ConfigureAwait(false); }
+                try { return await JvmLanguageClient.StartAsync(root, "kotlin", new(install, route, models), cancel, hold?.Owners[0].Snapshot, stateFolder).ConfigureAwait(false); }
                 catch (KotlinAnswerNotCurrentException none)
                 {
-                    none.Of = hold?.Snapshot ?? known;
+                    none.Of = hold?.Owners[0].Snapshot ?? known;
                     throw;
                 }
             }
@@ -111,19 +137,82 @@ public sealed partial class JvmLanguageSession
         catch (ObjectDisposedException) when (cancel.IsCancellationRequested) { throw new OperationCanceledException(cancel); }
     }
 
+    /// <summary>Starts it with the models of all builds. Null where another set of models took their place meanwhile, which is to be started with.</summary>
+    private async Task<JvmLanguageClient?> StartLinkedAsync(LinkedImports all, KotlinModelRoute route, KotlinServerInstall install, long began, string? stateFolder, CancellationToken cancel)
+    {
+        if (KotlinWorkspaceFormat.Refusal(install.Version) is { } refusal) throw new KotlinLanguageServerUnusableException(install.Home, refusal);
+        // One wait for builds that are read for the first time, however often this comes here; and time for what is read already to be shown.
+        TimeSpan left = (KotlinModelOptions ?? new()).Patience - System.Diagnostics.Stopwatch.GetElapsedTime(began), least = TimeSpan.FromSeconds(1);
+        WorkspaceHold? hold = await all.SettledAsync(left > least ? left : least, cancel).ConfigureAwait(false);
+        KotlinModelLifecycle models = KotlinModel;
+        await models.GiveAsync(hold, cancel: cancel).ConfigureAwait(false);
+        if (IsPassed(hold)) return null;
+        WorkspaceSnapshot? own = OwnOf(hold);
+        try { return await JvmLanguageClient.StartAsync(root, "kotlin", new(install, route, models), cancel, own, stateFolder).ConfigureAwait(false); }
+        catch (KotlinAnswerNotCurrentException none)
+        {
+            if (IsPassed(hold)) return null;
+            (none.Of, none.Held) = (own, hold);
+            throw;
+        }
+    }
+
+    /// <summary>Whether others took the place of the models held, while the folder is open and trusted.</summary>
+    private static bool IsPassed(WorkspaceHold? hold) => hold is not null && hold.End != HoldEnd.None && hold.Over == HoldEnd.None;
+
+    private static WorkspaceSnapshot? OwnOf(WorkspaceHold? hold) => hold?.Owners.FirstOrDefault(owner => owner.Name.Folder is null)?.Snapshot;
+
+    /// <summary>Whether there are other models now than those a start of the Kotlin server failed with, of any build.</summary>
+    public bool KotlinHasNewerSince(KotlinAnswerNotCurrentException failed)
+    {
+        ArgumentNullException.ThrowIfNull(failed);
+        return Linked is { HasLinks: true } ? Held() is { } now && (failed.Held is null || !failed.Held.IsSame(now)) : KotlinHasNewerThan(failed.Of);
+    }
+
     /// <summary>Whether the project was read again since a start of the Kotlin server failed that was to have the model of <paramref name="tried"/>.</summary>
     public bool KotlinHasNewerThan(WorkspaceSnapshot? tried) => imports?.State.Current is { } now && !ReferenceEquals(now, tried);
 
     /// <summary>Whether a Kotlin server that just started has an older project than there is now, or one by another route. One that reads the folder itself is told by its reloads alone.</summary>
-    public bool KotlinIsBehind(JvmLanguageClient client) => imports?.State.Current is { } now && !ReferenceEquals(now, client.Snapshot) && (client.HasGivenModel || KotlinRoute.IsGiven);
+    public bool KotlinIsBehind(JvmLanguageClient client)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        if (!IsLinked) return imports?.State.Current is { } now && !ReferenceEquals(now, client.Snapshot) && (client.HasGivenModel || KotlinRoute.IsGiven);
+        return !client.HasGivenModel ? KotlinRoute.IsGiven : Held() is { } held ? !KotlinModel.WasGiven(held) : KotlinModel.HasLinked;
+    }
 
     /// <summary>Has a running Kotlin server answer by the project as it is now: given its model, or told to read the folder again. Answers whether only a new server can.</summary>
-    public async Task<bool> ReloadKotlinAsync(JvmLanguageClient client, WorkspaceSnapshot snapshot, CancellationToken cancel)
+    /// <param name="client">The server.</param>
+    /// <param name="snapshot">The model of the opened folder's own build; null where it has none.</param>
+    /// <param name="cancel">Gives it up.</param>
+    public async Task<bool> ReloadKotlinAsync(JvmLanguageClient client, WorkspaceSnapshot? snapshot, CancellationToken cancel)
     {
+        ArgumentNullException.ThrowIfNull(client);
+        if (IsLinked) return await ReloadLinkedAsync(client, snapshot, cancel).ConfigureAwait(false);
+        if (snapshot is null) return false;
         bool isGiven = KotlinModelRoute.Of(snapshot, root).IsGiven;
         if (isGiven != client.HasGivenModel) return true;
         await client.ReloadModelAsync(snapshot, cancel).ConfigureAwait(false);
-        return isGiven && (await KotlinModel.GiveAsync(imports?.Hold(), cancel: cancel).ConfigureAwait(false)).NeedsRestart;
+        return isGiven && (await KotlinModel.GiveAsync(Held(), cancel: cancel).ConfigureAwait(false)).NeedsRestart;
+    }
+
+    /// <summary>The same where builds are linked or were: once for each set of models, whoever comes with it, and not for a build that only could not be read again.</summary>
+    private async Task<bool> ReloadLinkedAsync(JvmLanguageClient client, WorkspaceSnapshot? snapshot, CancellationToken cancel)
+    {
+        WorkspaceHold? hold = Held();
+        if (hold is null)
+        {
+            // The last went: the server stays and has nothing, as with a project that has no model.
+            if (client.HasGivenModel && KotlinModel.HasLinked) await KotlinModel.GiveAsync(null, cancel: cancel).ConfigureAwait(false);
+            return false;
+        }
+        bool isGiven = KotlinRoute.IsGiven;
+        if (isGiven != client.HasGivenModel) return true;
+        if (snapshot is not null && !ReferenceEquals(snapshot, client.Snapshot)) await client.ReloadModelAsync(snapshot, cancel).ConfigureAwait(false);
+        // One that is not shown yet is told of as it is (LinkedImports.LinksChanged).
+        if (!isGiven || IsPassed(hold)) return false;
+        if (!KotlinModel.WasGiven(hold)) return (await KotlinModel.GiveAsync(hold, cancel: cancel).ConfigureAwait(false)).NeedsRestart;
+        await KotlinModel.WhenIdleAsync(cancel).ConfigureAwait(false);
+        return KotlinModel.State.NeedsRestart;
     }
 
     /// <summary>After a build, however it ended: where it made what the Kotlin server's model waits for, gives it that model again. Answers whether only a new server can have it.</summary>

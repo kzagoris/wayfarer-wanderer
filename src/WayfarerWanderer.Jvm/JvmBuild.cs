@@ -16,6 +16,10 @@ public sealed record JvmBuildRequest(string WorkspaceRoot, string Module, string
     /// of a name, which <see cref="JvmBuild.RunAsync"/> resolves.</summary>
     public IReadOnlyList<JvmTarget> Targets { get; init; } = [];
 
+    /// <summary>The build it is of, where that was stated: one of several in the opened folder. Null for none: <see cref="WorkspaceRoot"/> and the
+    /// targets' snapshots say it then.</summary>
+    public JvmOwnerKey? Owner { get; init; }
+
     /// <summary>The request that runs a target's own task, or <paramref name="task"/>, of its module alone.</summary>
     public static JvmBuildRequest Of(JvmTarget target, string? task = null, IReadOnlyList<string>? arguments = null)
     {
@@ -42,6 +46,8 @@ public sealed record JvmBuildInvocation(WorkspaceSnapshot Snapshot, JvmBuildRequ
         cancel.ThrowIfCancellationRequested();
         WorkspaceTrust.Check(Request.WorkspaceRoot);
         foreach (JvmTarget target in Request.Targets) target.Check(Now, made: null, cancel);
+        // A task of a whole linked build names no target that asks after the build.
+        if (Request is { Owner: not null, Targets.Count: 0 } && Now is not null && Now() is null) throw new TargetChangedException("The project has no model now, so its build cannot be run. Run it again once it is imported.");
     }
 }
 
@@ -80,15 +86,37 @@ public abstract class JvmBuildAdapter : IJvmBuildAdapter
     {
         ArgumentNullException.ThrowIfNull(runner);
         ArgumentNullException.ThrowIfNull(invocation);
+        // Of a linked build, before the command is made of it.
+        string? wrapper = invocation.Request.Owner is null ? null : PathNames.Canonical(WrapperPath(invocation.Request.WorkspaceRoot));
         ProcessStartInfo start = Command(invocation.Snapshot, invocation.Request);
         // The wrapper runs on the JDK the import ran it on, never on the tooling JVM that runs the host.
         // That is one JVM for the whole import, whichever module is asked for it.
-        ProjectJdk.Apply(start, invocation.Snapshot.Modules.Select(module => module.ImportToolchain.Home).FirstOrDefault(home => !string.IsNullOrWhiteSpace(home)));
+        ProjectJdk.Apply(start, ImportHome(invocation.Snapshot));
         return await runner.RunAsync(start, () =>
         {
             invocation.Check(cancellationToken);
+            if (wrapper is not null) CheckCommand(invocation, wrapper);
             invocation.Starting?.Invoke();
         }, output, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string? ImportHome(WorkspaceSnapshot snapshot) => snapshot.Modules.Select(module => module.ImportToolchain.Home).FirstOrDefault(home => !string.IsNullOrWhiteSpace(home));
+
+    /// <summary>Whether the command made for a linked build is still the one that would be made: its wrapper the same file, and, where the build was read again, its JDK the same
+    /// and what a whole build asks for. What a request names in the build is asked of its targets (<see cref="JvmBuildInvocation.Check"/>).</summary>
+    /// <exception cref="TargetChangedException">It is not.</exception>
+    private void CheckCommand(JvmBuildInvocation invocation, string wrapper)
+    {
+        JvmBuildRequest request = invocation.Request;
+        if (!PathNames.Same(PathNames.Canonical(WrapperPath(request.WorkspaceRoot)), wrapper))
+            throw new TargetChangedException($"The {BuildSystem} wrapper of the linked build leads to another file now, so it was not run. Run it again.");
+        if (invocation.Now?.Invoke() is not { } now || ReferenceEquals(now, invocation.Snapshot)) return;
+        if ((ImportHome(invocation.Snapshot), ImportHome(now)) is var (was, home) && !(was is null || home is null ? was == home : PathNames.Same(was, home)))
+            throw new TargetChangedException("The linked build was read with another JDK now, so it was not run with the one before. Run it again.");
+        if (request.Targets.Count > 0) return;
+        JvmBuildRequest before = Planned(invocation.Snapshot, request), again = Planned(now, request);
+        if (before.Task != again.Task || !before.AdditionalArguments.SequenceEqual(again.AdditionalArguments, StringComparer.Ordinal))
+            throw new TargetChangedException("The linked build changed as it was about to run, and is run in another way now. Run it again.");
     }
 
     /// <summary>The JDK table the build is told about (<see cref="BuildJdks"/>); the app's by default.</summary>
@@ -677,11 +705,12 @@ public sealed partial class JvmBuild
 
     /// <summary>Every task path the Gradle build reports (<c>:tasks --all</c>), exact and sorted, as the Gradle run
     /// configuration dialog lists them.</summary>
-    public async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(WorkspaceSnapshot snapshot, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(WorkspaceSnapshot snapshot, CancellationToken cancellationToken = default,
+        Func<WorkspaceSnapshot?>? now = null, JvmOwnerKey? owner = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        ProcessResult result = await RunAsync(snapshot, new JvmBuildRequest(snapshot.Root, ".", ":tasks", ["--all", "--quiet"]),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        ProcessResult result = await RunAsync(snapshot, new JvmBuildRequest(snapshot.Root, ".", ":tasks", ["--all", "--quiet"]) { Owner = owner },
+            cancellationToken: cancellationToken, now: now).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
             string error = string.Join(Environment.NewLine,

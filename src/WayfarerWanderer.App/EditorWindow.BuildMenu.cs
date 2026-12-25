@@ -34,7 +34,7 @@ public sealed partial class EditorWindow
         Actions.Add(new EditorAction(EditorActions.BuildModule, "Build Current Module", () => WhyNotBuildModule() is null, BuildOpenFileModule)
         {
             WhyNot = WhyNotBuildModule,
-            TitleNow = () => OpenFileModule() is { } module ? $"Build Module '{module.Name}'" : "Build Module",
+            TitleNow = () => OpenFileModule() is { } module ? $"Build Module '{BuildOf(SourcePath!).Build?.Label(module.Name) ?? module.Name}'" : "Build Module",
             Words = ["Make Module", "Compile Module"],
         });
         AddProjectBuild(EditorActions.Rebuild, "Rebuild Project", ProjectBuildKind.Rebuild, ["Rebuild Solution"]);
@@ -55,7 +55,7 @@ public sealed partial class EditorWindow
             () => UnawaitedWork.Observe(ExecuteBuildTaskAsync()))
         {
             WhyNot = WhyNotToolTask,
-            TitleNow = () => ExecuteTitle(Session?.Snapshot?.BuildSystem),
+            TitleNow = () => ExecuteTitle(ProjectBuild().Build?.Snapshot.BuildSystem),
             Words = ["Execute Maven Goal", "Execute Gradle Task", "Run Maven Goal", "Run Gradle Task"],
         });
 
@@ -74,14 +74,17 @@ public sealed partial class EditorWindow
         _ => "Execute Build Task…",
     };
 
-    private string? WhyNotBuild() =>
+    private string? WhyNotBuild() => WhyNotBuildNow() ?? ProjectBuild().WhyNot?.TrimEnd('.');
+
+    private string? WhyNotBuildNow() =>
         Session is not { } session ? Refusals.NoFolder
         : session.IsRunning ? "A build or run is under way"
-        : session.WhyNoBuild;
+        : WhyNoBuilds(session);
 
     private string? WhyNotBuildModule() =>
-        WhyNotBuild()
+        WhyNotBuildNow()
         ?? (SourcePath is null ? Refusals.NoFile
+            : BuildOf(SourcePath).WhyNot is { } whyNot ? whyNot.TrimEnd('.')
             : OpenFileModule() is null ? $"{Path.GetFileName(SourcePath)} is in no module"
             : null);
 
@@ -89,8 +92,8 @@ public sealed partial class EditorWindow
     /// imported has no build tool known.</summary>
     private string? WhyNotToolTask() =>
         WhyNotBuild()
-        ?? (Session!.Snapshot is not { } snapshot ? "The project is not imported yet"
-            : snapshot.BuildSystem == JvmBuildSystem.Idea ? "An IntelliJ project builds with javac alone; it has no Maven or Gradle"
+        ?? (ProjectBuild().Build is not { } of ? "The project is not imported yet"
+            : of.Snapshot.BuildSystem == JvmBuildSystem.Idea ? "An IntelliJ project builds with javac alone; it has no Maven or Gradle"
             : null);
 
     private string? WhyNotReload() =>
@@ -103,7 +106,15 @@ public sealed partial class EditorWindow
     private void BuildProject(ProjectBuildKind kind) => RunBuild(session =>
     {
         // A project not yet imported builds once the import ends, so only Build Project, which every build tool has, runs then.
-        JvmBuildSystem system = session.Snapshot?.BuildSystem ?? JvmBuildSystem.Maven;
+        (SelectedBuild? of, string? whyNot) = ProjectBuild();
+        if (whyNot is not null)
+        {
+            BuildTool.Reset();
+            BuildTool.AppendError(whyNot);
+            return Task.CompletedTask;
+        }
+        JvmBuildSystem system = of?.Snapshot.BuildSystem ?? JvmBuildSystem.Maven;
+        string name = of is { IsLink: true } ? of.Called : session.Name;
         if (ProjectBuildTasks.Of(kind, system) is not { } run)
         {
             BuildTool.Reset();
@@ -112,12 +123,12 @@ public sealed partial class EditorWindow
         }
         string heading = kind switch
         {
-            ProjectBuildKind.Rebuild => $"Rebuilding {session.Name}…",
-            ProjectBuildKind.Clean => $"Cleaning {session.Name}…",
-            ProjectBuildKind.Package => $"Packaging {session.Name}…",
-            _ => $"Building {session.Name}…",
+            ProjectBuildKind.Rebuild => $"Rebuilding {name}…",
+            ProjectBuildKind.Clean => $"Cleaning {name}…",
+            ProjectBuildKind.Package => $"Packaging {name}…",
+            _ => $"Building {name}…",
         };
-        return session.BuildAsync(".", run.Task, run.Arguments, heading: heading);
+        return session.BuildAsync(".", run.Task, run.Arguments, heading: heading, owner: of?.Owner);
     });
 
     /// <summary>Build Module: the open file's module, with the modules it needs.</summary>
@@ -129,13 +140,13 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(WhyNotBuildModule() ?? "No module was found for the open file.");
             return Task.CompletedTask;
         }
-        return session.BuildModuleAsync(module.Id, "classes");
+        return session.BuildModuleAsync(module.Id, "classes", owner: BuildOf(SourcePath!).Build?.Owner);
     });
 
     /// <summary>Execute Task…: a line of tasks or goals and their options, run at the project's root.</summary>
     private async Task ExecuteBuildTaskAsync()
     {
-        if (Session?.Snapshot is not { } snapshot || await AskBuildTask(snapshot.BuildSystem, lastBuildTask) is not { } line)
+        if (ProjectBuild().Build is not { } of || await AskBuildTask(of.Snapshot.BuildSystem, lastBuildTask) is not { } line)
         {
             return;
         }
@@ -145,7 +156,7 @@ public sealed partial class EditorWindow
             return;
         }
         lastBuildTask = line.Trim();
-        RunBuild(session => session.BuildAsync(".", words[0], [.. words.Skip(1)], heading: $"Running {lastBuildTask}…"));
+        RunBuild(session => session.BuildAsync(".", words[0], [.. words.Skip(1)], heading: $"Running {lastBuildTask}…", owner: of.Owner, isNamed: true));
     }
 
     /// <summary>Reload: the project imported again from its build files, as Try Again on the import banner does.</summary>

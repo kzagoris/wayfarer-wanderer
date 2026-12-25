@@ -8,7 +8,7 @@ namespace WayfarerWanderer.Tests;
 
 /// <summary>Several owners in one opened folder: what becomes of each one's evaluation, in whatever order evaluations, an unlink, a revoked
 /// trust and a close come. The importers answer when the test says, and heed no cancellation. No build tool runs.</summary>
-public sealed class LinkedWorkspaceTests : IAsyncLifetime
+public sealed partial class LinkedWorkspaceTests : IAsyncLifetime
 {
     private static readonly HostJvm Java = new("/jdk", "24", 24, null);
     private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
@@ -68,14 +68,14 @@ public sealed class LinkedWorkspaceTests : IAsyncLifetime
     }
 
     /// <summary>An answer for a folder, by the build file it has, with a module <c>core</c> and further builds.</summary>
-    internal static WorkspaceCandidate Answer(Asked asked, string task = "one", string[]? builds = null, string file = "pom.xml")
+    internal static WorkspaceCandidate Answer(Asked asked, string task = "one", string[]? builds = null, string file = "pom.xml", params string[] modules)
     {
         string folder = LinkAdmission.Folder(asked.Root);
         FileInfo input = new(Path.Combine(folder, file));
-        HostBuildTarget core = new("core", ":", "core/pom.xml", "core", Path.Combine(folder, "core"), null, null, null,
-            [new HostSourceSet("core:main", "main", "main", false, [new(Path.Combine(folder, "core", "src"), "java", false)], null, null, null)], [task], [], null, null, null);
-        HostWorkspaceResult result = new(asked.Generation, folder, file == "pom.xml" ? "maven" : "gradle", input.FullName, null,
-            [new(":", folder), .. (builds ?? []).Select((build, at) => new HostBuild(":b" + at, build))], [core],
+        HostBuildTarget Target(string name) => new(name, ":", name + "/pom.xml", name, Path.Combine(folder, name), null, null, null,
+            [new HostSourceSet(name + ":main", "main", "main", false, [new(Path.Combine(folder, name, "src"), "java", false)], null, null, null)], [task], [], null, null, null);
+        HostWorkspaceResult result = new(asked.Generation, folder, file == "pom.xml" ? "maven" : file.EndsWith(".iml", StringComparison.Ordinal) ? "idea" : "gradle", input.FullName, null,
+            [new(":", folder), .. (builds ?? []).Select((build, at) => new HostBuild(":b" + at, build))], [.. (modules.Length == 0 ? ["core"] : modules).Select(Target)],
             [new(input.FullName, new DateTimeOffset(input.LastWriteTimeUtc).ToUnixTimeMilliseconds(), input.Length)], null);
         return new(HostModel.ToSnapshot(result, Java), new(result, Java, string.Empty, []));
     }
@@ -146,6 +146,34 @@ public sealed class LinkedWorkspaceTests : IAsyncLifetime
         Assert.Same(before.Slices[0], after.Slices[0]);
         Assert.Same(before.Slices[2], after.Slices[2]);
         Assert.False(steered.IsAsked);
+    }
+
+    /// <summary>A link that was never imported has no slice, and is linked all the same: a selection is told so, and none is taken for another owner's meanwhile.</summary>
+    [Fact]
+    public async Task ALinkIsKnownBeforeItsFirstImportEnds()
+    {
+        LinkedImports imports = Imports();
+        await OpenAsync(imports);
+        LinkedWorkspace before = imports.View;
+        Assert.Empty(before.Links);
+        Assert.Equal(OwnerAnswer.Found, SelectionOwners.OfModule(before, null, "core").Answer);
+        Assert.Null((await imports.LinkAsync(In("a"), null, Cancel)).Refusal?.Reason);
+        Asked asked = await NextAsync(In("a"));
+        JvmOwnerKey a = Assert.Single(imports.View.Links);
+        Assert.Null(Slice(imports, In("a")));
+        Assert.Equal(before.Revision, imports.View.Revision);
+        Assert.Equal((OwnerAnswer.NoModel, "The build in a is still being imported, so 'core' cannot be run yet."), (SelectionOwners.OfModule(imports.View, a, "core").Answer, SelectionOwners.OfModule(imports.View, a, "core").WhyNot));
+        Assert.Equal(OwnerAnswer.Ambiguous, SelectionOwners.OfModule(imports.View, null, "core").Answer);
+
+        asked.Answer(Answer(asked));
+        await UntilAsync(() => Slice(imports, In("a")) is not null);
+        Assert.Same(Slice(imports, In("a")), SelectionOwners.OfModule(imports.View, a, "core").Slice);
+        // The model's own keys name the owner the slice has.
+        Assert.True(SelectionOwners.Same(a, Assert.Single(Slice(imports, In("a"))!.Snapshot!.Modules).Key.Build.Owner));
+        Assert.Null(await imports.UnlinkAsync(Kept(imports, In("a")), Cancel));
+        Assert.Empty(imports.View.Links);
+        Assert.Equal(OwnerAnswer.Unlinked, SelectionOwners.OfModule(imports.View, a, "core").Answer);
+        Assert.Equal(OwnerAnswer.Found, SelectionOwners.OfModule(imports.View, null, "core").Answer);
     }
 
     [Fact]

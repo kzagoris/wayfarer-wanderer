@@ -13,10 +13,10 @@ public sealed partial class EditorWindow
 
     private JavaImportProblem? JavaImportProblemFor(string path)
     {
-        if (Language(path) != "java" || Session is not { IsTrusted: true, Snapshot: { } model })
+        if (Language(path) != "java" || Session is not { IsTrusted: true } session || !HasModelFor(session, "java"))
             return null;
         return languageClients.TryGetValue("java", out JvmLanguageClient? client)
-            ? client.JavaImportProblemFor(path) : JavaImportProblem.For(model, javaImportCarryOver.Problems, path);
+            ? client.JavaImportProblemFor(path) : JavaImportProblem.For([.. session.Linked.Builds.Select(build => build.Snapshot)], javaImportCarryOver.Problems, path);
     }
 
     private string EmptyCompletionMessage(JvmLanguageClient client, string path)

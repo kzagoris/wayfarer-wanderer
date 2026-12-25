@@ -147,24 +147,26 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         await OpenedAsync(cancel);
         ProjectSession? session = window.Session;
         WorkspaceSnapshot? snapshot = session?.Snapshot;
+        IReadOnlyList<SelectedBuild> builds = session?.Linked.Builds ?? [];
         IReadOnlyList<ModuleInfo> Modules(Func<string, bool> there)
         {
             string? open = window.Folder;
-            return snapshot is null ? [] : [.. snapshot.Modules.Select(m => new ModuleInfo(m.Name, Relative(m.Root, open),
+            return [.. builds.SelectMany(build => build.Snapshot.Modules.Select(m => new ModuleInfo(EditorWindow.Said(build, m), Relative(m.Root, open),
                 [.. m.SourceRoots.Where(r => there(r.Path)).Select(r => $"{Relative(r.Path, open)} ({SourceKind(r.Kind)})").Distinct(StringComparer.Ordinal)])
             {
-                Older = snapshot.Retained.Contains(m.Key) ? "of an earlier import: the module could not be read now" : null,
-            })];
+                Older = build.Snapshot.Retained.Contains(m.Key) ? "of an earlier import: the module could not be read now" : null,
+            }))];
         }
         IReadOnlyList<ModuleInfo> modules;
         for (int tries = 0; ; tries++)
         {
             // Which of the folders are there is asked of the disk, off the window's thread.
-            HashSet<string> there = await Task.Run(() => (snapshot?.Modules ?? []).SelectMany(m => m.SourceRoots).Select(r => r.Path).Distinct(StringComparer.Ordinal).Where(Directory.Exists).ToHashSet(StringComparer.Ordinal), cancel);
+            HashSet<string> there = await Task.Run(() => builds.SelectMany(build => build.Snapshot.Modules).SelectMany(m => m.SourceRoots).Select(r => r.Path).Distinct(StringComparer.Ordinal).Where(Directory.Exists).ToHashSet(StringComparer.Ordinal), cancel);
             await (WorkspaceLooked?.Invoke() ?? Task.CompletedTask);
             // All that is told is of one model, the one there is: where it was read again meanwhile, or another folder opened, it is asked again.
-            bool same = window.Session == session && ReferenceEquals(session?.Snapshot, snapshot);
-            (session, snapshot) = (window.Session, window.Session?.Snapshot);
+            IReadOnlyList<SelectedBuild> now = window.Session?.Linked.Builds ?? [];
+            bool same = window.Session == session && now.Select(build => build.Snapshot).SequenceEqual(builds.Select(build => build.Snapshot), ReferenceEqualityComparer.Instance);
+            (session, snapshot, builds) = (window.Session, window.Session?.Snapshot, now);
             if (same || tries == 2)
             {
                 // Of a model that is another each time every folder is listed, there or not.
@@ -187,6 +189,8 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
                 : session.WhyNoBuild is not null ? "none: the folder has no build of its own, only builds linked in it"
                 : snapshot is null ? "not read: the import failed, or the folder is not trusted"
                 : session.IsStale ? "stale: the build files changed since the last import that read them" : "read",
+            Builds = session is not { Linked.HasLinks: true } ? null
+                : [.. session.Linked.Standings.Select(build => new BuildInfo(build.Called, Relative(build.Root, window.Folder), build.System?.ToString(), build.State, build.Reason))],
             LanguageServers = session is null ? null : window.LanguageServerStates(),
             Caret = window.Caret is { } caret ? $"{caret.Line}:{caret.Column}" : null,
         };
@@ -624,6 +628,10 @@ public sealed record Workspace(
     /// <summary>The build import's state: importing, read, stale, or why it was not read; null with no folder open.</summary>
     public string? Import { get; init; }
 
+    /// <summary>Each build in the folder, its own and those linked in it; null where none is linked.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BuildInfo>? Builds { get; init; }
+
     /// <summary>Each language server's state ("java: ready"); null with no folder open.</summary>
     public IReadOnlyList<string>? LanguageServers { get; init; }
 
@@ -633,6 +641,9 @@ public sealed record Workspace(
     /// <summary>How many modules, run configurations and open files the answer left out; null where it holds them all.</summary>
     public string? More { get; init; }
 }
+
+/// <summary>One of several builds as workspace lists it: what it is called in the brackets after a module's name, its folder, how far its model may be relied on, and why it is not current.</summary>
+public sealed record BuildInfo(string Name, string Path, string? BuildSystem, string State, string? Reason);
 
 /// <summary>A module as workspace lists it: its name, folder and source roots that exist, each with its kind.</summary>
 public sealed record ModuleInfo(string Name, string Path, IReadOnlyList<string> SourceRoots)

@@ -11,10 +11,12 @@ internal static partial class JdtlsLombok
     /// <summary>The jar for <paramref name="snapshot"/>'s modules, or null where none uses Lombok: the newest among those on
     /// their classpaths and <paramref name="bundled"/> (the copies VS Code's Java extension ships for JDT LS), since an
     /// older Lombok than the server's compiler may not know how to patch it.</summary>
-    public static string? Jar(WorkspaceSnapshot? snapshot, IEnumerable<string> bundled)
+    public static string? Jar(WorkspaceSnapshot? snapshot, IEnumerable<string> bundled) => snapshot is null ? null : JarOf([snapshot], bundled);
+
+    /// <summary>The same for a server of several builds, which has one Lombok for all: the newest that any of them uses.</summary>
+    internal static string? JarOf(IReadOnlyList<WorkspaceSnapshot> snapshots, IEnumerable<string> bundled)
     {
-        if (snapshot is null) return null;
-        string[] own = [.. snapshot.Modules
+        string[] own = [.. snapshots.SelectMany(snapshot => snapshot.Modules)
             .SelectMany(module => module.SourceSets.SelectMany(set => set.CompileClasspath.Select(entry => entry.Path))
                 .Concat(module.Classpath.Compile))
             .Distinct(PathNames.Comparer)

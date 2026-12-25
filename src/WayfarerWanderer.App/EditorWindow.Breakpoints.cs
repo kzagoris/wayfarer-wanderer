@@ -145,12 +145,16 @@ public sealed partial class EditorWindow
         catch (Exception error) { StatusText = error.Message; }
     }
 
-    private Task<string[]>? jdkExceptions;
+    /// <summary>The exceptions of the JDKs asked so far, by their homes where builds are linked, and the first one's alone (none) where not.</summary>
+    private readonly Dictionary<string, Task<string[]>> jdkExceptions = [];
     internal async Task<IEnumerable<object>> ExceptionNamesAsync(string? query, CancellationToken cancel)
     {
         await ShellReady.Landed.WaitAsync(cancel);
-        string? home = Session?.Snapshot?.Modules.FirstOrDefault()?.RuntimeToolchain.Home ?? JdkScanner.OnPath();
-        var names = await (jdkExceptions ??= Task.Run(() => ReadExceptions(home))).WaitAsync(cancel);
+        bool linked = Session?.Linked.HasLinks == true;
+        string? home = (linked ? DebuggedBuild().Build?.Snapshot : Session?.Snapshot)?.Modules.FirstOrDefault()?.RuntimeToolchain.Home ?? JdkScanner.OnPath();
+        string kept = linked ? home ?? string.Empty : string.Empty;
+        if (!jdkExceptions.TryGetValue(kept, out Task<string[]>? reading)) jdkExceptions[kept] = reading = Task.Run(() => ReadExceptions(home));
+        var names = await reading.WaitAsync(cancel);
         IEnumerable<string> found = [];
         if (!string.IsNullOrWhiteSpace(query))
         {

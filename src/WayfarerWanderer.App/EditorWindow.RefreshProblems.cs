@@ -174,7 +174,7 @@ public sealed partial class EditorWindow
                         {
                             return;
                         }
-                        await Explorer.UpdateAsync(session.Snapshot);
+                        await MarkExplorerAsync(session);
                         if (!StillSameWorkspace())
                         {
                             return;
@@ -207,7 +207,8 @@ public sealed partial class EditorWindow
                 bool refreshedAny = false;
                 // What is found is of this model: over one that came meanwhile, whose own problems are told of as they are, nothing of it is put.
                 WorkspaceSnapshot? of = session?.Snapshot;
-                bool StillItsModel() => ReferenceEquals(session?.Snapshot, of);
+                JavaModels? ofAll = session?.Linked.JavaModels;
+                bool StillItsModel() => ReferenceEquals(session?.Snapshot, of) && (ofAll is null || session?.Linked.JavaModels is { } now && now.IsSame(ofAll));
                 if (java is not null)
                 {
                     await RefreshJavaProblemsAsync(java, reloadedBuild, StillItsModel, token);
@@ -277,13 +278,13 @@ public sealed partial class EditorWindow
         ForgetConsoleLinks();
         if (RunningLanguageClient("java") is { } java)
         {
-            if (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || java.NeedsRestartFor(snapshot))
+            if (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || NeedsRestartFor(java, snapshot))
             {
                 await StartedClientAsync("java", restart: true).WaitAsync(token);
             }
             else
             {
-                await java.ReloadModelAsync(snapshot, token);
+                await ReloadJavaAsync(java, snapshot, token);
             }
         }
         if (RunningLanguageClient("kotlin") is { } kotlin)
@@ -291,7 +292,7 @@ public sealed partial class EditorWindow
             await ReloadKotlinAsync(kotlin, snapshot, token);
         }
         StartKotlinWithItsModel();
-        RefreshLanguageClasses(forceCompile: true);
+        RefreshLanguageClasses(forceCompile: true, forceLinks: true);
         if (LanguageSession.KotlinRefresh is { IsCompleted: false } bridge)
         {
             await bridge.WaitAsync(token);
@@ -337,6 +338,13 @@ public sealed partial class EditorWindow
 
         string[] openNow = [.. OpenSourcePaths.Where(path => Language(path) == "kotlin")], had = [.. workspaceDiagnostics.Keys.Where(path => Language(path) == "kotlin")];
         WorkspaceSnapshot? of = session is { IsTrusted: true } ? session.Snapshot : null;
+        // Where builds are linked a file is left out by one that has its folder, and by none that has the file.
+        WorkspaceSnapshot[] models = of is not null && session is { Linked.HasLinks: false } ? [of] : session is { IsTrusted: true } ? [.. session.Linked.Builds.Select(build => build.Snapshot)] : [];
+        bool IsLeftOut(string path)
+        {
+            JvmFileOwners[] owners = [.. models.Select(model => JvmFileOwners.Of(model, path))];
+            return owners.Any(owner => owner.IsLeftOut) && !owners.Any(owner => owner is { IsLeftOut: false, First: not null });
+        }
         // Closed files that are gone, or that the build leaves out now, have no problems of the project's any more.
         (HashSet<string> openKotlin, HashSet<string> existingKotlin, List<string> gone) Look()
         {
@@ -345,11 +353,12 @@ public sealed partial class EditorWindow
             foreach (string path in had)
             {
                 token.ThrowIfCancellationRequested();
-                if (!open.Contains(path) && (!File.Exists(path) || of is not null && JvmFileOwners.Of(of, path).IsLeftOut)) over.Add(path);
+                if (!open.Contains(path) && (!File.Exists(path) || IsLeftOut(path))) over.Add(path);
                 else existing.Add(path);
             }
             return (open, existing, over);
         }
+        foreach (WorkspaceSnapshot model in models.Where(model => !ReferenceEquals(model, of))) await model.PrepareQueriesAsync(token).WaitAsync(token);
         (HashSet<string> openKotlin, HashSet<string> existingKotlin, List<string> gone) = of is null ? await Task.Run(Look, token) : await SourceScan.RunAsync(of, Look, token);
         if (!stillItsModel()) return false;
         foreach (string path in gone)

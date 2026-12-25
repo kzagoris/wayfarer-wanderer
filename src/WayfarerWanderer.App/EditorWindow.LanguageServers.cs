@@ -174,7 +174,7 @@ public sealed partial class EditorWindow
         missingLanguageServers.Remove(language);
         RefreshLanguageServerBanner();
         ShowLanguage();
-        if (session is not null && Session == session && session.IsTrusted && session.Snapshot is not null)
+        if (session is not null && Session == session && session.IsTrusted && HasModelFor(session, language))
         {
             StartLanguageServerAfterInstall(language);
         }

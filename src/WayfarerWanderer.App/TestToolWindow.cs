@@ -707,6 +707,9 @@ public sealed class TestToolWindow : UserControl
         return string.Empty;
     }
 
+    /// <summary>What a build of the opened folder is called, null for its own: said beside a module's name where two builds have it.</summary>
+    internal Func<JvmOwnerKey?, string>? OwnerCalled { get; set; }
+
     private void Rebuild()
     {
         JunitCase? chosen = SelectedCase;
@@ -734,9 +737,15 @@ public sealed class TestToolWindow : UserControl
         }
 
         roots.Clear();
-        foreach (IGrouping<string, JunitCase> moduleGroup in shownCases.GroupBy(test => test.Module ?? string.Empty, StringComparer.Ordinal))
+        IGrouping<(JvmOwnerKey? Owner, string Module), JunitCase>[] ofModules = [.. shownCases.GroupBy(test => (test.Owner, Module: test.Module ?? string.Empty))];
+        foreach (IGrouping<(JvmOwnerKey? Owner, string Module), JunitCase> moduleGroup in ofModules)
         {
-            string moduleName = moduleGroup.Key.Length == 0 ? "Tests" : moduleGroup.Key;
+            string moduleName = moduleGroup.Key.Module.Length == 0 ? "Tests" : moduleGroup.Key.Module;
+            // Two builds may each have a module of the name.
+            if (ofModules.Count(other => other.Key.Module == moduleGroup.Key.Module) > 1 && OwnerCalled is { } called)
+            {
+                moduleName = $"{moduleName} ({called(moduleGroup.Key.Owner)})";
+            }
             TestTreeNode module = new(TestTreeNodeKind.Module, moduleName, null, [.. moduleGroup], FirstOf(moduleGroup));
             module.Case = FirstOf(moduleGroup);
             if (running)

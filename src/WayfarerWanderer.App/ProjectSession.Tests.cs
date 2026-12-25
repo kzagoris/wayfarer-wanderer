@@ -10,8 +10,8 @@ namespace WayfarerWanderer.App;
 public sealed partial class ProjectSession
 {
     private readonly object testOutcomesGate = new();
-    /// <summary>The latest outcome of each method that ran, in each module and source set it ran in, the last run at the end.</summary>
-    private readonly Dictionary<(string ClassName, string MethodName), List<(string? Module, string? SourceSet, TestOutcome Outcome)>> latestTestOutcomes = [];
+    /// <summary>The latest outcome of each method that ran, in each build, module and source set it ran in, the last run at the end. The opened folder's own build is null.</summary>
+    private readonly Dictionary<(string ClassName, string MethodName), List<(JvmOwnerKey? Owner, string? Module, string? SourceSet, TestOutcome Outcome)>> latestTestOutcomes = [];
     private CancellationTokenSource? pendingTestDebug;
 
     /// <summary>Completes once the last test debug has let the workspace go, its build ended with its debugger.</summary>
@@ -48,38 +48,39 @@ public sealed partial class ProjectSession
 
     /// <summary>The last outcome of one test method, or null when it has not run in this session. Where <paramref name="module"/> is given it is the one of
     /// that module and <paramref name="sourceSet"/>, as another may have a class of the name; a result whose module or set was not told
-    /// counts for each.</summary>
-    public TestOutcome? TestOutcomeFor(string className, string methodName, string? module = null, string? sourceSet = null)
+    /// counts for each. The build is <paramref name="owner"/>, or the opened folder's own where none is given.</summary>
+    public TestOutcome? TestOutcomeFor(string className, string methodName, string? module = null, string? sourceSet = null, JvmOwnerKey? owner = null)
     {
         lock (testOutcomesGate)
         {
             // TryGetValue, never GetValueOrDefault: a missing method must read as "not run" (null), not as
             // (TestOutcome)0, which is Passed.
-            return latestTestOutcomes.TryGetValue((NormalizeClass(className), JunitResults.BaseMethodNameOf(methodName)), out var ran) ? LatestOf(ran, module, sourceSet) : null;
+            return latestTestOutcomes.TryGetValue((NormalizeClass(className), JunitResults.BaseMethodNameOf(methodName)), out var ran) ? LatestOf(ran, SelectionOwners.OfLink(Linked, owner), module, sourceSet) : null;
         }
     }
 
     /// <summary>The latest of a method's outcomes by where it ran, of those that may be the module's and set's asked for.</summary>
-    private static TestOutcome? LatestOf(IReadOnlyList<(string? Module, string? SourceSet, TestOutcome Outcome)> ran, string? module, string? sourceSet)
+    private static TestOutcome? LatestOf(IReadOnlyList<(JvmOwnerKey? Owner, string? Module, string? SourceSet, TestOutcome Outcome)> ran, JvmOwnerKey? owner, string? module, string? sourceSet)
     {
         for (int at = ran.Count - 1; at >= 0; at--)
         {
-            if ((module is null || ran[at].Module is null || ran[at].Module == module) && (sourceSet is null || ran[at].SourceSet is null || ran[at].SourceSet == sourceSet)) return ran[at].Outcome;
+            if (SelectionOwners.Same(ran[at].Owner, owner) && (module is null || ran[at].Module is null || ran[at].Module == module) && (sourceSet is null || ran[at].SourceSet is null || ran[at].SourceSet == sourceSet)) return ran[at].Outcome;
         }
         return null;
     }
 
     /// <summary>The aggregated outcome of a class's tests (<see cref="TestOutcomeFor"/>): failed when any failed, else passed when any passed, else
     /// skipped when any ran; null when none has run in this session.</summary>
-    public TestOutcome? TestOutcomeForClass(string className, string? module = null, string? sourceSet = null)
+    public TestOutcome? TestOutcomeForClass(string className, string? module = null, string? sourceSet = null, JvmOwnerKey? owner = null)
     {
         string wanted = NormalizeClass(className);
+        JvmOwnerKey? of = SelectionOwners.OfLink(Linked, owner);
         lock (testOutcomesGate)
         {
             TestOutcome? best = null;
             foreach (((string cls, string _), var ran) in latestTestOutcomes)
             {
-                if (!string.Equals(cls, wanted, StringComparison.Ordinal) || LatestOf(ran, module, sourceSet) is not { } outcome)
+                if (!string.Equals(cls, wanted, StringComparison.Ordinal) || LatestOf(ran, of, module, sourceSet) is not { } outcome)
                 {
                     continue;
                 }
@@ -104,11 +105,13 @@ public sealed partial class ProjectSession
             return;
         }
         WorkspaceSnapshot? snapshot = Snapshot;
-        string? SetOf(JunitCase test) => JvmTarget.SetRan(test.Module is { Length: > 0 } of ? snapshot?.Only(of) : null, test.SourceSet);
-        Dictionary<((string, string) Method, string? Module, string? SourceSet), TestOutcome?> batch = [];
+        string? SetOf(JunitCase test, JvmOwnerKey? link) => link is not null ? SelectionOwners.SetRan(Linked, link, test.Module, test.SourceSet)
+            : JvmTarget.SetRan(test.Module is { Length: > 0 } of ? snapshot?.Only(of) : null, test.SourceSet);
+        Dictionary<((string, string) Method, JvmOwnerKey? Owner, string? Module, string? SourceSet), TestOutcome?> batch = [];
         foreach (JunitCase test in cases)
         {
-            var key = ((NormalizeClass(test.ClassName), test.BaseMethodName), string.IsNullOrEmpty(test.Module) ? null : test.Module, SetOf(test));
+            JvmOwnerKey? owner = SelectionOwners.OfLink(Linked, test.Owner);
+            var key = ((NormalizeClass(test.ClassName), test.BaseMethodName), owner, string.IsNullOrEmpty(test.Module) ? null : test.Module, SetOf(test, owner));
             batch[key] = CombineOutcomes(batch.GetValueOrDefault(key), test.Outcome);
         }
         lock (testOutcomesGate)
@@ -116,8 +119,8 @@ public sealed partial class ProjectSession
             foreach ((var key, TestOutcome? outcome) in batch)
             {
                 if (!latestTestOutcomes.TryGetValue(key.Method, out var ran)) latestTestOutcomes[key.Method] = ran = [];
-                ran.RemoveAll(one => (one.Module, one.SourceSet) == (key.Module, key.SourceSet));
-                ran.Add((key.Module, key.SourceSet, outcome!.Value));
+                ran.RemoveAll(one => SelectionOwners.Same(one.Owner, key.Owner) && (one.Module, one.SourceSet) == (key.Module, key.SourceSet));
+                ran.Add((key.Owner, key.Module, key.SourceSet, outcome!.Value));
             }
         }
         OnUi(() => TestOutcomesChanged?.Invoke());
@@ -157,7 +160,9 @@ public sealed partial class ProjectSession
         {
             testRunActive = true;
             LastTestSelector = selector;
-            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            SelectedBuild of = profile is null ? await BuildForWorkAsync(WorkSelection.Of(selector), running) : await BuildToProfileAsync(WorkSelection.Of(selector), running);
+            WorkspaceSnapshot snapshot = of.Snapshot;
+            if (of.IsLink) LastTestSelector = selector = OfItsBuild(selector, of);
             if (profile is not null && JvmProfilingLaunch.WhyNotTests(snapshot, selector) is { } refused)
             {
                 throw new ProfilerFailure(refused + ".");
@@ -170,13 +175,15 @@ public sealed partial class ProjectSession
                 throw profile is null ? (Exception)new TestsRefused(whyNot) : new ProfilerFailure(whyNot);
             }
             LastTestSelector = selector = OfItsSet(selector, target);
-            invocation = Invocation(selector, snapshot);
+            invocation = Invocation(selector, snapshot, FolderOf(of));
+            worked = new(of, target);
             if (profile is not null)
             {
-                profiled = ProfileTests(snapshot, target?.Module, selector, profile.Preset);
+                profiled = ProfileTests(worked, selector, profile.Preset);
             }
             JvmBuildRequest request = invocation.BuildRequest(profiling: profiled?.JvmArguments, target: target);
-            SayOlderModel(snapshot, target?.Module);
+            if (of.IsLink) request = request with { Owner = of.Owner };
+            SayOlderModel(of, target?.Module);
             OnUi(() => TestWindow.Reset());
             // A profiled run's build is ended by its recording's end, so the recording is written while its JVM runs. Until its process
             // starts there is none to write: Stop ends the build itself, and no recording is told of.
@@ -187,12 +194,13 @@ public sealed partial class ProjectSession
                 request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
                 profiled?.Build.Token ?? running.Token,
-                () => Snapshot,
+                of.Now,
                 () =>
                 {
                     before.Unregister();
                     // Pressed as this was asked, Stop is heard here or by the recording, and never by neither.
                     running.Token.ThrowIfCancellationRequested();
+                    Starts(running, BuildWindow.Append);
                     started.TrySetResult();
                 });
             if (profiled is not null)
@@ -201,7 +209,7 @@ public sealed partial class ProjectSession
                 await Task.WhenAny(started.Task, buildTask);
                 if (started.Task.IsCompleted)
                 {
-                    FollowProfiled(profiled, buildTask, profile!);
+                    FollowProfiled(profiled, buildTask, of, profile!);
                 }
             }
             IReadOnlyList<JunitCase> progress = [];
@@ -245,9 +253,13 @@ public sealed partial class ProjectSession
             // A build that ended by itself as it was told to stop ran only some of the tests.
             running.Token.ThrowIfCancellationRequested();
         }
-        catch (TestsRefused refused)
+        catch (Exception refused) when (refused is TestsRefused or SelectionRefusedException && profile is null)
         {
             refusal = refused.Message;
+        }
+        catch (OperationCanceledException) when (EndedBefore(running) is { } why)
+        {
+            throw why;
         }
         catch (OperationCanceledException)
         {
@@ -280,6 +292,7 @@ public sealed partial class ProjectSession
                     profiled?.Build.Dispose();
                 }
                 testRunActive = false;
+                worked = null;
                 EndOperation(running);
             }
         }
@@ -292,14 +305,19 @@ public sealed partial class ProjectSession
         return result;
     }
 
+    /// <summary>A selector of a linked build that states it, and its module by its plain id: what comes of the tests is kept as that build's, also where the selector named none.</summary>
+    private static TestSelector OfItsBuild(TestSelector selector, SelectedBuild of) =>
+        selector with { Owner = of.Owner, BuildSystem = of.Snapshot.BuildSystem, Module = selector.Module.Length > 0 ? of.Name : selector.Module };
+
     /// <summary>A selector of classes with the source set they were found in, which a rerun of them, and of what failed, goes on with.</summary>
     private static TestSelector OfItsSet(TestSelector selector, JvmTarget? target) =>
         target?.Set is { } set && selector.Scope is TestSelectorScope.Class or TestSelectorScope.Method or TestSelectorScope.Multi ? selector with { SourceSet = set.Name } : selector;
 
-    /// <summary>An invocation of the snapshot's modules, its reports' folder ready.</summary>
-    private TestInvocation Invocation(TestSelector selector, WorkspaceSnapshot snapshot)
+    /// <summary>An invocation of the snapshot's modules, its reports' folder ready: one of its own for each run, in the opened folder whichever build it is of.</summary>
+    /// <param name="folder">The build's folder, which its wrapper is run in and Maven's reports are found in.</param>
+    private TestInvocation Invocation(TestSelector selector, WorkspaceSnapshot snapshot, string folder)
     {
-        TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector, [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
+        TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), folder, selector, [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
         invocation.Prepare();
         return invocation;
     }
@@ -349,17 +367,21 @@ public sealed partial class ProjectSession
         CancellationTokenSource? attachCancel = null;
         try
         {
-            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            SelectedBuild of = await BuildForWorkAsync(WorkSelection.Of(selector), running);
+            WorkspaceSnapshot snapshot = of.Snapshot;
+            if (of.IsLink) LastTestSelector = selector = OfItsBuild(selector, of);
             (JvmTarget? target, string? whyNot) = await JvmTarget.ForTestsAsync(snapshot, selector, running.Token);
             if (whyNot is not null)
             {
                 throw new TestsRefused(whyNot);
             }
             LastTestSelector = selector = OfItsSet(selector, target);
-            invocation = Invocation(selector, snapshot);
+            invocation = Invocation(selector, snapshot, FolderOf(of));
+            worked = new(of, target);
             int port = FreeLoopbackPort();
             JvmBuildRequest request = invocation.BuildRequest(debugPort: port, target: target);
-            SayOlderModel(snapshot, target?.Module);
+            if (of.IsLink) request = request with { Owner = of.Owner };
+            SayOlderModel(of, target?.Module);
             var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             OnUi(() => TestWindow.Reset());
             buildTask = build.RunAsync(
@@ -374,7 +396,8 @@ public sealed partial class ProjectSession
                     }
                 },
                 running.Token,
-                () => Snapshot);
+                of.Now,
+                () => Starts(running, BuildWindow.Append));
             bool attached = false;
             int attachAttempts = 0;
             const int maxAttachAttempts = 6;
@@ -388,7 +411,7 @@ public sealed partial class ProjectSession
                 attachAttempts++;
                 attachCancel?.Dispose();
                 attachCancel = CancellationTokenSource.CreateLinkedTokenSource(running.Token);
-                attachTask = AttachDebugForTestAsync(snapshot, target, "127.0.0.1", port, timeoutMs: 60000, startupCancel: attachCancel.Token,
+                attachTask = AttachDebugForTestAsync(of, target, "127.0.0.1", port, timeoutMs: 60000, startupCancel: attachCancel.Token,
                     reservedOperation: running);
                 Task<bool> readyTask = WaitForDebugStartAsync(running.Token);
                 Task first = await Task.WhenAny(readyTask, buildTask);
@@ -466,20 +489,25 @@ public sealed partial class ProjectSession
                 process = await buildTask;
                 cancelled = running.IsCancellationRequested && unattached is null;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (EndedBefore(running) is null)
             {
                 cancelled = unattached is null;
                 process = new ProcessResult(cancelled ? -1 : 1, [], TimeSpan.Zero);
             }
             catch (Exception error)
             {
-                OnUi(() => BuildWindow.AppendError(error.Message));
-                process = new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, error.Message)], TimeSpan.Zero);
+                string said = EndedBefore(running)?.Message ?? error.Message;
+                OnUi(() => BuildWindow.AppendError(said));
+                process = new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, said)], TimeSpan.Zero);
             }
         }
-        catch (TestsRefused refused)
+        catch (Exception refused) when (refused is TestsRefused or SelectionRefusedException)
         {
             refusal = refused.Message;
+        }
+        catch (OperationCanceledException) when (EndedBefore(running) is { } why)
+        {
+            throw why;
         }
         catch (OperationCanceledException)
         {
@@ -507,6 +535,7 @@ public sealed partial class ProjectSession
             attachCancel?.Dispose();
             pendingTestDebug = null;
             testRunActive = false;
+            worked = null;
             EndOperation(running);
             ended.TrySetResult();
         }
@@ -531,6 +560,7 @@ public sealed partial class ProjectSession
             {
                 BuildWindow.AppendError($"The test report of {suite} could not be read, so its results are missing.");
             }
+            TestWindow.OwnerCalled = owner => SelectionOwners.Called(Linked, owner);
             TestWindow.Show(result);
             TestsEnded?.Invoke(result);
         });
@@ -542,7 +572,11 @@ public sealed partial class ProjectSession
     {
         LastTestResult = combined;
         RecordTestCases(combined.Cases);
-        OnUi(() => TestWindow.Show(combined));
+        OnUi(() =>
+        {
+            TestWindow.OwnerCalled = owner => SelectionOwners.Called(Linked, owner);
+            TestWindow.Show(combined);
+        });
     }
 
     /// <summary>A loopback port free right now, for a test JVM's JDWP agent to listen on.</summary>

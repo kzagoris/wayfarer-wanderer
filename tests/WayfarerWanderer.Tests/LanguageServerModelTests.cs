@@ -186,15 +186,15 @@ public sealed class LanguageServerModelTests
             StringComparison.Ordinal);
 
     /// <summary>Waits for JDT LS to settle on the snapshot's model of <paramref name="module"/>'s main code, failing with both sides.</summary>
-    private static async Task AgreesAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot, string module, CancellationToken cancel)
+    private static async Task AgreesAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot, string module, CancellationToken cancel, string of = "")
     {
         JvmSourceSet set = snapshot.Module(module)!.SourceSet("main")!;
-        SetView wanted = FromSnapshot(snapshot, set), seen = await FromJdtAsync(java, module, cancel);
+        SetView wanted = FromSnapshot(snapshot, set), seen = await FromJdtAsync(java, module, cancel, of);
         Stopwatch clock = Stopwatch.StartNew();
         while (!wanted.Equals(seen) && clock.Elapsed < TimeSpan.FromMinutes(1))
         {
             await Wait.ForAsync(TimeSpan.FromMilliseconds(1000), "between asks of the language server", cancel);
-            seen = await FromJdtAsync(java, module, cancel);
+            seen = await FromJdtAsync(java, module, cancel, of);
         }
         Assert.True(wanted.Equals(seen), $"JDT LS and the snapshot differ on {module}:\n{wanted.Difference(seen)}");
     }
@@ -214,10 +214,10 @@ public sealed class LanguageServerModelTests
     private static bool HasJava(JvmSourceSet set) =>
         set.Roots.Any(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava && Directory.Exists(root.Path));
 
-    private static async Task<SetView> FromJdtAsync(JvmLanguageClient java, string module, CancellationToken cancel)
+    private static async Task<SetView> FromJdtAsync(JvmLanguageClient java, string module, CancellationToken cancel, string of = "")
     {
         const string Entries = "org.eclipse.jdt.ls.core.classpathEntries", Compliance = "org.eclipse.jdt.core.compiler.compliance";
-        string project = java.ModelApplied!.Projects.Single(state => state.Name == module + ".main").Location!;
+        string project = java.ModelApplied!.Projects.Single(state => state.Name == module + ".main" + of).Location!;
         JsonElement settings = await java.RequestAsync("workspace/executeCommand", new
         {
             command = "java.project.getSettings",
@@ -270,4 +270,55 @@ public sealed class LanguageServerModelTests
             $"{what}: only in the snapshot [{string.Join(", ", snapshot.Except(jdt, StringComparer.OrdinalIgnoreCase))}], " +
             $"only in JDT LS [{string.Join(", ", jdt.Except(snapshot, StringComparer.OrdinalIgnoreCase))}]";
     }
+
+    /// <summary>Two real builds linked, each with a core: the one Java server has of either what its own model says, on its JDK and at its level, and a library that one of them has on
+    /// that one alone. A build that no longer reads stays as it last read, and once unlinked is gone, the other as it was.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install the language servers to compare their model with the snapshot.")]
+    public Task TheJavaServerHasTheCoreOfEachLinkedBuildAsItsModelSays() => RealBuilds.InAsync(async (root, state) =>
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        int[] jdks = RealBuilds.Jdks();
+        RealBuilds.Make(root, jdks[0], jdks[1]);
+        File.AppendAllText(Path.Combine(root, "desktop", "core", "build.gradle"), "\ndependencies { implementation 'org.apache.commons:commons-text:1.12.0' }\n");
+        await using LinkedImports imports = new(root, () => new ProjectHostImporter(), Path.Combine(state, WorkspaceModelCache.FileName));
+        WorkspaceSlice? Found(string build) => imports.View.Slices.SingleOrDefault(slice => Passenger.Core.PathNames.Same(slice.Root, Path.Combine(root, build)));
+        WorkspaceSlice Slice(string build) => Found(build)!;
+        foreach (string build in new[] { "desktop", "server" })
+        {
+            Assert.Null((await imports.LinkAsync(Path.Combine(root, build), null, cancel)).Refusal?.Reason);
+            await Wait.UntilAsync(() => Found(build)?.Health.State == SliceState.Current, build + " to be read", () => $"{Found(build)?.Health}", TimeSpan.FromMinutes(3));
+        }
+        Assert.Null(await imports.OpenAsync(cancel));
+        await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, imports.JavaModels!, cancel, state);
+        await java.WaitUntilReadyAsync(cancel);
+        Assert.True(java.BundleProblem is null, java.BundleProblem);
+        await BothAsync();
+        SetView desktop = FromSnapshot(Slice("desktop").Snapshot!, Slice("desktop").Snapshot!.Module("core")!.SourceSet("main")!), server = FromSnapshot(Slice("server").Snapshot!, Slice("server").Snapshot!.Module("core")!.SourceSet("main")!);
+        Assert.Contains(desktop.Jars, jar => jar.EndsWith(Library, StringComparison.Ordinal));
+        Assert.DoesNotContain(server.Jars, jar => jar.EndsWith(Library, StringComparison.Ordinal));
+        Assert.Equal((jdks[0], 17), (desktop.Level, server.Level));
+
+        // It no longer reads: what the server has of it is what was last read.
+        WorkspaceSnapshot last = Slice("server").Snapshot!;
+        string pom = Path.Combine(root, "server", "pom.xml");
+        File.WriteAllText(pom, File.ReadAllText(pom).Replace("<module>core</module>", "<module>core</module><module>gone</module>", StringComparison.Ordinal));
+        await Wait.UntilAsync(() => Slice("server").Health.State == SliceState.Stale, "server to be stale", () => $"{Slice("server").Health}", TimeSpan.FromMinutes(2));
+        Assert.Same(last, Slice("server").Snapshot);
+        await java.ReloadModelAsync(imports.JavaModels!, cancel);
+        await BothAsync();
+
+        Assert.Null(await RealBuilds.UnlinkAsync(imports, root, "server"));
+        await java.ReloadModelAsync(imports.JavaModels!, cancel);
+        Assert.DoesNotContain(java.ModelApplied!.Projects, project => project.Name.EndsWith("@server", StringComparison.Ordinal));
+        await AgreesAsync(java, Slice("desktop").Snapshot!, "core", cancel, "@desktop");
+
+        async Task BothAsync()
+        {
+            await AgreesAsync(java, Slice("desktop").Snapshot!, "core", cancel, "@desktop");
+            await AgreesAsync(java, Slice("server").Snapshot!, "core", cancel, "@server");
+            foreach ((string build, int jdk) in new[] { ("desktop", jdks[0]), ("server", jdks[1]) })
+                Assert.Contains(jdk.ToString(CultureInfo.InvariantCulture), java.ModelApplied!.Projects.Single(project => project.Name == "core.main@" + build).Jdk, StringComparison.Ordinal);
+        }
+    });
 }

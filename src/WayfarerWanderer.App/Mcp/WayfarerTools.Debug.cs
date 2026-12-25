@@ -88,7 +88,7 @@ public sealed partial class WayfarerTools
         {
             throw new ArgumentException("terminal is not supported for JVM debug sessions");
         }
-        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, configuration), cancel);
         if (session.IsRunning)
         {
             throw new InvalidOperationException("A build, run or debug session is already under way: stop ends it");

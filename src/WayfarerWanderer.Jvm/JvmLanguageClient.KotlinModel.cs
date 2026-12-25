@@ -8,6 +8,9 @@ public sealed class KotlinAnswerNotCurrentException(string why) : InvalidOperati
 {
     /// <summary>Of a server that was not started: the project it was to be started with; null where there was none.</summary>
     public WorkspaceSnapshot? Of { get; internal set; }
+
+    /// <summary>The same where builds are linked: the models of all of them.</summary>
+    internal WorkspaceHold? Held { get; set; }
 }
 
 // The Kotlin server that is given Wayfarer's model: what it says is told to the model's owner, and passed on only where it is of the newest model and text.

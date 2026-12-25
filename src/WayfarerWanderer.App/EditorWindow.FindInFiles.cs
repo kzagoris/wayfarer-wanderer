@@ -60,11 +60,10 @@ public sealed partial class EditorWindow
             : kept with { Kind = SearchScopeKind.Directory, Directory = folder };
     }
 
-    /// <summary>The project's modules by name, their folders each once, there or not; none before the project is read.</summary>
-    private IReadOnlyList<SearchModule> Modules() =>
-        Session?.Snapshot is { } snapshot
-            ? [.. snapshot.Modules.DistinctBy(m => Path.TrimEndingDirectorySeparator(Path.GetFullPath(m.Root)), PathNames.Comparer).Select(m => new SearchModule(m.Name, m.Root)).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)]
-            : [];
+    /// <summary>The modules of every build by name, those of one name in two builds by their labels, their folders each once, there or not; none before the project is read.</summary>
+    internal IReadOnlyList<SearchModule> Modules() =>
+        [.. (Session?.Linked.Builds ?? []).SelectMany(build => build.Snapshot.Modules.DistinctBy(m => Path.TrimEndingDirectorySeparator(Path.GetFullPath(m.Root)), PathNames.Comparer)
+            .Select(m => new SearchModule(build.Label(m.Name), m.Root))).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>The scope kept, which the popup opens on: the module and directory chosen last, else the shown file's.</summary>
     private SearchScope KeptScope()

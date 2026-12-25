@@ -735,7 +735,7 @@ public sealed partial class EditorWindow
     /// <summary>The package a GUI form made in a folder goes in: the folder's path under the Java source folder holding
     /// it (main or test); before the project is read, under a conventional root or the open folder's <c>src</c>. Null
     /// outside a Java source folder, or for a folder whose path is no package.</summary>
-    private string? GuiFormPackage(string folder)
+    internal string? GuiFormPackage(string folder)
     {
         string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         if (OwnersOf(canonical)?.RootOf((_, kind) => kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava) is { } held)
@@ -743,7 +743,7 @@ public sealed partial class EditorWindow
             return held.Package.Length == 0 || held.Package.Split('.').All(FxmlControllerBridge.IsIdentifier) ? held.Package : null;
         }
         string? root = null;
-        if (Session?.Snapshot is null)
+        if (ModelAt(canonical) is null)
         {
             root = ConventionalRoot(canonical);
             if (root is null && Session?.Root is { } open && Path.Combine(open, "src") is var src && PathNames.Within(canonical, src))

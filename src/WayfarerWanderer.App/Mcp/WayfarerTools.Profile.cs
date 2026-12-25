@@ -89,7 +89,7 @@ public sealed partial class WayfarerTools
         }
         else
         {
-            session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+            session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, configuration), cancel);
         }
         EnsureCurrent(session, cancel);
 
@@ -129,7 +129,7 @@ public sealed partial class WayfarerTools
                         + "name a main class configuration, or run it under Debug before using attach: true");
                 }
                 label = resolvedLabel;
-                if (session.Snapshot is { } snap && JvmProfilingLaunch.WhyNot(snap, main!) is { } whyNot)
+                if (EditorWindow.ModelOf(session, main!) is { } snap && JvmProfilingLaunch.WhyNot(snap, main!) is { } whyNot)
                 {
                     throw new InvalidOperationException(whyNot);
                 }
@@ -226,7 +226,7 @@ public sealed partial class WayfarerTools
             }
 
             // Capture resolver inputs on the UI thread, then read the JFR snapshot, resolve sources, and build the bounded DTO off the UI thread.
-            Func<JvmMethodSourceResolver> resolver = window.CaptureProfileSourceResolver(session);
+            Func<JvmMethodSourceResolver> resolver = window.CaptureProfileSourceResolver(session, session.BuildRecorded(running));
             string workspaceRoot = session.Root;
             CapturedHeapSummary? capturedHeap = heapSummary;
             string? capturedHeapNote = heapNote;

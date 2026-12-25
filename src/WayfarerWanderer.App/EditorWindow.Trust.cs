@@ -495,7 +495,7 @@ public sealed partial class EditorWindow
         }
         if (Session == session && !closing)
         {
-            await Explorer.UpdateAsync(session.Snapshot);
+            await MarkExplorerAsync(session);
             if (Session != session || closing)
             {
                 return;

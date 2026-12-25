@@ -54,7 +54,14 @@ internal sealed record JdtProcessing(IReadOnlyList<string> Path, IReadOnlyList<s
 
 /// <summary>The projects for the Java server, and what it was given a choice of and what it took, said for a person: a set compiled by
 /// several compilations, a folder in several sets.</summary>
-internal sealed record JdtProjection(IReadOnlyList<JdtProject> Projects, IReadOnlyList<string> Notes);
+internal sealed record JdtProjection(IReadOnlyList<JdtProject> Projects, IReadOnlyList<string> Notes)
+{
+    /// <summary>What a person knows the module in a folder by: its name, with its owner's where a module of another owner has the same.</summary>
+    public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
+}
+
+/// <summary>One owner's part of a projection: its answers, with what was observed for them, and what it is called.</summary>
+internal sealed record JdtOwner(WorkspaceQueries Queries, OwnerName Name);
 
 /// <summary>Makes a <see cref="JdtWorkspaceModel"/> of a snapshot's answers (<see cref="WorkspaceQueries"/>) and what was observed on
 /// disk with them (<see cref="JvmObserved"/>): which set an entry is, which build a module is of and the JDK that compiles a set are
@@ -77,25 +84,42 @@ internal static partial class JdtWorkspaceModels
     public static JdtProjection Of(WorkspaceQueries queries)
     {
         ArgumentNullException.ThrowIfNull(queries);
-        WorkspaceSnapshot snapshot = queries.Snapshot;
+        return Of([new(queries, OwnerName.Alone)]);
+    }
+
+    /// <summary>One projection of several builds, each answered for by its own queries: an owner's projects are made as they are without the others, and
+    /// called by <see cref="OwnerName.Project"/>. Only where one declares the very file another names is that entry its project (<see cref="Declared"/>).
+    /// A folder two of them have goes by the rule for folders that sets share. It asks the disk: never on the window's thread.</summary>
+    public static JdtProjection Of(IReadOnlyList<JdtOwner> owners)
+    {
+        ArgumentNullException.ThrowIfNull(owners);
         List<Part> parts = [];
-        Dictionary<JvmSourceSetKey, Part> byKey = [];
-        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
-        foreach (JvmModule module in snapshot.Modules)
+        List<Held> all = [];
+        foreach (JdtOwner owner in owners)
         {
-            foreach (JvmSourceSet set in module.SourceSets)
+            Held held = new(owner);
+            all.Add(held);
+            WorkspaceQueries queries = owner.Queries;
+            WorkspaceSnapshot snapshot = queries.Snapshot;
+            HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JvmModule module in snapshot.Modules)
             {
-                JvmContext? context = set.Compile is { } own ? queries.Context(own) : null;
-                Part part = new(module, set, NameOf(module, set, names), Processing(queries, module, set, context), snapshot.BuildSystem == JvmBuildSystem.Maven)
+                foreach (JvmSourceSet set in module.SourceSets)
                 {
-                    Context = context,
-                    Compiled = queries.Observed.Classes.GetValueOrDefault(set.Key),
-                };
-                part.Roots = Roots(queries, module, set, part.Processing is not null);
-                parts.Add(part);
-                byKey.TryAdd(set.Key, part);
+                    JvmContext? context = set.Compile is { } own ? queries.Context(own) : null;
+                    Part part = new(held, module, set, owner.Name.Project(NameOf(module, set, names)), Processing(queries, module, set, context), snapshot.BuildSystem == JvmBuildSystem.Maven)
+                    {
+                        Context = context,
+                        Compiled = queries.Observed.Classes.GetValueOrDefault(set.Key),
+                    };
+                    part.Roots = Roots(queries, module, set, part.Processing is not null);
+                    parts.Add(part);
+                    held.ByKey.TryAdd(set.Key, part);
+                }
             }
         }
+        HashSet<string> alike = Alike(all, held => held.ByKey.Values.Select(part => part.Set.Id));
+        foreach (Part part in parts) part.Said = Said(part.Of, part.Set.Id, alike);
         Notes notes = new();
         Own(parts, notes);
         foreach (Part part in parts.Where(part => part.Roots.Count > 0))
@@ -103,8 +127,102 @@ internal static partial class JdtWorkspaceModels
             part.Modular = IsModule(part);
             Alternatives(part, notes);
         }
-        JdtProject[] projects = [.. parts.Where(part => part.Roots.Count > 0).Select(part => Project(part, queries, byKey))];
-        return new(projects, notes.Said);
+        Declared declared = new(all);
+        JdtProject[] projects = [.. parts.Where(part => part.Roots.Count > 0).Select(part => Project(part, declared))];
+        return new(projects, notes.Said) { Modules = Modules(all) };
+    }
+
+    /// <summary>The names that more than one owner has, as a person reads them.</summary>
+    private static HashSet<string> Alike(IReadOnlyList<Held> owners, Func<Held, IEnumerable<string>> names) => owners.Count == 1 ? []
+        : new(owners.SelectMany(owner => names(owner).Distinct(StringComparer.OrdinalIgnoreCase)).GroupBy(name => name, StringComparer.OrdinalIgnoreCase).Where(name => name.Count() > 1).Select(name => name.Key),
+            StringComparer.OrdinalIgnoreCase);
+
+    private static string Said(Held owner, string name, HashSet<string> alike) => alike.Contains(name) ? $"{name} ({owner.Name.Called})" : name;
+
+    /// <summary>What each module with a project is called (<see cref="JdtProjection.Modules"/>), by its folder: of several in one folder the first.</summary>
+    private static Dictionary<string, string> Modules(IReadOnlyList<Held> owners)
+    {
+        HashSet<string> alike = Alike(owners, owner => owner.Queries.Snapshot.Modules.Select(module => module.Name));
+        Dictionary<string, string> called = new(PathNames.Comparer);
+        foreach (Held owner in owners)
+        {
+            HashSet<string> made = new(owner.ByKey.Values.Where(part => part.Roots.Count > 0).Select(part => Path.GetFullPath(part.Module.Root)), PathNames.Comparer);
+            foreach (JvmModule module in owner.Queries.Snapshot.Modules)
+                if (Path.GetFullPath(module.Root) is { } root && made.Contains(root)) called.TryAdd(root, Said(owner, module.Name, alike));
+        }
+        return called;
+    }
+
+    /// <summary>Whether a jar is one that a set's build made, by where it lies: in the folder its module builds into, and in no repository there. That a model names a set for a jar does
+    /// not say so: one resolved from a repository is named so too, and any build may have that.</summary>
+    internal static bool IsMadeBy(JvmModule module, JvmSourceSet set, string jar)
+    {
+        string? at = Path.GetDirectoryName(jar), artifact = Path.GetDirectoryName(at);
+        // As a repository has it: <artifact>/<version>/<artifact>-<version>….jar.
+        const string snapshot = "-SNAPSHOT";
+        string version = Path.GetFileName(at) ?? "", released = version.EndsWith(snapshot, StringComparison.OrdinalIgnoreCase) ? version[..^snapshot.Length] : version;
+        if (artifact is not null && Path.GetFileName(artifact) is { Length: > 0 } name && Path.GetFileName(jar).StartsWith($"{name}-{released}", StringComparison.OrdinalIgnoreCase)) return false;
+        return set.Outputs.Any(output => BuildFolder(module.Root, Path.GetFullPath(output)) is { } folder && Inside(folder, jar) is not null);
+    }
+
+    /// <summary>The folder a module builds into, by one of its outputs: the first below the module's own, or where it builds elsewhere the one that has the classes' folder.</summary>
+    private static string? BuildFolder(string module, string output)
+    {
+        if (Inside(module, output) is { } inside) return Path.Combine(Path.GetFullPath(module), inside.Split(Path.DirectorySeparatorChar)[0]);
+        for (string? at = output; at is not null; at = Path.GetDirectoryName(at))
+            if (Path.GetFileName(at) == "classes") return Path.GetDirectoryName(at);
+        return null;
+    }
+
+    /// <summary>A path from a folder it lies in; null for one that lies elsewhere, and for the folder itself.</summary>
+    private static string? Inside(string folder, string path) =>
+        Path.GetRelativePath(Path.GetFullPath(folder), path) is var way && way != "." && way != ".." && !way.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(way) ? way : null;
+
+    /// <summary>One owner on the way to its projects. A set's key is looked for in its own owner alone.</summary>
+    private sealed class Held(JdtOwner owner)
+    {
+        public WorkspaceQueries Queries => owner.Queries;
+        public OwnerName Name => owner.Name;
+        public Dictionary<JvmSourceSetKey, Part> ByKey { get; } = [];
+
+        /// <summary>The jars the owner's model says are made of one of its sets, as another of its sets uses them.</summary>
+        private Dictionary<string, HashSet<JvmSourceSetKey>> Artifacts => field ??= Made();
+
+        /// <summary>The sets whose output or artifact the model declares a file to be.</summary>
+        public IEnumerable<JvmSourceSetKey> Declaring(string file) => Queries.OwnersOf(file).Concat(Artifacts.GetValueOrDefault(file) ?? []).Distinct();
+
+        private Dictionary<string, HashSet<JvmSourceSetKey>> Made()
+        {
+            Dictionary<string, HashSet<JvmSourceSetKey>> made = new(PathNames.Comparer);
+            foreach (JvmReference reference in ByKey.Keys.SelectMany(set => Queries.References(set, "compile").Concat(Queries.References(set, "runtime"))))
+            {
+                if (reference is not { Kind: JvmReferenceKind.Target, Set: { } key } || !IsArchive(reference.Entry.Path)) continue;
+                string file = Path.GetFullPath(reference.Entry.Path);
+                if (!ByKey.TryGetValue(key, out Part? maker) || !IsMadeBy(maker.Module, maker.Set, file)) continue;
+                if (!made.TryGetValue(file, out HashSet<JvmSourceSetKey>? of)) made[file] = of = [];
+                of.Add(key);
+            }
+            return made;
+        }
+    }
+
+    /// <summary>Whose file an entry is among all owners, by its path alone: what one of them declares its set's output or artifact. Coordinates and
+    /// names say nothing of another build.</summary>
+    private sealed class Declared(IReadOnlyList<Held> owners)
+    {
+        private readonly Dictionary<string, Part?> known = new(PathNames.Comparer);
+
+        /// <summary>The project of another owner that a file is made of; null for one no other declares, or more than one set does, and for a set that has
+        /// no project: such a file is itself.</summary>
+        public Part? OfAnother(Part asking, string path)
+        {
+            if (owners.Count == 1) return null;
+            string file = Path.GetFullPath(path);
+            if (!known.TryGetValue(file, out Part? part)) known[file] = part = Find(file) ?? Find(PathNames.Canonical(file));
+            return part is { Roots.Count: > 0 } && !ReferenceEquals(part.Of, asking.Of) ? part : null;
+        }
+
+        private Part? Find(string file) => owners.SelectMany(owner => owner.Declaring(file).Select(key => owner.ByKey.GetValueOrDefault(key))).OfType<Part>().Take(2).ToArray() is [var only] ? only : null;
     }
 
     /// <summary>Notes as they come, at most <see cref="MostNotes"/> made into words: the rest are only counted.</summary>
@@ -123,8 +241,9 @@ internal static partial class JdtWorkspaceModels
     }
 
     /// <summary>A source set on its way to a project; one with no Java on disk gets none.</summary>
-    private sealed class Part(JvmModule module, JvmSourceSet set, string name, JdtProcessing? processing, bool maven)
+    private sealed class Part(Held of, JvmModule module, JvmSourceSet set, string name, JdtProcessing? processing, bool maven)
     {
+        public Held Of { get; } = of;
         public bool Maven { get; } = maven;
         public JvmModule Module { get; } = module;
         public JvmSourceSet Set { get; } = set;
@@ -137,16 +256,19 @@ internal static partial class JdtWorkspaceModels
         public List<JdtRoot> Roots { get; set; } = [];
         public string? Compiled { get; init; }
         public bool Modular { get; set; }
+
+        /// <summary>The set as a note names it.</summary>
+        public string Said { get; set; } = set.Id;
     }
 
-    private static JdtProject Project(Part part, WorkspaceQueries queries, Dictionary<JvmSourceSetKey, Part> byKey)
+    private static JdtProject Project(Part part, Declared declared)
     {
         JvmCompilerSettings? compiler = part.Set.Compiler;
         string? jdk = JdkOf(part.Module, part.Set, part.Context);
         return new JdtProject(part.Name, part.Set.Id, part.Module.Id, Path.GetFullPath(part.Module.Root), part.Set.IsTest)
         {
             Roots = part.Roots,
-            Entries = Entries(part, queries, byKey),
+            Entries = Entries(part, declared),
             Jdk = jdk,
             Level = compiler?.Level ?? part.Module.CompileToolchain.LanguageVersion ?? (jdk is null ? null : JdkRelease.FeatureAt(jdk)),
             Release = compiler?.Release is not null,
@@ -174,12 +296,14 @@ internal static partial class JdtWorkspaceModels
         {
             string named = string.Join(", ", others.Take(3).Select(Said)) + (others.Length > 3 ? $" and {others.Length - 3} more" : "");
             string chosen = part.Context is { } own ? $"as {Said(own.Compilation)} compiles it" : "as its build says it is compiled";
-            return $"The Java server reads {part.Set.Id} {chosen}, and not as {named} {(others.Length == 1 ? "does" : "do")}.";
+            return $"The Java server reads {part.Said} {chosen}, and not as {named} {(others.Length == 1 ? "does" : "do")}.";
         });
     }
 
-    private static List<JdtEntry> Entries(Part part, WorkspaceQueries queries, Dictionary<JvmSourceSetKey, Part> byKey)
+    private static List<JdtEntry> Entries(Part part, Declared declared)
     {
+        WorkspaceQueries queries = part.Of.Queries;
+        Dictionary<JvmSourceSetKey, Part> byKey = part.Of.ByKey;
         List<JdtEntry> entries = [];
         HashSet<string> taken = new(PathNames.Comparer);
         // The files that stand for a project already there: another entry of the same file is that project, and goes.
@@ -211,7 +335,10 @@ internal static partial class JdtWorkspaceModels
             JvmClasspathEntry entry = reference.Entry;
             // A folder another set compiles into is that set, however the build came to name it: jadx-gui's tests name
             // jadx-core's test classes as plain files. One that several sets compile into is none of them.
-            if (reference is { Kind: JvmReferenceKind.Target or JvmReferenceKind.Output, Set: { } key } && byKey.TryGetValue(key, out Part? used))
+            // So is one that another build declares its set's. What several sets of this build declare is not looked for in another.
+            Part? used = reference is { Kind: JvmReferenceKind.Target or JvmReferenceKind.Output, Set: { } key } ? byKey.GetValueOrDefault(key)
+                : reference.Candidates.Count == 0 ? declared.OfAnother(part, entry.Path) : null;
+            if (used is not null)
             {
                 if (ReferenceEquals(used, part)) return;
                 // The same file named before, by a classpath that did not say whose it is (Elasticsearch's build-tools-internal names an
@@ -313,7 +440,7 @@ internal static partial class JdtWorkspaceModels
     private static string? LibraryOf(JvmClasspathEntry entry) =>
         entry.Coordinates?.Split(':') is { Length: >= 3 } parts ? string.Join(':', parts.Where((_, index) => index != 2)) : null;
 
-    private static bool IsArchive(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jar" or ".zip";
+    internal static bool IsArchive(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jar" or ".zip";
 
     /// <summary>The jar of a library's sources: beside it, as Maven's repository and a project's own lib folder keep it, or in
     /// Gradle's cache, which gives each file a folder named by its hash.</summary>
@@ -391,8 +518,8 @@ internal static partial class JdtWorkspaceModels
             }
         }
         foreach ((string folder, List<Part> sets) in sharing.Where(shared => shared.Value.Count > 1))
-            notes.Add(() => $"The folder {folder} is in {sets.Count} source sets ({string.Join(", ", sets.Take(3).Select(set => set.Set.Id))}{(sets.Count > 3 ? $" and {sets.Count - 3} more" : "")}): "
-                + $"the Java server opens its files in {sets[0].Set.Id}.");
+            notes.Add(() => $"The folder {folder} is in {sets.Count} source sets ({string.Join(", ", sets.Take(3).Select(set => set.Said))}{(sets.Count > 3 ? $" and {sets.Count - 3} more" : "")}): "
+                + $"the Java server opens its files in {sets[0].Said}.");
         string[] all = [.. owners.Keys];
         foreach (Part part in parts)
         {

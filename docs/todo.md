@@ -221,8 +221,35 @@ Two limits with links: a window hears that another one linked, unlinked or reord
 tool prints is found by its name, by its shape or in an address (`Secrets.Withheld`, the host's `Redaction`): one in plain words is told as it is, and one with `,`, `;` or `&` in it from there on.
 Without links only what surely is a secret is withheld (`Secrets.WithoutSure`), so that every other word stays: `password: letters` is told there, as it was.
 
+Limits of an agent's tools with links: `project_structure` edits a linked build only by an action that names one of its modules; what is named while a link is still being imported
+is refused with that said, and not waited for, unless no build in the folder has a model yet. Rename from the editor goes by the opened folder's own model for the Java and Kotlin sides of a name, where an
+agent's goes by the model of the file's build.
+
+Limits of edits with links: Project Structure is opened on a linked build only from a module's row in the project tree; a JDK renamed or removed there has that build alone read again; and a module whose folder lies
+outside its linked build's folder (`projectDir = ../shared`) is run but its build file is not edited. Without links `library_add` writes over a build file that another program changed while its tab was open, as it did
+before; with links it refuses.
+
+Limits of links that are left: two linked projects that share a build (both include `../common`) are not supported, the later one stays in conflict (plan, "Shared builds"). The banner for missing JDKs looks at the
+opened folder's build alone, as choosing one for a link needs a banner and a command of its own (phase 14); an agent's `jdks` names those of links too. Refresh Problems reads only the opened folder's build again
+where its files changed, and asks the Kotlin server about closed files of that build alone: those of links are asked about where they are open or had problems.
+
 The opened folder's own build, with links or without, still goes by the trust there is: taken back on one thread and given again on another before `WorkspaceTrust.Changed` is heard, its loss is seen by
 nobody, and an import under way is accepted. A link's session follows its folders with `WorkspaceTrust.Watch`; give the opened folder's one too, and have `EditorWindow.FollowTrustChangedAsync` ask it.
+
+Work of the opened folder's own build keeps faults it had before there were links, mended for linked builds alone: a build tool held before its start runs by a wrapper that leads to another file by then, and
+with the JDK of the model before (`JvmBuildAdapter.CheckCommand`); with nothing linked Rerun ends what runs and then starts whatever is selected by then, and a close does not wait for a command or a question for
+Gradle tasks to end; a previewer goes on where the folder's trust was taken back and given again at once; and a heap dump that does not stop as the folder closes is not told of. **To do:** the same for both.
+
+The language servers of a folder with nothing linked keep three such faults: the Java server may start with the project's own Lombok though the folder's trust was taken back while its extension was made ready
+(`JvmLanguageClient.StartAsync`); two windows of one project share the folder of its other languages' classes, with links or without, where the newer compile deletes the other window's (`LanguageClassBridge`); and a
+cancelled model leaves its `.tmp` file for the next to write over. **To do:** the trust looked at just before the start, and a lease on the folder as the classes of links have it (`BuildClasses.Open`).
+
+## Kept run configurations: a damaged file is written over (2026-12-24)
+
+`GradleRunConfigurations` takes a `gradle-runs.json` that does not read for an empty one, so the next change writes over it, and reads one of any length. `LaunchConfigurationStore` reads launch files of any length and
+number, one that does not read keeps every other from being listed, two saves of one file share its `.new`, and the later of two windows writes over what the other saved. All were so before builds could be
+linked, and a folder without links keeps what it did; the runs of linked builds (`linked-gradle-runs.json`) are bounded and never written over where they do not read, and with links neither is the first file.
+**To do:** the same for both.
 
 ## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
 
@@ -608,6 +635,15 @@ Left to do, roughly in order of use:
   ends in "Unresolved compilation problem: GreetingKt cannot be resolved", which is the Eclipse compiler's
   wording, so JDT LS's build probably overwrote Maven's class in `target/classes` in a mixed Java and Kotlin
   project; cause not confirmed.
+
+## Without linked builds: faults of answers and edits that only links mend (2026-12-25)
+
+A folder with nothing linked keeps what it did before there were links: `workspace` lists a saved Gradle run with its arguments, secrets among them, and takes back neither that text nor `(chosen)`;
+a failed compile of the opened folder's Kotlin classes shows the wrapper's last lines as they are, with links too; a Kotlin class is looked for in every module, whether or not the asking one uses it
+(with links in every module of the asking build), in as many and as long files as there are; and `library_add` looks at neither the model nor where the build file leads again just before it writes.
+
+The Build window may show "Build succeeded in" above a build's last lines, and those lines after the next build's start: `ProjectSession.OnUi`
+runs at once on the UI thread, before the lines queued for it. With links or without. **To do:** queue every line of a run the same way.
 
 ## Refresh Problems: Kotlin language server limits (2026-12-20)
 

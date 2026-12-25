@@ -30,7 +30,23 @@ public sealed partial class JvmLanguageClient
     private readonly string modelSession = Guid.NewGuid().ToString("N");
     private long modelRevision;
     private IReadOnlyDictionary<JvmSourceSetKey, string> languageClasses = new Dictionary<JvmSourceSetKey, string>();
-    private JvmObserved? observed;
+    private readonly Lock modelGate = new();
+
+    /// <summary><see cref="languageClasses"/> by the folder of the build they were compiled of.</summary>
+    private readonly Dictionary<string, IReadOnlyDictionary<JvmSourceSetKey, string>> classesOf = new(PathNames.Comparer);
+
+    /// <summary>The models of several builds, where the server is given those; <see cref="snapshot"/> is the opened folder's own then, or null.</summary>
+    private JavaModels? linked;
+
+    /// <summary>Of <see cref="linked"/> those the server has taken.</summary>
+    private JavaModels? landed;
+
+    /// <summary>Of <see cref="linked"/> those the server could not take, which it was not asked again to.</summary>
+    private JavaModels? untaken;
+    private IReadOnlyList<JvmObserved> observed = [];
+
+    /// <summary>What the modules are called where there are several builds; null for one.</summary>
+    private IReadOnlyDictionary<string, string>? moduleNames;
     private IReadOnlyList<string> contextNotes = [];
     private IReadOnlyList<JavaImportProblem> modelProblems = [];
     private string? lombok;
@@ -65,6 +81,45 @@ public sealed partial class JvmLanguageClient
     public bool NeedsRestartFor(WorkspaceSnapshot next) =>
         language == "java" && !PathNames.Comparer.Equals(JdtlsLombok.Jar(next, JdtlsLombok.Bundled()) ?? "", lombok ?? "");
 
+    /// <summary>The same of the models of several builds, which share the server and its Lombok.</summary>
+    public bool NeedsRestartFor(JavaModels next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        return language == "java" && !PathNames.Comparer.Equals(JdtlsLombok.JarOf(next.Snapshots, JdtlsLombok.Bundled()) ?? "", lombok ?? "");
+    }
+
+    /// <summary>Whether the server is of the models of several builds.</summary>
+    public bool HasLinked => linked is not null;
+
+    /// <summary>Whether those are the models the server's projects are to be of, given or about to be; not where it could not take them.</summary>
+    public bool Has(JavaModels models) => linked is { } now && now.IsSame(models) && untaken?.IsSame(models) != true;
+
+    /// <summary>Done as projects are made ready, just before the last look at whether what they are of still stands: for tests.</summary>
+    internal Action? Giving { get; set; }
+
+    /// <summary>Done as the server is about to be asked to take the models of several builds, which are held no more by then: for tests.</summary>
+    internal Action? Asking { get; set; }
+
+    /// <summary>Has the server make its projects of the models of several builds: nothing where it has those already or newer ones, and nothing of what does not stand any more by the time
+    /// it would be given.</summary>
+    public async Task ReloadModelAsync(JavaModels next, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        if (Take(next)) await PublishModelAsync(cancel, onlyAnother: true).ConfigureAwait(false);
+    }
+
+    /// <summary>Takes these for what the server's projects are to be of; not where it has newer ones.</summary>
+    private bool Take(JavaModels next)
+    {
+        lock (modelGate)
+        {
+            if (linked is { } now && next.Hold.IsBefore(now.Hold)) return false;
+            (snapshot, linked) = (next.Own, next);
+            configuration = new(snapshot, language, formatterChoice: formatterChoice, folder: root);
+            return true;
+        }
+    }
+
     /// <summary>Waits for the server to be up and gives it its projects, before any file is opened in it: one opened sooner
     /// is in no project. A server that cannot take them still answers for a file by itself, its import said to have failed.</summary>
     private async Task StartModelAsync(CancellationToken cancel)
@@ -79,14 +134,19 @@ public sealed partial class JvmLanguageClient
     /// <summary>Has the server make its projects again of the snapshot, the Kotlin classes and the sources builds have
     /// generated, as each is now. What it cannot take is an import problem (<see cref="JavaImportProblems"/>). Answers
     /// whether every project is now as the model has it, none left on what it had.</summary>
-    private async Task<bool> PublishModelAsync(CancellationToken cancel)
+    /// <param name="onlyAnother">Whether nothing is to be done where the server took these very models of several builds already.</param>
+    private async Task<bool> PublishModelAsync(CancellationToken cancel, bool onlyAnother = false)
     {
         await publishing.WaitAsync(cancel).ConfigureAwait(false);
         using IDisposable checking = BeginChecking();
         bool taken = false;
+        JavaModels? of = null;
         try
         {
-            if (snapshot is not { } current || state is null) return false;
+            (IReadOnlyList<(WorkspaceSnapshot Snapshot, OwnerName Name)> builds, of) = Given();
+            if (builds.Count == 0 || state is null) return false;
+            if (onlyAnother && of is not null && landed?.IsSame(of) == true) return true;
+            untaken = null;
             if (BundleProblem is { } missing)
             {
                 modelProblems = [new(null, "The Java language server could not load Wayfarer's extension, so it has no projects.", missing)];
@@ -94,21 +154,63 @@ public sealed partial class JvmLanguageClient
             }
             string file = Path.Combine(state, ModelFile);
             IReadOnlyDictionary<JvmSourceSetKey, string> compiled = languageClasses;
-            JvmObserved? last = observed;
-            long next = ++modelRevision;
-            Dictionary<string, bool> there = new(PathNames.Comparer);
-            (JdtProjection projection, JvmObserved reading) = await Task.Run(async () =>
+            JdtProjection projection;
+            Dictionary<string, bool> there;
+            Task<JsonElement>? asking;
+            JsonElement answer;
+            while (true)
             {
-                foreach (JvmSourceRoot root in current.Modules.SelectMany(module => module.SourceRoots).Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))
-                    there[Path.GetFullPath(root.Path)] = Directory.Exists(root.Path);
-                return await WriteModelAsync(current, last, compiled, file, next, modelSession, cancel).ConfigureAwait(false);
-            }, cancel).ConfigureAwait(false);
+                IReadOnlyList<JvmObserved> last = observed;
+                long next = ++modelRevision;
+                there = new(PathNames.Comparer);
+                asking = null;
+                Task<JsonElement> AskAsync() => RequestAsync("workspace/executeCommand", new { command = ModelCommand, arguments = new[] { file } }, cancel, TimeSpan.FromMinutes(30));
+                // Of several builds, nothing is given once one of them went, was replaced or lost its trust: looked at as they are held, with the server asked in the same breath.
+                HoldEnd Put(Action write)
+                {
+                    Giving?.Invoke();
+                    if (of is null)
+                    {
+                        write();
+                        return HoldEnd.None;
+                    }
+                    WorkspaceHold held = of.Hold;
+                    return held.Put(() =>
+                    {
+                        write();
+                        asking = Task.Run(() =>
+                        {
+                            Asking?.Invoke();
+                            // Held no more by now: of a build that went since nothing is asked.
+                            return held.HasGone ? Task.FromResult(default(JsonElement)) : AskAsync();
+                        }, CancellationToken.None);
+                    });
+                }
+                (projection, IReadOnlyList<JvmObserved> readings, HoldEnd end) = await Task.Run(async () =>
+                {
+                    foreach (JvmSourceRoot root in builds.SelectMany(build => build.Snapshot.Modules).SelectMany(module => module.SourceRoots).Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))
+                        there[Path.GetFullPath(root.Path)] = Directory.Exists(root.Path);
+                    return await WriteModelAsync(builds, last, compiled, file, next, modelSession, Put, cancel).ConfigureAwait(false);
+                }, cancel).ConfigureAwait(false);
+                if (end == HoldEnd.None)
+                {
+                    observed = readings;
+                    answer = await (asking ?? AskAsync()).ConfigureAwait(false);
+                    if (of?.Hold.HasGone != true) break;
+                    // A build went as the server took it: that is no answer of the workspace as it is, and what is left is given at once.
+                    landed = null;
+                    linkedRoots = [.. linkedRoots.Union(projection.Projects.SelectMany(project => project.Roots).Select(root => root.Path), PathNames.Comparer)];
+                    end = HoldEnd.Replaced;
+                }
+                // Those that took their place are given instead. Where they are yet to be merged, whoever hears of that gives them.
+                if (end != HoldEnd.Replaced || of!.Newest() is not { } newest || !Take(newest)) return false;
+                (builds, of) = Given();
+            }
             IReadOnlyList<JdtProject> projects = projection.Projects;
-            observed = reading;
-            JsonElement answer = await RequestAsync("workspace/executeCommand", new { command = ModelCommand, arguments = new[] { file } }, cancel,
-                TimeSpan.FromMinutes(30)).ConfigureAwait(false);
             JavaModelApplied applied = answer.Deserialize<JavaModelApplied>(ModelJson) ?? throw new InvalidDataException("The Java server took the model without a word.");
             ModelApplied = applied;
+            landed = of;
+            moduleNames = of is null ? null : projection.Modules;
             javaRoots = there;
             taken = !applied.Projects.Any(project => project.Kept);
             madeProjects = projects.ToDictionary(project => project.Name, StringComparer.OrdinalIgnoreCase);
@@ -116,7 +218,7 @@ public sealed partial class JvmLanguageClient
             string[] left = linkedRoots;
             linkedRoots = [.. projects.SelectMany(project => project.Roots).Select(root => root.Path).Distinct(PathNames.Comparer)];
             ForgetProblemsOf([.. left.Except(linkedRoots, PathNames.Comparer)]);
-            modelProblems = Problems(current, projects, applied, NewestJava);
+            modelProblems = of is null ? Problems(builds[0].Snapshot, projects, applied, NewestJava) : Problems(projection, applied, NewestJava);
             if (!projection.Notes.SequenceEqual(contextNotes, StringComparer.Ordinal))
             {
                 contextNotes = projection.Notes;
@@ -127,11 +229,21 @@ public sealed partial class JvmLanguageClient
             || error is TimeoutException && !cancel.IsCancellationRequested)
         {
             if (HasExited) throw;
+            (landed, untaken) = (null, of);
             modelProblems = [new(null, "The Java language server could not take the project's model: " + TextCuts.To(error.Message, 301), error.ToString())];
         }
         finally { publishing.Release(); }
         StatusChanged?.Invoke();
         return taken;
+    }
+
+    /// <summary>The builds the server's projects are to be of, as they are now, and what holds them where they are several.</summary>
+    private (IReadOnlyList<(WorkspaceSnapshot Snapshot, OwnerName Name)> Builds, JavaModels? Of) Given()
+    {
+        lock (modelGate)
+        {
+            return linked is { } several ? ([.. several.Hold.Owners.Select(owner => (owner.Snapshot, owner.Name))], several) : (snapshot is { } one ? [(one, OwnerName.Alone)] : [], null);
+        }
     }
 
     /// <summary>Makes the model of <paramref name="current"/> as its disk is now and writes it to <paramref name="file"/>: what the disk has
@@ -140,16 +252,47 @@ public sealed partial class JvmLanguageClient
     internal static async Task<(JdtProjection Projection, JvmObserved Reading)> WriteModelAsync(WorkspaceSnapshot current, JvmObserved? last,
         IReadOnlyDictionary<JvmSourceSetKey, string> classes, string file, long revision, string session, CancellationToken cancel)
     {
-        WorkspaceQueries queries = await QueriesAsync(current, cancel).ConfigureAwait(false);
-        JvmObserved now = JvmObserved.Read(current, ReferenceEquals(last?.Snapshot, current) ? last : null, classes, cancel);
-        JdtProjection made = JdtWorkspaceModels.Of(queries.Observing(now, cancel));
+        (JdtProjection made, IReadOnlyList<JvmObserved> readings, _) = await WriteModelAsync([(current, OwnerName.Alone)], last is null ? [] : [last], classes, file, revision, session, write =>
+        {
+            write();
+            return HoldEnd.None;
+        }, cancel).ConfigureAwait(false);
+        return (made, readings[0]);
+    }
+
+    /// <summary>The same for the builds of one server together. The file is put in its place by <paramref name="put"/>, which does it where they still stand; else it is as it was, and
+    /// the answer says why.</summary>
+    private static async Task<(JdtProjection Projection, IReadOnlyList<JvmObserved> Readings, HoldEnd End)> WriteModelAsync(IReadOnlyList<(WorkspaceSnapshot Snapshot, OwnerName Name)> builds,
+        IReadOnlyList<JvmObserved> last, IReadOnlyDictionary<JvmSourceSetKey, string> classes, string file, long revision, string session, Func<Action, HoldEnd> put, CancellationToken cancel)
+    {
+        List<JdtOwner> owners = [];
+        List<JvmObserved> readings = [];
+        foreach ((WorkspaceSnapshot current, OwnerName name) in builds)
+        {
+            WorkspaceQueries queries = await QueriesAsync(current, cancel).ConfigureAwait(false);
+            JvmObserved now = JvmObserved.Read(current, last.FirstOrDefault(reading => ReferenceEquals(reading.Snapshot, current)), classes, cancel);
+            readings.Add(now);
+            owners.Add(new(queries.Observing(now, cancel), name));
+        }
+        JdtProjection made = JdtWorkspaceModels.Of(owners);
         cancel.ThrowIfCancellationRequested();
         string staged = file + ".tmp";
-        using (FileStream stream = File.Create(staged))
-            JsonSerializer.Serialize(stream, new JdtWorkspaceModel(revision, session, made.Projects), ModelJson);
-        cancel.ThrowIfCancellationRequested();
-        File.Move(staged, file, overwrite: true);
-        return (made, now);
+        // With nothing linked what is left of a cancelled one stays for the next to write over, as ever.
+        bool isLeft = builds.Any(build => build.Name.Folder is not null);
+        try
+        {
+            using (FileStream stream = File.Create(staged))
+                JsonSerializer.Serialize(stream, new JdtWorkspaceModel(revision, session, made.Projects), ModelJson);
+            cancel.ThrowIfCancellationRequested();
+            HoldEnd end = put(() => File.Move(staged, file, overwrite: true));
+            isLeft = end != HoldEnd.None;
+            return (made, readings, end);
+        }
+        finally
+        {
+            if (isLeft)
+                try { File.Delete(staged); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { /* the next writes over it */ }
+        }
     }
 
     /// <summary>The snapshot's answers: those being made (the session's) are waited for as long as <paramref name="cancel"/> lets, and
@@ -178,14 +321,21 @@ public sealed partial class JvmLanguageClient
 
     /// <summary>Each module's problems, as the server had them of its source sets, and where the build's Java is newer than
     /// its compiler, which then reads the code as its own newest.</summary>
-    internal static JavaImportProblem[] Problems(WorkspaceSnapshot snapshot, IReadOnlyList<JdtProject> made, JavaModelApplied applied, int? newest)
+    internal static JavaImportProblem[] Problems(WorkspaceSnapshot snapshot, IReadOnlyList<JdtProject> made, JavaModelApplied applied, int? newest) =>
+        Problems(root => NameOf(snapshot, root), made, applied, newest);
+
+    /// <summary>The same of the projects of several owners, whose modules are called as the projection has them (<see cref="JdtProjection.Modules"/>).</summary>
+    internal static JavaImportProblem[] Problems(JdtProjection made, JavaModelApplied applied, int? newest) =>
+        Problems(root => made.Modules.GetValueOrDefault(root) ?? Path.GetFileName(root), made.Projects, applied, newest);
+
+    private static JavaImportProblem[] Problems(Func<string, string> nameOf, IReadOnlyList<JdtProject> made, JavaModelApplied applied, int? newest)
     {
         ILookup<string, string> said = applied.Projects.SelectMany(project => project.Problems.Select(problem => (project.Name, problem)))
             .ToLookup(pair => pair.Name, pair => pair.problem, StringComparer.Ordinal);
         List<JavaImportProblem> problems = [];
         foreach (IGrouping<string, JdtProject> module in made.GroupBy(project => project.ModuleRoot, PathNames.Comparer))
         {
-            string name = NameOf(snapshot, module.Key);
+            string name = nameOf(module.Key);
             string[] own = [.. module.SelectMany(project => said[project.Name].Select(problem => $"{project.Name}: {problem}"))];
             if (own.Length > 0)
                 problems.Add(new(module.Key, $"The Java language server has {name} only in part: {said[module.First(project => said[project.Name].Any()).Name].First()}",
@@ -223,19 +373,22 @@ public sealed partial class JvmLanguageClient
     {
         get
         {
-            if (projectProblems.IsEmpty || snapshot is not { } current) return modelProblems;
+            WorkspaceSnapshot? current = snapshot;
+            IReadOnlyDictionary<string, string>? names = moduleNames;
+            if (projectProblems.IsEmpty || current is null && names is null) return modelProblems;
             Dictionary<string, JdtProject> made = madeProjects;
+            string Called(string moduleRoot) => names is null ? NameOf(current!, moduleRoot) : names.GetValueOrDefault(moduleRoot) ?? Path.GetFileName(moduleRoot);
             return [.. modelProblems, .. projectProblems.OrderBy(project => project.Key, StringComparer.Ordinal).Where(project => made.ContainsKey(project.Key))
                 .GroupBy(project => made[project.Key].ModuleRoot, PathNames.Comparer)
                 .Where(module => !modelProblems.Any(problem => problem.ModuleRoot is { } root && PathNames.Same(root, module.Key)))
-                .Select(module => new JavaImportProblem(module.Key, $"The Java language server could not build {NameOf(current, module.Key)}: {module.First().Value[0]}",
+                .Select(module => new JavaImportProblem(module.Key, $"The Java language server could not build {Called(module.Key)}: {module.First().Value[0]}",
                     string.Join(Environment.NewLine, module.SelectMany(project => project.Value.Select(problem => $"{project.Key}: {problem}")))))];
         }
     }
 
     /// <summary>The problem that bears on a file, or null.</summary>
     public JavaImportProblem? JavaImportProblemFor(string path) =>
-        snapshot is { } current ? JavaImportProblem.For(current, JavaImportProblems, path) : null;
+        Given().Builds is { Count: > 0 } builds ? JavaImportProblem.For([.. builds.Select(build => build.Snapshot)], JavaImportProblems, path) : null;
 
     /// <summary>The JDT LS this client started, read when it started; null for another language's server.</summary>
     public JdtlsInstall? JdtlsInstall { get; private set; }
@@ -251,11 +404,12 @@ public sealed partial class JvmLanguageClient
     /// server was sent: one deleted under its editor stays the editor's.</summary>
     public async Task FilesChangedAsync(IReadOnlyList<string>? paths, Func<string, bool> isOpen, CancellationToken cancel)
     {
-        if (language != "java" || !IsReady || HasExited || snapshot is not { } current) return;
+        if (language != "java" || !IsReady || HasExited) return;
+        WorkspaceSnapshot[] builds = [.. Given().Builds.Select(build => build.Snapshot)];
+        if (builds.Length == 0) return;
         List<object> changes = [];
         bool all = paths is null;
         // Asked on the window's thread: the snapshot's answers once made, and until then a look through its folders, which reads no disk.
-        WorkspaceQueries? queries = current.ReadyQueries;
         foreach (string path in paths ?? [])
         {
             bool java = path.EndsWith(".java", StringComparison.OrdinalIgnoreCase);
@@ -273,9 +427,9 @@ public sealed partial class JvmLanguageClient
                 changes.Add(new { uri = new Uri(path).AbsoluteUri, type = there ? 2 : 3 });
             }
             // The first file of a source folder that was not there: its source set has no project yet.
-            else if (java && (queries?.InSourceFolder(path) ?? current.Modules.Any(module => module.SourceRoots.Any(root => PathNames.Within(path, root.Path))))) all = true;
+            else if (java && builds.Any(build => build.ReadyQueries?.InSourceFolder(path) ?? build.Modules.Any(module => module.SourceRoots.Any(root => PathNames.Within(path, root.Path))))) all = true;
             // What a generator wrote, in whatever way the build was started: a run, a test or a terminal.
-            else if (java && !all && (queries?.InGeneratedFolder(path) ?? GeneratedRoots.Holds(current, path))) all = true;
+            else if (java && !all && builds.Any(build => build.ReadyQueries?.InGeneratedFolder(path) ?? GeneratedRoots.Holds(build, path))) all = true;
             // A folder above one moved in or away, which is told of alone.
             else if (javaRoots.Any(root => PathNames.Within(root.Key, path) && Directory.Exists(root.Key) != root.Value)) all = true;
         }
@@ -300,7 +454,7 @@ public sealed partial class JvmLanguageClient
         if (state is not null && BundleProblem is null)
         {
             // Link any newly created or removed source roots before rebuilding.
-            if (!modelJustReloaded && snapshot is not null && javaRoots.Any(root => Directory.Exists(root.Key) != root.Value))
+            if (!modelJustReloaded && Given().Builds.Count > 0 && javaRoots.Any(root => Directory.Exists(root.Key) != root.Value))
             {
                 await PublishModelAsync(cancel).ConfigureAwait(false);
             }
@@ -314,9 +468,39 @@ public sealed partial class JvmLanguageClient
 
     /// <summary>Takes the folders of classes compiled of other languages than Java, by their source set. Answers whether every project has them: one
     /// that could not be given them still reads the folder it had.</summary>
-    internal async Task<bool> TakeLanguageClassesAsync(IReadOnlyDictionary<JvmSourceSetKey, string> folders, CancellationToken cancel)
+    /// <param name="build">The folder of the build they are of, where there are others whose classes stay; null for the opened folder's alone.</param>
+    internal async Task<bool> TakeLanguageClassesAsync(IReadOnlyDictionary<JvmSourceSetKey, string> folders, CancellationToken cancel, string? build = null)
     {
-        languageClasses = folders;
+        lock (modelGate)
+        {
+            if (build is null) classesOf.Clear();
+            classesOf[PathNames.Canonical(build ?? root)] = folders;
+            languageClasses = Together();
+        }
         return await PublishModelAsync(cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>Forgets the classes of a build that went. Done once no model that names them is being given: the one without the build was asked for before.</summary>
+    internal async Task ForgetLanguageClassesAsync(string build, CancellationToken cancel)
+    {
+        lock (modelGate)
+        {
+            if (classesOf.Remove(PathNames.Canonical(build))) languageClasses = Together();
+        }
+        await publishing.WaitAsync(cancel).ConfigureAwait(false);
+        publishing.Release();
+    }
+
+    private Dictionary<JvmSourceSetKey, string> Together()
+    {
+        Dictionary<JvmSourceSetKey, string> all = [];
+        foreach ((JvmSourceSetKey set, string folder) in classesOf.Values.SelectMany(folders => folders)) all[set] = folder;
+        return all;
+    }
+
+    /// <summary>Whether the server's projects are to be of this very model, alone or beside others.</summary>
+    internal bool HasModelOf(WorkspaceSnapshot model)
+    {
+        lock (modelGate) return linked is { } several ? several.Snapshots.Any(one => ReferenceEquals(one, model)) : ReferenceEquals(snapshot, model);
     }
 }

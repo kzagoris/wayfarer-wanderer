@@ -521,16 +521,16 @@ public sealed partial class ProjectTrustTests
         }
     }
 
-    /// <summary>Whatever executes takes the model it is given, and the window can come by the opened folder's alone: of the imports it sees four
-    /// members that lead to a model, each the opened folder's, in one file. A new entry point or a new way to a model is to be added here,
+    /// <summary>Whatever executes takes the model it is given, and the window comes by the opened folder's alone, or by that of the build a selection
+    /// names (<see cref="SelectedBuild"/>): of the imports it sees four members that lead to the opened folder's model and four to a selected build's. A new entry point or a new way to a model is to be added here,
     /// and looked at.</summary>
     [Fact]
-    public void WhatExecutesIsGivenTheOpenedFoldersModelAlone()
+    public void WhatExecutesIsGivenTheModelOfTheBuildThatWasChosen()
     {
         Assembly jvm = typeof(LinkedImports).Assembly;
         Assert.Equal(["WayfarerWanderer.Tests"], jvm.GetCustomAttributes<InternalsVisibleToAttribute>().Select(seen => seen.AssemblyName));
         Assert.All(new[] { typeof(LinkedWorkspace), typeof(WorkspaceSlice) }, type => Assert.False(type.IsVisible));
-        Assert.Equal(["ImportAsync", "OpenAsync", "Own", "Snapshot"], typeof(LinkedImports).GetMembers(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly)
+        Assert.Equal(["BuildOfFile", "Builds", "ImportAsync", "OpenAsync", "Own", "Selected", "SelectedAsync", "Snapshot"], typeof(LinkedImports).GetMembers(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly)
             .Where(member => member switch
             {
                 PropertyInfo property => Leads(property.PropertyType),
@@ -538,8 +538,13 @@ public sealed partial class ProjectTrustTests
                 EventInfo told => Leads(told.EventHandlerType!),
                 _ => false,
             }).Select(member => member.Name).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(typeof(SelectionOwners).GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly), method => Leads(method.ReturnType) || method.GetParameters().Any(parameter => parameter.IsOut));
         Assert.Equal(["ProjectSession.cs"], Naming("WayfarerWanderer.App", @"\b(LinkedImports|LinkedWorkspace|WorkspaceSlice|ProjectHostImporter|WorkspaceImportSession|WorkspaceModelCache)\b"));
-        Assert.Equal(["ImportTurns.cs", "LinkedImports.cs", "LinkedWorkspace.cs"], Naming("WayfarerWanderer.Jvm", @"\b(LinkedWorkspace|WorkspaceSlice|TurnedImporter)\b"));
+        // The one way to a linked build's model: whoever has it looks again by it just before a process starts.
+        Assert.Equal(["EditorWindow.AgentBuild.cs", "EditorWindow.AgentCode.cs", "EditorWindow.BuildMenu.cs", "EditorWindow.Builds.cs", "EditorWindow.Compose.cs", "EditorWindow.ConsoleLinks.cs", "EditorWindow.Debug.cs", "EditorWindow.Explorer.cs", "EditorWindow.FileOwners.cs", "EditorWindow.GeneratedSources.cs", "EditorWindow.GradleRuns.cs", "EditorWindow.HotReload.cs", "EditorWindow.Jdks.cs",
+            "EditorWindow.Profiler.cs", "EditorWindow.RunAnything.cs", "EditorWindow.RunConsole.cs", "EditorWindow.Tests.cs", "EditorWindow.Toolbar.cs", "ProjectSession.Debug.cs", "ProjectSession.HotReload.cs", "ProjectSession.LinkedWork.cs", "ProjectSession.Profiler.cs", "ProjectSession.Tests.cs", "ProjectSession.cs", "WayfarerTools.Build.cs", "WayfarerTools.Project.cs", "WayfarerTools.cs"], Naming("WayfarerWanderer.App", @"\b(SelectedBuild|WorkSelection)\b"));
+        // JvmTarget chooses among kept configurations by it, SelectionOwners says whose a selection is, OwnerName what an owner is called, and KotlinModelRoute whether the server is given a model: none starts anything, nor gives the window a model.
+        Assert.Equal(["ImportTurns.cs", "JvmTarget.cs", "KotlinModelRoute.cs", "LinkedImports.cs", "LinkedWorkspace.cs", "OwnerName.cs", "SelectedBuild.cs", "SelectionOwners.cs"], Naming("WayfarerWanderer.Jvm", @"\b(LinkedWorkspace|WorkspaceSlice|TurnedImporter)\b"));
 
         string[] entries = [.. jvm.GetTypes().Where(type => !type.IsDefined(typeof(CompilerGeneratedAttribute), false))
             .SelectMany(type => type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
@@ -555,7 +560,7 @@ public sealed partial class ProjectTrustTests
             || type.IsGenericType && type.GetGenericArguments().Any(argument => Holds(argument, seen))
             || type.Assembly == typeof(WorkspaceSnapshot).Assembly && seen.Add(type) && type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Any(property => Holds(property.PropertyType, seen));
 
-        static bool Leads(Type type) => type == typeof(WorkspaceSnapshot) || type == typeof(WorkspaceImportSession) || type == typeof(LinkedWorkspace) || type == typeof(WorkspaceSlice)
+        static bool Leads(Type type) => type == typeof(WorkspaceSnapshot) || type == typeof(WorkspaceImportSession) || type == typeof(LinkedWorkspace) || type == typeof(WorkspaceSlice) || type == typeof(SelectedBuild)
             || type.IsGenericType && type.GetGenericArguments().Any(Leads);
 
         static string[] Naming(string project, string what) => [.. Directory.EnumerateFiles(Path.Combine(Repo.Root, "src", project), "*.cs", SearchOption.AllDirectories)

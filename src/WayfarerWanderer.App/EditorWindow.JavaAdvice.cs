@@ -57,7 +57,7 @@ public sealed partial class EditorWindow
     /// install, and the build's Java.</summary>
     private JavaImportAdvice? CurrentJavaAdvice()
     {
-        if (Session is not { IsTrusted: true, Snapshot: { } model } || !model.Modules.Any(module => module.SourceRoots.Any(root =>
+        if (Session is not { IsTrusted: true } session || !session.Linked.Builds.SelectMany(build => build.Snapshot.Modules).Any(module => module.SourceRoots.Any(root =>
                 root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava)))
             return null;
         JvmLanguageClient? client = languageClients.GetValueOrDefault("java");
@@ -65,7 +65,7 @@ public sealed partial class EditorWindow
         if (client is null && !ShellReady.Landed.IsCompleted) return null;
         IReadOnlyList<JavaImportProblem> problems = client?.JavaImportProblems ?? javaImportCarryOver.Problems;
         JdtlsInstall? install = client?.JdtlsInstall ?? JdtlsInstalls.Find();
-        return JavaImportAdvice.For(model, problems, install) ?? JavaImportAdvice.Older(install, JdtlsInstalls.Preference.Choice);
+        return JavaImportAdvice.For(session.Snapshot?.Root ?? session.Root, problems, install) ?? JavaImportAdvice.Older(install, JdtlsInstalls.Preference.Choice);
     }
 
     /// <summary>The prompt Ask an Agent copies for the advice given now.</summary>

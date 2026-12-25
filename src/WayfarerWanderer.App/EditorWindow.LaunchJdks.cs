@@ -38,7 +38,7 @@ public sealed partial class EditorWindow
     /// <summary>The tool window shown as a run begins: Build when the launch compiles before starting the program,
     /// Run when the build tool's own run task compiles and runs in the console directly.</summary>
     private static string RunStartWindow(ProjectSession session, JvmLaunchConfiguration configuration) =>
-        session.Snapshot is { } snapshot && !JvmLaunch.BuildsBeforeLaunch(snapshot, configuration)
+        ModelOf(session, configuration) is { } snapshot && !JvmLaunch.BuildsBeforeLaunch(snapshot, configuration)
             ? ToolWindowIds.Run
             : ToolWindowIds.Build;
 
@@ -52,6 +52,11 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        await StartLaunchAsync(session, configuration, mode);
+    }
+
+    private async Task StartLaunchAsync(ProjectSession session, JvmLaunchConfiguration configuration, LaunchMode mode)
+    {
         if (!LaunchJdkReady(session, configuration, out string? refused))
         {
             if (refused is not null)
@@ -69,11 +74,20 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(unsaved);
             return;
         }
+        if (mode == LaunchMode.Debug)
+        {
+            lastOfBuild = configuration.Owner is null ? null : configuration;
+            ToolDock.ShowBehind(ToolWindowIds.Debug);
+            DebugTool.Console.Reset();
+            await session.DebugAsync(configuration);
+            return;
+        }
         await RunLaunchAsync(session, configuration, mode);
     }
 
     private async Task RunLaunchAsync(ProjectSession session, JvmLaunchConfiguration configuration, LaunchMode mode)
     {
+        lastOfBuild = configuration.Owner is null ? null : configuration;
         string startWindow = RunStartWindow(session, configuration);
         ToolDock.ShowBehind(startWindow);
         ProcessResult? result = null;
@@ -106,6 +120,7 @@ public sealed partial class EditorWindow
             }
             return;
         }
+        lastOfBuild = chosen.Owner is null ? null : chosen;
         await session.DebugAsync(chosen);
     }
 
@@ -115,7 +130,7 @@ public sealed partial class EditorWindow
     {
         refused = null;
         launchMissing = null;
-        if (configuration.Jdk.Length == 0 || session.Snapshot is not { } snapshot || JvmTarget.Named(snapshot, configuration.Module).Module is not { } module)
+        if (configuration.Jdk.Length == 0 || ModelOf(session, configuration) is not { } snapshot || JvmTarget.Named(snapshot, configuration.Module).Module is not { } module)
         {
             ShowMissingJdks();
             return true;

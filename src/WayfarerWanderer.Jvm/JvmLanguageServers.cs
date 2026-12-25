@@ -102,7 +102,7 @@ public static class JvmLanguageServers
 
     /// <param name="heap">The Java server's heap in MB; what its project needs (<see cref="JavaServerHeap"/>) when null.</param>
     public static ProcessStartInfo Command(string language, string root, string state, JdkEnvironment? environment = null,
-        WorkspaceSnapshot? snapshot = null, int? heap = null, string? kotlinHome = null)
+        WorkspaceSnapshot? snapshot = null, int? heap = null, string? kotlinHome = null, IReadOnlyList<WorkspaceSnapshot>? all = null)
     {
         if (language == "kotlin")
         {
@@ -130,7 +130,7 @@ public static class JvmLanguageServers
         runtime ??= Environment.GetEnvironmentVariable("JAVA_HOME") is string jdk ? Path.Combine(jdk, "bin", java) : java;
         string config = Path.Combine(jdt, OperatingSystem.IsWindows() ? "config_win" : OperatingSystem.IsMacOS() ? "config_mac" : "config_linux");
         string jar = Directory.GetFiles(Path.Combine(jdt, "plugins"), "org.eclipse.equinox.launcher_*.jar").Single();
-        string? lombok = JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled());
+        string? lombok = all is null ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : JdtlsLombok.JarOf(all, JdtlsLombok.Bundled());
         return ChildProcesses.Command(runtime,
             [.. HelperFolders.JvmOptions(), .. lombok is null ? Array.Empty<string>() : ["-javaagent:" + lombok], "-Xms64m",
              string.Create(System.Globalization.CultureInfo.InvariantCulture, $"-Xmx{heap ?? JavaServerHeap.For(snapshot)}m"), .. OutOfMemory,

@@ -29,6 +29,9 @@ public sealed partial class ProjectSession
     /// again; null before any attach in this folder's session.</summary>
     internal (string Host, int Port)? LastAttachTarget { get; private set; }
 
+    /// <summary>The build whose sources the last attach went by; null for the opened folder's own.</summary>
+    internal JvmOwnerKey? LastAttachOwner { get; private set; }
+
     /// <summary>Whether breakpoint sends from the model are held: Force Run to Cursor holds them while only its
     /// temporary point is with the adapter, so a model change does not put the person's points back mid-run. The
     /// person's Mute toggle and enabled flags are untouched; the real points are sent again when the hold ends.</summary>
@@ -106,26 +109,28 @@ public sealed partial class ProjectSession
         return debugWork = DebugLoopAsync(new DebugStart(false, configuration, useGiven, breakpoints));
     }
 
-    /// <summary>Attaches the interactive debugger to an external JVM listening for JDWP at <paramref name="host"/>:<paramref name="port"/>.</summary>
+    /// <summary>Attaches the interactive debugger to an external JVM listening for JDWP at <paramref name="host"/>:<paramref name="port"/>. What runs
+    /// there is not known: its sources are looked for in the <paramref name="owner"/>'s build, the opened folder's own where none is given.</summary>
     public Task AttachDebugAsync(string host, int port, IReadOnlyDictionary<string, int[]>? breakpoints = null, int timeoutMs = 15000,
-        CancellationToken startupCancel = default)
+        CancellationToken startupCancel = default, JvmOwnerKey? owner = null)
     {
         WorkspaceTrust.Check(Root);
         if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
         LastAttachTarget = (host.Trim(), port);
+        LastAttachOwner = owner;
         debugStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
         return debugWork = DebugLoopAsync(new DebugStart(true, Breakpoints: breakpoints, Host: host, Port: port,
-            TimeoutMs: timeoutMs, StartupCancel: startupCancel));
+            TimeoutMs: timeoutMs, StartupCancel: startupCancel, Owner: owner));
     }
 
     /// <summary>Attaches for a test debug whose caller has already reserved the workspace operation for the whole
     /// build-and-debug lifecycle (see <c>DebugTestAsync</c>): the loop runs inside that reservation instead of
     /// taking its own, so <see cref="IsRunning"/> stands from the build's first moment until both the build and
     /// this session have cleaned up, and Stop (which cancels the operation) ends both at once.</summary>
-    /// <param name="snapshot">The snapshot the test was resolved in: an import that began since is not waited for, as the test's JVM
+    /// <param name="of">The build, with the snapshot the test was resolved in: an import that began since is not waited for, as the test's JVM
     /// stands suspended.</param>
     /// <param name="target">What runs in the JVM, whose own sources are looked in first; null for the whole project's tests.</param>
-    internal Task AttachDebugForTestAsync(WorkspaceSnapshot snapshot, JvmTarget? target, string host, int port, int timeoutMs, CancellationToken startupCancel,
+    internal Task AttachDebugForTestAsync(SelectedBuild of, JvmTarget? target, string host, int port, int timeoutMs, CancellationToken startupCancel,
         CancellationTokenSource reservedOperation)
     {
         WorkspaceTrust.Check(Root);
@@ -134,9 +139,10 @@ public sealed partial class ProjectSession
             throw new InvalidOperationException("Another workspace command is running.");
         }
         LastAttachTarget = (host.Trim(), port);
+        LastAttachOwner = of.IsLink ? of.Owner : null;
         debugStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
         return debugWork = DebugLoopAsync(new DebugStart(true, Host: host, Port: port,
-            TimeoutMs: timeoutMs, StartupCancel: startupCancel, Of: snapshot, Target: target), reservedOperation);
+            TimeoutMs: timeoutMs, StartupCancel: startupCancel, Of: of, Target: target), reservedOperation);
     }
 
     /// <summary>Waits until the debug session being started is ready (true) or has failed or ended (false).</summary>
@@ -153,8 +159,9 @@ public sealed partial class ProjectSession
         int Port = 0,
         int TimeoutMs = 15000,
         CancellationToken StartupCancel = default,
-        WorkspaceSnapshot? Of = null,
-        JvmTarget? Target = null)
+        SelectedBuild? Of = null,
+        JvmTarget? Target = null,
+        JvmOwnerKey? Owner = null)
     {
         public string Starting => Attached ? $"Attaching to {Host}:{Port}…" : "Starting debugger…";
 
@@ -216,7 +223,10 @@ public sealed partial class ProjectSession
         try
         {
             using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(running.Token, start.StartupCancel);
-            WorkspaceSnapshot snapshot = start.Of ?? await SnapshotForWorkAsync(running, startup.Token);
+            SelectedBuild of = start.Of ?? await BuildForWorkAsync(start.Configuration is { } asked ? WorkSelection.Of(asked) : WorkSelection.OfBuild(start.Owner), running, startup.Token);
+            WorkspaceSnapshot snapshot = of.Snapshot;
+            active.SourcesOfOthers = SourcesBeside(of);
+            active.ProgramStarts = () => Starts(running, DebugWindow.Console.SayBelow);
             var initial = start.Breakpoints;
             if (initial == null)
             {
@@ -225,24 +235,37 @@ public sealed partial class ProjectSession
             }
             if (start.Attached)
             {
-                await active.AttachAsync(snapshot, start.Host, start.Port, initial, start.TimeoutMs, startup.Token, start.Target);
+                worked = new(of, start.Target);
+                // Tests that run go on without their link, but not without trust.
+                Action? look = !of.IsLink ? null : start.Of is null ? () => of.Now() : () => WorkspaceTrust.Check(Root);
+                if (start.Of is null && of.Owner is not null) OnUi(() => DebugWindow.Console.Say($"Sources are looked for in {of.Called}."));
+                // It runs already. Of tests that are debugged their build tool said so.
+                if (start.Of is null) Starts(running, DebugWindow.Console.Say, isAttached: true);
+                await active.AttachAsync(snapshot, start.Host, start.Port, initial, start.TimeoutMs, startup.Token, start.Target, look);
             }
             else
             {
                 JvmLaunchConfiguration configuration = start.Configuration!;
                 JvmLaunchConfiguration effective = start.UseGiven
                     ? configuration
-                    : JvmTarget.Saved(await launches.ListAsync(running.Token), snapshot, configuration) ?? configuration;
+                    : JvmTarget.Saved(await launches.ListAsync(running.Token), snapshot, configuration, Linked) ?? configuration;
                 JvmTarget target = await JvmDebugSession.DebugTargetAsync(snapshot, effective, startup.Token);
-                SayOlderModel(snapshot, target.Module);
+                worked = new(of, target);
+                SayOlderModel(of, target.Module);
+                // A Stop marks the operation at once, and tells what is linked to it, as the start is, a moment later.
+                WorkspaceSnapshot? Now()
+                {
+                    running.Token.ThrowIfCancellationRequested();
+                    return of.Now();
+                }
                 string? inspectorArg = null;
-                if (await PrepareUiInspectorAsync(target, effective, JvmLaunch.Ready(target, effective, direct: true, () => Snapshot, startup.Token), startup.Token) is { } preparedInspector)
+                if (await PrepareUiInspectorAsync(target, effective, JvmLaunch.Ready(target, effective, direct: true, Now, startup.Token), startup.Token) is { } preparedInspector)
                 {
                     inspector = preparedInspector.Inspector;
                     inspectorArg = preparedInspector.AgentArg;
                     ActiveDebugInspector = inspector;
                 }
-                await active.StartAsync(target, effective, initial, inspectorArg, () => Snapshot, startup.Token);
+                await active.StartAsync(target, effective, initial, inspectorArg, Now, startup.Token);
             }
             start.StartupCancel.ThrowIfCancellationRequested();
             ready = true;
@@ -262,6 +285,12 @@ public sealed partial class ProjectSession
         {
             status = start.Cancelled;
             LastDebugError = status;
+        }
+        catch (OperationCanceledException) when (EndedBefore(running) is { } why)
+        {
+            status = why.Message;
+            LastDebugError = why.Message;
+            BuildWindow.AppendError(why.Message);
         }
         catch (OperationCanceledException) when (running.IsCancellationRequested)
         {
@@ -300,6 +329,7 @@ public sealed partial class ProjectSession
                 DebugWindow.Status = status;
                 if (reservedOperation is null)
                 {
+                    worked = null;
                     EndOperation(running);
                 }
                 EndStop();
@@ -311,6 +341,10 @@ public sealed partial class ProjectSession
             }
         }
     }
+
+    /// <summary>The source roots of the other builds in the opened folder: a file of theirs is none of the program's, though its name and package are.</summary>
+    private IReadOnlyList<string> SourcesBeside(SelectedBuild of) => of.Owner is null ? []
+        : [.. linked.Builds.Where(build => !SelectionOwners.Same(build.Owner, of.Owner)).SelectMany(build => build.Snapshot.Modules).SelectMany(module => module.SourceRoots).Select(root => root.Path).Distinct(PathNames.Comparer)];
 
     /// <summary>Has the debugger let the program go, from a stop too, and asks it to end; what was shown of the stop is gone.</summary>
     private async Task<bool> AskDebuggedToEndAsync(JvmDebugSession active)

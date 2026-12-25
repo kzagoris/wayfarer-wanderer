@@ -136,7 +136,14 @@ internal sealed record KotlinGap(JvmModuleKey Module, string? Of, string Why)
     /// <summary>The other modules that it is so of; null for none.</summary>
     public IReadOnlyList<JvmModuleKey>? Others { get; init; }
 
-    public override string ToString() => $"{Secrets.WithoutAny(Module.Path)}{(Of is null ? "" : " " + Of)}: {Why}";
+    /// <summary>What a person knows the module's build by, where another build has a module that reads alike; null where none has.</summary>
+    public string? Owner { get; init; }
+
+    /// <summary>What a person knows a linked build by that is left out whole, whichever of its modules is named; null for what is of a module.</summary>
+    public string? Build { get; init; }
+
+    public override string ToString() => Build is { } whole ? $"the build in {whole}: {Why}"
+        : $"{Secrets.WithoutAny(Module.Path)}{(Owner is null ? "" : $" ({Owner})")}{(Of is null ? "" : " " + Of)}: {Why}";
 }
 
 /// <summary>Why the Kotlin server has not all of a module's Kotlin.</summary>
@@ -153,6 +160,9 @@ internal enum KotlinLeftOut
 
     /// <summary>What it is compiled for could not be read, and the server has none of the module.</summary>
     NotRead,
+
+    /// <summary>It is in a linked build that IntelliJ builds itself.</summary>
+    BuiltByIdea,
 }
 
 /// <summary>What of the project's Kotlin the server does not have, in words for a person.</summary>
@@ -165,7 +175,7 @@ internal static class KotlinLeftOutWords
     {
         (JvmModuleKey Module, KotlinGap Gap)[] modules = [.. gaps.Where(gap => gap.LeavesOut is not null).SelectMany(gap => (gap.Others ?? []).Prepend(gap.Module).Select(module => (module, gap))).DistinctBy(one => one.module)];
         if (modules.Length == 0) return null;
-        IEnumerable<string> named = modules.Take(MostModules).Select(one => $"{Name(one.Module.Path)} ({Why(one.Gap)})");
+        IEnumerable<string> named = modules.Take(MostModules).Select(one => $"{(one.Gap.Build is { } build ? "the build in " + Name(build) : Name(one.Module.Path) + (one.Gap.Owner is { } owner ? $" ({Name(owner)})" : ""))} ({Why(one.Gap)})");
         string more = modules.Length > MostModules ? $", and {modules.Length - MostModules} more" : "";
         return $"The Kotlin language server does not have all of the Kotlin of {string.Join(", ", named)}{more}.";
     }
@@ -174,6 +184,7 @@ internal static class KotlinLeftOutWords
     {
         KotlinLeftOut.NativeAlone => $"{Name(gap.Of ?? "its code")} is for Kotlin/Native alone",
         KotlinLeftOut.NoVariant => "no Android variant is selected",
+        KotlinLeftOut.BuiltByIdea => "IntelliJ builds it itself",
         KotlinLeftOut.NoKnownTarget => $"what {Name(gap.Of ?? "it")} is compiled for is not known",
         _ => "what it is compiled for could not be read",
     };
@@ -188,6 +199,9 @@ internal static class KotlinLeftOutWords
 /// tasks that make it where any is known. They are left out of the workspace: the server does not find a folder made after it was told of it, and does once
 /// it is told of it again. When one is there the workspace is to be made again.</param>
 internal sealed record KotlinProjection(KotlinWorkspace? Workspace, IReadOnlyList<KotlinGap> Gaps, IReadOnlyList<JvmGenerator> Awaited);
+
+/// <summary>One owner's part of a projection: its answers, with what was observed for them, and what it is called.</summary>
+internal sealed record KotlinOwner(WorkspaceQueries Queries, OwnerName Name);
 
 /// <summary>What the projection asks of the disk.</summary>
 internal sealed record KotlinDisk(Func<string, bool> HasFolder, Func<string, bool> HasFile, Func<string, string?> SourcesOf)
@@ -226,7 +240,43 @@ internal static partial class KotlinWorkspaceModels
     public static KotlinProjection Of(WorkspaceQueries queries, KotlinDisk? disk = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(queries);
-        return new Maker(WithPlatforms(queries, cancel), disk ?? KotlinDisk.Real).Make(cancel);
+        return Of([new(queries, OwnerName.Alone)], queries.Snapshot.Root, disk, cancel);
+    }
+
+    /// <summary>One workspace of several builds, each answered for by its own queries: an owner's modules are made as they are without the others, and called by
+    /// <see cref="OwnerName.Project"/>. A library or JDK is one for two of them where it is the same in all that is said of it. Only where one declares the very file another
+    /// names is that entry its module. A linked build that IntelliJ builds is left out, which is said where it has Kotlin. It asks the disk: never on the window's thread.</summary>
+    /// <param name="owners">The builds.</param>
+    /// <param name="opened">The opened folder, which the server is told of as its workspace.</param>
+    /// <param name="disk">What is asked of the disk; the real one where null.</param>
+    /// <param name="cancel">Gives it up.</param>
+    public static KotlinProjection Of(IReadOnlyList<KotlinOwner> owners, string opened, KotlinDisk? disk = null, CancellationToken cancel = default)
+    {
+        ArgumentNullException.ThrowIfNull(owners);
+        Whole whole = new(disk ?? KotlinDisk.Real, Full(opened));
+        List<KotlinGap> left = [];
+        // The opened folder's own comes first, whose names are none but its own to choose.
+        foreach (KotlinOwner owner in owners.OrderBy(owner => owner.Name.Folder is not null))
+        {
+            if (owner.Name.Folder is null || owner.Queries.Snapshot.BuildSystem != JvmBuildSystem.Idea) whole.Makers.Add(new(WithPlatforms(owner.Queries, cancel), owner.Name, whole));
+            else if (owner.Queries.Snapshot.Modules.FirstOrDefault(HasKotlin) is { } first)
+                left.Add(new(first.Key, null, "IntelliJ builds it itself, and Wayfarer does not have all that this tells the Kotlin compiler, so the server has none of it")
+                    { LeavesOut = KotlinLeftOut.BuiltByIdea, Build = Secrets.WithoutAny(owner.Name.Called) });
+        }
+        KotlinProjection made = whole.Make(cancel);
+        return left.Count == 0 ? made : made with { Gaps = [.. made.Gaps, .. left] };
+    }
+
+    /// <summary>Whether a module has Kotlin, whatever is known of how it is compiled.</summary>
+    internal static bool HasKotlin(JvmModule module) => module.Platforms is not null || module.Compilations.Any(compilation => compilation.Language == "kotlin")
+        || module.SourceSets.SelectMany(set => set.Roots).Concat(module.SourceRoots).Any(root => root.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin);
+
+    /// <summary>A path made full, with no separator at its end; null for one that names no place.</summary>
+    private static string? Full(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return null;
+        try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
+        catch (Exception unusable) when (unusable is ArgumentException or NotSupportedException or IOException) { return null; }
     }
 
     /// <summary>What becomes of every setting, and why: a new one has no place here until someone has thought of it.</summary>
@@ -315,7 +365,7 @@ internal static partial class KotlinWorkspaceModels
             .ThenBy(one => one.Key.Name, StringComparer.Ordinal).ThenBy(one => one.Key.Target, StringComparer.Ordinal)];
 
     /// <summary>A source set on its way to a module.</summary>
-    private sealed record Part(JvmModule Module, JvmSourceSet Set, string Name)
+    private sealed record Part(Maker By, JvmModule Module, JvmSourceSet Set, string Name)
     {
         /// <summary>The compilation the server reads it by; null for a set that several share, and for one with none.</summary>
         public JvmCompilation? Kotlin { get; set; }
@@ -346,22 +396,146 @@ internal static partial class KotlinWorkspaceModels
         public static Asked Of(JvmToolchain toolchain) => new(toolchain.Home, toolchain.LanguageVersion ?? toolchain.Requirement?.Feature);
     }
 
-    private sealed class Maker(WorkspaceQueries queries, KotlinDisk disk)
+    /// <summary>What the makers of all owners have together, and what is made of them.</summary>
+    /// <param name="disk">What is asked of the disk.</param>
+    /// <param name="opened">The opened folder.</param>
+    private sealed class Whole(KotlinDisk disk, string? opened)
     {
-        private readonly List<KotlinGap> gaps = [];
-        private readonly SortedDictionary<string, JvmGenerator> awaited = new(StringComparer.Ordinal);
-        private readonly Dictionary<JvmSourceSetKey, Part> parts = [];
-        private readonly Dictionary<string, KotlinLibrary?> libraries = new(PathNames.Comparer);
+        private readonly Dictionary<string, List<(string Plain, KotlinLibrary Library)>> libraries = new(PathNames.Comparer);
         private readonly HashSet<string> libraryNames = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, KotlinSdk> sdks = new(PathNames.Comparer);
-        private readonly string? root = Full(queries.Snapshot.Root);
+        private readonly List<KotlinLibrary> made = [];
+        private readonly List<KotlinSdk> sdks = [];
+        private readonly Dictionary<string, Part?> known = new(PathNames.Comparer);
+        private HashSet<string>? alike;
+
+        public KotlinDisk Disk => disk;
+        public string? Opened => opened;
+
+        /// <summary>One an owner, the opened folder's own first.</summary>
+        public List<Maker> Makers { get; } = [];
+
+        public SortedDictionary<string, JvmGenerator> Awaited { get; } = new(StringComparer.Ordinal);
 
         public KotlinProjection Make(CancellationToken cancel)
         {
+            foreach (Maker maker in Makers) maker.Look();
+            // Where any owner has Kotlin the Java of all is told too, as that of all modules of one build is.
+            if (!Makers.Any(maker => maker.HasAny)) return new(null, Gaps(), []);
+            foreach (Maker maker in Makers) maker.Begin();
+            Own();
+            KotlinWorkspace workspace = new([], [], [], [], []);
+            foreach (Maker maker in Makers) workspace = maker.AddTo(workspace, cancel);
+            return new(workspace with { Libraries = made, Sdks = sdks }, Gaps(), [.. Awaited.Values]);
+        }
+
+        private List<KotlinGap> Gaps() => [.. Makers.SelectMany(maker => maker.Gaps)];
+
+        /// <summary>Whether more than one owner has a module of a path.</summary>
+        public bool IsAlike(string path) => Makers.Count > 1 && (alike ??= new(Makers.SelectMany(maker => maker.Paths.Distinct(StringComparer.OrdinalIgnoreCase)).GroupBy(one => one, StringComparer.OrdinalIgnoreCase)
+            .Where(same => same.Count() > 1).Select(same => same.Key), StringComparer.OrdinalIgnoreCase)).Contains(path);
+
+        /// <summary>A folder in several sets is one module's, as the server opens a file in one: a production main set's, then another production set's. Of two owners' alike it is
+        /// the opened folder's, so that no link takes a folder from it.</summary>
+        private void Own()
+        {
+            Dictionary<string, Part> owners = new(PathNames.Comparer);
+            foreach (Part part in Makers.SelectMany(maker => maker.Parts).OrderBy(part => WorkspaceQueries.Rank(part.Set)).ThenBy(part => part.By.IsLink).ThenBy(part => part.Name, StringComparer.Ordinal))
+                part.Roots.RemoveAll(root =>
+                {
+                    if (owners.TryAdd(root.Path, part)) return false;
+                    part.By.SaySharedWith(part, root.Path, owners[root.Path]);
+                    return true;
+                });
+        }
+
+        /// <summary>The library of some files that one owner calls <paramref name="plain"/>: the one another owner has of the very files by the very name, else one of its own.</summary>
+        public KotlinLibrary Library(string files, string plain, bool isLink, IReadOnlyList<KotlinLibraryRoot> roots)
+        {
+            if (!libraries.TryGetValue(files, out List<(string Plain, KotlinLibrary Library)>? same)) libraries[files] = same = [];
+            foreach ((string its, KotlinLibrary had) in same) if (its == plain) return had;
+            KotlinLibrary library = new(Free(plain, files, isLink, libraryNames.Add), roots);
+            same.Add((plain, library));
+            made.Add(library);
+            return library;
+        }
+
+        public KotlinSdk Sdk(string home, string version, bool isLink)
+        {
+            KotlinSdk sdk = new(version, "JDK_" + version, PathNames.Slashed(home));
+            if (sdks.Find(one => one.Version == sdk.Version && one.HomePath.Equals(sdk.HomePath, PathNames.Comparison)) is { } had) return had;
+            sdks.Add(sdk = sdk with { Name = Free(version, home, isLink, name => sdks.TrueForAll(one => one.Name != name)) });
+            return sdk;
+        }
+
+        /// <summary>A name that no other has. Of two that are called alike in the opened folder's build one has a number. In a link each is called by what it is of too, alike or not, so that
+        /// it keeps its name as another link comes or goes; one that is called by its path alone is so already.</summary>
+        private static string Free(string plain, string of, bool isLink, Func<string, bool> take)
+        {
+            if ((!isLink || plain == PathNames.Slashed(of)) && take(plain)) return plain;
+            string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(of)));
+            for (int at = 2; ; at++)
+            {
+                string name = !isLink ? $"{plain} ({at})" : at < 10 ? $"{plain}~{hash[..((at - 1) * 8)]}" : $"{plain}~{hash} ({at})";
+                if (take(name)) return name;
+            }
+        }
+
+        /// <summary>The parts of another owner that a file is made of, by its path alone: of the one set whose output or artifact an owner declares it to be, that one first and
+        /// what it refines. None for a file that no other declares, or more than one set does, and for a set with no source on disk: such a file is itself.</summary>
+        public Part[] OfAnother(Maker asking, string path)
+        {
+            if (Makers.Count == 1 || Full(path) is not { } file) return [];
+            if (!known.TryGetValue(file, out Part? part)) known[file] = part = Find(file) ?? Find(disk.Canonical(file));
+            return part is not { Roots.Count: > 0 } || ReferenceEquals(part.By, asking) ? [] : [part, .. part.For is null ? [] : part.By.Refined(part)];
+        }
+
+        private Part? Find(string file) => Makers.SelectMany(maker => maker.Declaring(file)).Take(2).ToArray() is [var only] ? only : null;
+    }
+
+    /// <summary>One owner on the way to its modules. A set's key is looked for in its own owner alone.</summary>
+    private sealed class Maker(WorkspaceQueries queries, OwnerName name, Whole whole)
+    {
+        private readonly KotlinDisk disk = whole.Disk;
+        private readonly List<KotlinGap> gaps = [];
+        private readonly Dictionary<JvmSourceSetKey, Part> parts = [];
+        private readonly Dictionary<string, KotlinLibrary> libraries = new(PathNames.Comparer);
+        private readonly Dictionary<string, KotlinSdk> sdks = new(PathNames.Comparer);
+        private readonly string? root = Full(queries.Snapshot.Root);
+        private Dictionary<string, HashSet<JvmSourceSetKey>>? artifacts;
+
+        public bool IsLink => name.Folder is not null;
+
+        public IReadOnlyList<KotlinGap> Gaps => gaps;
+
+        public IEnumerable<Part> Parts => parts.Values;
+
+        public IEnumerable<string> Paths => queries.Snapshot.Modules.Select(module => module.Key.Path);
+
+        // A project of Java alone has nothing for the Kotlin server, and one whose Kotlin module failed says so.
+        // One that has Kotlin and none that can be told has a workspace that is empty, so that the server answers by no other.
+        public bool HasAny { get; } = queries.Snapshot.Modules.Any(module => module.Platforms is not null || module.Compilations.Any(compilation => compilation.Language == "kotlin"));
+
+        /// <summary>The parts whose output or artifact the owner's model declares a file to be: a jar by what another of its sets has it as.</summary>
+        public IEnumerable<Part> Declaring(string file)
+        {
+            if (artifacts is null)
+            {
+                artifacts = new(PathNames.Comparer);
+                foreach (JvmReference reference in parts.Keys.SelectMany(set => queries.References(set, "compile").Concat(queries.References(set, "runtime"))))
+                {
+                    if (reference.Kind == JvmReferenceKind.Archive || !JdtWorkspaceModels.IsArchive(reference.Entry.Path) || SetsOf(reference) is not [var made, ..] || Full(reference.Entry.Path) is not { } jar
+                        || !parts.TryGetValue(made, out Part? maker) || !JdtWorkspaceModels.IsMadeBy(maker.Module, maker.Set, jar)) continue;
+                    if (!artifacts.TryGetValue(jar, out HashSet<JvmSourceSetKey>? of)) artifacts[jar] = of = [];
+                    of.Add(made);
+                }
+            }
+            return queries.OwnersOf(file).Concat(artifacts.GetValueOrDefault(file) ?? []).Distinct().Select(key => parts.GetValueOrDefault(key)).OfType<Part>();
+        }
+
+        /// <summary>Says what is lacking of each module, whether or not there is Kotlin.</summary>
+        public void Look()
+        {
             WorkspaceSnapshot snapshot = queries.Snapshot;
-            // A project of Java alone has nothing for the Kotlin server, and one whose Kotlin module failed says so.
-            // One that has Kotlin and none that can be told has a workspace that is empty, so that the server answers by no other.
-            bool any = snapshot.Modules.Any(module => module.Platforms is not null || module.Compilations.Any(compilation => compilation.Language == "kotlin"));
             foreach (JvmModule module in snapshot.Modules)
             {
                 if (module.Failed) Say(module, null, "it could not be imported, so the server has none of it");
@@ -372,14 +546,23 @@ internal static partial class KotlinWorkspaceModels
                 else if (module.Platforms?.Android is { BootClasspath: null or { Count: 0 } } lacking) Say(module, null, $"Android's own classes are not known, so the server has none of them: {lacking.Unknown ?? NoReason}");
                 if (module.AbsentLibraries.Count > 0) Say(module, null, $"{module.AbsentLibraries.Count} of the files of its libraries are not there");
             }
-            if (!any) return new(null, gaps, []);
-            Named(snapshot);
-            foreach (JvmModule module in snapshot.Modules) Compilers(module);
+        }
+
+        /// <summary>Makes the parts, each with the folders of its own.</summary>
+        public void Begin()
+        {
+            Named(queries.Snapshot);
+            foreach (JvmModule module in queries.Snapshot.Modules) Compilers(module);
             foreach (Part part in parts.Values) Roots(part);
-            Own();
-            List<KotlinModule> modules = [];
-            List<KotlinModuleSettings> kotlin = [];
-            List<KotlinJavaSettings> java = [];
+        }
+
+        /// <summary>The workspace with this owner's modules after those there are.</summary>
+        public KotlinWorkspace AddTo(KotlinWorkspace workspace, CancellationToken cancel)
+        {
+            WorkspaceSnapshot snapshot = queries.Snapshot;
+            List<KotlinModule> modules = [.. workspace.Modules];
+            List<KotlinModuleSettings> kotlin = [.. workspace.KotlinSettings];
+            List<KotlinJavaSettings> java = [.. workspace.JavaSettings];
             foreach (Part part in parts.Values)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -393,7 +576,7 @@ internal static partial class KotlinWorkspaceModels
                 if (level is not null) java.Add(new(part.Name, [.. Places(part.Module, part.Set.Id, Outputs(part), "folders its classes go to").Select(PathNames.Slashed)], level));
             }
             foreach (JvmModule module in snapshot.Modules) Problems(module);
-            return new(new(modules, [.. libraries.Values.OfType<KotlinLibrary>()], [.. sdks.Values], kotlin, java), gaps, [.. awaited.Values]);
+            return workspace with { Modules = modules, KotlinSettings = kotlin, JavaSettings = java };
         }
 
         private const string NoReason = "the import does not say why";
@@ -427,23 +610,29 @@ internal static partial class KotlinWorkspaceModels
 
         /// <summary>Everything that is said of the build, whoever wrote the words: what may be a secret in it is not.</summary>
         private void Say(JvmModule module, string? of, string why, KotlinLeftOut? leavesOut = null, JvmModule[]? others = null) =>
-            gaps.Add(new(module.Key, of is null ? null : Secrets.WithoutAny(of), Secrets.WithoutAny(why)) { LeavesOut = leavesOut, Others = others is { Length: > 0 } ? [.. others.Select(one => one.Key)] : null });
+            gaps.Add(new(module.Key, of is null ? null : Secrets.WithoutAny(of), Secrets.WithoutAny(why))
+            {
+                LeavesOut = leavesOut, Others = others is { Length: > 0 } ? [.. others.Select(one => one.Key)] : null,
+                Owner = (others ?? []).Prepend(module).Any(one => whole.IsAlike(one.Key.Path)) ? Secrets.WithoutAny(name.Called) : null,
+            });
+
+        /// <summary>Says that a folder of a set is another's, by its owner's name too where both sets read alike or a third may.</summary>
+        public void SaySharedWith(Part part, string folder, Part owner) => Say(part.Module, part.Set.Id,
+            $"its folder {folder} is in {owner.Set.Id}{(!ReferenceEquals(owner.By, this) && whole.IsAlike(owner.Module.Key.Path) ? $" ({owner.By.Called})" : "")} too, and the server has its files there alone");
+
+        private string Called => name.Called;
 
         private void Withheld(JvmModule module, string of, int count, string what)
         {
             if (count > 0) Say(module, of, $"{count} of {what} may hold a secret and {(count == 1 ? "is" : "are")} withheld");
         }
 
-        /// <summary>A path made full, with no separator at its end; null for one that names no place.</summary>
-        private static string? Full(string? path)
+        /// <summary>Whether a path may hold a secret below the build's own folder, or else below the opened one, which the server is told of as its workspace.</summary>
+        private bool Hides(string full)
         {
-            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return null;
-            try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
-            catch (Exception unusable) when (unusable is ArgumentException or NotSupportedException or IOException) { return null; }
+            string? Below(string? folder) => folder is not null && PathNames.Within(full, folder) ? full[folder.Length..] : null;
+            return Secrets.IsSecret("", Below(root) ?? Below(whole.Opened) ?? full);
         }
-
-        /// <summary>Whether a path may hold a secret below the project's own folder, which the server is told of as its workspace.</summary>
-        private bool Hides(string full) => Secrets.IsSecret("", root is not null && PathNames.Within(full, root) ? full[root.Length..] : full);
 
         /// <summary>Those of some paths that name a place and hold no secret, in order; what is left out is said.</summary>
         private List<string> Places(JvmModule module, string of, IEnumerable<string> paths, string what)
@@ -484,7 +673,7 @@ internal static partial class KotlinWorkspaceModels
             {
                 Compiled? to = null;
                 if (set.Kotlin is not null && (to = For(module, set)) is null) continue;
-                parts.Add(key, new(module, set, hashes.ContainsKey(key) ? Told(key, plain, length) : plain) { For = to });
+                parts.Add(key, new(this, module, set, name.Project(hashes.ContainsKey(key) ? Told(key, plain, length) : plain)) { For = to });
             }
 
             static string Hash(JvmSourceSetKey key) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',
@@ -623,7 +812,7 @@ internal static partial class KotlinWorkspaceModels
         }
 
         /// <summary>The parts of the sets that a set of <see cref="JvmPlatforms"/> refines, by itself or by another; one that is not told is said.</summary>
-        private List<Part> Refined(Part part, Action<string>? said = null)
+        public List<Part> Refined(Part part, Action<string>? said = null)
         {
             List<Part> refined = [];
             foreach (JvmSourceSetKey key in part.Module.Platforms!.RefinedBy(part.Set.Key))
@@ -704,20 +893,7 @@ internal static partial class KotlinWorkspaceModels
         private void Await(Part part, string full)
         {
             IEnumerable<string> makers = part.Set.Generators.Concat(part.Set.Kotlin?.Made ?? []).Where(made => Full(made.Path) is { } path && PathNames.Same(path, full)).SelectMany(made => made.Producers);
-            awaited[full] = new(full, [.. (awaited.GetValueOrDefault(full)?.Producers ?? []).Concat(makers.Select(Secrets.WithoutAny)).Distinct(StringComparer.Ordinal)]);
-        }
-
-        /// <summary>A folder in several sets is one module's, as the server opens a file in one: a production main set's, then another production set's.</summary>
-        private void Own()
-        {
-            Dictionary<string, Part> owners = new(PathNames.Comparer);
-            foreach (Part part in parts.Values.OrderBy(part => WorkspaceQueries.Rank(part.Set)).ThenBy(part => part.Name, StringComparer.Ordinal))
-                part.Roots.RemoveAll(root =>
-                {
-                    if (owners.TryAdd(root.Path, part)) return false;
-                    Say(part.Module, part.Set.Id, $"its folder {root.Path} is in {owners[root.Path].Set.Id} too, and the server has its files there alone");
-                    return true;
-                });
+            whole.Awaited[full] = new(full, [.. (whole.Awaited.GetValueOrDefault(full)?.Producers ?? []).Concat(makers.Select(Secrets.WithoutAny)).Distinct(StringComparer.Ordinal)]);
         }
 
         private List<KotlinDependency> Dependencies(Part part)
@@ -727,6 +903,7 @@ internal static partial class KotlinWorkspaceModels
             IReadOnlyList<JvmReference> compile = queries.References(part.Set.Key, "compile"), runtime = queries.References(part.Set.Key, "runtime");
             // A module is run with where any of its set's classes are; a file where that very file is, whichever set it was made of.
             HashSet<JvmSourceSetKey> runSets = [.. runtime.SelectMany(SetsOf)];
+            HashSet<string> runOthers = [.. runtime.SelectMany(Others).Select(other => other.Name)];
             HashSet<string> runFiles = new(runtime.Select(entry => Full(entry.Entry.Path)).OfType<string>(), PathNames.Comparer);
             Classes(part, "compile");
             // Only what they are compiled with is known of these, and it has the scope that the server's own import gives it.
@@ -739,7 +916,7 @@ internal static partial class KotlinWorkspaceModels
                     if (taken.Add("module " + used.Name)) made.Add(new("module", used.Name, only));
             }
             foreach (JvmReference entry in compile)
-                Take(entry, only ?? (SetsOf(entry).Any(runSets.Contains) ? "compile" : "provided"), only ?? (Full(entry.Entry.Path) is { } file && runFiles.Contains(file) ? "compile" : "provided"));
+                Take(entry, only ?? (SetsOf(entry).Any(runSets.Contains) || Others(entry).Any(other => runOthers.Contains(other.Name)) ? "compile" : "provided"), only ?? (Full(entry.Entry.Path) is { } file && runFiles.Contains(file) ? "compile" : "provided"));
             foreach (JvmReference entry in runtime) Take(entry, "runtime", "runtime");
             foreach (JvmUnresolvedEntry unknown in part.Set.Unresolved)
                 Say(part.Module, part.Set.Id, $"a dependency to {unknown.Scope} it with{(unknown.Coordinates is { } name ? $" ({name})" : "")} is not known: {unknown.Why}");
@@ -748,8 +925,9 @@ internal static partial class KotlinWorkspaceModels
             void Take(JvmReference reference, string moduleScope, string fileScope)
             {
                 JvmClasspathEntry entry = reference.Entry;
-                if (reference.Kind == JvmReferenceKind.Archive) { Library(entry.Path, entry.Coordinates, fileScope); return; }
-                Part[] sets = [.. SetsOf(reference).Select(set => parts.GetValueOrDefault(set)).OfType<Part>()];
+                Part[] others = Others(reference);
+                if (others.Length == 0 && reference.Kind == JvmReferenceKind.Archive) { Library(entry.Path, entry.Coordinates, fileScope); return; }
+                Part[] sets = others.Length > 0 ? others : [.. SetsOf(reference).Select(set => parts.GetValueOrDefault(set)).OfType<Part>()];
                 if (sets.Length == 0)
                 {
                     if (taken.Add("unresolved " + entry.Path)) Say(part.Module, part.Set.Id, $"{NameOf(entry.Path)} on its classpath is not known for what it is: {entry.MadeByUnknown ?? reference.Unresolved ?? "no source set has it"}");
@@ -780,7 +958,7 @@ internal static partial class KotlinWorkspaceModels
             // What the set's Groovy or Scala was compiled to, which the server cannot read as sources.
             void Classes(Part of, string scope)
             {
-                if (of.Set.Languages.Count > 0 && queries.Observed.Classes.GetValueOrDefault(of.Set.Key) is { } folder) Library(folder, null, scope);
+                if (of.Set.Languages.Count > 0 && of.By.Observed.Classes.GetValueOrDefault(of.Set.Key) is { } folder) Library(folder, null, scope);
             }
 
             void Library(string path, string? coordinates, string scope)
@@ -804,6 +982,11 @@ internal static partial class KotlinWorkspaceModels
         private IReadOnlyList<JvmSourceSetKey> SetsOf(JvmReference reference) =>
             reference.Entry.MadeBy is { } made && queries.Context(made) is { Compilation.Sets: { Count: > 0 } sets } ? sets : reference.Set is { } key ? [key] : [];
 
+        /// <summary>The parts of another owner that an entry is, where this owner's build does not say itself what it is.</summary>
+        private Part[] Others(JvmReference reference) => reference.Set is null && reference.Candidates.Count == 0 && reference.Entry.MadeBy is null ? whole.OfAnother(this, reference.Entry.Path) : [];
+
+        private JvmObserved Observed => queries.Observed;
+
         private static string NameOf(string path) => path.Split('/', '\\')[^1];
 
         private KotlinLibrary? LibraryAt(string full, string? coordinates, params ReadOnlySpan<string> more)
@@ -811,13 +994,11 @@ internal static partial class KotlinWorkspaceModels
             string key = string.Join('\n', [full, .. more]);
             if (libraries.TryGetValue(key, out KotlinLibrary? had)) return had;
             // Coordinates that may hold a secret are only a name, and the file is one too.
-            string plain = Word(coordinates) is { } said && !Secrets.IsSecret("", said) ? said : PathNames.Slashed(full), name = plain;
-            // Two files of one library's name: each by its own.
-            for (int at = 2; !libraryNames.Add(name); at++) name = $"{plain} ({at})";
+            string plain = Word(coordinates) is { } said && !Secrets.IsSecret("", said) ? said : PathNames.Slashed(full);
             KotlinLibraryRoot[] sources = disk.SourcesOf(full) is { } jar ? [new(PathNames.Slashed(jar), "SOURCES")] : [];
             List<KotlinLibraryRoot> roots = [new(PathNames.Slashed(full))];
             foreach (string other in more) roots.Add(new(PathNames.Slashed(other)));
-            return libraries[key] = new(name, [.. roots, .. sources]);
+            return libraries[key] = whole.Library(key, plain, IsLink, [.. roots, .. sources]);
         }
 
         /// <summary>The JDK whose classes the set is compiled against, and IntelliJ's word for the level its Java is read at; null for either that is not
@@ -862,9 +1043,7 @@ internal static partial class KotlinWorkspaceModels
         private KotlinSdk SdkAt(string home, int? feature)
         {
             if (sdks.TryGetValue(home, out KotlinSdk? had)) return had;
-            string version = feature?.ToString(CultureInfo.InvariantCulture) ?? "unknown", name = version;
-            for (int at = 2; sdks.Values.Any(sdk => sdk.Name == name); at++) name = $"{version} ({at})";
-            return sdks[home] = new(name, "JDK_" + version, PathNames.Slashed(home));
+            return sdks[home] = whole.Sdk(home, feature?.ToString(CultureInfo.InvariantCulture) ?? "unknown", IsLink);
         }
 
         /// <summary>Where a set's classes go; of a set of <see cref="JvmPlatforms"/> those of its Java too, which its own outputs may lack.</summary>

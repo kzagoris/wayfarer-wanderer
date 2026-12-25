@@ -70,18 +70,19 @@ public sealed partial class EditorWindow
         if (generatingSources) return;
         ProjectSession? session = Session;
         IReadOnlyList<GeneratedSourceRoot> missed = [];
-        if (session is { IsTrusted: true, Snapshot: { } snapshot } && languageClients.GetValueOrDefault("java") is { HasExited: false } java)
+        IReadOnlyList<SelectedBuild> builds = session?.Linked.Builds ?? [];
+        if (session is { IsTrusted: true } && builds.Count > 0 && languageClients.GetValueOrDefault("java") is { HasExited: false } java)
         {
             string[] unresolved = [.. java.Diagnostics.Where(file => file.Value.Any(problem => problem.Severity == JvmDiagnosticSeverity.Error
                 && problem.Message.Contains("cannot be resolved", StringComparison.Ordinal))).Select(file => file.Key)];
-            missed = await Task.Run(() => GeneratedSources.Missed(snapshot, unresolved));
+            missed = await Task.Run(() => builds.SelectMany(build => GeneratedSources.Missed(build.Snapshot, unresolved)).ToArray());
             if (Session != session || closing) return;
             missed = [.. missed.Where(root => !generatedSourcesTried.Contains(root.Path))];
         }
         MissedSources = missed;
         if (missed.Count > 0)
         {
-            string[] modules = [.. missed.Select(root => root.Module.Name).Distinct(StringComparer.Ordinal)];
+            string[] modules = [.. missed.Select(root => With(builds, root)?.Label(root.Module.Name) ?? root.Module.Name).Distinct(StringComparer.Ordinal)];
             string who = modules.Length switch
             {
                 1 => modules[0],
@@ -93,6 +94,9 @@ public sealed partial class EditorWindow
         GeneratedSourcesBanner.IsVisible = missed.Count > 0;
     }
 
+    /// <summary>The build whose module a folder is of; null where none has it by now.</summary>
+    private static SelectedBuild? With(IReadOnlyList<SelectedBuild> builds, GeneratedSourceRoot root) => builds.FirstOrDefault(build => build.Snapshot.Module(root.Module.Key) is not null);
+
     /// <summary>Generate Sources: the build writes the missing folders, and the Java server takes them as it ends
     /// (<see cref="FollowFxmlBuilds"/>), whether all of it succeeded or not.</summary>
     public async Task GenerateSourcesAsync()
@@ -103,7 +107,10 @@ public sealed partial class EditorWindow
         try
         {
             ToolDock.ShowBehind(ToolWindowIds.Build);
-            await session.GenerateSourcesAsync(missed);
+            IReadOnlyList<SelectedBuild> builds = session.Linked.Builds;
+            // Each build writes its own.
+            foreach (IGrouping<JvmOwnerKey?, GeneratedSourceRoot> its in missed.GroupBy(root => With(builds, root)?.Owner))
+                await session.GenerateSourcesAsync([.. its], owner: its.Key);
             foreach (GeneratedSourceRoot root in missed) generatedSourcesTried.Add(root.Path);
         }
         catch (OperationCanceledException)

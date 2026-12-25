@@ -248,16 +248,18 @@ public sealed partial class EditorWindow
             vcsName.Text = vcs;
             TrimmedTip.Set(VcsWidget, Vcs.Repository is null ? NoVcs : $"Git branch: {vcs}");
         }
-        JvmLaunchConfiguration? launch = CurrentLaunch();
+        (SelectedBuild Of, JvmLaunchConfiguration Launch)? current = CurrentRun();
+        JvmLaunchConfiguration? launch = current?.Launch;
         GradleRunConfiguration? gradleRun = SelectedGradleRun();
-        string configuration = gradleRun?.Name ?? (launch is not null && Session?.Snapshot is { } snapshot
-            ? FormatLaunchLabel(snapshot, launch)
+        string? unread = WhyNotChosenRun();
+        string configuration = gradleRun?.Name ?? (unread is null && current is { } run && Session is not null
+            ? SelectionOwners.LaunchLabel(Session.Linked, run.Of.Snapshot, run.Launch)
             : NoConfiguration);
         if (runConfigName.Text != configuration)
         {
             runConfigName.Text = configuration;
         }
-        TrimmedTip.Set(RunConfigWidget, gradleRun?.Task ?? launch?.MainClass ?? "Run configuration");
+        TrimmedTip.Set(RunConfigWidget, gradleRun?.Task ?? unread ?? launch?.MainClass ?? "Run configuration");
         FollowActionButtons();
         profilerMade?.Memory.OfferSnapshot(WhyNotMemorySnapshot());
         profilerMade?.RefreshRecordingActions();
@@ -268,24 +270,15 @@ public sealed partial class EditorWindow
     /// the configurations, the projects read), and while the toolbar follows a few times a second.</summary>
     private void FollowActionButtons() => ActionButtons.Follow(Actions.Registry);
 
-    /// <summary>The toolbar's label for <paramref name="launch"/>: the simple class name when unique across the
-    /// workspace, or <c>module · SimpleName</c> when another runnable main shares that simple name.</summary>
+    /// <summary>The toolbar's label for <paramref name="launch"/> in one build: the simple class name when unique across the
+    /// workspace, or <c>module · SimpleName</c> when another runnable main shares that simple name. Among several builds it is
+    /// <see cref="SelectionOwners.LaunchLabel(LinkedImports, WorkspaceSnapshot, JvmLaunchConfiguration)"/>.</summary>
     public static string FormatLaunchLabel(WorkspaceSnapshot snapshot, JvmLaunchConfiguration launch)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(launch);
-        string simple = SimpleClassName(launch.MainClass);
-        bool collides = snapshot.MainClasses.Count(main =>
-            string.Equals(SimpleClassName(main.ClassName), simple, StringComparison.Ordinal)) > 1;
-        if (!collides)
-        {
-            return simple;
-        }
-        string moduleName = snapshot.Module(launch.Module)?.Name ?? launch.Module;
-        return string.IsNullOrEmpty(moduleName) || moduleName == "." ? simple : $"{moduleName} · {simple}";
+        return SelectionOwners.LaunchLabel(snapshot, launch);
     }
-
-    private static string SimpleClassName(string className) => className[(className.LastIndexOf('.') + 1)..];
 
     /// <summary>A project's badge: the first letters of its name's first two words, or its first two letters.</summary>
     public static string Badge(string name)

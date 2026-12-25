@@ -535,7 +535,7 @@ public sealed partial class EditorWindow
         JsonElement? edit = candidate.Edit;
         (string Command, JsonElement? Arguments)? command = candidate.Command;
         // What the server works out from here on is of the model there is now.
-        WorkspaceSnapshot? expectedModel = Session?.Snapshot;
+        WorkspaceSnapshot? expectedModel = ModelAt(path);
         List<JsonElement> sources = [];
         if (edit is { } given)
         {

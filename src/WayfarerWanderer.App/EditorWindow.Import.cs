@@ -180,6 +180,9 @@ public sealed partial class EditorWindow
         if (withoutBuild == session) return;
         withoutBuild = session;
         ResetSemanticSession();
+        // Those of builds linked in it are not: Java's starts for them alone.
+        JavaFollowsLinks(session);
+        KotlinFollowsLinks(session);
     }
 
     private void ShowImportProblem(string title, string detail)

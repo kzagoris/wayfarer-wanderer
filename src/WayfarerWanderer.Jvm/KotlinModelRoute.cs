@@ -6,6 +6,9 @@ namespace WayfarerWanderer.Jvm;
 /// <param name="Why">Why it reads the folder itself, in words; null where it is given the model.</param>
 public sealed record KotlinModelRoute(bool IsGiven, string? Why)
 {
+    /// <summary>The Kotlin of linked builds that the server does not have by this route, in words for a person; null where it has all that is known of.</summary>
+    public string? LeftOut { get; init; }
+
     /// <summary>Wayfarer imported the build, and the server takes what came of it.</summary>
     public static KotlinModelRoute Given { get; } = new(true, null);
 
@@ -25,6 +28,32 @@ public sealed record KotlinModelRoute(bool IsGiven, string? Why)
     };
 
     internal static KotlinModelRoute Of(WorkspaceSnapshot? snapshot, string root) => Of(snapshot?.BuildSystem, snapshot is null && BuildInputWatcher.HasBuildFile(root));
+
+    /// <summary>The route of an opened folder with all its linked builds.</summary>
+    internal static KotlinModelRoute Of(LinkedImports linked)
+    {
+        ArgumentNullException.ThrowIfNull(linked);
+        return Of(linked.Snapshot, linked.View, linked.IsContainer);
+    }
+
+    /// <summary>The route of an opened folder with its linked builds: its own build's, whatever is linked. Where it has none, it is given a model once a link of Gradle's or Maven's
+    /// is there, whether or not that has a model yet. A server that reads the folder itself has nothing of the links, which is said of those known to have Kotlin.</summary>
+    /// <param name="own">The model of the folder's own build; null where there is none.</param>
+    /// <param name="workspace">The folder and its links.</param>
+    /// <param name="isContainer">Whether the folder has no build of its own, only links.</param>
+    internal static KotlinModelRoute Of(WorkspaceSnapshot? own, LinkedWorkspace workspace, bool isContainer)
+    {
+        KotlinModelRoute route = Of(own, workspace.Opened);
+        if (route.IsGiven || workspace.Links.Count == 0) return route;
+        if (isContainer && own is null && workspace.Links.Any(link => link.System is JvmBuildSystem.Gradle or JvmBuildSystem.Maven)) return Given;
+        string[] left = [.. workspace.Slices.Where(slice => slice.Place != LinkedWorkspace.OwnPlace && slice.Snapshot?.Modules.Any(KotlinWorkspaceModels.HasKotlin) == true)
+            .Select(slice => Secrets.WithoutAny(SelectionOwners.Called(workspace, slice.Root)))];
+        const int most = 3;
+        return left.Length == 0 ? route : route with
+        {
+            LeftOut = $"The Kotlin language server does not have the Kotlin of the linked {(left.Length == 1 ? "build" : "builds")} {string.Join(", ", left.Take(most))}{(left.Length > most ? $", and {left.Length - most} more" : "")}, as it reads the opened folder itself.",
+        };
+    }
 }
 
 /// <summary>A Kotlin server that is installed, and how it is reached.</summary>

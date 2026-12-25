@@ -1025,4 +1025,62 @@ public sealed class TestRunAndDebugTests
             () => $"{window.DebugTool.Status}\n{string.Join("\n", window.BuildTool.Output)}\n{window.RunTool.Console.Text}",
             TimeSpan.FromMinutes(2), cancel: cancel);
     }
+
+    // ---- linked builds ----
+
+    /// <summary>The test of one name in two linked builds, run under the debugger by an agent: it stops in the file of the build that was named, on that build's JDK, folder and class
+    /// path; what either came to is not told of the other's; and a test of a build whose link is gone is not run in the one that is left.</summary>
+    [AvaloniaFact]
+    [Trait("Category", "JVM")]
+    public Task ATestOfEachLinkedCoreIsRunAndDebuggedInItsOwnBuild() => RealBuilds.InAsync(async (root, state) =>
+    {
+        int[] jdks = RealBuilds.Jdks();
+        RealBuilds.Make(root, jdks[0], jdks[1]);
+        EditorWindow window = await RealBuilds.OpenAsync(root, state, link: true, "desktop", "server");
+        try
+        {
+            ProjectSession session = window.Session!;
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            string Test(string build) => $"{build}/core/src/test/java/example/MainTest.java";
+            int line = Array.FindIndex(File.ReadAllLines(Path.Combine(root, Test("server"))), text => text.Contains("String says", StringComparison.Ordinal)) + 1;
+            Dictionary<string, TestSelector> selected = [];
+            foreach (string build in new[] { "desktop", "server" })
+            {
+                JvmOwnerKey owner = RealBuilds.Owner(session.Linked, root, build);
+                selected[build] = TestSelector.ForMethod(owner.System, "core", "example.MainTest", "says") with { Owner = owner };
+                await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new() { ["path"] = Test(build), ["line"] = line });
+            }
+            foreach ((string build, string other, int jdk) in new[] { ("server", "desktop", jdks[1]), ("desktop", "server", jdks[0]) })
+            {
+                int others = RealBuilds.Ran(root, other), own = RealBuilds.Ran(root, build);
+                JsonElement stopped = McpWindowTests.Json(await McpWindowTests.CallAsync(agent, McpTools.TestsRun,
+                    new() { ["module"] = $"core ({build})", ["filter"] = "example.MainTest#says", ["debug"] = true }, TimeSpan.FromMinutes(3)));
+                Assert.Contains($"MainTest.java:{line}", stopped.GetProperty("summary").GetString(), StringComparison.Ordinal);
+                Assert.True(PathNames.Same(session.LastPause!.Frames[0].Path!, Path.Combine(root, Test(build).Replace('/', Path.DirectorySeparatorChar))), session.LastPause.Frames[0].Path);
+                JsonElement version = McpWindowTests.Json(await McpWindowTests.CallAsync(agent, McpTools.DebugEvaluate, new() { ["expression"] = "Runtime.version().feature()" }));
+                Assert.Equal(jdk.ToString(System.Globalization.CultureInfo.InvariantCulture), version.GetProperty("value").GetString());
+                // Held at the breakpoint nothing has come of it yet, so that what is waited for is a change.
+                TestOutcome? Came() => session.TestOutcomeFor("example.MainTest", "says", "core", owner: selected[build].Owner);
+                Assert.Equal((true, null, false), (session.IsRunning, Came(), File.Exists(Path.Combine(root, build, "core", "seen.txt"))));
+                await McpWindowTests.CallAsync(agent, McpTools.DebugContinue, new() { ["waitSeconds"] = 60 }, TimeSpan.FromMinutes(2));
+                await Wait.UntilAsync(() => !session.IsRunning && Came() is not null, "the build that ran the test to end", limit: TimeSpan.FromMinutes(1));
+                RealBuilds.Is(RealBuilds.Said(File.ReadAllText(Path.Combine(root, build, "core", "seen.txt")), "test"), session.Linked, root, build, other, jdk, "test");
+                Assert.Equal((true, others), (RealBuilds.Ran(root, build) > own, RealBuilds.Ran(root, other)));
+                Assert.Equal(TestOutcome.Passed, session.TestOutcomeFor("example.MainTest", "says", "core", owner: selected[build].Owner));
+                if (build == "server") Assert.Null(session.TestOutcomeFor("example.MainTest", "says", "core", owner: selected["desktop"].Owner));
+            }
+
+            Assert.Null(await RealBuilds.UnlinkAsync(session.Linked, root, "server"));
+            int left = RealBuilds.Ran(root, "desktop");
+            Assert.NotEqual(0, (await session.RunTestsAsync(selected["server"], cancellationToken: Cancel)).ExitCode);
+            Assert.Contains("The build in server is not linked now", string.Join('\n', window.BuildTool.Output), StringComparison.Ordinal);
+            Assert.Equal(left, RealBuilds.Ran(root, "desktop"));
+            Assert.Equal(0, (await session.RunTestsAsync(selected["desktop"], cancellationToken: Cancel)).ExitCode);
+            Assert.Equal(left + 1, RealBuilds.Ran(root, "desktop"));
+        }
+        finally
+        {
+            await RealBuilds.CloseAsync(window);
+        }
+    });
 }

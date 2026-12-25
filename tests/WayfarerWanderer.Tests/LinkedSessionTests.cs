@@ -181,7 +181,7 @@ public sealed class LinkedSessionTests : IAsyncLifetime
             Assert.Null(session.Snapshot);
             // From its first link on, without a reload.
             await Wait.UntilAsync(() => session.WhyNoBuild is not null && !window.ImportBanner.IsVisible);
-            Assert.Equal(NoBuild, window.Actions[EditorActions.Build].WhyNot!());
+            Assert.Null(window.Actions[EditorActions.Build].WhyNot!());
 
             await ReloadAsync();
             Assert.False(window.ImportBanner.IsVisible);
@@ -240,16 +240,17 @@ public sealed class LinkedSessionTests : IAsyncLifetime
                 Assert.True(of.IsWhole);
                 Assert.Null(of.WhyNotWhole());
                 Assert.False(of.IsImporting);
+                // The linked build has a model, so the window works with that; it has no main class.
                 foreach (string action in new[] { EditorActions.Build, EditorActions.RunTests, EditorActions.DebugTests, EditorActions.RunAllTests })
                 {
-                    Assert.False(window.Actions[action].Available(), action);
-                    Assert.Equal(NoBuild, window.Actions[action].WhyNot!());
+                    Assert.True(window.Actions[action].Available(), action);
+                    Assert.Null(window.Actions[action].WhyNot!());
                 }
                 Assert.True(window.Actions[EditorActions.ReloadProject].Available());
                 window.Actions.TryExecute(EditorActions.Run);
-                Assert.Equal(NoBuild + ".", window.StatusText);
+                Assert.Equal("No main class was found in this workspace.", window.StatusText);
                 window.Actions.TryExecute(EditorActions.Debug);
-                Assert.Equal(NoBuild + ".", window.DebugTool.Status);
+                Assert.Equal("No main class was found in this workspace.", window.DebugTool.Status);
 
                 // What gets as far as the build tool is refused there, and imports nothing.
                 ProcessResult built = await of.BuildAsync(".", cancellationToken: Cancel);
@@ -257,7 +258,8 @@ public sealed class LinkedSessionTests : IAsyncLifetime
                 Assert.Contains($"Build failed: {NoBuild}.", window.BuildTool.Output);
                 Assert.Equal(NoBuild + ".", (await Assert.ThrowsAsync<InvalidOperationException>(() => of.ImportAsync(Cancel))).Message);
                 Assert.Equal("none: the folder has no build of its own, only builds linked in it", (await tools.GetWorkspace(Cancel)).Import);
-                Assert.StartsWith(NoBuild, (await Assert.ThrowsAnyAsync<Exception>(() => tools.Build(cancel: Cancel))).Message, StringComparison.Ordinal);
+                // An agent's work is of the linked build: its modules are the ones there are.
+                Assert.StartsWith("Module 'none' is not in this project. workspace lists: ", (await Assert.ThrowsAnyAsync<Exception>(() => tools.Build("none", cancel: Cancel))).Message, StringComparison.Ordinal);
                 await ReloadAsync();
                 Assert.False(window.ImportBanner.IsVisible);
                 Assert.Equal(0, importer.Waiting);

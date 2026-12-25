@@ -77,14 +77,29 @@ public sealed partial class WayfarerTools
         bool javadoc = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        ProjectSession session = await WithServerAsync((say, withinLimit) => window.AgentSessionAsync(say, withinLimit), cancel);
-        WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException(session.WhyNoBuild ?? $"{session.Name}'s project has not been imported yet");
-        string root = session.Root;
+        ProjectSession session = await WithServerAsync((say, withinLimit) => window.AgentSessionAsync(say, withinLimit, module), cancel);
+        SelectedBuild of;
+        if (session.Linked.HasLinks && !string.IsNullOrWhiteSpace(module))
+        {
+            (of, JvmModule named, _) = EditorWindow.AgentModule(session, module.Trim());
+            module = named.Id;
+        }
+        else
+        {
+            of = window.AgentProjectBuild(session);
+        }
+        if (of.WhyNotEdit() is { } refusedOf)
+        {
+            throw new InvalidOperationException(refusedOf);
+        }
+        WorkspaceSnapshot snapshot = of.Snapshot;
+        string root = of.IsLink ? snapshot.Root : session.Root;
         DependencyAddition addition = JvmProjectStructure.PlanDependencyAddition(snapshot, coordinates, module, scope, transitive, sources, javadoc);
 
         if (addition.BuildSystem == JvmBuildSystem.Idea)
         {
             List<string> imls = [];
+            bool Moved() => of.Owner is not null && !addition.Modules.Select(target => PathNames.Canonical(JvmProjectStructure.ImlOf(target))).SequenceEqual(imls, PathNames.Comparer);
             foreach (JvmModule target in addition.Modules)
             {
                 string iml = PathNames.Canonical(JvmProjectStructure.ImlOf(target));
@@ -113,7 +128,13 @@ public sealed partial class WayfarerTools
                     catch (MavenSearchFailed missing) { addition = addition with { Javadoc = false }; notes.Add(missing.Message); }
                 }
             }
+            if (of.Owner is not null && window.BuildFileEditing is { } editingIdea) await editingIdea();
             EnsureCurrent(session, cancel);
+            EnsureEditable(of, JvmProjectStructure.IdeaFiles(snapshot));
+            if (Moved())
+            {
+                throw new InvalidOperationException($"A module file of {of.Called} leads elsewhere now, so nothing was written: add it again");
+            }
             ValidateIdeaPath(Path.Combine(root, ".idea"), forWrite: true);
             ValidateIdeaPath(Path.Combine(root, ".idea", "libraries"), forWrite: true);
             // Asked again after the download, just before they are written: a file may have been made a link meanwhile.
@@ -127,9 +148,9 @@ public sealed partial class WayfarerTools
                 ValidateIdeaPath(existing.File, forWrite: true);
             }
             IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(root, addition, imls, libraries);
-            await window.ReimportForAgentAsync(session, cancel);
+            await (of.IsLink ? session.Linked.ReloadAsync(of.Owner!, cancel) : window.ReimportForAgentAsync(session, cancel));
             List<string> touched = [Relative(library.File), .. imls.Select(Relative)];
-            return new LibraryAddedInfo(addition.Coordinates.Full, "Idea", [.. addition.Modules.Select(m => m.Name)], addition.Scope, touched,
+            return new LibraryAddedInfo(addition.Coordinates.Full, "Idea", [.. addition.Modules.Select(m => EditorWindow.Said(of, m))], addition.Scope, touched,
                 notes.Count == 0 ? $"Added {addition.Coordinates.Full} to {Plural.Of(addition.Modules.Count, "module")}" : $"Added {addition.Coordinates.Full}; {string.Join(" ", notes)}");
         }
 
@@ -147,6 +168,17 @@ public sealed partial class WayfarerTools
         {
             throw new InvalidOperationException($"{Relative(buildFile)} is read-only");
         }
+        if (of.Owner is not null && window.BuildFileEditing is { } editing) await editing();
+        // The link, its trust, its folder and the file are looked at again just before the file is changed.
+        EnsureEditable(of, [addition.File]);
+        if (of.Owner is not null && !PathNames.Same(PathNames.Canonical(addition.File), buildFile))
+        {
+            throw new InvalidOperationException($"{Relative(addition.File)} leads elsewhere now, so nothing was written: add it again");
+        }
+        if (of.Owner is not null && EditorWindow.ChangedOnDisk(open))
+        {
+            throw new InvalidOperationException($"{Relative(buildFile)} was changed on disk meanwhile, so nothing was written: add it again");
+        }
         string before = open.Text.Snapshot.ToString();
         string after = JvmProjectStructure.ApplyToBuildFile(addition, before);
         window.ApplyEditsAsOneUndo(open, [new TextEdit(0, before.Length, after)]);
@@ -155,10 +187,23 @@ public sealed partial class WayfarerTools
         {
             throw new InvalidOperationException($"Updated {Relative(buildFile)}, but could not save it: {refused}");
         }
-        await window.ReimportForAgentAsync(session, cancel);
-        return new LibraryAddedInfo(addition.Coordinates.Full, addition.BuildSystem.ToString(), [targetModule.Name], addition.Scope, [Relative(buildFile)],
+        await (of.IsLink ? session.Linked.ReloadAsync(of.Owner!, cancel) : window.ReimportForAgentAsync(session, cancel));
+        return new LibraryAddedInfo(addition.Coordinates.Full, addition.BuildSystem.ToString(), [EditorWindow.Said(of, targetModule)], addition.Scope, [Relative(buildFile)],
             $"Added {addition.Coordinates.Full} to {Relative(buildFile)}");
     });
+
+    /// <summary>The last look before files of a build are written where builds are linked: it may be edited, and by the model the edit was made from.</summary>
+    private static void EnsureEditable(SelectedBuild of, IReadOnlyList<string> files)
+    {
+        if (of.WhyNotEdit(files) is { } whyNot)
+        {
+            throw new InvalidOperationException(whyNot);
+        }
+        if (of.Owner is not null && !ReferenceEquals(of.Now(), of.Snapshot))
+        {
+            throw new InvalidOperationException($"{of.Called} was read again meanwhile: add it again");
+        }
+    }
 
     [McpServerTool(Name = McpTools.Jdks, Title = "Installed and missing JDKs", ReadOnly = true), Description(
         "Lists every JDK known to Wayfarer (kept and detected), any missing kept JDKs, which JDK runs Wayfarer's tools " +
@@ -199,8 +244,8 @@ public sealed partial class WayfarerTools
                 projectJdk is not null && string.Equals(j.Name, projectJdk, StringComparison.OrdinalIgnoreCase)))];
         List<MissingJdkEntry> missingKept = [.. JdkEnvironment.Current.Registry.MissingKept()
             .Select(m => new MissingJdkEntry(m.Name, m.Home, m.Origin.ToString().ToLowerInvariant()))];
-        List<string> workspaceMissing = window.Session is { IsTrusted: true, Snapshot: { } snapshot }
-            ? [.. JdkEnvironment.Current.Missing(snapshot).Select(m => m.Module is null ? m.Requirement.Describe() : $"{m.Module}: {m.Requirement.Describe()}")]
+        List<string> workspaceMissing = window.Session is { IsTrusted: true } trusted
+            ? [.. trusted.Linked.Builds.SelectMany(build => JdkEnvironment.Current.Missing(build.Snapshot).Select(m => (m.Module is null ? build.IsLink ? build.Called : null : build.Label(m.Module)) is { } whose ? $"{whose}: {m.Requirement.Describe()}" : m.Requirement.Describe()))]
             : [];
         return new JdksAnswer(toolingName, automaticTooling, projectJdk, installed, missingKept, workspaceMissing);
     });
@@ -230,7 +275,7 @@ public sealed partial class WayfarerTools
         return new JavaImportStatusAnswer(
             Server(client?.JdtlsInstall ?? JdtlsInstalls.Find(), client?.NewestJava), client is not null, Server(own), Server(code),
             window.SettingsKept.Value.JavaLanguageServer.ToString(), Environment.GetEnvironmentVariable(JdtlsInstalls.Variable),
-            session.Snapshot is { } model ? [.. model.Modules.Select(m => new JavaModuleLevel(m.Name, JvmProjectStructure.LanguageLevel(m)) { Levels = JvmProjectStructure.MixedLevels(m) })] : [],
+            [.. session.Linked.Builds.SelectMany(build => build.Snapshot.Modules.Select(m => new JavaModuleLevel(EditorWindow.Said(build, m), JvmProjectStructure.LanguageLevel(m)) { Levels = JvmProjectStructure.MixedLevels(m) }))],
             [.. problems.Select(p => new JavaImportProblemAnswer(p.ModuleRoot is null ? null : Relative(p.ModuleRoot), p.Summary, p.Details, p.Cause?.ToString()))],
             advice is null ? null : new JavaAdviceAnswer(advice.Title, advice.Explanation, advice.OfferWayfarerServer, JavaImportAdvice.WayfarerServer.ToString(), advice.Java),
             log, log is null ? [] : JavaServerLog.Errors(log, Math.Clamp(logEntries, 0, 50)));
@@ -267,7 +312,11 @@ public sealed partial class WayfarerTools
         await OpenedAsync(cancel);
         await ShellReady.Landed.WaitAsync(cancel);
         ProjectSession session = window.Session ?? throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
-        if (session.IsTrusted && session.IsImporting)
+        if (session.IsTrusted && module is not null && session.Linked.Named(module).Count > 0)
+        {
+            await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, module), cancel);
+        }
+        else if (session.IsTrusted && session.IsImporting)
         {
             await session.WaitForImportAsync(cancel);
         }
@@ -281,12 +330,26 @@ public sealed partial class WayfarerTools
 
         if (normalized == "read")
         {
-            return BuildProjectStructureInfo(root, snapshot, isIdea);
+            return WithLinks(session, BuildProjectStructureInfo(root, snapshot, isIdea));
         }
 
         if (!session.IsTrusted)
         {
             throw new InvalidOperationException(Refusals.Untrusted);
+        }
+
+        JvmOwnerKey? link = null;
+        if (session.Linked.HasLinks && !string.IsNullOrWhiteSpace(module))
+        {
+            (SelectedBuild of, JvmModule named, _) = EditorWindow.AgentModule(session, module.Trim());
+            module = named.Id;
+            // Nothing is waited for from here to the write.
+            EnsureEditable(of, JvmProjectStructure.IdeaFiles(of.Snapshot));
+            if (of.IsLink)
+            {
+                (link, root, snapshot) = (of.Owner, of.Snapshot.Root, of.Snapshot);
+                isIdea = JvmProjectStructure.IsIdea(root, snapshot);
+            }
         }
 
         switch (normalized)
@@ -436,9 +499,35 @@ public sealed partial class WayfarerTools
                     nameof(action));
         }
 
+        if (link is not null)
+        {
+            await session.Linked.ReloadAsync(link, cancel);
+            return WithLinks(session, BuildProjectStructureInfo(session.Root, session.Snapshot, JvmProjectStructure.IsIdea(session.Root, session.Snapshot)));
+        }
         await window.ReimportForAgentAsync(session, cancel);
-        return BuildProjectStructureInfo(root, session.Snapshot, isIdea);
+        return WithLinks(session, BuildProjectStructureInfo(root, session.Snapshot, isIdea));
     });
+
+    /// <summary>The opened folder's own structure with the modules, libraries and problems of the builds linked in it, each module as workspace names it.</summary>
+    private ProjectStructureInfo WithLinks(ProjectSession session, ProjectStructureInfo own)
+    {
+        if (!session.Linked.HasLinks)
+        {
+            return own;
+        }
+        List<ProjectModuleStructure> modules = [];
+        List<ProjectLibraryInfo> libraries = [.. own.Libraries];
+        List<string> problems = [];
+        foreach (SelectedBuild build in session.Linked.Builds)
+        {
+            string at = build.Snapshot.Root;
+            ProjectStructureInfo its = build.IsLink ? BuildProjectStructureInfo(at, build.Snapshot, JvmProjectStructure.IsIdea(at, build.Snapshot)) : own;
+            modules.AddRange(its.Modules.Select(module => module with { Name = build.Snapshot.Module(module.Id) is { } known ? EditorWindow.Said(build, known) : module.Name }));
+            if (build.IsLink) libraries.AddRange(its.Libraries);
+            problems.AddRange(build.IsLink ? its.Problems.Select(problem => $"{build.Called}: {problem}") : its.Problems);
+        }
+        return own with { Modules = modules, Libraries = libraries, Problems = problems };
+    }
 
     private ProjectStructureInfo BuildProjectStructureInfo(string root, WorkspaceSnapshot? snapshot, bool isIdea)
     {

@@ -166,7 +166,7 @@ public sealed partial class EditorWindow
             NotifyDocumentSaved(doc.Path, text);
             if (LanguageClassBridge.Compiles(doc.Path))
             {
-                RefreshLanguageClasses(forceCompile: true);
+                RefreshLanguageClasses(forceCompile: true, saved: true);
             }
             return null;
         }

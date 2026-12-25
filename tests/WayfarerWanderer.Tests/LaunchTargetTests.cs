@@ -754,6 +754,27 @@ internal sealed class RecordedRuns : IChildProcessRunner
     /// <summary>A line each start prints first; null for none.</summary>
     public string? Prints { get; set; }
 
+    /// <summary>What a start waits for before it is asked whether it may.</summary>
+    public Func<ProcessStartInfo, Task>? Held { get; set; }
+
+    /// <summary>What really runs each start; null for nothing.</summary>
+    public IChildProcessRunner? Real { get; init; }
+
+    public async Task<ProcessResult> RunAsync(ProcessStartInfo start, Action? ready, Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        if (Held is { } held) await held(start);
+        if (Real is null)
+        {
+            ready?.Invoke();
+            return await RunAsync(start, output, cancellationToken);
+        }
+        return await Real.RunAsync(start, () =>
+        {
+            ready?.Invoke();
+            lock (Starts) Starts.Add(start);
+        }, output, cancellationToken);
+    }
+
     public async Task<ProcessResult> RunAsync(ProcessStartInfo start, Action<ProcessOutput>? output = null, CancellationToken cancellationToken = default)
     {
         lock (Starts) Starts.Add(start);

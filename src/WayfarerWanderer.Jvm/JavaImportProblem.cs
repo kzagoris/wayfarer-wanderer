@@ -10,9 +10,16 @@ public sealed record JavaImportProblem(string? ModuleRoot, string Summary, strin
     public static JavaImportProblem? For(WorkspaceSnapshot snapshot, IReadOnlyList<JavaImportProblem> problems, string path)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        return For([snapshot], problems, path);
+    }
+
+    /// <summary>The same among the builds of one server: the file is in the innermost module that has it.</summary>
+    public static JavaImportProblem? For(IReadOnlyList<WorkspaceSnapshot> snapshots, IReadOnlyList<JavaImportProblem> problems, string path)
+    {
+        ArgumentNullException.ThrowIfNull(snapshots);
         ArgumentNullException.ThrowIfNull(problems);
         if (problems.Count == 0) return null;
-        string? moduleRoot = JvmFileOwners.Of(snapshot, path).Module?.Root;
+        string? moduleRoot = snapshots.Select(snapshot => JvmFileOwners.Of(snapshot, path).Module?.Root).OfType<string>().MaxBy(root => root.Length);
         return problems.FirstOrDefault(problem => problem.ModuleRoot is { } root && moduleRoot is not null && PathNames.Same(root, moduleRoot))
             ?? problems.FirstOrDefault(problem => problem.ModuleRoot is null);
     }

@@ -31,6 +31,9 @@ public sealed record WebLink(Uri Address) : LinkTarget;
 /// editor, or its folder in the file manager, whichever the disk has once it is clicked.</summary>
 public sealed record ProgramFileLink(string Path) : LinkTarget;
 
+/// <summary>A class that several of the builds in the folder have, and nothing tells which of them wrote its name: the file of each, at one place.</summary>
+public sealed record SeveralFilesLink(string ClassName, IReadOnlyList<string> Files, TextPosition Position) : LinkTarget;
+
 /// <summary>A link in a line of text: where it starts in the line, how long it is, and what it opens. A hidden one
 /// (the terminal's file paths) is drawn as plain text until Cmd or Ctrl is held over it.</summary>
 public readonly record struct FoundLink(int Start, int Length, LinkTarget Target, bool Hidden = false);
@@ -129,6 +132,10 @@ public sealed partial class ConsoleLinks : IHighlighter
     /// <see cref="LibraryLink"/> prototype out — its line is replaced with the frame's — or null where the class is
     /// unknown, and the frame stays plain text. Asked off the window's thread; null asks nothing.</summary>
     public Func<string, string, CancellationToken, Task<LinkTarget?>>? ResolveClass { get; set; }
+
+    /// <summary>Of the files that a class was found in, the first of each build; null where one build is known to have written what is read, or there is only one, so
+    /// that the first file is taken.</summary>
+    public Func<IReadOnlyList<string>, IReadOnlyList<string>?>? OfEachBuild { get; set; }
 
     /// <summary>Posts work onto the UI thread: answers are landed through it, so <see cref="Changed"/> is raised
     /// there. Defaults to <see cref="UiThread.Post"/>; a test gives an immediate one, and null takes the default.</summary>
@@ -490,6 +497,23 @@ public sealed partial class ConsoleLinks : IHighlighter
         target = null;
         IReadOnlyList<string> candidates = SourceCandidates(className, file);
         int pathsBefore = pending.Paths.Count;
+        if (candidates.Count > 1 && OfEachBuild?.Invoke([]) is not null)
+        {
+            List<string> there = [];
+            foreach (string candidate in candidates)
+            {
+                if (Known(candidate, pending, out PathAnswer? answer) && answer is { IsDirectory: false } known) there.Add(known.Path);
+            }
+            if (pending.Paths.Count > pathsBefore)
+            {
+                return false;
+            }
+            if (there.Count > 1 && OfEachBuild(there) is { Count: > 1 } several)
+            {
+                target = new SeveralFilesLink(className, several, position);
+                return true;
+            }
+        }
         if (ResolveFileCandidates(candidates, pending, out string? resolved) && resolved is not null)
         {
             target = new FileLink(resolved, position);
@@ -506,6 +530,7 @@ public sealed partial class ConsoleLinks : IHighlighter
                 target = prototype switch
                 {
                     FileLink fileLink => new FileLink(fileLink.Path, position),
+                    SeveralFilesLink several => several with { Position = position },
                     LibraryLink library => new LibraryLink(library.ClassName, library.FileName, libraryLine ?? library.Line, library.Uri),
                     null => null,
                     LinkTarget other => other,

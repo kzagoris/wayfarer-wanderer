@@ -141,7 +141,7 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        WorkspaceSnapshot? of = Session?.Snapshot;
+        WorkspaceSnapshot? of = ModelAt(path);
         // Of that very client: asked by the path, one that went meanwhile would be started again.
         JsonElement answer = await JvmLanguageSession.CodeActionsAsync(client, path,
             text.GetPosition(range.Start).Line, text.GetPosition(range.Start).Column,
@@ -543,8 +543,8 @@ public sealed partial class EditorWindow
         string root = WorkspaceRootFor(contextPath);
         long generation = WorkspaceGeneration;
         ProjectSession? session = Session;
-        // The edit is of the model it was worked out in, and of each file as it stands now: what is another as it is applied refuses it.
-        of ??= session?.Snapshot;
+        // The edit is of the model it was worked out in, that of its file's build, and of each file as it stands now: what is another as it is applied refuses it.
+        of ??= ModelAt(contextPath);
         FilesNow files = FilesAsTheyStand();
         (WorkspaceEditPlan? plan, string? failure) = await Task.Run<(WorkspaceEditPlan?, string?)>(() =>
         {
@@ -604,12 +604,12 @@ public sealed partial class EditorWindow
         }
         // An edit of several files is of what the whole project says: it waits for a whole model, as a rename does, and is asked again once it was looked at.
         bool several = plan.Modified.Count + plan.Created.Count + plan.Renamed.Count + plan.Deleted.Count > 1;
-        if (several && session?.WhyNotWhole() is { } older)
+        if (several && WhyNotWholeAt(contextPath) is { } older)
         {
             return (false, older);
         }
         const string ReadAgain = "The project was read again meanwhile: ask for it again";
-        if (!ReferenceEquals(session?.Snapshot, of))
+        if (!ReferenceEquals(ModelAt(contextPath), of))
         {
             return (false, ReadAgain);
         }
@@ -626,11 +626,11 @@ public sealed partial class EditorWindow
         {
             return (false, since);
         }
-        if (several && session?.WhyNotWhole() is { } meanwhile)
+        if (several && WhyNotWholeAt(contextPath) is { } meanwhile)
         {
             return (false, meanwhile);
         }
-        if (!ReferenceEquals(session?.Snapshot, of))
+        if (!ReferenceEquals(ModelAt(contextPath), of))
         {
             return (false, ReadAgain);
         }

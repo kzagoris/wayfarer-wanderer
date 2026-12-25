@@ -11,24 +11,33 @@ public sealed partial class EditorWindow
 {
     /// <summary>What was answered of the files asked for last, as menus, buttons, the gutter and the status bar ask of the shown ones again and again: of one
     /// snapshot, and with its answers made or all without.</summary>
-    private readonly Dictionary<string, JvmFileOwners> ownersKept = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (JvmFileOwners Owners, bool Ready)> ownersKept = new(StringComparer.Ordinal);
 
     private (WorkspaceSnapshot? Of, bool Ready) ownersOf;
 
-    /// <summary>What a file is of in the session's model; null with none.</summary>
+    /// <summary>What a file is of in the model of its build (<see cref="BuildOf"/>), or, of one in none, in the opened folder's own; null with no model, and where its build cannot be told.</summary>
     internal JvmFileOwners? OwnersOf(string path)
     {
-        if (Session?.Snapshot is not { } snapshot)
+        WorkspaceSnapshot? own = Session?.Snapshot;
+        (SelectedBuild? of, string? whyNot) = OwnerAt(path);
+        if (whyNot is not null || (of?.Snapshot ?? own) is not { } snapshot)
         {
             return null;
         }
-        bool ready = snapshot.ReadyQueries is not null;
-        if (ownersOf.Ready != ready || !ReferenceEquals(ownersOf.Of, snapshot) || ownersKept.Count > 50)
+        bool ownReady = own?.ReadyQueries is not null, ready = snapshot.ReadyQueries is not null;
+        if (ownersOf.Ready != ownReady || !ReferenceEquals(ownersOf.Of, own) || ownersKept.Count > 50)
         {
             ownersKept.Clear();
-            ownersOf = (snapshot, ready);
+            ownersOf = (own, ownReady);
         }
-        return ownersKept.TryGetValue(path, out JvmFileOwners? kept) ? kept : ownersKept[path] = JvmFileOwners.Of(snapshot, path);
+        // Of a linked build, whose model may be another while the opened folder's is not.
+        if (ownersKept.TryGetValue(path, out var kept) && ReferenceEquals(kept.Owners.Snapshot, snapshot) && kept.Ready == ready)
+        {
+            return kept.Owners;
+        }
+        JvmFileOwners owners = JvmFileOwners.Of(snapshot, path);
+        ownersKept[path] = (owners, ready);
+        return owners;
     }
 
     /// <summary>The module the open file is of; null with no file open, and for one of no module.</summary>
@@ -39,7 +48,7 @@ public sealed partial class EditorWindow
         ownersKept.Clear();
         ownersOf = default;
         outsideTheBuild = default;
-        profilesOff = default;
+        profilesOff.Clear();
         explorerTarget = null;
         resolvedTestCases.Clear();
     }

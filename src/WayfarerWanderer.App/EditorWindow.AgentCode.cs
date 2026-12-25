@@ -24,7 +24,7 @@ public sealed partial class EditorWindow
     /// <summary>The folder's session once an agent's code question can be asked of it: the folder open, trusted and
     /// imported, waited for. Throws saying why none can answer: no folder, a folder not trusted, an import that failed. A
     /// question of the whole folder (its languages, its symbols) and one of a file wait for the same.</summary>
-    internal async Task<ProjectSession> AgentSessionAsync(Action<string?> say, CancellationToken cancel)
+    internal async Task<ProjectSession> AgentSessionAsync(Action<string?> say, CancellationToken cancel, string? names = null)
     {
         UiThread.Check();
         if (!WorkspaceOpened.IsCompleted)
@@ -45,12 +45,35 @@ public sealed partial class EditorWindow
             // A test's language session answers in the server's place; no import is needed to ask it.
             return session;
         }
+        if (session.Linked.HasLinks && names?.Trim() is { Length: > 0 } called && AgentLinksNamed(session, called) is { Count: > 0 } named)
+        {
+            // What names a linked build waits for that one alone.
+            foreach (JvmOwnerKey link in named)
+            {
+                say($"Waiting for the linked build {SelectionOwners.Called(session.Linked, link)} to be imported");
+                try
+                {
+                    await session.Linked.SelectedAsync(WorkSelection.OfBuild(link), cancel);
+                }
+                catch (SelectionRefusedException) when (named.Count > 1)
+                {
+                    // Which of them is meant is refused below, with the reason.
+                }
+            }
+            return session;
+        }
         if (session.IsImporting)
         {
             say($"Waiting for {session.Name}'s {session.Snapshot?.BuildSystem.ToString() ?? "build"} import");
             await session.WaitForImportAsync(cancel);
         }
-        return session.Snapshot is null
+        if (session.WhyNoBuild is not null && session.Linked is { HasLinks: true, Builds.Count: 0 })
+        {
+            say($"Waiting for the builds linked in {session.Name} to be imported");
+            await session.Linked.SettleAsync(cancel);
+        }
+        // A folder without a build of its own, or with one that could not be read, is asked of the builds linked in it.
+        return session.Snapshot is null && session.Linked.Builds.Count == 0
             ? throw new InvalidOperationException(session.WhyNoBuild is { } none ? $"{none}, so no language server reads it" : $"{session.Name}'s project could not be read, so no language server reads it: the import banner says why, and Try Again imports it again")
             : session;
     }
@@ -164,7 +187,7 @@ public sealed partial class EditorWindow
     /// <summary>The run configurations Run chooses from, as the toolbar's menu has them, the one Run starts now marked
     /// chosen (<see cref="RunConfigurationsOf"/>).</summary>
     internal IReadOnlyList<string> AgentRunConfigurations() => Session is { } session
-        ? RunConfigurationsOf(session.Snapshot, session.Snapshot?.BuildSystem == JvmBuildSystem.Gradle ? session.GradleRuns.Read() : null, CurrentLaunch())
+        ? session.Linked.HasLinks ? LinkedRunConfigurations(session) : RunConfigurationsOf(session.Snapshot, HasGradleRuns(session) ? session.GradleRuns.Read() : null, WhyNotChosenRun() is null ? CurrentLaunch() : null)
         : [];
 
     /// <summary>The run configurations of a folder: on Gradle, the saved configurations by name with their task first, then
@@ -177,13 +200,20 @@ public sealed partial class EditorWindow
         {
             return [];
         }
+        return RunConfigurationsOf(gradle, run => $"{run.Name} (Gradle: {string.Join(' ', [run.Task, .. run.Arguments])})", snapshot.Modules.SelectMany(m => m.MainClasses.Select(main => ($"{m.Name}: {main.ClassName}",
+            current is not null && current.Module == m.Id && current.MainClass == main.ClassName))));
+    }
+
+    /// <summary>What marks the run configuration that Run starts.</summary>
+    private const string ChosenRun = " (chosen)";
+
+    private static IReadOnlyList<string> RunConfigurationsOf(GradleRunConfigurations.Contents? gradle, Func<GradleRunConfiguration, string> called, IEnumerable<(string Name, bool IsCurrent)> mains)
+    {
         GradleRunConfiguration? selected = gradle?.Configurations.FirstOrDefault(c => c.Id == gradle.Selected);
-        string Chosen(string name, bool chosen) => chosen ? $"{name} (chosen)" : name;
+        string Chosen(string name, bool chosen) => chosen ? name + ChosenRun : name;
         IEnumerable<string> saved = (gradle?.Configurations ?? []).OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(c => Chosen($"{c.Name} (Gradle: {string.Join(' ', [c.Task, .. c.Arguments])})", c == selected));
-        IEnumerable<string> mains = snapshot.Modules.SelectMany(m => m.MainClasses.Select(main => Chosen($"{m.Name}: {main.ClassName}",
-            selected is null && current is not null && current.Module == m.Id && current.MainClass == main.ClassName)));
-        return [.. saved, .. mains];
+            .Select(c => Chosen(called(c), c == selected));
+        return [.. saved, .. mains.Select(main => Chosen(main.Name, selected is null && main.IsCurrent))];
     }
 
     internal static string StillImporting(string languageName, string? status) =>
@@ -232,7 +262,7 @@ public sealed partial class EditorWindow
             }
             else if (FirstVirtualDeclaration(place) is { } virtualPlace && virtualPlace.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase))
             {
-                if (KotlinClassOf(virtualPlace.Uri) is { } compiled && await KotlinDeclarationAsync(compiled, await CardAsync(), cancel) is { } kotlin)
+                if (KotlinClassOf(virtualPlace.Uri) is { } compiled && await KotlinDeclarationAsync(path, compiled, await CardAsync(), cancel) is { } kotlin)
                 {
                     found.Add(kotlin);
                 }
@@ -245,7 +275,7 @@ public sealed partial class EditorWindow
         // A Kotlin declaration JDT LS sees only as the class the bridge handed it, which has no source: it answers nothing,
         // but its hover card names the class, whose Kotlin file declares it.
         if (found.Count == 0 && Language(path) == "java" && QualifiedInCard(await CardAsync()) is { } named
-            && await KotlinDeclarationAsync(named, await CardAsync(), cancel) is { } declared)
+            && await KotlinDeclarationAsync(path, named, await CardAsync(), cancel) is { } declared)
         {
             found.Add(declared);
         }
@@ -263,10 +293,10 @@ public sealed partial class EditorWindow
     /// the member <paramref name="card"/> names, told from its overloads by the card's parameters, else the class's where the
     /// card names no member. Null for any other class, or where the file declares no such member; refused where more than
     /// one declaration fits.</summary>
-    private async Task<(string Path, TextPosition At)?> KotlinDeclarationAsync((string Package, string Class) named, string card, CancellationToken cancel)
+    private async Task<(string Path, TextPosition At)?> KotlinDeclarationAsync(string from, (string Package, string Class) named, string card, CancellationToken cancel)
     {
         (string Member, IReadOnlyList<string>? Parameters)? member = KotlinDeclarations.MemberInCard(card);
-        if (await KotlinFoundAsync(named, member?.Member, member?.Parameters, cancel) is not { } found)
+        if (await KotlinFoundAsync(from, named, member?.Member, member?.Parameters, cancel) is not { } found)
         {
             return null;
         }
@@ -278,17 +308,62 @@ public sealed partial class EditorWindow
             + "and which one the call reaches is not certain from its parameters: outline lists them, symbol_info at the call says its parameters' types");
     }
 
-    /// <summary>The first Kotlin file of the folder's Kotlin source roots that declares the class the Kotlin compiler made
+    /// <summary>The first Kotlin file of the Kotlin source roots, of the folder or where builds are linked of the build <paramref name="from"/> is in and those it uses, that declares the class the Kotlin compiler made
     /// (<see cref="KotlinDeclarationAsync"/>), with <paramref name="member"/> of it whose Java parameters are
     /// <paramref name="parameters"/> (the class itself where <paramref name="member"/> is null), and what the search of it
     /// found: the one declaration, or those in doubt. Null where no file declares it.</summary>
-    private async Task<(string Path, KotlinDeclarations.Found Found)?> KotlinFoundAsync((string Package, string Class) named, string? member,
+    /// <exception cref="InvalidOperationException">Several builds declare it, and none is known to be meant.</exception>
+    internal async Task<(string Path, KotlinDeclarations.Found Found)?> KotlinFoundAsync(string from, (string Package, string Class) named, string? member,
         IReadOnlyList<string>? parameters, CancellationToken cancel)
     {
-        if (Session?.Snapshot is not { } snapshot)
+        if (Session is not { } session || session.Linked.Builds is not { Count: > 0 } builds)
         {
             return null;
         }
+        if (!session.Linked.HasLinks)
+        {
+            return await KotlinIn(builds[0]);
+        }
+        // The build of the file that asks, then those it uses; of a file in no build, as a library's class is, any that alone has the class.
+        SelectedBuild? asking = BuildOf(from).Build;
+        if (asking is not null && await KotlinIn(asking) is { } its)
+        {
+            return its;
+        }
+        List<(string Path, KotlinDeclarations.Found Found)> others = [];
+        foreach (SelectedBuild build in asking is null ? builds : UsedBy(asking, builds))
+        {
+            if (await KotlinIn(build) is { } one && !others.Any(other => PathNames.Same(other.Path, one.Path)))
+            {
+                others.Add(one);
+            }
+        }
+        return others.Count > 1 ? throw new InvalidOperationException($"{named.Class} is declared in Kotlin in more than one build, and which is meant cannot be told: {string.Join(", ", others.Select(one => one.Path))}")
+            : others.Count == 1 ? others[0] : null;
+
+        Task<(string Path, KotlinDeclarations.Found Found)?> KotlinIn(SelectedBuild build) => KotlinFoundInAsync(build.Snapshot, named, member, parameters, session.Linked.HasLinks, cancel);
+    }
+
+    /// <summary>The builds whose output a build's classpaths name, and those that these use.</summary>
+    private static List<SelectedBuild> UsedBy(SelectedBuild asking, IReadOnlyList<SelectedBuild> builds)
+    {
+        List<SelectedBuild> used = [asking];
+        for (int at = 0; at < used.Count; at++)
+        {
+            HashSet<string> entries = [.. used[at].Snapshot.Modules.SelectMany(module => module.SourceSets).SelectMany(set => set.CompileClasspath.Concat(set.RuntimeClasspath)).Select(entry => Path.GetFullPath(entry.Path))];
+            used.AddRange(builds.Where(build => !used.Contains(build) && build.Snapshot.Modules.Any(module => module.SourceSets.SelectMany(set => set.Outputs).Any(output => entries.Contains(Path.GetFullPath(output)))
+                || entries.Any(entry => entry.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) && (PathNames.IsUnder(entry, Path.Combine(module.Root, "build", "libs")) || PathNames.IsUnder(entry, Path.Combine(module.Root, "target")))))));
+        }
+        return used[1..];
+    }
+
+    /// <summary>The first Kotlin file of a build's Kotlin source roots that declares the class (<see cref="KotlinFoundAsync"/>).</summary>
+    /// <param name="bounded">Whether only so many files of a package, and none too long to be a source, are read.</param>
+    private async Task<(string Path, KotlinDeclarations.Found Found)?> KotlinFoundInAsync(WorkspaceSnapshot snapshot, (string Package, string Class) named, string? member,
+        IReadOnlyList<string>? parameters, bool bounded, CancellationToken cancel)
+    {
+        const int mostFiles = 2000;
+        const long longest = 4 * 1024 * 1024;
         string folder = named.Package.Replace('.', Path.DirectorySeparatorChar);
         string? readable = Folder;
         // A production main's before a test's, whichever module is first; each folder once.
@@ -306,7 +381,7 @@ public sealed partial class EditorWindow
                 }
                 string facade = named.Class.EndsWith("Kt", StringComparison.Ordinal) ? Path.Combine(inPackage, named.Class[..^2] + ".kt") : string.Empty;
                 IEnumerable<string> candidates = File.Exists(facade) ? [facade] : facade.Length > 0 ? [] : Directory.EnumerateFiles(inPackage, "*.kt");
-                return candidates.Select(PathNames.Canonical).Where(file => Mcp.AgentReach.Reads(file, readable)).ToArray();
+                return (bounded ? candidates.Take(mostFiles).Where(file => new FileInfo(file).Length <= longest) : candidates).Select(PathNames.Canonical).Where(file => Mcp.AgentReach.Reads(file, readable)).ToArray();
             }, cancel);
             foreach (string file in files)
             {
@@ -373,7 +448,12 @@ public sealed partial class EditorWindow
         List<SymbolRow> rows = [];
         // The languages read once the import is: before it, the folder seems to hold none and the answer would be empty.
         ProjectSession session = await AgentSessionAsync(say, cancel);
-        foreach (string language in (await SourceLanguagesAsync(session.Snapshot!, cancel)).Languages)
+        List<string> languages = [];
+        foreach (SelectedBuild build in session.Linked.Builds)
+        {
+            languages.AddRange((await SourceLanguagesAsync(build.Snapshot, cancel)).Languages.Except(languages));
+        }
+        foreach (string language in languages)
         {
             JvmLanguageClient client = await AgentServerAsync(language, say, cancel);
             rows.AddRange(WorkspaceSymbols(await client.OwnSymbolsAsync(query, cancel), Session?.Root));
@@ -458,7 +538,7 @@ public sealed partial class EditorWindow
             NotifyDocumentSaved(source.Path, text);
             if (LanguageClassBridge.Compiles(source.Path))
             {
-                RefreshLanguageClasses(forceCompile: true);
+                RefreshLanguageClasses(forceCompile: true, saved: true);
             }
             return (null, converted);
         }
@@ -506,7 +586,7 @@ public sealed partial class EditorWindow
         }
         if (savedKotlin)
         {
-            RefreshLanguageClasses(forceCompile: true);
+            RefreshLanguageClasses(forceCompile: true, saved: true);
         }
         return (modified.Count, failed);
     }
@@ -738,7 +818,8 @@ public sealed partial class EditorWindow
         await AgentServerAsync(language, say, cancel);
         OpenDocumentBehind(full);
         // The rename is of one model, one text of each open file and one of each closed one: what is another as it is applied refuses it, a whole model too.
-        WorkspaceSnapshot? of = session.Snapshot;
+        // Where builds are linked it is the model of the file's own.
+        WorkspaceSnapshot? of = RenamedIn(session, full);
         Dictionary<string, TextSnapshot> texts = new(PathNames.Comparer);
         foreach (string source in OpenSourcePaths) texts[PathNames.Canonical(source)] = FindOpenDocument(source)!.Snapshot;
         List<JvmAnswerMark> marks = [await (await LanguageClientAsync(full, cancel)).MarkAsync(isNewest: true, cancel)];
@@ -761,7 +842,7 @@ public sealed partial class EditorWindow
                 .OrderBy(e => e.Start)];
         }
         string? note = null;
-        if (Session?.Snapshot is { } snapshot)
+        if (Session is { } now && RenamedIn(now, full) is { } snapshot)
         {
             Dictionary<string, string> read = rawEdits.Keys.ToDictionary(file => file, file => texts[file].ToString(), PathNames.Comparer);
             (_, note, bool whole) = await CoordinateMixedRenameAsync(snapshot, snapshot.Root, rawEdits, read, newName, marks, cancel);
@@ -775,7 +856,7 @@ public sealed partial class EditorWindow
         {
             throw new InvalidOperationException($"Rename was not applied: {(Session == session ? session.WhyNotWhole() : "the open folder changed meanwhile")}");
         }
-        if (!ReferenceEquals(session.Snapshot, of))
+        if (!ReferenceEquals(RenamedIn(session, full), of))
         {
             throw new InvalidOperationException("Rename was not applied: the project was read again meanwhile. Rename again");
         }

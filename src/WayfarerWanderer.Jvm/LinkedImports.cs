@@ -65,8 +65,12 @@ public sealed class LinkedImports : IAsyncDisposable
     private LinkedWorkspace told;
     private Task telling = Task.CompletedTask;
     private bool isTelling;
+
+    /// <summary>Whether something was linked when it was last told.</summary>
+    private bool toldLinks;
     /// <summary>Done once the sessions that no owner has any more write nothing.</summary>
     private Task leaving = Task.CompletedTask;
+    private readonly Word ownWord = new();
     /// <summary>Done as the folder closes, once no evaluation goes on or the close waits for none any more; and whether one was left then.</summary>
     private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool outlasted;
@@ -83,6 +87,24 @@ public sealed class LinkedImports : IAsyncDisposable
     private bool closed;
     private ProjectHosts.HostLease? ownLease;
     private Task? disposal;
+
+    /// <summary>Which ends of a session's imports are taken in, whatever came of them; with the gate held.</summary>
+    private sealed class Word
+    {
+        /// <summary>The last import that was heard to end.</summary>
+        public long Last { get; set; }
+
+        private TaskCompletionSource next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Done as the next is heard.</summary>
+        public Task Next => next.Task;
+
+        public void Heard()
+        {
+            next.TrySetResult();
+            next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
 
     /// <summary>A build linked in the folder, for as long as it is linked and the folder open. All of it is read and changed with the gate held.</summary>
     private sealed class Link(KeptLink kept, int place, ProjectHosts.HostLease lease)
@@ -103,13 +125,19 @@ public sealed class LinkedImports : IAsyncDisposable
         public WorkspaceImportSession? Session
         {
             get => session;
-            set => (session, Told) = (value, 0);
+            set => (session, Told, Word.Last) = (value, 0, 0);
         }
 
         private WorkspaceImportSession? session;
 
         /// <summary>The last import of its session whose word is in the view.</summary>
         public long Told { get; set; }
+
+        /// <summary>What was heard of its session's imports.</summary>
+        public Word Word { get; } = new();
+
+        /// <summary>How many of <see cref="ImportedAsync"/> go on for it.</summary>
+        public int Importing { get; set; }
 
         /// <summary>The place in the turns of the last session made for it.</summary>
         public ImportTurns.Party? Turn { get; set; }
@@ -173,6 +201,152 @@ public sealed class LinkedImports : IAsyncDisposable
         }
     }
 
+    /// <summary>Takes hold of the models the workspace shows, each owner's as its session has it now; null where there is none that may be used. With no
+    /// link it is the opened folder's own hold, merged or not, as <see cref="WorkspaceImportSession.Hold"/> gives it.</summary>
+    internal WorkspaceHold? Hold()
+    {
+        // The gate is held all through, so of two holds one has every owner as it was before the other. No session takes it with its own held.
+        lock (gate)
+        {
+            if (links.Count == 0)
+            {
+                return Own.Hold() is { } own ? new(this, view.Revision, true, [new(Own, own, own.Snapshot, OwnerName.Alone)]) : null;
+            }
+            if (closed || !WorkspaceTrust.Trusts(root))
+            {
+                return null;
+            }
+            List<HeldOwner> owners = [];
+            foreach ((WorkspaceSlice slice, WorkspaceImportSession session) in Shown())
+            {
+                if (session.Hold() is { } hold)
+                {
+                    owners.Add(new(session, hold, slice.Snapshot!, OwnerName.Of(view, slice)));
+                }
+            }
+            return owners.Count == 0 ? null : new(this, view.Revision, false, owners);
+        }
+    }
+
+    /// <summary>The models of all builds, for the Java server; null where nothing is linked, whose server has <see cref="Snapshot"/>, and where no build has a model.</summary>
+    public JavaModels? JavaModels => Hold() is { IsAlone: false } hold ? new(hold) : null;
+
+    /// <summary>What has become of the workspace a hold is of: closed, not trusted, or replaced where another set of owners is shown or another model of one.
+    /// What became of each owner's own hold is that hold's to say, and all there is to say with no link.</summary>
+    internal HoldEnd Standing(WorkspaceHold hold)
+    {
+        lock (gate)
+        {
+            if (hold.IsAlone && links.Count == 0)
+            {
+                return HoldEnd.None;
+            }
+            if (closed)
+            {
+                return HoldEnd.Closed;
+            }
+            if (!WorkspaceTrust.Trusts(root))
+            {
+                return HoldEnd.Untrusted;
+            }
+            // Without a link there is nothing to be in conflict with, and the opened folder's own model stands from the moment it was accepted.
+            (WorkspaceSnapshot Snapshot, WorkspaceImportSession Session)[] shown = links.Count == 0
+                ? Own.State.Current is { } own ? [(own, Own)] : [] : [.. Shown().Select(one => (one.Slice.Snapshot!, one.Session))];
+            return shown.Length == hold.Owners.Count
+                && shown.All(one => hold.Owners.Any(owner => ReferenceEquals(owner.Session, one.Session) && ReferenceEquals(owner.Snapshot, one.Snapshot))) ? HoldEnd.None : HoldEnd.Replaced;
+        }
+    }
+
+    /// <summary>Whether every build a hold is of is shown still, by the same session: whatever model it has by now.</summary>
+    internal bool HasAll(WorkspaceHold hold)
+    {
+        lock (gate)
+        {
+            if (links.Count == 0)
+            {
+                return hold.IsAlone || !isContainer && hold.Owners.All(owner => ReferenceEquals(owner.Session, Own));
+            }
+            WorkspaceImportSession[] shown = [.. Shown().Select(one => one.Session)];
+            return hold.Owners.All(owner => shown.Contains(owner.Session));
+        }
+    }
+
+    /// <summary>Whether the build of a session is shown still, with whatever model it has by now.</summary>
+    internal bool IsShown(WorkspaceImportSession session)
+    {
+        lock (gate)
+        {
+            return links.Count == 0 ? ReferenceEquals(session, Own) : Shown().Any(one => ReferenceEquals(one.Session, session));
+        }
+    }
+
+    /// <summary>The hold to start a server with. It waits for each build that is read and has no model yet, and for a model that was accepted to be shown, but no longer
+    /// than <paramref name="most"/>: a build that hangs keeps no server from the others.</summary>
+    internal async Task<WorkspaceHold?> SettledAsync(TimeSpan most, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(most);
+        while (true)
+        {
+            TaskCompletionSource other = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Heard(LinkedWorkspace now) => other.TrySetResult();
+            Changed += Heard;
+            try
+            {
+                WorkspaceImportSession[] sessions;
+                lock (gate)
+                {
+                    sessions = closed ? [] : [Own, .. links.Select(link => link.Session).OfType<WorkspaceImportSession>()];
+                }
+                Task[] reading = [.. sessions.Where(session => session.IsImporting && session.Hold() is null).Select(session => session.WhenIdleAsync(limit.Token))];
+                WorkspaceHold? hold = Hold();
+                if (reading.Length == 0 && hold?.End != HoldEnd.Replaced)
+                {
+                    return hold;
+                }
+                await (reading.Length == 0 ? other.Task : Task.WhenAll(reading)).WaitAsync(limit.Token).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException) when (!limit.IsCancellationRequested)
+            {
+                // A link went meanwhile, and its session with it: what is left is looked at again.
+            }
+            catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return Hold();
+            }
+            finally
+            {
+                Changed -= Heard;
+            }
+        }
+    }
+
+    /// <summary>Does <paramref name="put"/> while nothing is merged, linked or unlinked and no session of the hold's accepts a model, where the hold still stands.</summary>
+    internal HoldEnd Put(WorkspaceHold hold, Action put)
+    {
+        lock (gate)
+        {
+            if (!hold.IsAlone || links.Count > 0)
+            {
+                HoldEnd end = hold.End;
+                return end == HoldEnd.None ? hold.PutHeld(put) : end;
+            }
+        }
+        return hold.PutHeld(put);
+    }
+
+    /// <summary>The owners the workspace shows a model of, with their sessions; asked with the gate held.</summary>
+    private IEnumerable<(WorkspaceSlice Slice, WorkspaceImportSession Session)> Shown()
+    {
+        foreach (WorkspaceSlice slice in view.Slices)
+        {
+            if (slice.Snapshot is not null && (slice.Place == LinkedWorkspace.OwnPlace ? Own : links.Find(link => link.Place == slice.Place)?.Session) is { } session)
+            {
+                yield return (slice, session);
+            }
+        }
+    }
+
     /// <summary>The links that read, as they were linked. They are the registry's as it was last read here: as the folder is opened or imported, and before
     /// each import of a link, with its answer and before its model is kept.</summary>
     internal IReadOnlyList<KeptLink> Links
@@ -189,6 +363,21 @@ public sealed class LinkedImports : IAsyncDisposable
     /// <summary>The workspace is another: raised on a pool thread, one at a time, with the newest there is, so some revisions are passed
     /// over. Nothing is raised once closed.</summary>
     internal event Action<LinkedWorkspace>? Changed;
+
+    /// <summary>A linked build came, went or is another by now: raised as <see cref="Changed"/> is. Never where nothing was linked.</summary>
+    public event Action? LinksChanged;
+
+    /// <summary>Whether a build is linked, whatever is known of it.</summary>
+    public bool HasLinks
+    {
+        get
+        {
+            lock (gate)
+            {
+                return links.Count > 0;
+            }
+        }
+    }
 
     /// <summary>A line for the log about a link: raised on a pool thread, one at a time and in order. Nothing is raised once closed.</summary>
     public event Action<string>? Said;
@@ -629,7 +818,7 @@ public sealed class LinkedImports : IAsyncDisposable
         links.Remove(gone);
         WorkspaceImportSession? session = gone.Session;
         gone.Session = null;
-        view = view.Without(gone.Place);
+        view = view.Without(gone.Place).Linking([.. links.Select(link => link.Key)]);
         Task quiet = session is null ? Task.CompletedTask : LetGo(session, "the build was unlinked");
         gone.Gone = Task.Run(async () =>
         {
@@ -779,7 +968,7 @@ public sealed class LinkedImports : IAsyncDisposable
                 }
                 links.Clear();
                 links.AddRange(order);
-                view = view.WithList(kept.Problem);
+                view = view.WithList(kept.Problem).Linking([.. links.Select(link => link.Key)]);
                 without = [.. links.Where(link => link.Session is null)];
             }
         }
@@ -818,6 +1007,10 @@ public sealed class LinkedImports : IAsyncDisposable
     /// <summary>Opens a link that has no session, or imports again one that has. Never fails: what ended it is in its slice and the log.</summary>
     private async Task ImportedAsync(Link link, bool again, CancellationToken stop)
     {
+        lock (gate)
+        {
+            link.Importing++;
+        }
         try
         {
             stop.ThrowIfCancellationRequested();
@@ -885,6 +1078,194 @@ public sealed class LinkedImports : IAsyncDisposable
         catch (Exception failed)
         {
             Say(Bounded($"The linked build {link.Kept.Name} was not imported: {Secrets.WithoutTokens(failed.Message)}"));
+        }
+        finally
+        {
+            lock (gate)
+            {
+                link.Importing--;
+                link.Word.Heard();
+            }
+        }
+    }
+
+    /// <summary>The builds there are to choose from, each with its model as it is now: the opened folder's own, then the linked ones as they were linked. One without a
+    /// model is left out.</summary>
+    public IReadOnlyList<SelectedBuild> Builds
+    {
+        get
+        {
+            LinkedWorkspace now = View;
+            IEnumerable<SelectedBuild> linkedOnes = now.Slices.Where(slice => slice is { Place: not LinkedWorkspace.OwnPlace, Snapshot: not null }).Select(slice => Of(now, slice));
+            return Snapshot is { } own ? [OwnBuild(now, own), .. linkedOnes] : [.. linkedOnes];
+        }
+    }
+
+    /// <summary>The build a selection is of as things stand, waiting for nothing, or why there is none; neither where the opened folder is yet to be imported and nothing is linked.</summary>
+    public (SelectedBuild? Build, string? WhyNot) Selected(WorkSelection selection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        LinkedWorkspace now = View;
+        OwnerChoice choice = selection.In(now);
+        return IsOwn(now, selection, choice) ? Snapshot is { } own ? (OwnBuild(now, own) with { Name = choice.Name }, null) : (null, choice.WhyNot)
+            : choice.Slice is { } slice ? (Of(now, slice) with { Name = choice.Name }, null) : (null, choice.WhyNot);
+    }
+
+    /// <summary>What <paramref name="name"/> is to be given as, where a selection by it may be of several builds: <c>core (server)</c> for each that has it. None where it is not in doubt.</summary>
+    public IReadOnlyList<string> Labels(WorkSelection selection, string name)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        LinkedWorkspace now = View;
+        return [.. selection.In(now).Candidates.Select(slice => $"{name} ({SelectionOwners.Called(now, slice.Root)})")];
+    }
+
+    /// <summary>The links that a text names by their labels, alone or before a colon (<c>core (server):test</c>), whether or not they have a model; none where it names the opened folder's own
+    /// build too, or only that.</summary>
+    public IReadOnlyList<JvmOwnerKey> Named(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        LinkedWorkspace now = View;
+        IReadOnlyList<string> roots = SelectionOwners.Named(now, text);
+        return roots.Any(root => PathNames.Same(root, now.Opened)) ? [] : [.. roots.Select(root => now.Links.FirstOrDefault(link => PathNames.Same(link.Root, root)) ?? now.Slices.FirstOrDefault(slice => PathNames.Same(slice.Root, root))?.Key).OfType<JvmOwnerKey>()];
+    }
+
+    /// <summary>Whether a path lies in the folder of a linked build, whatever is known of that.</summary>
+    public bool IsInLink(string path)
+    {
+        LinkedWorkspace now = View;
+        return now.Links.Select(link => link.Root).Concat(now.Slices.Where(slice => slice.Place != LinkedWorkspace.OwnPlace).Select(slice => slice.Root)).Any(root => PathNames.Within(path, root));
+    }
+
+    /// <summary>What there is to say of each build in the opened folder, one that has no model too: its own first, then the linked ones as they were linked.</summary>
+    public IReadOnlyList<BuildStanding> Standings
+    {
+        get
+        {
+            LinkedWorkspace now = View;
+            return [.. now.Slices.Select(slice => new BuildStanding(SelectionOwners.Called(now, slice.Root), slice.Root, slice.Snapshot?.BuildSystem ?? slice.Key?.System, slice.Health.State.ToString().ToLowerInvariant(), slice.Health.Reason)),
+                .. now.Links.Where(link => !now.Slices.Any(slice => PathNames.Same(slice.Root, link.Root))).Select(link => new BuildStanding(SelectionOwners.Called(now, link.Root), link.Root, link.System, "importing", null))];
+        }
+    }
+
+    /// <summary>Done once no build that has no model yet is being read.</summary>
+    public async Task SettleAsync(CancellationToken cancellationToken) => await SettledAsync(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Imports one linked build again, and no other; nothing where it is not linked now.</summary>
+    public async Task ReloadAsync(JvmOwnerKey owner, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (Links.FirstOrDefault(link => link.Build is { } build && PathNames.Same(build.Root, owner.Root)) is { } kept) await ReloadAsync(kept, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The build a file or folder is of as things stand: of the one whose folder it is, or that has the file (<see cref="WorkSelection.OfFile"/>). Neither for one in no
+    /// build, and where nothing is linked the opened folder's own, whatever the file.</summary>
+    public (SelectedBuild? Build, string? WhyNot) BuildOfFile(string path)
+    {
+        LinkedWorkspace now = View;
+        if (!SelectionOwners.IsLinked(now)) return (Snapshot is { } own ? OwnBuild(now, own) : null, null);
+        if (Builds.FirstOrDefault(build => PathNames.Same(build.Snapshot.Root, path)) is { } whole) return (whole, null);
+        return SelectionOwners.OfFile(now, path).Answer == OwnerAnswer.None ? (null, null) : Selected(WorkSelection.OfFile(path));
+    }
+
+    /// <summary>The build a selection is of, once that build's import has ended; no other link's is waited for. One that has no model is imported for it, but not one in conflict or
+    /// not trusted. What names no linked build is looked for once the opened folder's own is read, as it was before there were links.</summary>
+    /// <param name="selection">What is worked on.</param>
+    /// <param name="cancellationToken">Ends the wait.</param>
+    /// <param name="waited">Asked after each wait for an import, before another is begun: what it throws ends this, as a Stop does that ended the import waited for.</param>
+    /// <exception cref="SelectionRefusedException">There is none, or it cannot be told, and why.</exception>
+    public async Task<SelectedBuild> SelectedAsync(WorkSelection selection, CancellationToken cancellationToken = default, Func<Task>? waited = null)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        Link? read = null;
+        if (LinkAt(selection.Owner) is null)
+        {
+            await OwnReadAsync(cancellationToken).ConfigureAwait(false);
+            if (waited is not null) await waited().ConfigureAwait(false);
+        }
+        while (true)
+        {
+            LinkedWorkspace now = View;
+            OwnerChoice choice = selection.In(now);
+            if (IsOwn(now, selection, choice))
+            {
+                WorkspaceSnapshot? own = Snapshot ?? await ImportAsync(cancellationToken).ConfigureAwait(false);
+                return own is not null ? OwnBuild(View, own) with { Name = choice.Name } : IsContainer ? throw new SelectionRefusedException("The folder has no build of its own, only builds linked in it.")
+                    : throw new OperationCanceledException(cancellationToken);
+            }
+            if (LinkAt(selection.Owner ?? choice.Slice?.Key) is { } link && !ReferenceEquals(link, read))
+            {
+                await ReadAsync(link, cancellationToken).ConfigureAwait(false);
+                if (waited is not null) await waited().ConfigureAwait(false);
+                read = link;
+                continue;
+            }
+            return choice.Slice is { } slice ? Of(now, slice) with { Name = choice.Name } : throw new SelectionRefusedException(choice.WhyNot ?? "There is no such build here.");
+        }
+    }
+
+    /// <summary>Whether the opened folder's own build is meant, whether or not it has a model.</summary>
+    private static bool IsOwn(LinkedWorkspace now, WorkSelection selection, OwnerChoice choice) => choice.Slice is { } slice ? slice.Place == LinkedWorkspace.OwnPlace
+        : choice.Answer == OwnerAnswer.NoModel && (selection.Owner is null ? choice.WhyNot is null || ReferenceEquals(selection, WorkSelection.Opened) : PathNames.Same(selection.Owner.Root, now.Opened));
+
+    private SelectedBuild OwnBuild(LinkedWorkspace now, WorkspaceSnapshot own) => new(this, null, own, SelectionOwners.IsLinked(now) ? now.At(LinkedWorkspace.OwnPlace)?.Key ?? KeyOf(own) : null);
+
+    private SelectedBuild Of(LinkedWorkspace now, WorkspaceSlice slice) => new(this, slice, slice.Snapshot!, SelectionOwners.Stated(now, slice));
+
+    private Link? LinkAt(JvmOwnerKey? owner)
+    {
+        lock (gate)
+        {
+            return owner is null ? null : links.Find(link => PathNames.Same(link.Root, owner.Root));
+        }
+    }
+
+    /// <summary>Done once no import of the opened folder's own build runs, and, where builds are linked, what the last came to is in the view.</summary>
+    private async Task OwnReadAsync(CancellationToken cancel)
+    {
+        while (true)
+        {
+            await Own.WhenIdleAsync(cancel).ConfigureAwait(false);
+            Task next;
+            lock (gate)
+            {
+                if (closed || links.Count == 0 || ownWord.Last >= Own.LastBegun)
+                {
+                    return;
+                }
+                next = ownWord.Next;
+            }
+            await next.WaitAsync(cancel).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Done once no import of a link runs and what the last came to is in the view. One that has no model, and of which none was under way, is imported, once.</summary>
+    private async Task ReadAsync(Link link, CancellationToken cancel)
+    {
+        Task? asked = null;
+        bool isAsked = false;
+        while (true)
+        {
+            Task next;
+            lock (gate)
+            {
+                if (closed || !links.Contains(link))
+                {
+                    return;
+                }
+                next = link.Word.Next;
+                if (link.Importing == 0 && asked is null or { IsCompleted: true } && (link.Session is not { } session || !session.IsImporting && link.Word.Last >= session.LastBegun))
+                {
+                    WorkspaceSlice? slice = view.At(link.Place);
+                    if (isAsked || slice is not (null or { Snapshot: null, Health.State: SliceState.Failed }))
+                    {
+                        return;
+                    }
+                    // One that no import was begun of yet may be about to be: it is opened then, by whoever comes first.
+                    asked = Task.Run(() => ImportedAsync(link, again: slice is not null, lifetime.Token), CancellationToken.None);
+                }
+                isAsked = true;
+            }
+            await (asked is null ? next : Task.WhenAny(next, asked)).WaitAsync(cancel).ConfigureAwait(false);
         }
     }
 
@@ -1116,6 +1497,15 @@ public sealed class LinkedImports : IAsyncDisposable
         {
             // Only now: the next owner is judged by the models there are.
             turn.End(ending.Generation);
+            lock (gate)
+            {
+                Word word = link?.Word ?? ownWord;
+                if (link is null || ReferenceEquals(link.Session, session))
+                {
+                    word.Last = Math.Max(word.Last, ending.Generation);
+                }
+                word.Heard();
+            }
         }
     }
 
@@ -1278,7 +1668,7 @@ public sealed class LinkedImports : IAsyncDisposable
             {
                 link.IsCovered = false;
             }
-            if (!isTelling && Changed is not null && !ReferenceEquals(told, view))
+            if (!isTelling && (Changed is not null || LinksChanged is not null && (links.Count > 0 || toldLinks)) && !ReferenceEquals(told, view))
             {
                 isTelling = true;
                 telling = Task.Run(Tell);
@@ -1295,6 +1685,7 @@ public sealed class LinkedImports : IAsyncDisposable
         while (true)
         {
             LinkedWorkspace now;
+            bool isLinked;
             lock (gate)
             {
                 if (closed || ReferenceEquals(told, view))
@@ -1303,10 +1694,13 @@ public sealed class LinkedImports : IAsyncDisposable
                     return;
                 }
                 now = told = view;
+                isLinked = links.Count > 0 || toldLinks;
+                toldLinks = links.Count > 0;
             }
             try
             {
                 Changed?.Invoke(now);
+                if (isLinked) LinksChanged?.Invoke();
             }
             catch (Exception failed)
             {

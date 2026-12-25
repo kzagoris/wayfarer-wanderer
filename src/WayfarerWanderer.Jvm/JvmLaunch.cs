@@ -31,6 +31,21 @@ public sealed record JvmLaunchConfiguration
         init => SourceSet = value ?? string.Empty;
     }
 
+    /// <summary>The build the module is of, where that was stated: one of several in the opened folder. Null in every configuration made or kept while
+    /// no build is linked, and in older ones. One read from a file has no entry file (<see cref="LaunchConfigurationStore"/>).</summary>
+    [JsonIgnore]
+    public JvmOwnerKey? Owner { get; init; }
+
+    /// <summary>Why the owner that the file names is none, so that nothing is run; null where it names one, or says nothing of any.</summary>
+    [JsonIgnore]
+    public string? OwnerProblem { get; init; }
+
+    /// <summary>What the file has of an owner: <see cref="Owner"/> as it is written, or as it was read what names none.</summary>
+    [JsonInclude]
+    [JsonPropertyName("owner")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal JsonElement? KeptOwner { get; init; }
+
     /// <summary>Whether it was read from where configurations are kept, and not made for a run just now.</summary>
     [JsonIgnore]
     public bool IsSaved { get; init; }
@@ -515,14 +530,15 @@ public sealed class JvmLaunch
 
     /// <summary>Compiles what the program needs, starts it, and waits for it to end.</summary>
     public async Task<ProcessResult> RunAsync(JvmTarget target, JvmLaunchConfiguration configuration, Action<ProcessOutput>? output,
-        Func<WorkspaceSnapshot?>? now, CancellationToken cancellationToken)
+        Func<WorkspaceSnapshot?>? now, CancellationToken cancellationToken, Action? starting = null)
     {
         JvmPreparedLaunch prepared = await PrepareAsync(target, configuration, output, now, cancellationToken).ConfigureAwait(false);
         if (prepared.Start is not { } start)
         {
             return prepared.Failed!;
         }
-        return await build.Runner.RunAsync(start, Ready(target, configuration, IsDirect(target, configuration), now, cancellationToken, environment), output, cancellationToken).ConfigureAwait(false);
+        Action ready = Ready(target, configuration, IsDirect(target, configuration), now, cancellationToken, environment);
+        return await build.Runner.RunAsync(start, starting is null ? ready : ready + starting, output, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<JvmPreparedLaunch> PrepareAsync(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration, Action<ProcessOutput>? output = null,

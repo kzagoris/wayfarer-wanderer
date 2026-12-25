@@ -15,13 +15,6 @@ public sealed partial class JvmLanguageSession : IAsyncDisposable
     private readonly Func<string, CancellationToken, Task<JvmLanguageClient>> clientFor;
     private readonly Func<string, JvmLanguageClient?> runningFor;
     private readonly Func<string, (int Version, string Text)?> sentTextFor;
-    private readonly Lock bridgeGate = new();
-    private LanguageClassBridge? bridge;
-    private Task bridgeRefresh = Task.CompletedTask;
-    private bool bridgeQueued;
-    private bool bridgeForceCompile;
-    private WorkspaceSnapshot? bridgeSnapshot;
-    private JvmLanguageClient? bridgeJava;
 
     public JvmLanguageSession(string root, string jdtSources, string? cacheRoot,
         Func<string, CancellationToken, Task<JvmLanguageClient>> clientFor,
@@ -32,6 +25,7 @@ public sealed partial class JvmLanguageSession : IAsyncDisposable
         this.imports = imports;
         this.jdtSources = jdtSources;
         this.cacheRoot = cacheRoot;
+        ownClasses = new(cacheRoot, null);
         this.clientFor = clientFor;
         this.runningFor = runningFor;
         this.sentTextFor = sentTextFor;
@@ -498,78 +492,6 @@ public sealed partial class JvmLanguageSession : IAsyncDisposable
         return await client.ExecuteCommandAsync(command, arguments, cancel).ConfigureAwait(false);
     }
 
-    // ---- Kotlin class bridge ------------------------------------------------------------------------
-
-    /// <summary>The bridge's builds make what any other makes: the Kotlin server is told after each, and nobody waits for what it makes of that.</summary>
-    private JvmBuild BridgeBuild()
-    {
-        JvmBuild build = new();
-        build.Ended += () => UnawaitedWork.Observe(TakeBuiltAsync(CancellationToken.None));
-        return build;
-    }
-
-    /// <summary>Refreshes the Kotlin classes the Java server sees, coalescing saves into one more refresh.
-    /// <paramref name="report"/> hears a failure that is not cancellation.</summary>
-    public void RefreshLanguageClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null)
-    {
-        if (snapshot is null || java is null || !LanguageClassBridge.Applies(snapshot)) return;
-        TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (bridgeGate)
-        {
-            if (forceCompile) bridgeForceCompile = true;
-            // The refresh queued takes the latest snapshot and server asked for, whichever asked first.
-            bridgeSnapshot = snapshot;
-            bridgeJava = java;
-            if (bridgeQueued) return;
-            bridgeQueued = true;
-            bridge ??= new(BridgeBuild(), cacheRoot);
-            bridgeRefresh = RunAsync(bridgeRefresh, start.Task, bridge);
-        }
-        start.SetResult();
-
-        async Task RunAsync(Task previous, Task ready, LanguageClassBridge refreshing)
-        {
-            await ready.ConfigureAwait(false);
-            try { await previous.ConfigureAwait(false); } catch (Exception) { /* reported by the earlier refresh */ }
-            WorkspaceSnapshot? Latest()
-            {
-                lock (bridgeGate) return bridgeSnapshot;
-            }
-            bool compile;
-            WorkspaceSnapshot latest;
-            JvmLanguageClient server;
-            lock (bridgeGate)
-            {
-                bridgeQueued = false;
-                if (token.IsCancellationRequested) return;
-                compile = bridgeForceCompile;
-                bridgeForceCompile = false;
-                (latest, server) = (bridgeSnapshot!, bridgeJava!);
-            }
-            try { await refreshing.RefreshAsync(server, latest, cancel: token, forceCompile: compile, now: Latest).ConfigureAwait(false); }
-            // Another model came as this one waited: the refresh asked for with it is of that.
-            catch (TargetChangedException) { }
-            catch (OperationCanceledException) { }
-            catch (Exception error) when (!token.IsCancellationRequested) { report?.Invoke(error); }
-        }
-    }
-
-    /// <summary>The bridge refresh under way, which an agent waits for before relying on the Java server's view.</summary>
-    public Task KotlinRefresh
-    {
-        get { lock (bridgeGate) return bridgeRefresh; }
-    }
-
-    /// <summary>Forgets the bridge's queue, as a workspace change does.</summary>
-    public void ResetKotlinBridge()
-    {
-        lock (bridgeGate)
-        {
-            bridgeQueued = false;
-            bridgeForceCompile = false;
-        }
-    }
-
     // ---- JSON helpers ------------------------------------------------------------------------------
 
     private static object DocumentId(string path) => new { uri = new Uri(path).AbsoluteUri };
@@ -582,15 +504,7 @@ public sealed partial class JvmLanguageSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        LanguageClassBridge? active;
-        Task pending;
-        lock (bridgeGate)
-        {
-            active = bridge;
-            pending = bridgeRefresh;
-        }
         await CloseKotlinModelAsync().ConfigureAwait(false);
-        active?.Dispose();
-        try { await pending.ConfigureAwait(false); } catch (Exception) { /* its caller reported it */ }
+        await CloseClassesAsync().ConfigureAwait(false);
     }
 }

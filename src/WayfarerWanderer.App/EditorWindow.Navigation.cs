@@ -451,7 +451,7 @@ public sealed partial class EditorWindow
     private string? WhyNoStructure(ActionContext _) =>
         SourcePath is not { } path ? "No file is open"
         : Language(path) is null ? $"{Path.GetFileName(path)} has no outline: only Java and Kotlin files have one"
-        : Session is not { IsTrusted: true, Snapshot: not null } ? "The outline is read once the folder is trusted and its project read"
+        : Session is not { IsTrusted: true } session || !HasModelFor(session, Language(path)!) ? "The outline is read once the folder is trusted and its project read"
         : null;
 
     /// <summary>File Structure: the open file's classes and members, indented, filtered as typed with the containers of

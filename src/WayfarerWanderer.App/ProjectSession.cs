@@ -54,7 +54,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             ? Path.Combine(ProjectState.FolderOf(state.Root, Root), WorkspaceModelCache.FileName)
             : null);
         GradleRuns = new GradleRunConfigurations(cacheFile is null
-            ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"));
+            ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"), Root, () => linked?.HasLinks == true);
         RecentCommands = new RecentCommands(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "run-commands.json"));
         GitKept = new KeptFile<GitKept>(cacheFile is null
@@ -172,22 +172,59 @@ public sealed partial class ProjectSession : IAsyncDisposable
         });
     }
 
-    /// <summary>The model a build, test or run uses: once any import of this folder has ended, so the two never run side
-    /// by side, and once the login shell's environment stands, which the commands made from it copy; the window's Cancel
-    /// ends the wait.</summary>
+    /// <summary>The build that a selection is of, with the model that is worked from: once that build's import has ended, so the two never run side by side, and once the
+    /// login shell's environment stands, which the commands made from it copy; the window's Cancel ends the wait.</summary>
+    /// <param name="selection">What is worked on.</param>
     /// <param name="running">The operation the model is for: a Stop that ended the import it waited for ends it too, whichever of the two
     /// is heard of first.</param>
     /// <param name="starting">What else ends the wait, linked to the operation's token; that alone where there is none.</param>
-    private async Task<WorkspaceSnapshot> SnapshotForWorkAsync(CancellationTokenSource running, CancellationToken? starting = null)
+    /// <param name="isQuestion">Whether the build is only asked something beside what the window runs: no console shows it, and it is followed all the same.</param>
+    /// <exception cref="SelectionRefusedException">There is none, or it cannot be told, and why.</exception>
+    private async Task<SelectedBuild> BuildForWorkAsync(WorkSelection selection, CancellationTokenSource running, CancellationToken? starting = null, bool isQuestion = false)
     {
         CancellationToken cancel = starting ?? running.Token;
         int before = Volatile.Read(ref stops);
         await ShellReady.Landed.WaitAsync(cancel);
-        await WaitForImportAsync(cancel);
-        if (Volatile.Read(ref stops) != before) await running.CancelAsync();
-        cancel.ThrowIfCancellationRequested();
-        // A folder without a build of its own is looked at anew each time, and is not imported.
-        return Snapshot ?? await ImportAsync(cancel);
+        try
+        {
+            SelectedBuild of = await linked.SelectedAsync(selection, cancel, StoppedAsync);
+            if (!isQuestion && !SelectionOwners.Same(WorkedOn, of.Owner))
+            {
+                WorkedOn = of.Owner;
+                OnUi(() => WorkedOnChanged?.Invoke());
+            }
+            FollowBuild(running, of, isQuestion);
+            return of;
+        }
+        finally
+        {
+            await StoppedAsync();
+        }
+
+        // Stop ended the import it waited for, which may have left no model: what is told is that it was stopped, and no other import is begun.
+        async Task StoppedAsync()
+        {
+            if (Volatile.Read(ref stops) != before) await running.CancelAsync();
+            cancel.ThrowIfCancellationRequested();
+        }
+    }
+
+    /// <summary>The build that was worked on last, as a selection states it: what a console shows is its output. Null while nothing is linked.</summary>
+    internal JvmOwnerKey? WorkedOn { get; private set; }
+
+    /// <summary><see cref="WorkedOn"/> is another; on the UI thread.</summary>
+    internal event Action? WorkedOnChanged;
+
+    /// <summary>The folder a build's wrapper is run in: the linked build's own, or the opened one.</summary>
+    private string FolderOf(SelectedBuild of) => of.IsLink ? of.Snapshot.Root : Root;
+
+    /// <summary>What a whole build is called in what is said of its work.</summary>
+    private string NameOf(SelectedBuild of) => of.IsLink ? of.Called : Name;
+
+    /// <summary>Says that an older model is worked from, of the build that is worked on, in the Build window.</summary>
+    private void SayOlderModel(SelectedBuild of, JvmModuleKey? module)
+    {
+        if ((of.IsLink ? of.Older ?? PartlyOlder(of.Snapshot, module) : OlderModel(of.Snapshot, module)) is { } said) OnUi(() => BuildWindow.Append(said));
     }
 
     /// <summary>How many times Stop was pressed, or the folder closed.</summary>
@@ -196,8 +233,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>What to say where the model that is worked from is an older one than the build files (the last import failed, or the module's
     /// own build file is wrong now); null where it is not. Work goes on from it all the same.</summary>
     private string? OlderModel(WorkspaceSnapshot snapshot, JvmModuleKey? module) =>
-        IsStale ? "The project's last import failed: this uses the model of the last import that read the build files."
-        : module is null ? snapshot.IsPartlyOld ? "Some modules could not be read: this uses the model of the last import that read the build files." : null
+        IsStale ? "The project's last import failed: this uses the model of the last import that read the build files." : PartlyOlder(snapshot, module);
+
+    private static string? PartlyOlder(WorkspaceSnapshot snapshot, JvmModuleKey? module) =>
+        module is null ? snapshot.IsPartlyOld ? "Some modules could not be read: this uses the model of the last import that read the build files." : null
         : snapshot.Retained.Contains(module) ? $"The build file of '{snapshot.Module(module)?.Name}' could not be read: this uses the model of the last import that read the build files."
         : null;
 
@@ -231,7 +270,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     /// <summary>The configuration saved for what is about to run (<see cref="JvmTarget.Saved"/>), for what is asked again and again (a
     /// button's state).</summary>
-    internal JvmLaunchConfiguration? SavedLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted) => JvmTarget.Saved(launches.Kept(), snapshot, wanted);
+    internal JvmLaunchConfiguration? SavedLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted) => JvmTarget.Saved(launches.Kept(), snapshot, wanted, Linked);
 
     public bool IsRunning => operation is not null;
 
@@ -256,15 +295,16 @@ public sealed partial class ProjectSession : IAsyncDisposable
     public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(Root));
 
     /// <summary>Runs a build task on one module alone (a Gradle root project without its subprojects), with the modules
-    /// it needs, its output in the Build tool window.</summary>
+    /// it needs, its output in the Build tool window. The module is the <paramref name="owner"/>'s, or of the one build that has it.</summary>
     public async Task<ProcessResult> BuildModuleAsync(string module, string task = "classes", IReadOnlyList<string>? arguments = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default, JvmOwnerKey? owner = null, bool isNamed = false) =>
         // "." is the root module here; the whole project is BuildAsync's.
-        await BuildAsync(snapshot => JvmBuildRequest.Of(JvmTarget.To(snapshot, module), task, arguments), null, cancellationToken);
+        await BuildAsync(module is "." or ":" && owner is null ? WorkSelection.Opened : WorkSelection.OfModule(owner, module),
+            of => JvmBuildRequest.Of(JvmTarget.To(of.Snapshot, module is "." or ":" ? module : of.Name), task, arguments), null, cancellationToken, isNamed);
 
     /// <summary>Builds what a file is of, for what is drawn of it: the module, set and task there are once any import has ended.</summary>
     public async Task<ProcessResult> BuildFileAsync(string path, CancellationToken cancellationToken = default) =>
-        await BuildAsync(snapshot => JvmBuildRequest.Of(JvmTarget.OfFile(snapshot, path)
+        await BuildAsync(WorkSelection.OfFile(path), of => JvmBuildRequest.Of(JvmTarget.OfFile(of.Snapshot, path)
             ?? throw new InvalidDataException($"{Path.GetFileName(path)} is in no module of this project.")), null, cancellationToken);
 
     internal GradleRunConfigurations GradleRuns { get; }
@@ -279,61 +319,85 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>The messages committed from the Commit window, each repository's newest first.</summary>
     internal CommitMessages CommitMessages { get; }
 
-    internal async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(CancellationToken cancellationToken)
+    /// <summary>The tasks of the <paramref name="owner"/>'s Gradle build, the opened folder's own where none is given.</summary>
+    internal async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(CancellationToken cancellationToken, JvmOwnerKey? owner = null)
     {
-        using CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(combined);
-        return await build.DiscoverGradleTasksAsync(snapshot, combined.Token);
+        CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        Begun(combined);
+        try
+        {
+            SelectedBuild of = await BuildForWorkAsync(WorkSelection.OfBuild(owner), combined, isQuestion: true);
+            return await build.DiscoverGradleTasksAsync(of.Snapshot, combined.Token, of.IsLink ? of.Now : null, of.IsLink ? of.Owner : null);
+        }
+        catch (OperationCanceledException) when (EndedBefore(combined) is { } why)
+        {
+            throw why;
+        }
+        finally
+        {
+            LetGoOf(combined);
+        }
     }
 
-    /// <summary>Runs a saved Gradle task configuration (see <see cref="JvmBuild.SavedTaskRequest"/>) at the project's root,
-    /// its output in the Build tool window under <paramref name="heading"/>.</summary>
+    /// <summary>Runs a saved Gradle task configuration (see <see cref="JvmBuild.SavedTaskRequest"/>) at the root of
+    /// the build it is of, its output in the Build tool window under <paramref name="heading"/>.</summary>
     public async Task<ProcessResult> RunSavedGradleTaskAsync(string task, IReadOnlyList<string> arguments, string heading,
-        CancellationToken cancellationToken = default) =>
-        await BuildAsync(_ => JvmBuild.SavedTaskRequest(Root, task, arguments), heading, cancellationToken);
+        CancellationToken cancellationToken = default, JvmOwnerKey? owner = null, string? ownerProblem = null) =>
+        await BuildAsync(WorkSelection.OfTask(owner, ownerProblem, task), of => JvmBuild.SavedTaskRequest(FolderOf(of), task, arguments), heading, cancellationToken, runs: true);
 
     /// <summary>Has the build write the generated sources that are missing (<see cref="GeneratedSources"/>), its output in the
-    /// Build tool window.</summary>
-    public async Task<ProcessResult> GenerateSourcesAsync(IReadOnlyList<GeneratedSourceRoot> roots, CancellationToken cancellationToken = default) =>
-        await BuildAsync(snapshot => GeneratedSources.Request(snapshot, roots), "Generating sources…", cancellationToken);
+    /// Build tool window. They are of the <paramref name="owner"/>'s model, the opened folder's own where none is given.</summary>
+    public async Task<ProcessResult> GenerateSourcesAsync(IReadOnlyList<GeneratedSourceRoot> roots, CancellationToken cancellationToken = default, JvmOwnerKey? owner = null) =>
+        await BuildAsync(WorkSelection.OfBuild(owner), of => GeneratedSources.Request(of.Snapshot, roots), "Generating sources…", cancellationToken);
 
     /// <summary>Runs a build task on a module, or on the whole project for <c>"."</c>, its output in the Build tool window
-    /// under <paramref name="heading"/> (Building core…, by default).</summary>
+    /// under <paramref name="heading"/> (Building core…, by default). <paramref name="isNamed"/> says that a person or an agent named the task: it may be a
+    /// program, and goes on without its link.</summary>
     public async Task<ProcessResult> BuildAsync(
         string module,
         string task = "classes",
         IReadOnlyList<string>? arguments = null,
         CancellationToken cancellationToken = default,
-        string? heading = null) =>
-        await BuildAsync(snapshot => module is "." or "" ? new JvmBuildRequest(Root, ".", task, arguments ?? [])
-            : JvmBuildRequest.Of(JvmTarget.To(snapshot, module), task, arguments), heading, cancellationToken);
+        string? heading = null,
+        JvmOwnerKey? owner = null,
+        bool isNamed = false) =>
+        await BuildAsync(module is "." or "" ? WorkSelection.OfBuild(owner) : WorkSelection.OfModule(owner, module),
+            of => module is "." or "" ? new JvmBuildRequest(FolderOf(of), ".", task, arguments ?? [])
+            : JvmBuildRequest.Of(JvmTarget.To(of.Snapshot, of.Name), task, arguments), heading, cancellationToken, isNamed);
 
-    /// <summary>Runs what <paramref name="asked"/> makes of the model there is once any import has ended, its output in the Build tool window
+    /// <summary>Runs what <paramref name="asked"/> makes of the build that <paramref name="selection"/> is of, once any import of it has ended, its output in the Build tool window
     /// under <paramref name="heading"/> (by default one made from its module and task). The operation is this one's from before the wait, so
     /// Stop ends it there too.</summary>
-    private async Task<ProcessResult> BuildAsync(Func<WorkspaceSnapshot, JvmBuildRequest> asked, string? heading, CancellationToken cancellationToken)
+    /// <param name="selection">What build it is of.</param>
+    /// <param name="asked">What is asked of that build.</param>
+    /// <param name="heading">What the window says first; null for one made here.</param>
+    /// <param name="cancellationToken">Ends it.</param>
+    /// <param name="runs">Whether it is a task a person named, which may run a program or tests: like those it goes on without its link.</param>
+    private async Task<ProcessResult> BuildAsync(WorkSelection selection, Func<SelectedBuild, JvmBuildRequest> asked, string? heading, CancellationToken cancellationToken, bool runs = false)
     {
         CancellationTokenSource running = BeginOperation(cancellationToken);
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            SelectedBuild of = await BuildForWorkAsync(selection, running);
             OnUi(BuildWindow.Reset);
-            JvmBuildRequest request = asked(snapshot);
+            JvmBuildRequest request = asked(of);
+            if (of.IsLink) request = request with { Owner = of.Owner };
             JvmTarget? only = request.Targets.Count == 1 ? request.Targets[0] : null;
-            string target = only is null ? Name : only.Of.Name;
+            string target = only is null ? NameOf(of) : of.Label(only.Of.Name);
             heading ??= request.Task is "classes" or "compile"
                 ? $"Building {target}…"
                 : $"Building {target} ({request.Task})…";
             OnUi(() => BuildWindow.Append(heading));
-            SayOlderModel(snapshot, only?.Module);
+            SayOlderModel(of, only?.Module);
             elapsed.Restart();
             ProcessResult built = await build.RunAsync(
-                snapshot,
+                of.Snapshot,
                 request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
                 running.Token,
-                () => Snapshot);
+                of.Now,
+                runs ? () => Starts(running, BuildWindow.Append) : null);
             elapsed.Stop();
             OnUi(() =>
             {
@@ -344,10 +408,14 @@ public sealed partial class ProjectSession : IAsyncDisposable
             });
             return built;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (EndedBefore(running) is null)
         {
             OnUi(() => BuildWindow.Append("Build cancelled."));
             throw;
+        }
+        catch (OperationCanceledException) when (EndedBefore(running) is UntrustedFolderException lost)
+        {
+            throw lost;
         }
         catch (UntrustedFolderException)
         {
@@ -356,12 +424,13 @@ public sealed partial class ProjectSession : IAsyncDisposable
         catch (Exception error)
         {
             elapsed.Stop();
+            string said = EndedBefore(running)?.Message ?? error.Message;
             OnUi(() =>
             {
-                BuildWindow.Append($"Build failed: {error.Message}");
+                BuildWindow.Append($"Build failed: {said}");
                 BuildEnded?.Invoke(false);
             });
-            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, error.Message)], elapsed.Elapsed);
+            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, said)], elapsed.Elapsed);
         }
         finally
         {
@@ -410,18 +479,21 @@ public sealed partial class ProjectSession : IAsyncDisposable
         bool buildFinished = false;
         try
         {
-            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running);
+            WorkSelection selection = WorkSelection.Of(configuration);
+            SelectedBuild of = profile is null ? await BuildForWorkAsync(selection, running) : await BuildToProfileAsync(selection, running);
+            WorkspaceSnapshot snapshot = of.Snapshot;
             (JvmTarget? resolved, string? whyNot) = await JvmTarget.ForLaunchAsync(snapshot, configuration, running.Token);
             if (profile is not null && (resolved is null ? whyNot : JvmProfilingLaunch.WhyNot(resolved, configuration)) is { } refused)
             {
                 throw new ProfilerFailure(refused.TrimEnd('.') + ".");
             }
             JvmTarget launched = resolved ?? throw new InvalidDataException(whyNot);
+            worked = new(of, launched);
             bool buildsFirst = JvmLaunch.IsDirect(launched, configuration);
             usesBuildWindow = RunWindow is null || buildsFirst;
             if (usesBuildWindow)
             {
-                string target = configuration.Module == "." ? Name : launched.Of.Name;
+                string target = configuration.Module == "." ? NameOf(of) : of.Label(launched.Of.Name);
                 string heading = buildsFirst ? $"Building {target}…" : $"Running {target}…";
                 OnUi(() =>
                 {
@@ -430,10 +502,16 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 });
                 headed = true;
             }
-            SayOlderModel(snapshot, launched.Module);
+            SayOlderModel(of, launched.Module);
             elapsed.Restart();
             // Asked wherever something of it starts: the inspector's compiler, and the program.
-            Action ready = JvmLaunch.Ready(launched, configuration, buildsFirst, () => Snapshot, running.Token);
+            Action ready = JvmLaunch.Ready(launched, configuration, buildsFirst, of.Now, running.Token);
+            // The last look before the program itself, which runs on without its link from then.
+            void Go()
+            {
+                ready();
+                Starts(running, RunWindow is { } window ? window.Console.SayBelow : BuildWindow.Append);
+            }
             JvmLaunchConfiguration effective = configuration;
             string? agent = null;
             if (configuration.BuildTask.Length == 0
@@ -450,10 +528,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
             if (profile is not null)
             {
                 JcmdClient jcmd = ProfilerTool(snapshot, launched.Module);
-                JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, SimpleName(configuration.MainClass), profile.Preset);
+                JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, RecordedAs(worked, SimpleName(configuration.MainClass)), profile.Preset);
                 JvmProfilingPlan plan = await WaitWithStopLimitAsync(
                     JvmProfilingLaunch.PrepareAsync(launched, configuration, recording, agent,
-                        output => OnUi(() => BuildWindow.Append(output.Line)), build, () => Snapshot, running.Token),
+                        output => OnUi(() => BuildWindow.Append(output.Line)), build, of.Now, running.Token),
                     running.Token,
                     ProfileStopLimit,
                     "The profiled program did not stop in time, and may still be running.");
@@ -470,7 +548,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
                             BuildEnded?.Invoke(true);
                         });
                     }
-                    return await FollowProfiledAsync(plan, jcmd, recording, configuration, profile, ready, running.Token);
+                    return await FollowProfiledAsync(plan, jcmd, recording, of, configuration, profile, Go, running.Token);
                 }
                 finally
                 {
@@ -483,14 +561,15 @@ public sealed partial class ProjectSession : IAsyncDisposable
                     launched,
                     effective,
                     output => OnUi(() => BuildWindow.Append(output.Line)),
-                    () => Snapshot,
-                    running.Token);
+                    of.Now,
+                    running.Token,
+                    () => Starts(running, BuildWindow.Append));
             }
             JvmPreparedLaunch prepared = await launch.PrepareAsync(
                 launched,
                 effective,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
-                () => Snapshot,
+                of.Now,
                 running.Token);
             if (prepared.Start is not { } start)
             {
@@ -516,13 +595,17 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 });
             }
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
-            await using IJvmProgram program = await RunWindow.Console.StartAsync(start, ready, running.Token);
+            await using IJvmProgram program = await RunWindow.Console.StartAsync(start, Go, running.Token);
             TrackProgram(configuration.MainClass, program, buildsFirst);
             programStop = StopOf(() => Task.FromResult(program.AskToEnd()), RunWindow.Console.SayBelow, program.Exited);
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (EndedBefore(running) is UntrustedFolderException lost)
+        {
+            throw lost;
+        }
+        catch (OperationCanceledException) when (EndedBefore(running) is null)
         {
             if (usesBuildWindow && !buildFinished)
             {
@@ -551,23 +634,30 @@ public sealed partial class ProjectSession : IAsyncDisposable
             OnUi(() => BuildWindow.AppendError(stuck.Message));
             return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, stuck.Message)], elapsed.Elapsed);
         }
+        catch (OperationCanceledException) when (buildFinished && EndedBefore(running) is { } left)
+        {
+            OnUi(() => BuildWindow.AppendError(left.Message));
+            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, left.Message)], elapsed.Elapsed);
+        }
         catch (Exception error)
         {
             elapsed.Stop();
+            string said = EndedBefore(running)?.Message ?? error.Message;
             OnUi(() =>
             {
                 if (!headed)
                 {
                     BuildWindow.Reset();
                 }
-                BuildWindow.Append($"Build failed: {error.Message}");
+                BuildWindow.Append($"Build failed: {said}");
                 BuildEnded?.Invoke(false);
             });
-            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, error.Message)], elapsed.Elapsed);
+            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, said)], elapsed.Elapsed);
         }
         finally
         {
             runningProgram = null;
+            worked = null;
             try
             {
                 if (ReferenceEquals(ActiveRunInspector, inspector))
@@ -712,10 +802,17 @@ public sealed partial class ProjectSession : IAsyncDisposable
     private async Task DisposeSessionAsync()
     {
         await LetGoOfMarksAsync();
+        TimeSpan within = linked.ClosesWithin ?? BuildStopLimit;
         // The reason first, so the import's ending says what ended it.
         await linked.LeaveAsync();
         await lifetime.CancelAsync();
         await CancelAsync(FolderClosed);
+        // Of a folder with links nothing runs on, nor holds a file, once this returns.
+        // What a cancelled command started is killed at once, with all it started: only its own clearing up can last.
+        if (!atWork.IsEmpty && !await EndsAsync(Task.WhenAll(atWork.Values.Select(work => work.Task)), within))
+        {
+            OnUi(() => BuildWindow.AppendError("What was running did not stop in time, and may still be running."));
+        }
         // One attached to goes on running, its recording ended.
         if (Profiling is { } live) await live.DisposeAsync();
         Task? memory;
@@ -744,13 +841,13 @@ public sealed partial class ProjectSession : IAsyncDisposable
             next.Dispose();
             throw new InvalidOperationException("Another workspace command is running.");
         }
+        Begun(next);
         return next;
     }
 
     private void EndOperation(CancellationTokenSource ended)
     {
-        Interlocked.CompareExchange(ref operation, null, ended);
-        ended.Dispose();
+        LetGoOf(ended);
         // A program started by the build tool was built by it too, and no build of its own told of that.
         OnUi(() => BuildRan?.Invoke());
     }

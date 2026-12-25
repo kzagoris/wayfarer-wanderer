@@ -339,36 +339,39 @@ public sealed partial class EditorWindow
     private string? OutsideTheBuild(string path)
     {
         // Asked at every word of a server.
-        if (outsideTheBuild.Path != path || !ReferenceEquals(outsideTheBuild.Snapshot, Session?.Snapshot)) outsideTheBuild = (path, Session?.Snapshot, Why(path));
+        Jvm.WorkspaceSnapshot? of = ModelAt(path);
+        if (outsideTheBuild.Path != path || !ReferenceEquals(outsideTheBuild.Snapshot, of)) outsideTheBuild = (path, of, Why(path, of));
         return outsideTheBuild.Why;
     }
 
     private (string? Path, Jvm.WorkspaceSnapshot? Snapshot, string? Why) outsideTheBuild;
 
-    private string? Why(string path)
+    private string? Why(string path, Jvm.WorkspaceSnapshot? of)
     {
-        if (Session is not { IsTrusted: true, Snapshot: { Modules.Count: > 0 } snapshot } session || !PathNames.Within(path, session.Root)) return null;
+        if (Session is not { IsTrusted: true } session || of is not { Modules.Count: > 0 } snapshot || BuildOf(path).WhyNot is not null || !PathNames.Within(path, session.Root)) return null;
         if (OwnersOf(path) is { IsLeftOut: true }) return $"{Path.GetFileName(path)} is left out of the build by a pattern of its source folder, so only its syntax is checked";
         if (snapshot.Has(path)) return null;
         string why = $"{Path.GetFileName(path)} is in no source folder of the build, so only its syntax is checked";
         if (snapshot.BuildSystem != Jvm.JvmBuildSystem.Maven) return why;
-        if (!ReferenceEquals(profilesOff.Snapshot, snapshot))
+        if (!profilesOff.TryGetValue(snapshot, out System.Runtime.CompilerServices.StrongBox<bool>? off))
         {
-            profilesOff = (snapshot, false);
-            Shell.IdeErrors.Observe(LookAtProfilesAsync(session, snapshot));
+            profilesOff.Add(snapshot, off = new(false));
+            Shell.IdeErrors.Observe(LookAtProfilesAsync(session, snapshot, BuildOf(path).Build is { IsLink: true } ? snapshot.Root : session.Root, off));
         }
-        return profilesOff.Off ? why + ". Its module may belong to a Maven profile that is off: see File › Project Structure › Project" : why;
+        return off.Value ? why + ". Its module may belong to a Maven profile that is off: see File › Project Structure › Project" : why;
     }
 
-    /// <summary>Whether a snapshot's POMs declare a profile that is off, once they were read.</summary>
-    private (Jvm.WorkspaceSnapshot? Snapshot, bool Off) profilesOff;
+    /// <summary>Whether the POMs of each model that was asked of declare a profile that is off, once they were read; it goes with the model.</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Jvm.WorkspaceSnapshot, System.Runtime.CompilerServices.StrongBox<bool>> profilesOff = [];
 
     /// <summary>Reads the POMs for a profile that is off, which every POM is read for, and says it in the status bar if they are still the project's.</summary>
-    private async Task LookAtProfilesAsync(ProjectSession session, Jvm.WorkspaceSnapshot snapshot)
+    private async Task LookAtProfilesAsync(ProjectSession session, Jvm.WorkspaceSnapshot snapshot, string root, System.Runtime.CompilerServices.StrongBox<bool> found)
     {
-        bool off = await Task.Run(() => Jvm.MavenProfiles.Of(session.Root, snapshot).Any(profile => !profile.Active));
-        if (!off || closing || Session != session || !ReferenceEquals(profilesOff.Snapshot, snapshot)) return;
-        profilesOff = (snapshot, true);
+        bool off = await Task.Run(() => Jvm.MavenProfiles.Of(root, snapshot).Any(profile => !profile.Active));
+        if (!off || closing || Session != session) return;
+        found.Value = true;
+        // Another build's file, or a newer model's, is shown since: this is said when one of this model is again.
+        if (!ReferenceEquals(outsideTheBuild.Snapshot, snapshot)) return;
         outsideTheBuild = default;
         ShowLanguage();
     }

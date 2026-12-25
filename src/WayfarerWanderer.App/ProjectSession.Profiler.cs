@@ -43,6 +43,52 @@ public sealed partial class ProjectSession
     internal void TrackProgram(string mainClass, IJvmProgram program, bool direct) =>
         runningProgram = (mainClass, direct ? VerifiedJvmTarget.Direct(program, SimpleName(mainClass)) : null);
 
+    /// <summary>What a program or tests run of: the build, with the model they were started with, and what of it, where that is one thing.</summary>
+    private sealed record Worked(SelectedBuild Of, JvmTarget? Target);
+
+    /// <summary>What the program, debug session or tests under way are of; null while nothing runs.</summary>
+    private Worked? worked;
+
+    /// <summary>What <see cref="Profiling"/> records was started of; null where that is not known.</summary>
+    private SelectedBuild? recordedOf;
+
+    /// <summary>The build that a recording is of, with the model its program was started with; null where that is not known, or another recording has followed.</summary>
+    internal SelectedBuild? BuildRecorded(JvmProfilingSession? recording)
+    {
+        lock (profilerGate)
+        {
+            return recording is not null && Profiling == recording ? recordedOf : null;
+        }
+    }
+
+    /// <summary>The jcmd for the program under way: of its own build's JDKs, where builds are linked.</summary>
+    private JcmdClient ProgramTool() => worked is { Of.Owner: not null } its ? ProfilerTool(its.Of.Snapshot, its.Target?.Module) : ProfilerTool(Snapshot, null);
+
+    /// <summary>What a recording is told as: its class or test, with its build in brackets where another build has one that reads alike.</summary>
+    private string RecordedAs(Worked? of, string name)
+    {
+        if (of is not { Of: { Owner: { } owner } build })
+        {
+            return name;
+        }
+        string module = of.Target?.Of.Name ?? string.Empty;
+        return build.Label(module) != module || linked.Builds.Any(other => !SelectionOwners.Same(other.Owner, owner) && other.Snapshot.MainClasses.Any(main => SimpleName(main.ClassName) == name))
+            ? $"{name} ({build.Called})" : name;
+    }
+
+    /// <summary><see cref="BuildForWorkAsync"/> for the profiler, whose window says why there is none.</summary>
+    private async Task<SelectedBuild> BuildToProfileAsync(WorkSelection selection, CancellationTokenSource running)
+    {
+        try
+        {
+            return await BuildForWorkAsync(selection, running);
+        }
+        catch (SelectionRefusedException refused) when (linked.HasLinks)
+        {
+            throw new ProfilerFailure(refused.Message) { IsSafeForAgent = true };
+        }
+    }
+
     /// <summary>The newest recording: under way, or ended and not yet followed by another.</summary>
     public JvmProfilingSession? Profiling { get; private set; }
 
@@ -195,7 +241,8 @@ public sealed partial class ProjectSession
         {
             RefusePaused(process.Pid);
             using CancellationTokenSource starting = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-            JvmProfilingSession attached = await JvmProfilingSession.AttachAsync(ProfilerTool(Snapshot, null), process.Pid,
+            Worked? its = WorkspaceTarget()?.ProcessId == process.Pid ? worked : null;
+            JvmProfilingSession attached = await JvmProfilingSession.AttachAsync(its is null ? ProfilerTool(Snapshot, null) : ProgramTool(), process.Pid,
                 $"{SimpleName(process.MainClass)} ({process.Pid})", preset, ProfilerState, starting.Token);
             if (lifetime.IsCancellationRequested)
             {
@@ -203,7 +250,7 @@ public sealed partial class ProjectSession
                 await attached.DisposeAsync();
                 throw new OperationCanceledException();
             }
-            Follow(attached, mine);
+            Follow(attached, mine, its?.Of);
             return attached;
         }
         finally
@@ -228,8 +275,9 @@ public sealed partial class ProjectSession
             VerifiedJvmTarget target = WorkspaceTarget() ?? throw new ProfilerFailure(NoVerifiedTarget) { IsSafeForAgent = true };
             int processId = target.ProcessId;
             RefusePaused(processId);
-            JvmProfilingSession attached = await JvmProfilingSession.AttachAsync(ProfilerTool(Snapshot, null), processId,
-                target.Name, preset, ProfilerState, starting.Token);
+            Worked? its = worked;
+            JvmProfilingSession attached = await JvmProfilingSession.AttachAsync(ProgramTool(), processId,
+                RecordedAs(its, target.Name), preset, ProfilerState, starting.Token);
             bool handedOff = false;
             try
             {
@@ -242,7 +290,7 @@ public sealed partial class ProjectSession
                     throw new ProfilerFailure("The workspace's active Java program changed or ended while attaching.") { IsSafeForAgent = true };
                 }
                 RefusePaused(processId);
-                Follow(attached, mine);
+                Follow(attached, mine, its?.Of);
                 handedOff = true;
                 return attached;
             }
@@ -385,7 +433,7 @@ public sealed partial class ProjectSession
             using CancellationTokenSource taking = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
             try
             {
-                JcmdClient jcmd = ProfilerTool(Snapshot, null);
+                JcmdClient jcmd = ProgramTool();
                 JvmHeapCapture capture = HeapCapture?.Invoke(jcmd, progress) ?? new JvmHeapCapture(jcmd, ProfilerState) { Progress = progress };
                 WorkspaceTrust.Check(Root);
                 if (expectedSession is not null)
@@ -470,7 +518,7 @@ public sealed partial class ProjectSession
     /// <summary>Starts a prepared program in Run's console and follows its recording until the program ends. Ended before
     /// that (Stop, or its folder closed), the recording is written first.</summary>
     private async Task<ProcessResult> FollowProfiledAsync(JvmProfilingPlan plan, JcmdClient jcmd, JvmProfilingRecording recording,
-        JvmLaunchConfiguration configuration, ProfilerReservation mine, Action ready, CancellationToken cancel)
+        SelectedBuild of, JvmLaunchConfiguration configuration, ProfilerReservation mine, Action ready, CancellationToken cancel)
     {
         IJvmProgramHost host = RunWindow?.Console ?? (IJvmProgramHost)new PipedProgramHost(line => OnUi(() => BuildWindow.Append(line)));
         System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
@@ -480,7 +528,7 @@ public sealed partial class ProjectSession
             ? JvmProfiledProgram.ThroughBuild(program.Exited, program.Stop, handoff) : JvmProfiledProgram.Direct(program));
         try
         {
-            Follow(recorded, mine);
+            Follow(recorded, mine, of);
             int exitCode = await program.Exited.WaitAsync(cancel);
             // A build tool's end is not the program's: one that its daemon runs on is waited for until it exits (even
             // after Stop Profiling ended its recording), or until Stop / Rerun cancels this operation.
@@ -509,16 +557,16 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>Makes what a test run is recorded with; the handoff's folder is <see cref="EndProfiledAsync"/>'s to remove.</summary>
-    private ProfiledTests ProfileTests(WorkspaceSnapshot snapshot, JvmModuleKey? module, TestSelector selector, JvmProfilingPreset preset)
+    private ProfiledTests ProfileTests(Worked of, TestSelector selector, JvmProfilingPreset preset)
     {
-        JcmdClient jcmd = ProfilerTool(snapshot, module);
-        string target = SimpleName(selector.ClassName) + (selector.MethodName is { Length: > 0 } method ? "." + method : "");
+        JcmdClient jcmd = ProfilerTool(of.Of.Snapshot, of.Target?.Module);
+        string target = RecordedAs(of, SimpleName(selector.ClassName) + (selector.MethodName is { Length: > 0 } method ? "." + method : ""));
         JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, target, preset);
         return new ProfiledTests(jcmd, recording, JvmPidHandoff.New(recording), new CancellationTokenSource());
     }
 
     /// <summary>Makes a test run's recording the session's, once the build that runs the tests has started.</summary>
-    private void FollowProfiled(ProfiledTests tests, Task build, ProfilerReservation mine)
+    private void FollowProfiled(ProfiledTests tests, Task build, SelectedBuild of, ProfilerReservation mine)
     {
         tests.Session = JvmProfilingSession.Launched(tests.Jcmd, tests.Recording,
             JvmProfiledProgram.ThroughBuild(build, tests.Build.Cancel, tests.Handoff) with
@@ -526,7 +574,7 @@ public sealed partial class ProjectSession
                 NoJvm = $"No recording of {tests.Recording.Target} was written: its build ended without a test JVM to record. The tests did not compile, "
                     + "none was found, or the build runs them inside its own JVM (Surefire's forkCount is 0).",
             });
-        Follow(tests.Session, mine);
+        Follow(tests.Session, mine, of);
     }
 
     /// <summary>Lets go of a test run's recording: the file its JVM wrote where the build has ended, else the recording
@@ -571,7 +619,7 @@ public sealed partial class ProjectSession
 
     /// <summary>Takes a recording as the session's in the place kept for it, its changes told on the window's thread for as
     /// long as it is the newest. The one before it is let go of.</summary>
-    private void Follow(JvmProfilingSession recorded, ProfilerReservation mine)
+    private void Follow(JvmProfilingSession recorded, ProfilerReservation mine, SelectedBuild? of)
     {
         JvmProfilingSession? before;
         lock (profilerGate)
@@ -582,6 +630,7 @@ public sealed partial class ProjectSession
             }
             before = Profiling;
             Profiling = recorded;
+            recordedOf = of;
             profilerReserved = null;
         }
         if (before is not null && (before.Ownership == JvmRecordingOwnership.Attached || before.HasProgramExited))

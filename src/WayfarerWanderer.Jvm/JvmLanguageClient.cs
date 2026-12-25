@@ -24,6 +24,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     internal TimeSpan LongestGivenUp { get; set; } = TimeSpan.FromSeconds(10);
     private readonly ConcurrentDictionary<string, IReadOnlyList<JvmDiagnostic>> diagnostics = new(PathNames.Comparer);
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly string root;
     private WorkspaceSnapshot? snapshot;
     private JvmLanguageConfiguration configuration;
     private JavaFormatterSelection formatterChoice;
@@ -51,6 +52,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         configuration = new(snapshot, language, formatterChoice: this.formatterChoice);
         (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
         sentFormatter = (sentUrl, sentProfile);
+        this.root = root;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         // Servers that never wait for readiness must not leave its failure unobserved.
         ready.Task.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
@@ -84,6 +86,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null) =>
         StartAsync(root, language, null, cancel, snapshot, cacheRoot, formatterChoice, heap);
 
+    /// <summary>Starts the Java server of a folder with linked builds, for all of them.</summary>
+    public static Task<JvmLanguageClient> StartAsync(string root, JavaModels models, CancellationToken cancel, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null)
+    {
+        ArgumentNullException.ThrowIfNull(models);
+        return StartAsync(root, "java", null, cancel, models.Own, cacheRoot, formatterChoice, heap, models);
+    }
+
     /// <param name="root">The project's folder.</param>
     /// <param name="language">The server's language.</param>
     /// <param name="kotlin">For the Kotlin server, by which route it comes by the project's model: never guessed where the project is not known.</param>
@@ -93,7 +102,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <param name="formatterChoice">The Java formatter.</param>
     /// <param name="heap">The Java server's memory.</param>
     internal static async Task<JvmLanguageClient> StartAsync(string root, string language, KotlinStart? kotlin, CancellationToken cancel,
-        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null)
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null, JavaModels? several = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
@@ -117,9 +126,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 PrepareJdtCache(state);
                 DropWorkspaceFromBefore(state);
             }
-            int memory = heap ?? JavaServerHeap.For(snapshot);
+            int memory = heap ?? (several is null ? JavaServerHeap.For(snapshot) : JavaServerHeap.For(several.Snapshots));
             kotlinHome = kotlin?.Install.Home;
-            ProcessStartInfo? start = kotlin?.Install.Connect is null ? JvmLanguageServers.Command(language, root, state, snapshot: snapshot, heap: memory, kotlinHome: kotlinHome) : null;
+            ProcessStartInfo? start = kotlin?.Install.Connect is null ? JvmLanguageServers.Command(language, root, state, snapshot: snapshot, heap: memory, kotlinHome: kotlinHome, all: several?.Snapshots) : null;
             // JDT LS loads Wayfarer's extension, which makes its projects. Without it a Java file is still read by itself.
             string[] bundles = [];
             string? bundleProblem = null;
@@ -130,6 +139,16 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 {
                     bundleProblem = error.Message;
                 }
+            }
+            if (several?.Readying is { } readying) await readying().ConfigureAwait(false);
+            // The command runs code of the builds' own, a Lombok of theirs: none starts by a build that went as the extension was made ready.
+            while (several is not null)
+            {
+                (JavaModels? left, WorkspaceSnapshot? own) = several.Left() ?? throw new OperationCanceledException("The builds that the Java server was to start for are gone.");
+                if (ReferenceEquals(left, several)) break;
+                (several, snapshot) = (left, own);
+                memory = heap ?? (several is null ? JavaServerHeap.For(snapshot) : JavaServerHeap.For(several.Snapshots));
+                start = JvmLanguageServers.Command(language, root, state, snapshot: snapshot, heap: memory, all: several?.Snapshots);
             }
             ILanguageTransport? transport = kotlin?.Install.Connect?.Invoke();
             if (transport is null)
@@ -144,9 +163,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client = new(transport, state, ownsState, stateLock, root, language, snapshot, formatterChoice)
             {
                 BundleProblem = bundleProblem, bundles = bundles, Heap = memory,
-                lombok = language == "java" ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : null,
+                lombok = language != "java" ? null : several is null ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : JdtlsLombok.JarOf(several.Snapshots, JdtlsLombok.Bundled()),
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
+            if (several is not null) client.Take(several);
             // Before it is told anything: what it says of the model from its first word on is heard.
             if (kotlin?.Models is { } models && await client.FollowModelAsync(models, kotlin.Install.Version, cancel, kotlin.Install.Settling, kotlin.Install.FirstLook).ConfigureAwait(false) is { } why) throw new KotlinAnswerNotCurrentException(why);
             if (kotlin is not null) WorkspaceTrust.Check(root);
@@ -535,9 +555,12 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// </summary>
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
-        // A snapshot older than the one it has, of the same project, came late: the newer stands.
-        if (IsOlder(next, snapshot)) return;
-        snapshot = next;
+        lock (modelGate)
+        {
+            // A snapshot older than the one it has, of the same project, came late: the newer stands.
+            if (IsOlder(next, snapshot)) return;
+            (snapshot, linked) = (next, null);
+        }
         // Nothing of it is the Java server's to be told again: a formatter file that now resolves otherwise goes with the
         // next reformat (RefreshFormatterAsync).
         configuration = new(next, language, formatterChoice: formatterChoice);
@@ -586,7 +609,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     public async Task PushConfigurationAsync(JavaFormatterSelection selection, CancellationToken cancel)
     {
         formatterChoice = selection;
-        configuration = new(snapshot, language, formatterChoice: selection);
+        configuration = new(snapshot, language, formatterChoice: selection, folder: linked is null ? null : root);
         (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
         if (language == "java")
         {

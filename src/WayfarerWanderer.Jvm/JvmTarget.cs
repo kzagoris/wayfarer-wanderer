@@ -106,14 +106,24 @@ public sealed record JvmTarget
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(name);
-        IReadOnlyList<JvmModule> called = snapshot.Called(name);
-        if (called.Count == 0 && name is "." or ":") called = [.. snapshot.Modules.Where(module => PathNames.Same(module.Root, snapshot.Root))];
+        IReadOnlyList<JvmModule> called = Called(snapshot, name);
         return called.Count == 0 ? (null, $"Module '{name}' is not in this project.")
             : called.Count > 1 ? (null, $"Which module '{name}' is cannot be told.{WorkspaceSnapshot.Several(called)}")
             : called[0] is { Failed: true } failed ? (null, $"Module '{failed.Name}' could not be read: {failed.Problem}")
             : SharesSelector(snapshot, called[0]) is { } other ? (null, $"Gradle would take '{SelectorOf(snapshot, called[0])}' for module '{called[0].Id}' or for '{other.Id}' ({other.Root}), so it cannot be told which is run.")
             : (called[0], null);
     }
+
+    /// <summary>The modules a name may mean (<see cref="Named"/>).</summary>
+    internal static IReadOnlyList<JvmModule> Called(WorkspaceSnapshot snapshot, string name)
+    {
+        IReadOnlyList<JvmModule> called = snapshot.Called(name);
+        return called.Count == 0 && name is "." or ":" ? [.. snapshot.Modules.Where(module => PathNames.Same(module.Root, snapshot.Root))] : called;
+    }
+
+    /// <summary>Why a module is not what was asked for: the owner that was stated is another than the module's. Null where it is that, and where none was.</summary>
+    private static string? OfAnother(JvmOwnerKey? owner, JvmModule module) => owner is null || SelectionOwners.Same(owner, module.Key.Build.Owner) ? null
+        : $"Module '{module.Name}' was chosen of the build in {LinkAdmission.Shown(Path.GetFileName(owner.Root))}, and this one is another's.";
 
     /// <summary>Another module that Gradle's command line would name as it does this one; null for none, and in every other build.</summary>
     private static JvmModule? SharesSelector(WorkspaceSnapshot snapshot, JvmModule module)
@@ -137,8 +147,9 @@ public sealed record JvmTarget
     private static (JvmTarget? Target, string? WhyNot) ForLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration, bool files, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        if (configuration is { Owner: null, OwnerProblem: { } problem }) return (null, problem);
         (JvmModule? module, string? whyNot) = Named(snapshot, configuration.Module);
-        if (module is null) return (null, whyNot);
+        if (module is null || (whyNot = OfAnother(configuration.Owner, module)) is not null) return (null, whyNot);
         JvmSourceSet? main = SetOf(module, "main"), set = main;
         if (configuration.SourceSet.Length > 0)
         {
@@ -190,9 +201,10 @@ public sealed record JvmTarget
     private static (JvmTarget? Target, string? WhyNot) ForTests(WorkspaceSnapshot snapshot, TestSelector selector, bool files, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(selector);
+        if (selector.Module.Length == 0 && snapshot.Modules.Count > 0 && OfAnother(selector.Owner, snapshot.Modules[0]) is { } another) return (null, another);
         if (selector.Module.Length == 0) return selector.Scope == TestSelectorScope.Module ? (null, null) : (null, "Which module the tests are of is not known, so they cannot be run by themselves.");
         (JvmModule? module, string? whyNot) = Named(snapshot, selector.Module);
-        if (module is null) return (null, whyNot);
+        if (module is null || (whyNot = OfAnother(selector.Owner, module)) is not null) return (null, whyNot);
         JvmSourceSet? usual = SetOf(module, "test"), chosen = null;
         IReadOnlyList<string> classes = selector.Scope switch
         {
@@ -246,14 +258,32 @@ public sealed record JvmTarget
 
     /// <summary>The configuration saved for the main class that is about to run, by whichever name of its module it was saved: one that
     /// names no source set runs of the set wanted, and one that names another is another class's. Where no set is wanted, those saved
-    /// for more than one set are none of them chosen.</summary>
-    public static JvmLaunchConfiguration? Saved(IEnumerable<JvmLaunchConfiguration> saved, WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted)
+    /// for more than one set are none of them chosen. One saved for another owner's module is another class's too.</summary>
+    public static JvmLaunchConfiguration? Saved(IEnumerable<JvmLaunchConfiguration> saved, WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted) => Saved(saved, snapshot, wanted, (LinkedWorkspace?)null);
+
+    /// <summary>As <see cref="Saved(IEnumerable{JvmLaunchConfiguration}, WorkspaceSnapshot, JvmLaunchConfiguration)"/>, among all the builds of an opened folder: one saved before an
+    /// owner could be named is the wanted one's only where no other build may be meant.</summary>
+    public static JvmLaunchConfiguration? Saved(IEnumerable<JvmLaunchConfiguration> saved, WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted, LinkedImports linked)
+    {
+        ArgumentNullException.ThrowIfNull(linked);
+        return Saved(saved, snapshot, wanted, linked.View);
+    }
+
+    /// <summary>As <see cref="Saved(IEnumerable{JvmLaunchConfiguration}, WorkspaceSnapshot, JvmLaunchConfiguration)"/>, in a folder that builds may be linked in: one saved
+    /// before an owner could be named is the wanted one's where that alone has its module and class, and it is given with the owner that was wanted.</summary>
+    internal static JvmLaunchConfiguration? Saved(IEnumerable<JvmLaunchConfiguration> saved, WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted, LinkedWorkspace? workspace)
     {
         ArgumentNullException.ThrowIfNull(saved);
         ArgumentNullException.ThrowIfNull(wanted);
         JvmModuleKey? of = Named(snapshot, wanted.Module).Module?.Key;
+        JvmOwnerKey? owner = wanted.Owner ?? of?.Build.Owner;
+        WorkspaceSlice? slice = workspace is null || !SelectionOwners.IsLinked(workspace) ? null : SelectionOwners.SliceOf(workspace, wanted.Owner, snapshot);
+        bool IsOwners(JvmLaunchConfiguration item) => item.Owner is not null ? SelectionOwners.Same(item.Owner, slice?.Key ?? owner)
+            : item.OwnerProblem is null && (workspace is not null && SelectionOwners.IsLinked(workspace) ? slice is not null && ReferenceEquals(SelectionOwners.OfLaunch(workspace, item).Slice, slice)
+                : wanted.Owner is null || SelectionOwners.Same(wanted.Owner, of?.Build.Owner));
         JvmLaunchConfiguration[] same = [.. saved.Where(item => item.MainClass == wanted.MainClass
-            && (item.Module == wanted.Module || of is not null && Named(snapshot, item.Module).Module?.Key == of))];
+            && (item.Module == wanted.Module || of is not null && Named(snapshot, item.Module).Module?.Key == of) && IsOwners(item))
+            .Select(item => item.Owner is null && wanted.Owner is not null ? item with { Owner = wanted.Owner } : item)];
         if (same.FirstOrDefault(item => item.SourceSet == wanted.SourceSet) is { } its) return its;
         if (wanted.SourceSet.Length == 0) return same.Select(item => item.SourceSet).Distinct(StringComparer.Ordinal).Count() == 1 ? same[0] : null;
         return same.FirstOrDefault(item => item.SourceSet.Length == 0) is { } any ? any with { SourceSet = wanted.SourceSet } : null;
@@ -390,7 +420,7 @@ public sealed record JvmTarget
 
     /// <summary>A module's selector (<see cref="Selector"/>): in Gradle as the build says it of a task that compiles the module, and where it
     /// says none, by the module's id, which is its path in the tree of builds too.</summary>
-    private static string SelectorOf(WorkspaceSnapshot snapshot, JvmModule module)
+    internal static string SelectorOf(WorkspaceSnapshot snapshot, JvmModule module)
     {
         if (snapshot.BuildSystem != JvmBuildSystem.Gradle) return module.Id;
         if (module.Compilations.FirstOrDefault(one => one.Selector is not null)?.Selector is { } task) return task.LastIndexOf(':') is > 0 and var end ? task[1..end] : ":";

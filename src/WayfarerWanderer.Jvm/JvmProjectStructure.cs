@@ -64,6 +64,14 @@ public static class JvmProjectStructure
     public static bool IsIdea(string root, WorkspaceSnapshot? snapshot) =>
         snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
 
+    /// <summary>The files and folders an edit of an IntelliJ project writes in: its settings, its libraries and its modules' files. None for a project of another build system.</summary>
+    public static IReadOnlyList<string> IdeaFiles(WorkspaceSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        string settings = Path.Combine(snapshot.Root, ".idea");
+        return snapshot.BuildSystem != JvmBuildSystem.Idea ? [] : [settings, Path.Combine(settings, "misc.xml"), Path.Combine(settings, "libraries"), .. snapshot.Modules.Select(ImlOf)];
+    }
+
     /// <summary>The module file an IntelliJ module is kept in.</summary>
     public static string ImlOf(JvmModule module) => Path.Combine(module.Root, module.Name + ".iml");
 

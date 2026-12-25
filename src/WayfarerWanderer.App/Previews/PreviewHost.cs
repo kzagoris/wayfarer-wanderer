@@ -23,6 +23,7 @@ public class PreviewHost<TRequest> : IDisposable
     private readonly string hungWords;
     private IPreviewTransport<TRequest>? live;
     private PreviewTarget? drawing;
+    private WorkspaceTrust.TrustWatch? trust;
     private DispatcherTimer? hung;
     private int newest;
     private bool disposed;
@@ -64,12 +65,19 @@ public class PreviewHost<TRequest> : IDisposable
         {
             return "The window is closing";
         }
-        if (live is null || drawing?.Serves(target) != true)
+        if (live is null || drawing?.Serves(target) != true || !SameTrust(target) || trust?.IsLost == true)
         {
             Restart();
+            // From before it is asked whether it may start.
+            if (target.Trusted.Count > 0)
+            {
+                trust = WorkspaceTrust.Watch([.. target.Trusted]);
+                WorkspaceTrust.Changed += OnTrustChanged;
+            }
             (IPreviewTransport<TRequest>? transport, string? whyNot) = Connect(target);
             if (transport is null)
             {
+                Unwatch();
                 return whyNot ?? "The preview could not start";
             }
             Started++;
@@ -79,6 +87,12 @@ public class PreviewHost<TRequest> : IDisposable
             transport.Ended += OnEnded;
         }
         newest = request.Sequence;
+        if (trust?.IsLost == true)
+        {
+            // It went as the previewer started.
+            Restart();
+            return TrustLost;
+        }
         live.Send(request);
         WatchForHang();
         return null;
@@ -88,6 +102,7 @@ public class PreviewHost<TRequest> : IDisposable
     /// again).</summary>
     public void Restart()
     {
+        Unwatch();
         hung?.Stop();
         if (live is not { } stopping)
         {
@@ -105,6 +120,30 @@ public class PreviewHost<TRequest> : IDisposable
         Restart();
         disposed = true;
         GC.SuppressFinalize(this);
+    }
+
+    private const string TrustLost = "Trust in the linked build was taken back, so its preview was stopped";
+
+    private bool SameTrust(PreviewTarget target) => drawing!.Trusted.SequenceEqual(target.Trusted, PathNames.Comparer);
+
+    private void Unwatch()
+    {
+        if (trust is null) return;
+        WorkspaceTrust.Changed -= OnTrustChanged;
+        trust.Dispose();
+        trust = null;
+    }
+
+    // Lost at any moment since the previewer was started, given again since or not.
+    private void OnTrustChanged(object? sender, EventArgs e)
+    {
+        if (trust is not { IsLost: true } lost) return;
+        UiThread.Post(() =>
+        {
+            if (trust != lost || live is null) return;
+            Restart();
+            Stopped?.Invoke(this, TrustLost);
+        });
     }
 
     private void WatchForHang()

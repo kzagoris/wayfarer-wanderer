@@ -436,7 +436,7 @@ public sealed partial class EditorWindow
         }
         if (savedKotlin)
         {
-            RefreshLanguageClasses(forceCompile: true);
+            RefreshLanguageClasses(forceCompile: true, saved: true);
         }
         return null;
     }
