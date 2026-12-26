@@ -224,6 +224,20 @@ public sealed class KotlinExportWritingTests
         Assert.Equal([export.File], Directory.GetFiles(export.Folder));
     });
 
+    /// <summary>An import that finds the same model as its file is written takes nothing from it: the file is written, and is the newest.</summary>
+    [Fact]
+    public Task AnImportThatFindsTheSameModelLeavesTheFileToBeWritten() => InAsync(async project =>
+    {
+        using KotlinWorkspaceExport export = new(project.Root, project.Exports);
+        WorkspaceImportSession.ModelHold hold = await project.ImportAsync("late");
+        long taken = project.Session.Taken;
+        export.Replacing = _ => project.Session.RefreshAsync(project.Root, Cancel).GetAwaiter().GetResult();
+        KotlinWritten late = await export.WriteAsync(hold, cancel: Cancel);
+        Assert.Equal((true, 1L, null), (late.Written, late.Revision, late.Why));
+        Assert.Equal((taken + 1, true), (project.Session.Taken, project.Session.Hold()!.IsSame(hold)));
+        Assert.Equal(["g:late:1"], Libraries(export));
+    });
+
     /// <summary>What becomes of the session while a file is written is asked at the last moment before it takes the other's place, whatever it is by then again.</summary>
     [Theory]
     [InlineData("another import accepted", Newer)]
@@ -244,7 +258,11 @@ public sealed class KotlinExportWritingTests
         {
             switch (what)
             {
-                case "another import accepted": project.Session.RefreshAsync(project.Root, Cancel).GetAwaiter().GetResult(); break;
+                case "another import accepted":
+                    // To another model: one that finds the same leaves the hold (AnImportThatFindsTheSameModelLeavesTheFileToBeWritten).
+                    project.Models.As = snapshot => snapshot with { AndroidVariant = "other" };
+                    project.Session.RefreshAsync(project.Root, Cancel).GetAwaiter().GetResult();
+                    break;
                 case "untrusted": WorkspaceTrust.TakeBack(project.Root); break;
                 case "untrusted and trusted again":
                     WorkspaceTrust.TakeBack(project.Root);
@@ -483,7 +501,10 @@ public sealed class KotlinExportWritingTests
         await using (JvmLanguageSession session = new(project.Root, "", null, (_, _) => throw new InvalidOperationException(), _ => null, _ => null, project.Session) { KotlinServer = stand.Install })
         await using (JvmLanguageClient client = await session.StartKotlinAsync(null, Cancel))
         {
+            // The very model it has, with the same on disk, is not told to it; another is.
             Assert.False(await session.ReloadKotlinAsync(client, next, Cancel));
+            Assert.Equal(0, stand.Asked("intellij/reloadWorkspace"));
+            Assert.False(await session.ReloadKotlinAsync(client, (await project.ImportAsync("best")).Snapshot, Cancel));
             string folder = new Uri(KotlinStandIn.FolderIn(stand.Options(0)[0])!).AbsoluteUri;
             Is($$$$"""{"jsonrpc":"2.0","id":2,"method":"intellij/reloadWorkspace","params":{"initializationOptions":{"bundles":[],"projects":[{"type":"json","path":"{{{{folder}}}}"}]}}}""", Of(stand.Server(0).Sent[2]));
         }

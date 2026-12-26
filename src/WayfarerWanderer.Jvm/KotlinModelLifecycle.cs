@@ -41,6 +41,17 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     /// <summary>A model that was written, what tells its bytes from others, and the builds it is of.</summary>
     private sealed record Told(long Revision, string Print, string? Note, IReadOnlyList<string> Gaps, string? LeftOut, WorkspaceHold Of);
 
+    /// <summary>What the model in the file was made of.</summary>
+    /// <param name="Of">The models of the builds.</param>
+    /// <param name="Classes">The classes of other languages.</param>
+    /// <param name="Disk">What the disk had before it was made.</param>
+    /// <param name="Trust">The trust of the builds' folders since before that.</param>
+    private sealed record Source(WorkspaceHold Of, IReadOnlyDictionary<JvmSourceSetKey, string>? Classes, WorkspaceDisk Disk, WorkspaceTrust.TrustWatch Trust)
+    {
+        public bool IsOf(WorkspaceHold hold, IReadOnlyDictionary<JvmSourceSetKey, string>? classes) => Of.IsSame(hold) && (Classes?.Count ?? 0) == (classes?.Count ?? 0)
+            && (Classes is null || Classes.All(one => classes!.TryGetValue(one.Key, out string? folder) && folder == one.Value));
+    }
+
     private readonly Lock gate = new();
     private readonly SemaphoreSlim turn = new(1);
     private readonly CancellationTokenSource stop = new();
@@ -63,6 +74,9 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     // A server whose model is current has what is in the file.
     private KotlinWorkspaceExport? export;
     private Told? file, taken;
+
+    /// <summary>What the file was made of; null where it is none, or one that was put back, which says nothing of the disk.</summary>
+    private Source? source;
     private IReadOnlyList<JvmGenerator> awaited = [];
     private string? refused;
 
@@ -89,6 +103,9 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         }
     }
 
+    /// <summary>Whether a build of the model last given was read again since that was taken hold of, if only to be found the same: what is on disk of it may be another.</summary>
+    public bool IsReadSince { get { WorkspaceHold? hold; lock (gate) hold = given?.Hold; return hold?.Owners.Any(owner => owner.IsReadSince) == true; } }
+
     /// <summary>Whether a build of the model last given was unlinked, is in conflict or lost its trust since: the model without it is to be given at once.</summary>
     public bool HasGone { get { WorkspaceHold? hold; lock (gate) hold = given?.Hold; return hold is { HasGone: true }; } }
 
@@ -114,6 +131,15 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
     /// <summary>Told as a model is in the file and a server is about to be asked to read it, before the last look at whether the project is trusted, or to be started with it, after that look; for tests.</summary>
     internal Action? Asking { get; set; }
 
+    /// <summary>How often a server was asked to read a model, as it started or as it ran; for tests.</summary>
+    internal long Requests => Interlocked.Read(ref asks);
+
+    /// <summary>Told each time the server's modules are worked out of the models, on any thread; for tests.</summary>
+    internal Action? Projected { get; set; }
+
+    /// <summary>Told each time it is looked at what the disk has, on any thread; for tests.</summary>
+    internal Action? Looked { get; set; }
+
     /// <summary>Waited for before a model is written, as for one that takes long to be made; for tests.</summary>
     internal Func<Task>? Writing { get; set; }
 
@@ -136,6 +162,9 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             if (isNew && !stop.IsCancellationRequested) Changed?.Invoke();
         };
     }
+
+    /// <summary>With the gate held and nothing under way: whether the last model asked for did not come to be the server's, or the file's where none runs.</summary>
+    private bool IsShort => shortfall is not null || problem is not null || server is not null && inForce != asked;
 
     private static string? Words(string? why) => why is null ? null : TextCuts.To(Secrets.WithoutAny(why), MostWords);
 
@@ -172,7 +201,8 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         {
             WorkspaceHold? newest = given?.Hold;
             if (hold is not null ? newest is not null && hold.IsBefore(newest) : isLate || !ReferenceEquals(newest, last)) return;
-            if (hold is not null && caught is { } had && had.IsSame(hold) && newest is not null && newest.IsSame(hold))
+            // Read again since, its disk may be another; and one that could not be given was not caught up with.
+            if (hold is not null && caught is { } had && had.IsSame(hold) && !had.Owners.Any(owner => owner.IsReadSince) && newest is not null && newest.IsSame(hold) && (working > 0 || !IsShort))
             {
                 isCaught = true;
                 if (!isCatchingUp) caught = null;
@@ -192,7 +222,12 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         if (revision == 0)
         {
             mine.Dispose();
-            if (isCaught) await WhenIdleAsync(cancel).ConfigureAwait(false);
+            if (!isCaught) return State;
+            await WhenIdleAsync(cancel).ConfigureAwait(false);
+            bool isAgain;
+            lock (gate) isAgain = !isCatchingUp && !closed && IsShort;
+            // It failed as this waited for it.
+            if (isAgain) return await GiveAsync(hold, classes, false, cancel).ConfigureAwait(false);
             return State;
         }
         Stop(before);
@@ -251,7 +286,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         CancellationTokenSource mine = CancellationTokenSource.CreateLinkedTokenSource(cancel, stop.Token);
         Task run = InTurnAsync(async () =>
         {
-            if (!awaited.Any(one => Directory.Exists(one.Path) || File.Exists(one.Path))) return;
+            if (!awaited.Any(IsThere)) return;
             long revision = 0;
             (WorkspaceHold Hold, IReadOnlyDictionary<JvmSourceSetKey, string>? Classes)? last = null;
             Set(() =>
@@ -268,6 +303,11 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         await run.WaitAsync(cancel).ConfigureAwait(false);
         return State;
     }
+
+    private static bool IsThere(JvmGenerator one) => Directory.Exists(one.Path) || File.Exists(one.Path);
+
+    /// <summary>With the turn: what the file is made of from here on; null for nothing that is known.</summary>
+    private void Made(Source? now) => Interlocked.Exchange(ref source, now)?.Trust.Dispose();
 
     private bool IsLast(long revision) { lock (gate) return !closed && asked == revision; }
 
@@ -314,13 +354,15 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         LetGoneGo(asking);
         Told? put = null;
         bool isKnown = false;
+        WorkspaceDisk? disk = null;
+        WorkspaceTrust.TrustWatch? trust = null;
         // With all written and nothing in the file yet: from here on it is put there and asked for, or neither.
         string? WhyNot(KotlinWritten made, string print)
         {
             if (!IsLast(revision)) return GivenUp;
             Told next = new(revision, print, made.Why, Gaps(made.Projection), made.Projection is { } projected ? KotlinLeftOutWords.Of(projected.Gaps) : null, hold!);
             awaited = made.Projection?.Awaited ?? [];
-            if (isKnown = isAgain && IsKnown(next, asking)) return None;
+            if (isKnown = IsKnown(next, asking, isAgain ? null : disk)) return None;
             lock (gate) asking = server;
             asking?.Changing();
             put = next;
@@ -332,12 +374,35 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             {
                 if (Writing is { } slow) await slow().ConfigureAwait(false);
                 export ??= make();
+                export.Projected = Projected;
                 why = Secure();
                 if (why is null)
                 {
+                    WorkspaceSnapshot[] builds = [.. hold!.Owners.Select(owner => owner.Snapshot)];
+                    trust = WorkspaceTrust.Watch([.. builds.Select(build => build.Root)]);
+                    Looked?.Invoke();
+                    // Before anything is read for the workspace: what is written meanwhile is another disk the next time.
+                    disk = WorkspaceDisk.Read(builds, classes, cancel, forKotlin: true);
+                    // The very models on the very disk come to the very file, unless what it waits for came.
+                    if (!isAgain && file is { } there && source is { } last && last.IsOf(hold, classes) && !awaited.Any(IsThere))
+                    {
+                        if (!IsLast(revision)) return;
+                        if (IsKnown(there with { Revision = revision, Of = hold }, asking, disk))
+                        {
+                            Made(new(hold, classes, disk, trust));
+                            trust = null;
+                            return;
+                        }
+                    }
                     KotlinWritten made = await export.WriteAsync(hold!, classes, WhyNot, cancel).ConfigureAwait(false);
-                    if (isKnown) return;
-                    if (made.Written) file = put;
+                    if (isKnown && isAgain) return;
+                    if (isKnown || made.Written)
+                    {
+                        if (!isKnown) file = put;
+                        Made(new(hold, classes, disk, trust));
+                        trust = null;
+                        if (isKnown) return;
+                    }
                     // That a linked build is not trusted is no word on the project.
                     else why = made.Why == Untrusted && hold!.Over == HoldEnd.None ? Behind : made.Why ?? None;
                 }
@@ -347,6 +412,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             {
                 why = "The Kotlin server's workspace could not be written: " + Secrets.WithoutAny(error.Message);
             }
+            finally { trust?.Dispose(); }
         }
         if (why is null && asking is not null) Asking?.Invoke();
         // It gives way to the one that waits, but where it is in the file: that the server may have read already.
@@ -379,16 +445,25 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
 
     /// <summary>Whether a model written again is not to be put in the file, as its bytes are no others: those there, which are of the new revision too, or those the server
     /// refused, in whose place the ones it took are there.</summary>
-    private bool IsKnown(Told next, KotlinServerModel? asking)
+    /// <param name="disk">What the disk has now, which is to be what it had as the file was made: the server would read its files and jars again. Null after a build of ours, for which the
+    /// server is asked only where the bytes are others, as it was told of what it waited for.</param>
+    private bool IsKnown(Told next, KotlinServerModel? asking, WorkspaceDisk? disk)
     {
         if (file is not { } there || export!.Print() != there.Print) return false;
-        if (next.Print == refused && next.Print != there.Print) return there == taken;
+        if (disk is not null)
+        {
+            // Nor where a build went or lost its trust since, though it be back, and only of a server that has it now. What it refused it is asked again.
+            if (source is not { } last || !disk.IsSame(last.Disk) || last.Trust.IsLost || last.Of.HasGone || asking is { IsCurrent: false } || next.Print != there.Print
+                || next.Of.Put(static () => { }) != HoldEnd.None) return false;
+        }
+        else if (next.Print == refused && next.Print != there.Print) return there == taken;
         if (next.Print != there.Print || asking is not null && there != taken) return false;
         if (there == taken) taken = next;
         file = next;
         Set(() =>
         {
             if (inForce == there.Revision) (inForce, shortfall) = (next.Revision, null);
+            else if (disk is not null && asking is null) (shortfall, problem) = (null, null);
         });
         return true;
     }
@@ -480,6 +555,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         restoredFor = revision;
         if (there != good.Print)
         {
+            Made(null);
             asking.Changing();
             if (export!.PutBack(good.Print) is { } failed)
             {
@@ -529,6 +605,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         asking?.Changing();
         export?.Withdraw();
         file = null;
+        Made(null);
     }
 
     /// <summary>Takes away what is of a build that is none of the workspace's any more, in the file or kept to be put back: neither is for a server then, though the builds that
@@ -752,6 +829,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
         waits.TrySetResult();
         // What has the turn ends by that. Should it not, what it writes goes as it ends.
         await turn.WaitAsync(LongestClose, CancellationToken.None).ConfigureAwait(false);
+        Made(null);
         export?.Dispose();
     }
 }

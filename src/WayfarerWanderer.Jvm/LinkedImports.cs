@@ -451,6 +451,9 @@ public sealed class LinkedImports : IAsyncDisposable
 
     internal Action<int>? Merging { get; set; }
 
+    /// <summary>For tests: has a link read again as its build files were written, in its own time.</summary>
+    internal Func<Func<Task>, Task>? Rereading { get; set; }
+
     /// <summary>For tests: run before the imports of links are begun, which can be seen by then.</summary>
     internal Action? Dispatching { get; set; }
 
@@ -516,7 +519,9 @@ public sealed class LinkedImports : IAsyncDisposable
 
     /// <summary>Imports the opened folder's own build, as <see cref="WorkspaceImportSession.RefreshAsync(string, CancellationToken)"/> does. Null,
     /// and nothing asked, for a container (<see cref="IsContainer"/>), which is looked at anew.</summary>
-    public async Task<WorkspaceSnapshot?> ImportAsync(CancellationToken cancellationToken = default)
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <param name="isForWritten">Whether its build files were written, and nothing else asks: null too, and nothing asked, where an import accepted since has read them.</param>
+    public async Task<WorkspaceSnapshot?> ImportAsync(CancellationToken cancellationToken = default, bool isForWritten = false)
     {
         bool returned = FolderTrusted();
         // Another window may have changed the list. With no link in either there is none to read.
@@ -528,7 +533,7 @@ public sealed class LinkedImports : IAsyncDisposable
             return null;
         }
         LeaseOwn();
-        Task<WorkspaceSnapshot?> own = Own.RefreshAsync(root, cancellationToken);
+        Task<WorkspaceSnapshot?> own = isForWritten ? Own.RefreshWrittenAsync(root, cancellationToken) : Own.RefreshAsync(root, cancellationToken);
         Import(added);
         if (returned)
         {
@@ -1211,7 +1216,8 @@ public sealed class LinkedImports : IAsyncDisposable
     /// <param name="again">Whether one that has a session is imported again.</param>
     /// <param name="asked">Stops it.</param>
     /// <param name="cancel">What cancels it, where it was counted as importing already (<see cref="Import"/>); null where neither was done yet.</param>
-    private async Task ImportedAsync(Link link, bool again, CancellationToken asked, CancellationToken? cancel = null)
+    /// <param name="isForWritten">Whether its build files were written, and nothing else asks.</param>
+    private async Task ImportedAsync(Link link, bool again, CancellationToken asked, CancellationToken? cancel = null, bool isForWritten = false)
     {
         CancellationToken cancelled;
         lock (gate)
@@ -1238,7 +1244,7 @@ public sealed class LinkedImports : IAsyncDisposable
             {
                 if (again)
                 {
-                    await session.RefreshAsync(link.Root, stop).ConfigureAwait(false);
+                    await (isForWritten ? session.RefreshWrittenAsync(link.Root, stop) : session.RefreshAsync(link.Root, stop)).ConfigureAwait(false);
                 }
                 return;
             }
@@ -1321,6 +1327,65 @@ public sealed class LinkedImports : IAsyncDisposable
             IEnumerable<SelectedBuild> linkedOnes = now.Slices.Where(slice => slice is { Place: not LinkedWorkspace.OwnPlace, Snapshot: not null }).Select(slice => Of(now, slice));
             return Snapshot is { } own ? [OwnBuild(now, own), .. linkedOnes] : [.. linkedOnes];
         }
+    }
+
+    /// <summary>The imports accepted so far, of the opened folder's own build and of each linked one: others once one of them is read again, though its model is the same.</summary>
+    public ImportsTaken Taken
+    {
+        get
+        {
+            lock (gate)
+            {
+                return new([Own, .. links.Select(link => link.Session).OfType<WorkspaceImportSession>()]);
+            }
+        }
+    }
+
+    /// <summary>For tests: done once every model accepted by now is in its cache file, or was not put there. A folder closed before that has them read again, as nothing is written for one that is closed.</summary>
+    internal Task WhenWrittenAsync() => Task.WhenAll([Own.WhenWrittenAsync(), .. Sessions().Select(session => session.WhenWrittenAsync())]);
+
+    /// <summary>The same of the linked builds alone.</summary>
+    public ImportsTaken LinksTaken
+    {
+        get
+        {
+            lock (gate)
+            {
+                return new([.. links.Select(link => link.Session).OfType<WorkspaceImportSession>()]);
+            }
+        }
+    }
+
+    /// <summary>Whether a linked build's session has a model that is not shown yet: <see cref="LinksChanged"/> tells of it once it is.</summary>
+    public bool IsMerging
+    {
+        get
+        {
+            lock (gate)
+            {
+                return links.Any(link => link.Session?.State.Current is { } has && view.At(link.Place)?.Own.Snapshot is { } shown && !ReferenceEquals(has, shown));
+            }
+        }
+    }
+
+    /// <summary>The same of one linked build alone; null where it is not linked now, or was never read.</summary>
+    public ImportsTaken? TakenOf(JvmOwnerKey owner)
+    {
+        lock (gate)
+        {
+            return LinkAt(owner)?.Session is { } session ? new([session]) : null;
+        }
+    }
+
+    /// <summary>Whether a build file of one of the builds is another than when its model was last imported, whether that import made the model or found it again. It reads the disk.</summary>
+    public bool HaveInputsChanged(WorkspaceSnapshot model)
+    {
+        WorkspaceImportSession[] sessions;
+        lock (gate)
+        {
+            sessions = [Own, .. links.Select(link => link.Session).OfType<WorkspaceImportSession>()];
+        }
+        return BuildInputWatcher.HaveChanged(model, sessions.Select(session => session.InputsOf(model)).FirstOrDefault(read => read is not null));
     }
 
     /// <summary>The build a selection is of as things stand, waiting for nothing, or why there is none; neither where the opened folder is yet to be imported and nothing is linked.</summary>
@@ -1582,7 +1647,11 @@ public sealed class LinkedImports : IAsyncDisposable
             Ended(link, made, turn, ending);
         };
         // Off the thread it is told on: the session tells nothing else meanwhile, and closing it waits.
-        made.InputsChanged += () => _ = Task.Run(() => ImportedAsync(link, again: true, lifetime.Token));
+        made.InputsChanged += () =>
+        {
+            Func<Task> read = () => ImportedAsync(link, again: true, lifetime.Token, isForWritten: true);
+            _ = Task.Run(() => Rereading is { } rereading ? rereading(read) : read());
+        };
         Made?.Invoke(made);
         return made;
     }
@@ -1825,6 +1894,12 @@ public sealed class LinkedImports : IAsyncDisposable
             }
             else if (isLast && ending.Outcome == ImportOutcome.Cancelled && view.At(link?.Place ?? LinkedWorkspace.OwnPlace)?.Own is { Health.State: not SliceState.Untrusted } slice)
             {
+                if (session.IsDirty && session.KeepsFreshness?.Invoke() == true && course.Before is null or { State: SliceState.Current or SliceState.Retained })
+                {
+                    // Its build files were written, which nobody has read: the model is older than they are, whoever stopped the import.
+                    course.Before = null;
+                    return true;
+                }
                 course.Before ??= slice.Health;
                 return !course.IsCancelledAlone;
             }

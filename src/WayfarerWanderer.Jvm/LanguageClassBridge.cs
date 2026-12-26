@@ -26,6 +26,16 @@ public sealed class LanguageClassBridge : IDisposable
     private JvmLanguageClient? givenTo;
     private string? givenFolder;
 
+    /// <summary>The model whose classes were last compiled, or found compiled, without a failure; null after one.</summary>
+    private WorkspaceSnapshot? compiledOf;
+    private bool hasFailed;
+
+    /// <summary>The class files that were found to be as they were copied, or to be Java's own, each with its stamp then.</summary>
+    private Dictionary<string, (long Written, long Length, bool IsOther)> asCopied = new(PathNames.Comparer);
+
+    /// <summary>How many class files are remembered; for tests.</summary>
+    internal int Known => asCopied.Count;
+
     public LanguageClassBridge(JvmBuild? build = null, string? cacheRoot = null)
     {
         this.build = build ?? new JvmBuild();
@@ -118,10 +128,12 @@ public sealed class LanguageClassBridge : IDisposable
     /// by another without its sets.</param>
     /// <param name="beside">Whether the server has the projects of several builds, this one of them: only its own classes are given then, and only where the
     /// server has not those very ones.</param>
+    /// <param name="isReload">Whether a compile is forced only for a project that was read again: none runs then for the very model whose classes there are, with its sources, build files and
+    /// what it was compiled against as they were and the classes of other languages those that were copied: a build outside the IDE makes others.</param>
     /// <param name="compiled">Told once nothing more is compiled, before the server is waited for.</param>
     public async Task<IReadOnlyList<string>> RefreshAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot,
         Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false, Func<WorkspaceSnapshot?>? now = null,
-        bool beside = false, Action? compiled = null)
+        bool beside = false, Action? compiled = null, bool isReload = false)
     {
         if (!Applies(snapshot)) return [];
         if (java.BundleProblem is { } problem) throw new InvalidOperationException("Java cannot see other languages' classes: " + problem);
@@ -132,16 +144,26 @@ public sealed class LanguageClassBridge : IDisposable
             if (parts.Length == 0) return [];
             (string fingerprint, DateTime newestInputUtc) = ComputeInputFingerprint(snapshot, parts, cancel);
             string stampPath = Path.Combine(state, "stamp.txt");
-            (string? cachedFingerprint, string? cachedFolder) = ReadStamp(stampPath);
+            (string? cachedFingerprint, string? cachedFolder, string? cachedReads) = ReadStamp(stampPath);
 
             string? folder = null;
             InvalidOperationException? failed = null;
+            (IReadOnlyCollection<string> given, IReadOnlyCollection<string> made) reads = ReadBy(snapshot, parts, cancel);
+            // As it is before anything is compiled: what is written meanwhile is another the next time.
+            WorkspaceDisk readBefore = WorkspaceDisk.OfFiles(reads.given, cancel);
+            string PrintNow() => PrintOf(readBefore, WorkspaceDisk.OfFiles(reads.made, cancel));
+            // A link is read again with nothing forced.
+            if ((isReload || beside) && !hasFailed && ReferenceEquals(compiledOf, snapshot))
+                forceCompile = forceCompile && !isReload || cachedFolder is not null
+                    && !(cachedReads is { Length: > 0 } && cachedReads == PrintNow() && await AreAsCopiedAsync(parts, cachedFolder, cancel).ConfigureAwait(false));
             if (!forceCompile && cachedFingerprint == fingerprint && cachedFolder is not null && Directory.Exists(cachedFolder))
             {
                 folder = cachedFolder;
             }
             else
             {
+                // Until this one made what it is to.
+                (compiledOf, hasFailed) = (null, true);
                 // Skip the build when no previous stamp flagged an input change and the build's output already holds
                 // compiled classes newer than every source and build file.
                 bool alreadyFresh = !forceCompile && cachedFingerprint is null
@@ -156,6 +178,7 @@ public sealed class LanguageClassBridge : IDisposable
 
                 long next = Interlocked.Increment(ref generation);
                 folder = Path.Combine(state, next.ToString(CultureInfo.InvariantCulture));
+                asCopied.Clear();
                 for (int index = 0; index < parts.Length; index++)
                 {
                     // The copy keeps only classes that no Java was compiled to: those the server makes itself.
@@ -173,8 +196,10 @@ public sealed class LanguageClassBridge : IDisposable
                     }
                 }
                 // After a failure the next refresh tries again.
-                if (failed is null) WriteStamp(stampPath, fingerprint, folder);
+                if (failed is null) WriteStamp(stampPath, fingerprint, folder, alreadyFresh ? "" : PrintNow());
+                hasFailed = failed is not null;
             }
+            compiledOf = hasFailed ? null : snapshot;
             Dictionary<JvmSourceSetKey, string> given = [];
             List<string> attached = [];
             for (int index = 0; index < parts.Length; index++)
@@ -283,6 +308,93 @@ public sealed class LanguageClassBridge : IDisposable
         return (hash, newest);
     }
 
+    /// <summary>What the compile of the main sets reads beside their own sources: what is there before it, and what it makes itself on the way, of the other sets of the build that they are compiled against.</summary>
+    private static (IReadOnlyCollection<string> Given, IReadOnlyCollection<string> Made) ReadBy(WorkspaceSnapshot snapshot, Part[] parts, CancellationToken cancel)
+    {
+        HashSet<string> given = new(PathNames.Comparer), made = new(PathNames.Comparer);
+        Dictionary<JvmSourceSetKey, Part> sets = [];
+        foreach (JvmModule module in snapshot.Modules)
+            foreach (JvmSourceSet set in module.SourceSets) sets.TryAdd(set.Key, new(module, set));
+        Queue<Part> left = new(parts.Where(part => part.Set.Name == "main"));
+        HashSet<JvmSourceSetKey> own = [.. left.Select(part => part.Set.Key)], seen = [.. own];
+        while (left.TryDequeue(out Part? part))
+        {
+            cancel.ThrowIfCancellationRequested();
+            foreach (JvmReference used in snapshot.Queries.References(part.Set.Key, "compile"))
+            {
+                JvmSourceSetKey[] of = used.Set is { } key ? [key] : [.. used.Candidates];
+                (of.Length == 0 ? given : made).Add(used.Entry.Path);
+                foreach (JvmSourceSetKey other in of)
+                    if (sets.TryGetValue(other, out Part? next) && seen.Add(other)) left.Enqueue(next);
+            }
+            JvmCompilation[] compilations = [.. part.Module.Compilations.Where(one => one.Sets.Contains(part.Set.Key))];
+            foreach (JvmCompilation compilation in compilations) given.UnionWith(compilation.Kotlin?.PluginClasspath ?? []);
+            given.UnionWith(part.Set.Compiler?.ProcessorPath ?? []);
+            foreach (string? home in compilations.SelectMany(one => new[] { one.Jdk?.Home, one.Kotlin?.JdkHome }).Append(part.Set.Jdk?.Home).Append(part.Module.CompileToolchain.Home))
+                if (home is { Length: > 0 }) given.Add(Path.Combine(home, "release"));
+            // The sources of the sets that are copied are looked at by themselves (ComputeInputFingerprint).
+            if (own.Contains(part.Set.Key)) continue;
+            foreach (JvmSourceRoot root in part.Set.Roots)
+                if (root.Kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources)) (root.Kind == JvmSourceKind.Generated ? made : given).Add(root.Path);
+            given.UnionWith(part.Set.Languages.SelectMany(language => language.Folders));
+        }
+        given.ExceptWith(made);
+        return (given, made);
+    }
+
+    /// <summary>What stands for what a compile read; empty where that is not known, which is the same as nothing.</summary>
+    private static string PrintOf(WorkspaceDisk given, WorkspaceDisk made) =>
+        given.Doubt is null && made.Doubt is null ? string.Create(CultureInfo.InvariantCulture, $"{given.Print:x}-{given.Files}-{made.Print:x}-{made.Files}") : "";
+
+    /// <summary>The largest class that is read to tell whether it is as it was copied; one that is larger is in doubt.</summary>
+    private const int LargestClass = 16 * 1024 * 1024;
+
+    /// <summary>Whether the build's output has the very classes of other languages that were copied from it; not where that cannot be told. A file is read once for as long as its stamp stays.</summary>
+    private async Task<bool> AreAsCopiedAsync(Part[] parts, string folder, CancellationToken cancel)
+    {
+        WorkspaceDisk.Budget budget = new(WorkspaceDisk.MostFiles, cancel);
+        // Of the files there are now, and in the place of the last only once all were looked at.
+        Dictionary<string, (long Written, long Length, bool IsOther)> now = new(PathNames.Comparer);
+        static bool IsClass(string path) => path.EndsWith(".class", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            for (int index = 0; index < parts.Length; index++)
+            {
+                string copy = Path.Combine(folder, index.ToString(CultureInfo.InvariantCulture));
+                // By its place in the copy, where the last of two is the one there is.
+                Dictionary<string, (string File, long Written, long Length)> others = new(PathNames.Comparer);
+                foreach (string classes in ClassFolders(parts[index]).Where(Directory.Exists))
+                {
+                    foreach ((string file, long length, long written) in WorkspaceDisk.FilesUnder(classes, budget))
+                    {
+                        if (!IsClass(file)) continue;
+                        if (length > LargestClass) return false;
+                        bool isKnown = asCopied.TryGetValue(file, out (long Written, long Length, bool IsOther) had) && (had.Written, had.Length) == (written, length);
+                        if (isKnown ? had.IsOther : IsOther(await File.ReadAllBytesAsync(file, cancel).ConfigureAwait(false))) others[Path.GetRelativePath(classes, file)] = (file, written, length);
+                        else now[file] = (written, length, false);
+                    }
+                }
+                if (others.Count != (Directory.Exists(copy) ? WorkspaceDisk.FilesUnder(copy, budget).Count(file => IsClass(file.Path)) : 0)) return false;
+                foreach ((string place, (string file, long written, long length)) in others)
+                {
+                    string copied = Path.Combine(copy, place);
+                    if (!File.Exists(copied)) return false;
+                    if (!asCopied.TryGetValue(file, out (long Written, long Length, bool IsOther) had) || had != (written, length, true))
+                    {
+                        if (new FileInfo(copied).Length != length) return false;
+                        byte[] there = await File.ReadAllBytesAsync(file, cancel).ConfigureAwait(false), given = await File.ReadAllBytesAsync(copied, cancel).ConfigureAwait(false);
+                        if (!there.AsSpan().SequenceEqual(given)) return false;
+                    }
+                    now[file] = (written, length, true);
+                }
+            }
+        }
+        // A folder or a file that cannot be read, a link, or more than are looked at.
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        asCopied = now;
+        return true;
+    }
+
     private static async Task<bool> AreTargetClassesFreshAsync(Part[] parts, DateTime newestInputUtc, CancellationToken cancel)
     {
         if (newestInputUtc == DateTime.MinValue) return false;
@@ -305,25 +417,26 @@ public sealed class LanguageClassBridge : IDisposable
         return true;
     }
 
-    private static (string? Fingerprint, string? Folder) ReadStamp(string stampPath)
+    /// <summary>What was last copied, of what sources, and what its compile read; empty where that is not known.</summary>
+    private static (string? Fingerprint, string? Folder, string? Reads) ReadStamp(string stampPath)
     {
         try
         {
-            if (!File.Exists(stampPath)) return (null, null);
+            if (!File.Exists(stampPath)) return (null, null, null);
             string[] lines = File.ReadAllLines(stampPath);
-            return lines.Length >= 2 ? (lines[0].Trim(), lines[1].Trim()) : (null, null);
+            return lines.Length >= 2 ? (lines[0].Trim(), lines[1].Trim(), lines.ElementAtOrDefault(2)?.Trim()) : (null, null, null);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return (null, null);
+            return (null, null, null);
         }
     }
 
-    private static void WriteStamp(string stampPath, string fingerprint, string folder)
+    private static void WriteStamp(string stampPath, string fingerprint, string folder, string reads)
     {
         try
         {
-            File.WriteAllText(stampPath, fingerprint + "\n" + folder + "\n");
+            File.WriteAllText(stampPath, fingerprint + "\n" + folder + "\n" + reads + "\n");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

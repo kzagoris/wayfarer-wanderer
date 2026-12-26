@@ -9,7 +9,7 @@ namespace WayfarerWanderer.Tests;
 /// <summary>What becomes of an evaluation: which one is the workspace's model, is watched, is kept for the next open and is told of,
 /// in whatever order evaluations, writes, a revoked trust and a close come. The importer answers when the test says, and heeds
 /// no cancellation, as one whose answer was already on its way.</summary>
-public sealed class WorkspacePublicationTests : IDisposable
+public sealed partial class WorkspacePublicationTests : IDisposable
 {
     private const string Stop = "Stop was pressed";
 
@@ -347,8 +347,8 @@ public sealed class WorkspacePublicationTests : IDisposable
         await Task.WhenAny(closing, Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a close that did not wait would be done"));
         release.TrySetResult();
         await closing;
-        (await importer.NextAsync()).Answer(Answer(1, Module(root, "core", "late")));
         Assert.Null(await import);
+        Assert.False(importer.IsAsked);
         Assert.Equal(["started", "ended", "closed"], told);
     }
 
@@ -377,7 +377,9 @@ public sealed class WorkspacePublicationTests : IDisposable
         await Wait.UntilAsync(() => session.LastBegun == 3);
         release.TrySetResult();
         await step;
-        foreach (Asked each in new[] { asked, await importer.NextAsync(), await importer.NextAsync() }) each.Answer(Answer(each, $"task{each.Generation}"));
+        // The second gave way before its evaluation began, so it has none.
+        foreach (Asked each in new[] { asked, await importer.NextAsync() }) each.Answer(Answer(each, $"task{each.Generation}"));
+        Assert.False(importer.IsAsked);
         Assert.Null(await first);
         Assert.Null(await second);
         Assert.Equal(["task3"], (await third)!.Tasks);

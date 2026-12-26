@@ -440,21 +440,41 @@ public sealed partial class EditorWindow
         {
             if (Session == session) UnawaitedWork.Observe(TakeKotlinBuiltAsync());
         };
-        session.SnapshotChanged += () => Built(true);
+        session.SnapshotChanged += () =>
+        {
+            if (Session == session) UnawaitedWork.Observe(PreviewsFollowModelAsync(session));
+        };
     }
 
-    /// <summary>A build ended (or the project was read again): the FXML and form previewers start again on the new classes,
+    /// <summary>The project was read again: a previewer starts again on another model, or where the classes on disk are not those it started on. One that runs on the same ones is left alone.</summary>
+    private async Task PreviewsFollowModelAsync(ProjectSession session)
+    {
+        bool IsCurrent(JvmModule module) => session.Linked.Builds.Any(build => build.Snapshot.Modules.Any(one => ReferenceEquals(one, module)));
+        async Task FollowAsync(Task<bool> isBehind, Action follow)
+        {
+            if (await isBehind && Session == session && !closing) follow();
+        }
+        await Task.WhenAll(FollowAsync(FxmlPreviews.IsBehindAsync(IsCurrent), FxmlFollowsBuild), FollowAsync(FormPreviews.IsBehindAsync(IsCurrent), FormFollowsBuild),
+            FollowAsync(ComposePreviewer.IsBehindAsync(IsCurrent), () => FollowComposeBuild(true)));
+    }
+
+    /// <summary>A build ended: the FXML and form previewers start again on the new classes,
     /// drawing again where they show; the Compose previews follow too (EditorWindow.Compose.cs), drawn again, or kept as
     /// they were after a failed build.</summary>
     internal void PreviewsFollowBuild(bool succeeded)
+    {
+        FxmlFollowsBuild();
+        FormFollowsBuild();
+        FollowComposeBuild(succeeded);
+    }
+
+    private void FxmlFollowsBuild()
     {
         FxmlPreviews.Restart();
         if (FxmlPreview is { IsVisible: true } && FxmlPreviewModel.Path is not null)
         {
             FxmlPreviewModel.DrawNow();
         }
-        FormFollowsBuild();
-        FollowComposeBuild(succeeded);
     }
 
     /// <summary>Sends a drawing to the previewer of the file's module; why not where the folder is not trusted (no

@@ -33,6 +33,9 @@ public sealed partial class LinkedJavaServerTests : IAsyncDisposable
     {
         /// <summary>Whether it has a folder of Kotlin sources too.</summary>
         public bool Kotlin { get; init; }
+
+        /// <summary>What it is called, where that is not the name its folder has.</summary>
+        public string? Label { get; init; }
     }
 
     /// <summary>The builds' answers, by folder: made by hand, no tool runs.</summary>
@@ -72,7 +75,7 @@ public sealed partial class LinkedJavaServerTests : IAsyncDisposable
                 Outputs = [Path.Combine(module.Root, "target", "classes")], CompileClasspath = uses, RuntimeClasspath = uses, Compiler = new JvmCompilerSettings { Release = made.Level },
             };
             if (made.Kotlin) set = set with { Roots = [.. set.Roots, new JvmSourceRoot(Path.Combine(module.Root, "kotlin"), JvmSourceKind.MainKotlin)] };
-            return new(module.Id, module.Name, module.Root, [.. set.Roots], new JvmClasspath([], [], []), made.On ?? Jdk, made.On ?? Jdk, made.On ?? Jdk, [], []) { Key = module.Key, SourceSets = [set] };
+            return new(module.Id, made.Label ?? module.Name, module.Root, [.. set.Roots], new JvmClasspath([], [], []), made.On ?? Jdk, made.On ?? Jdk, made.On ?? Jdk, [], []) { Key = module.Key, SourceSets = [set] };
         }
     }
 
@@ -148,8 +151,17 @@ public sealed partial class LinkedJavaServerTests : IAsyncDisposable
         /// <summary>Whether a model that was made ready and not given lies beside the one given.</summary>
         public bool HasStaged => Directory.EnumerateFiles(state, "*.tmp", SearchOption.AllDirectories).Any();
 
+        /// <summary>Whether a model was put where it reads it.</summary>
+        public bool HasModel => Directory.EnumerateFiles(state, "wayfarer-model.json", SearchOption.AllDirectories).Any();
+
         /// <summary>A project that it has a problem with.</summary>
         public string? Wrong { get; set; }
+
+        /// <summary>A project that its answer says nothing of.</summary>
+        public string? Omits { get; set; }
+
+        /// <summary>A project that it leaves as it was.</summary>
+        public string? Keeps { get; set; }
 
         /// <summary>A project as it was last given.</summary>
         public string Project(string name) => projects[name];
@@ -168,7 +180,7 @@ public sealed partial class LinkedJavaServerTests : IAsyncDisposable
             Dictionary<string, string> now = model.RootElement.GetProperty("projects").EnumerateArray().ToDictionary(project => project.GetProperty("name").GetString()!, project => project.GetRawText(), StringComparer.OrdinalIgnoreCase);
             JavaModelApplied applied = new(model.RootElement.GetProperty("revision").GetInt64(), "25", now.Keys.Count(name => !projects.ContainsKey(name)),
                 now.Count(project => projects.GetValueOrDefault(project.Key) != project.Value), projects.Keys.Count(name => !now.ContainsKey(name)), 1,
-                [.. now.Keys.Select(name => new JavaProjectState(name, null, null, 1, 0, name == Wrong ? ["It is wrong."] : []))]);
+                [.. now.Keys.Where(name => name != Omits).Select(name => new JavaProjectState(name, null, null, 1, 0, name == Wrong ? ["It is wrong."] : [], name == Keeps))]);
             projects = now;
             Times++;
             return JsonSerializer.SerializeToElement(applied, JsonSerializerOptions.Web);

@@ -11,6 +11,9 @@ public sealed class KotlinAnswerNotCurrentException(string why) : InvalidOperati
 
     /// <summary>The same where builds are linked: the models of all of them.</summary>
     internal WorkspaceHold? Held { get; set; }
+
+    /// <summary>The imports there were as it was tried.</summary>
+    internal ImportsTaken? Taken { get; set; }
 }
 
 // The Kotlin server that is given Wayfarer's model: what it says is told to the model's owner, and passed on only where it is of the newest model and text.

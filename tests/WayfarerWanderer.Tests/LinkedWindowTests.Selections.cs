@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia.Headless.XUnit;
 using ModelContextProtocol.Client;
+using Passenger.Core;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.Jvm;
@@ -76,5 +77,97 @@ public sealed partial class LinkedWindowTests
         Assert.Null(Kept(run with { Owner = server }));
         Assert.Null(Kept(run));
         Assert.Null(Kept(null));
+    });
+
+    /// <summary>What the window makes of a build's main file and of its test: the run and its module, main class and build, why nothing is run, the marks beside the lines, and the tests meant.</summary>
+    private async Task<string[]> TargetsAsync(string of)
+    {
+        List<string> lines = [];
+        foreach (string file in new[] { Main(of), In(of, "core", "src", "test", "java", "example", "MainTest.java") })
+        {
+            Window.OpenSource(file);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Window.UpdateToolbar();
+            Window.RunMarks.Rescan();
+            object? current = typeof(EditorWindow).GetMethod("CurrentRun", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(Window, null);
+            JvmLaunchConfiguration? launch = ((ValueTuple<SelectedBuild, JvmLaunchConfiguration>?)current)?.Item2;
+            string name = Path.GetFileName(file);
+            lines.Add($"{name} run: {launch?.Module} {launch?.MainClass} {launch?.Owner?.Root}");
+            lines.Add($"{name} toolbar: {Toolbar}");
+            lines.Add($"{name} why not: {WhyNot(EditorActions.Run)} | {WhyNot(EditorActions.Debug)}");
+            lines.Add($"{name} marks: {string.Join(" ", Enumerable.Range(0, 9).Select(line => Window.RunMarks.AtCaret(line) is { } mark ? $"{line}={mark}" : ""))}");
+            lines.Add($"{name} tests: {await Window.ResolveCaretTargetAsync(Cancel)}");
+        }
+        // A run that was made of the build as it was at first.
+        WorkspaceSnapshot now = Session.Linked.Builds.Single(build => PathNames.Same(build.Snapshot.Root, In(of))).Snapshot;
+        lines.Add($"kept run: {JvmTarget.ForLaunch(now, new JvmLaunchConfiguration { Name = "Main", Module = "core", MainClass = "example.Main" }).WhyNot}");
+        lines.Add($"kept test: {JvmTarget.ForTests(now, new(JvmBuildSystem.Gradle, "core", "example.MainTest")).WhyNot}");
+        return [.. lines];
+    }
+
+    /// <summary>After each kind of change the runs, main classes and tests are those of a window opened anew on the same builds, and what is gone is refused.</summary>
+    [AvaloniaTheory]
+    [InlineData("the same", ".")]
+    [InlineData("a task more", ".")]
+    [InlineData("a label", ".")]
+    [InlineData("a module renamed", ".")]
+    [InlineData("no main class", ".")]
+    [InlineData("no tests", ".")]
+    [InlineData("the same", "server")]
+    [InlineData("a task more", "server")]
+    [InlineData("a label", "server")]
+    [InlineData("a module renamed", "server")]
+    [InlineData("no main class", "server")]
+    [InlineData("no tests", "server")]
+    public Task RunTargetsAreThoseOfAWindowOpenedAnew(string change, string of) => ClosedAfterAsync(async () =>
+    {
+        await OpenAsync(own: true, "server");
+        string[] before = await TargetsAsync(of);
+        Assert.Contains(before, line => line.StartsWith("Main.java run: core example.Main", StringComparison.Ordinal));
+        Assert.Equal(["kept run: ", "kept test: "], before[^2..]);
+        string other = of == "." ? "server" : ".";
+        string[] beside = await TargetsAsync(other);
+        if (change == "a task more") models.Edit(In(of));
+        models.As = (folder, made) => !PathNames.Same(folder, In(of)) ? made : made with
+        {
+            Modules = [.. made.Modules.Select(module => change switch
+            {
+                "a label" => module with { Name = "Core, called otherwise" },
+                "a module renamed" => module with { Id = "kernel", Name = "kernel" },
+                "no main class" => module with { MainClasses = [] },
+                "no tests" => module with { SourceSets = [.. module.SourceSets.Where(set => !set.IsTest)] },
+                _ => module,
+            })],
+        };
+        WorkspaceSnapshot had = Session.Linked.Builds.Single(build => PathNames.Same(build.Snapshot.Root, In(of))).Snapshot;
+        if (of == ".") await Session.ReimportAsync();
+        else await Session.Linked.ReloadAsync(Session.Linked.Links.Single(), Cancel);
+        await Session.Linked.SettleAsync(Cancel);
+        Assert.Equal(change == "the same", ReferenceEquals(had, Session.Linked.Builds.Single(build => PathNames.Same(build.Snapshot.Root, In(of))).Snapshot));
+        string[] after = await TargetsAsync(of);
+        TestContext.Current.TestOutputHelper?.WriteLine(string.Join('\n', after));
+        if (change is "the same" or "a task more") Assert.Equal(before, after);
+        else Assert.NotEqual(before, after);
+        // The toolbar names a build only beside another with such a main class: of the build that did not change, that alone may be another.
+        string[] besideAfter = await TargetsAsync(other);
+        static string[] WithoutToolbar(string[] lines) => [.. lines.Where(line => !line.Contains(" toolbar: ", StringComparison.Ordinal))];
+        Assert.Equal(WithoutToolbar(beside), WithoutToolbar(besideAfter));
+        if (change is "the same" or "a task more") Assert.Equal(beside, besideAfter);
+        string? refused = change switch
+        {
+            "a module renamed" => "kept run: Module 'core' is not in this project.",
+            "no main class" => $"Main.java why not: {(of == "." ? Path.GetFileName(root) : of)} has no main class.",
+            _ => null,
+        };
+        if (refused is not null) Assert.Contains(after, line => line.StartsWith(refused, StringComparison.Ordinal));
+
+        await CloseKeptAsync();
+        // Read anew, as what is kept is what the importer said before it was changed by hand.
+        await File.AppendAllTextAsync(In(of, "settings.gradle"), "// read again\n", Cancel);
+        await ShowAsync();
+        await Wait.UntilAsync(() => Session.Linked.View.Slices.Count == 2 && Session.Linked.View.Slices.All(slice => slice.Health.State == SliceState.Current), "both builds to be read");
+        await Session.Linked.SettleAsync(Cancel);
+        Assert.Equal(await TargetsAsync(of), after);
+        Assert.Equal(await TargetsAsync(other), besideAfter);
     });
 }

@@ -33,7 +33,8 @@ public static class WorkspaceModelCache
     /// <param name="file">The cache's file.</param>
     /// <param name="payload">What is to be kept.</param>
     /// <param name="replacing">Given what puts the written file in the cache's place, runs it or does not; it is run when null.</param>
-    public static void Write(string file, WorkspaceModelPayload payload, Action<Action>? replacing = null)
+    /// <param name="isCurrent">Whether the model is of the files as they are stamped; one that is not is read back as an older one, whatever the stamps say.</param>
+    public static void Write(string file, WorkspaceModelPayload payload, Action<Action>? replacing = null, bool isCurrent = true)
     {
         ArgumentNullException.ThrowIfNull(payload);
         try
@@ -42,7 +43,7 @@ public static class WorkspaceModelCache
             Directory.CreateDirectory(folder);
             RemoveAbandoned(folder);
             (HostWorkspaceResult result, bool withheld) = WithoutSecrets(payload.Result);
-            Kept kept = new(Version, payload.Settings, !withheld && payload.Retained.Count == 0 && payload.RetainedPlatforms.Count == 0 && result.Targets.All(target => target.Problem is null),
+            Kept kept = new(Version, payload.Settings, isCurrent && !withheld && payload.Retained.Count == 0 && payload.RetainedPlatforms.Count == 0 && result.Targets.All(target => target.Problem is null),
                 payload.Jdks, payload.Retained, result, payload.ToolingJvm, payload.RetainedPlatforms, payload.AndroidSettings);
             // Not AtomicFile.Write, which writes into a file that has another name too, without asking whether it may.
             string temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + Temporary);
@@ -86,7 +87,8 @@ public static class WorkspaceModelCache
         try
         {
             WorkspaceModelPayload payload = new(kept.Result!, kept.ToolingJvm!, kept.Settings ?? string.Empty, kept.Jdks!) { Retained = kept.Retained ?? [], RetainedPlatforms = kept.RetainedPlatforms ?? [], AndroidSettings = kept.AndroidSettings };
-            WorkspaceSnapshot snapshot = HostModel.ToSnapshot(payload.Result, payload.ToolingJvm) with { AndroidSettings = payload.AndroidSettings };
+            // The number it was given is another session's, whose imports this one does not count on from: by it, the next would be the older.
+            WorkspaceSnapshot snapshot = HostModel.ToSnapshot(payload.Result, payload.ToolingJvm) with { Generation = 0, AndroidSettings = payload.AndroidSettings };
             if (payload.Retained.Count > 0 || payload.RetainedPlatforms.Count > 0)
             {
                 HashSet<int> old = [.. payload.RetainedPlatforms];

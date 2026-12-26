@@ -252,7 +252,7 @@ public sealed class FileReadsTests
         window.EditPlanning = () => onWindow.Add(Dispatcher.UIThread.CheckAccess());
         window.PreviewWorkspaceEdit = async _ =>
         {
-            await on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] });
+            await on.ReadAgainAsync(ModelWindow.Another);
             return true;
         };
         Assert.False(await window.ApplyQuickFixAsync(fix));
@@ -262,7 +262,7 @@ public sealed class FileReadsTests
         // So is one that was offered in the model before, and is chosen in the newer one: it is not shown.
         window.PreviewWorkspaceEdit = _ => Task.FromResult(asked++ >= 0);
         QuickFix offered = Assert.Single(await window.QuickFixesAsync(shown, window.Editor.Document, new TextRange(0, 0), [], startServer: true, Cancel));
-        await on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] });
+        await on.ReadAgainAsync(ModelWindow.Another);
         Assert.False(await window.ApplyQuickFixAsync(offered));
         Assert.Contains("was read again meanwhile", window.StatusText, StringComparison.Ordinal);
         Assert.Equal(1, asked);
@@ -367,7 +367,7 @@ public sealed class FileReadsTests
             Avalonia.Headless.HeadlessWindowExtensions.KeyTextInput(window, "count");
             Avalonia.Headless.HeadlessWindowExtensions.KeyPress(window, Avalonia.Input.Key.Enter, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
             await Wait.UntilAsync(() => window.OwnedWindows.Any(dialog => dialog.Title == "Review Rename"), "the rename to be shown", cancel: Cancel);
-            await on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] });
+            await on.ReadAgainAsync(ModelWindow.Another);
             Avalonia.Controls.Window review = window.OwnedWindows.Single(dialog => dialog.Title == "Review Rename");
             McpWindowTests.Answer(review, "Apply");
             await Wait.UntilAsync(() => window.BuildTool.Output.Any(line => line.Contains("The workspace changed", StringComparison.Ordinal)), "the rename to be refused", cancel: Cancel);
@@ -394,7 +394,7 @@ public sealed class FileReadsTests
             TestLanguageSession.Install(window, on.Root, responder: async (method, _, _) =>
             {
                 if (method != "textDocument/rename") return null;
-                if (changes == "model") await Dispatcher.UIThread.InvokeAsync(() => on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] }));
+                if (changes == "model") await Dispatcher.UIThread.InvokeAsync(() => on.ReadAgainAsync(ModelWindow.Another));
                 if (changes == "open") await Dispatcher.UIThread.InvokeAsync(() => { window.ApplyEditsAsOneUndo(window.OpenDocumentBehind(java), [new TextEdit(0, 0, "// ")]); });
                 return renamed;
             });
@@ -712,7 +712,7 @@ public sealed class FileReadsTests
 
         foreach (string path in on.Window.ProblemsTool.Items.Select(item => item.Path).ToArray()) on.Window.ApplyDiagnostics(path, []);
         pulled.Clear();
-        onPull = () => Dispatcher.UIThread.InvokeAsync(() => on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] }));
+        onPull = () => Dispatcher.UIThread.InvokeAsync(() => on.ReadAgainAsync(ModelWindow.Another));
         await on.Window.RefreshProblemsAsync();
         Assert.Single(pulled);
         Assert.Empty(on.Window.ProblemsTool.Items);

@@ -329,6 +329,12 @@ earlier ones on a machine doing other work; "before" is the import by m2e and Bu
 guava's 24 are code javac takes and Eclipse's compiler does not.
 dubbo's 538 are types its build generates. Nothing of the server's was left in any of the trees.
 
+`RealRepositoryChangeTests`, under the same variable, holds a model kept open while a build file is changed
+and put back to one opened anew each time, for jadx and dubbo. It writes to the clone and restores the file.
+
+`ReloadMeasurementTests` times one of them (`WAYFARER_MEASURE_RELOAD` names the clone) from an accepted import, equal or with a
+dependency more, until its answers are made and both stand-in language servers have settled. `docs/development.md` has the command.
+
 Ten repositories, 2026-12-17, on Windows with JDT LS 1.64.0, after the work in
 `docs/archive/plans/2026-12-16-exact-build-model.md`, which has the numbers from before it:
 

@@ -66,7 +66,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         // Off the thread it is told on: the session tells nothing else meanwhile, and closing it waits.
         importer.InputsChanged += () => IdeErrors.Observe(Task.Run(async () =>
         {
-            try { await ReimportAsync(); }
+            try { await ReimportAsync(isForWritten: true); }
             // A build file that is wrong is no fault of the IDE's, and ImportEnded has told of it.
             catch (ProjectHostFailed) { }
         }));
@@ -154,12 +154,13 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     /// <summary>Imports again unasked and tells the window of the model that comes of it, if it is still the session's by then. Of an
     /// import that gives none <see cref="ImportEnded"/> tells: a newer one, asked for since, has its own model told of.</summary>
-    internal async Task ReimportAsync()
+    /// <param name="isForWritten">Whether its build files were written, and nothing else asks: nothing is imported where the model has them by now.</param>
+    internal async Task ReimportAsync(bool isForWritten = false)
     {
         WorkspaceSnapshot? snapshot;
         try
         {
-            snapshot = await ImportOwnAsync();
+            snapshot = await ImportOwnAsync(isForWritten: isForWritten);
         }
         catch (Exception ended) when (ended is OperationCanceledException || ended is ObjectDisposedException && lifetime.IsCancellationRequested)
         {
@@ -283,11 +284,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
         await ImportOwnAsync(cancellationToken) ?? throw new InvalidOperationException(NoBuild + ".");
 
     /// <summary>Imports the folder's own build, for a reload; null, and nothing imported, where the folder has none (<see cref="WhyNoBuild"/>).</summary>
-    internal async Task<WorkspaceSnapshot?> ImportOwnAsync(CancellationToken cancellationToken = default)
+    internal async Task<WorkspaceSnapshot?> ImportOwnAsync(CancellationToken cancellationToken = default, bool isForWritten = false)
     {
         using CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(
             lifetime.Token, cancellationToken);
-        return await linked.ImportAsync(combined.Token)
+        return await linked.ImportAsync(combined.Token, isForWritten)
             ?? (linked.IsContainer ? null : throw new OperationCanceledException(combined.Token));
     }
 

@@ -11,6 +11,12 @@ internal sealed record HeldOwner(WorkspaceImportSession Session, WorkspaceImport
 {
     public WorkspaceSnapshot Snapshot => Hold.Snapshot;
 
+    /// <summary>How many imports the session had accepted by then, those among them that found the model there was.</summary>
+    private long Taken { get; } = Session.Taken;
+
+    /// <summary>Whether the owner was read again since, if only to be found the same: what is on disk of it may be another.</summary>
+    public bool IsReadSince => Session.Taken != Taken;
+
     public bool IsSame(HeldOwner other) => Hold.IsSame(other.Hold) && ReferenceEquals(Shown, other.Shown);
 }
 

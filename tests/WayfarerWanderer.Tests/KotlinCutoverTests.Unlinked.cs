@@ -7,6 +7,7 @@ namespace WayfarerWanderer.Tests;
 public sealed partial class KotlinCutoverTests
 {
     /// <summary>What 4fb74d1c said, written by it with this very test: of each step the states, one after the other (what is in force of what was asked for), and how many models the server had by then.</summary>
+    // Given once less than at the base from the reload of the same on: a server that has the very model, with the same on disk, is not told to read it again. The states are the base's.
     private const string StatesAtTheBase = """
         open:
         0 of 1, working   0
@@ -27,14 +28,14 @@ public sealed partial class KotlinCutoverTests
         2 of 3, working   2
         3 of 3, working   2
         3 of 3   2
-        3 given to server 1
+        2 given to server 1
         a build that made nothing:
-        3 given to server 1
+        2 given to server 1
         a build that made what was awaited:
         3 of 4, working   2
         4 of 4, working   2
         4 of 4   2
-        4 given to server 1
+        3 given to server 1
         """;
 
     [AvaloniaFact]

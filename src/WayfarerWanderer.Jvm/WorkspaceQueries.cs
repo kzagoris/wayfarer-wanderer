@@ -240,6 +240,14 @@ public sealed class WorkspaceQueries
     /// <summary>What the disk had at the reading these answers take in; <see cref="JvmObserved.None"/> for the imported declarations alone.</summary>
     public JvmObserved Observed { get; }
 
+    /// <summary>Whether each folder of the model (of builds, modules, sources and outputs) is still the one it was as these were made, by its canonical path; not where that cannot be told. It asks the
+    /// disk: never on the window's thread.</summary>
+    internal bool IsWhereItWas(CancellationToken cancel)
+    {
+        Resolver now = new(cancel);
+        return index.Places.All(place => place.Value is { } was && string.Equals(now.CanonicalOf(place.Key), was, StringComparison.Ordinal));
+    }
+
     /// <summary>These answers with <paramref name="reading"/> of this snapshot taken in, and the indexes of the snapshot shared: this one
     /// answers as it did. Its folders are made canonical here, so it is not for the window's thread.</summary>
     public WorkspaceQueries Observing(JvmObserved reading, CancellationToken cancel = default)
@@ -443,6 +451,10 @@ public sealed class WorkspaceQueries
         if (Full(path) is not { } full) return [];
         return index.Uses.Users.Find(Key(index.IdentityOf(full) ?? full)) ?? [];
     }
+
+    /// <summary>What this snapshot has otherwise than <paramref name="previous"/>, an earlier revision of the same owner; all of it where there is none.
+    /// What the disk was observed to have is not compared.</summary>
+    public WorkspaceChanges ChangesSince(WorkspaceSnapshot? previous) => WorkspaceChanges.Between(previous, Snapshot);
 
     private void Walk(string full, List<Match> found)
     {
@@ -731,6 +743,23 @@ public sealed class WorkspaceQueries
                     if (resolver.CanonicalOf(full) is { } canonical && owners.ContainsKey(canonical)) identities.Values(full, resolver.Folds(full)).Add(canonical);
                 }
             }
+            foreach (JvmWorkspaceBuild build in snapshot.Builds) Place(build.Key.Root);
+            foreach (JvmModule module in snapshot.Modules)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Place(module.Root);
+                foreach (JvmSourceSet set in module.SourceSets.Concat(module.Platforms?.SourceSets ?? []))
+                {
+                    foreach (JvmSetFolder folder in JvmSetFolder.Of(module, set)) Place(folder.Path);
+                    foreach (string output in set.Outputs) Place(output);
+                    foreach (JvmClasspathEntry entry in set.CompileClasspath.Concat(set.RuntimeClasspath))
+                        if (!IsArchive(entry.Path)) Place(entry.Path);
+                }
+            }
+            void Place(string path)
+            {
+                if (Full(path) is { } full && !Places.ContainsKey(full)) Places[full] = resolver.CanonicalOf(full);
+            }
             Folders.Seal();
             foreach ((JvmCompilationKey key, (JvmModule module, JvmCompilation compilation)) in compilations)
             {
@@ -746,6 +775,9 @@ public sealed class WorkspaceQueries
         }
 
         public WorkspaceSnapshot Snapshot { get; }
+
+        /// <summary>The folders of the model by their full paths, each with the canonical one it had; null for one that could not be told.</summary>
+        public Dictionary<string, string?> Places { get; } = new(StringComparer.Ordinal);
 
         public Folders Folders { get; }
 

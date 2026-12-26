@@ -193,18 +193,34 @@ public sealed partial class EditorWindow
             if (Session == opened) ForgetConsoleLinks();
         };
         object? followed = null;
+        ImportsTaken taken = opened.Linked.LinksTaken;
         opened.Linked.LinksChanged += () => UiThread.Post(() =>
         {
             if (Session != opened || closing) return;
             // An import that only began or ended changes nothing but how its build is said to stand (LinkedBuilds).
             object now = opened.Linked.State;
-            if (ReferenceEquals(now, followed)) return;
+            // Told of too early: the servers would be given the model now, and once more as it is shown.
+            if (ReferenceEquals(now, followed) && opened.Linked.IsMerging) return;
+            // One read again that is the same leaves the workspace as it was, but what it made on disk may be another, and a server that failed is asked again.
+            ImportsTaken links = opened.Linked.LinksTaken;
+            bool isReadAgain = !links.IsSame(taken);
+            taken = links;
+            if (ReferenceEquals(now, followed))
+            {
+                if (!isReadAgain) return;
+                // What was found, or not, of the files a console names, and whether a JDK is missing, may be otherwise too.
+                ForgetConsoleLinks();
+                ShowMissingJdks();
+                JavaFollowsLinks(opened, isReadAgain);
+                KotlinFollowsLinks(opened);
+                return;
+            }
             followed = now;
             ForgetOwners();
             ForgetConsoleLinks();
-            if (!Explorer.IsMarkedBy(opened.Snapshot, LinkedModels(opened))) IdeErrors.Observe(MarkExplorerAsync(opened));
+            IdeErrors.Observe(MarkExplorerAsync(opened));
             AskOwnersAgain();
-            JavaFollowsLinks(opened);
+            JavaFollowsLinks(opened, isReadAgain);
             KotlinFollowsLinks(opened);
             if (opened.Linked.HasLinks || missingJdksOf.Any(link => link is not null)) ShowMissingJdks();
         });

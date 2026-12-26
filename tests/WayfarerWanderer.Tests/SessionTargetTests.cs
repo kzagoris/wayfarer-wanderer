@@ -205,6 +205,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
         await OpenAsync(JvmBuildSystem.Maven, Module("app"));
         Task<WorkspaceSnapshot> reading = Session.ImportAsync(Cancel);
         Task asked = Ask(request);
+        await models.AskedAsync();
         await Wait.ForTaskAsync(Session.CancelAsync(), Limit);
         object end = await EndAsync(asked);
         models.Answer(Module("app"));
@@ -264,6 +265,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
         Task<ProcessResult>? holding = when != "turn" ? null
             : new JvmBuild(new RecordedRuns { Answer = (_, _) => other.Task }).RunAsync(Session.Snapshot!, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: Cancel);
         Task? reading = when == "import" ? Session.ImportAsync(Cancel) : null;
+        if (reading is not null) await models.AskedAsync();
         if (when == "before") WorkspaceTrust.TakeBack(root);
         Task asked = Ask(request);
         if (when == "turn") await Wait.UntilAsync(() => Said("Waiting for this project's other Maven run") == 1);
@@ -458,6 +460,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
         await OpenAsync(JvmBuildSystem.Maven, Module("app"));
         Task<WorkspaceSnapshot> reading = Session.ImportAsync(Cancel);
         Task asked = Session.AttachDebugAsync("127.0.0.1", 5005, new Dictionary<string, int[]>());
+        await models.AskedAsync();
         if (!trusted) WorkspaceTrust.TakeBack(root);
         models.Answer(Module("core"));
         await EndAsync(asked);
@@ -814,22 +817,29 @@ public sealed class SessionTargetTests : IAsyncDisposable
     /// <summary>Imports whose answers the test gives, in the order they are asked for.</summary>
     private sealed class Models : IWorkspaceImporter
     {
-        private readonly Queue<(string Root, long Generation, TaskCompletionSource<WorkspaceCandidate> Answer)> asked = [];
+        private readonly System.Collections.Concurrent.BlockingCollection<(string Root, long Generation, TaskCompletionSource<WorkspaceCandidate> Answer)> asked = [];
 
         public JvmBuildSystem System { get; set; }
 
         public void Answer(params JvmModule[] modules)
         {
-            (string root, long generation, TaskCompletionSource<WorkspaceCandidate> answer) = asked.Dequeue();
+            (string root, long generation, TaskCompletionSource<WorkspaceCandidate> answer) = Next();
             answer.SetResult(new(new(generation, root, System, Path.Combine(root, "build"), new JvmToolchain(null, null, null), modules)));
         }
 
-        public void Fail(Exception error) => asked.Dequeue().Answer.SetException(error);
+        public void Fail(Exception error) => Next().Answer.SetException(error);
+
+        /// <summary>Done once an import waits for its answer: one stopped, or whose folder lost its trust, before that asks for none.</summary>
+        public Task AskedAsync() => Wait.UntilAsync(() => asked.Count > 0, "an import to be asked for");
+
+        /// <summary>The build files are looked at first, on another thread.</summary>
+        private (string Root, long Generation, TaskCompletionSource<WorkspaceCandidate> Answer) Next() =>
+            asked.TryTake(out (string, long, TaskCompletionSource<WorkspaceCandidate>) next, TimeSpan.FromSeconds(30)) ? next : throw new TimeoutException("No import was asked for.");
 
         public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
             TaskCompletionSource<WorkspaceCandidate> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            asked.Enqueue((workspaceRoot, generation, answer));
+            asked.Add((workspaceRoot, generation, answer), CancellationToken.None);
             return answer.Task;
         }
     }

@@ -104,10 +104,14 @@ public sealed partial class EditorWindow
         Notices.Add(JdkBanner);
     }
 
+    /// <summary>How often it was looked at whether a JDK is missing, for tests.</summary>
+    internal int JdkLooks { get; private set; }
+
     /// <summary>Shows the banner for the session's accepted model, or puts it away when nothing is missing. Where builds are linked it is for each of them that has a model or could not be
     /// imported for want of a JDK: the opened folder's own first, then the links in their order.</summary>
     private void ShowMissingJdks()
     {
+        JdkLooks++;
         List<(BuildStatus? Link, MissingJdk Missing)> found = [];
         if (Session is { IsTrusted: true } session)
         {
@@ -237,7 +241,7 @@ public sealed partial class EditorWindow
 
     private async Task ImportAgainAsync(ProjectSession session, bool retryJava = false)
     {
-        long previousGeneration = session.Snapshot?.Generation ?? 0;
+        long taken = session.Imports.Taken;
         CancellationToken lifetime = semanticLifetime.Token;
         try
         {
@@ -248,7 +252,7 @@ public sealed partial class EditorWindow
             ShowToolingJvmMissing(false);
         }
         catch (OperationCanceledException) when (retryJava && !lifetime.IsCancellationRequested
-            && (session.IsImporting || session.Snapshot?.Generation > previousGeneration))
+            && (session.IsImporting || session.Imports.Taken > taken))
         {
             // A watched build-file edit can start a newer model import just as Retry is clicked.
             await session.WaitForImportAsync(lifetime).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);

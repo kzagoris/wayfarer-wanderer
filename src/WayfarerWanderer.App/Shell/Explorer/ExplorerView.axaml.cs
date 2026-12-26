@@ -209,7 +209,8 @@ public partial class ExplorerView : UserControl
         StopUpdating();
         folder = PathNames.Canonical(root);
         Tree.Load(folder, snapshot);
-        markedBy = [snapshot];
+        markedBy = shownBy = [snapshot];
+        marking = Task.CompletedTask;
         Rows.IsVisible = true;
         filterBar.IsVisible = true;
         indexed = null;
@@ -221,39 +222,69 @@ public partial class ExplorerView : UserControl
     /// <summary>The models the marks are of, or are being made of: the opened folder's own, then those linked in it.</summary>
     private IReadOnlyList<WorkspaceSnapshot?> markedBy = [];
 
+    /// <summary>The models the rows' marks were made of, or others that are marked alike.</summary>
+    private IReadOnlyList<WorkspaceSnapshot?> shownBy = [];
+
+    /// <summary>The marking asked for last.</summary>
+    private Task marking = Task.CompletedTask;
+
+    private int updates;
+
     /// <summary>Whether the rows are marked by these very models, or are about to be.</summary>
     internal bool IsMarkedBy(WorkspaceSnapshot? snapshot, IReadOnlyList<WorkspaceSnapshot> links) => markedBy.SequenceEqual([snapshot, .. links], ReferenceEqualityComparer.Instance);
 
-    /// <summary>How often the marks were asked to be made anew, for tests.</summary>
-    internal int Updates { get; private set; }
+    /// <summary>How often the marks were made anew, for tests.</summary>
+    internal int Updates => Volatile.Read(ref updates);
 
     /// <summary>What stops the marks being made for the model told of last.</summary>
     private CancellationTokenSource? updating;
 
     /// <summary>The import read the folder again: its modules and source roots marked anew, the rows read, open and chosen kept as they are. The marks are made off the
-    /// window's thread; those of an older model, or of another folder, never take the place of newer ones.</summary>
+    /// window's thread; those of an older model, or of another folder, never take the place of newer ones. Models the rows are marked by already are left at that, and of others that are
+    /// marked alike (<see cref="ExplorerMarks.IsSame(IReadOnlyList{WorkspaceSnapshot?}, IReadOnlyList{WorkspaceSnapshot?})"/>) the marks there are stay.</summary>
     /// <param name="snapshot">The opened folder's own model; null for none.</param>
     /// <param name="links">Those of the builds linked in it.</param>
-    public async Task UpdateAsync(WorkspaceSnapshot? snapshot, IReadOnlyList<WorkspaceSnapshot>? links = null)
+    /// <returns>Ends as the rows are marked, by an earlier call too.</returns>
+    public Task UpdateAsync(WorkspaceSnapshot? snapshot, IReadOnlyList<WorkspaceSnapshot>? links = null)
     {
         UiThread.Check();
-        Updates++;
-        markedBy = [snapshot, .. links ?? []];
+        if (IsMarkedBy(snapshot, links ?? []))
+        {
+            return marking;
+        }
         StopUpdating();
         if (folder is null)
         {
-            return;
+            return Task.CompletedTask;
         }
+        markedBy = [snapshot, .. links ?? []];
+        return marking = MarkAsync(markedBy, snapshot, links ?? []);
+    }
+
+    private async Task MarkAsync(IReadOnlyList<WorkspaceSnapshot?> models, WorkspaceSnapshot? snapshot, IReadOnlyList<WorkspaceSnapshot> links)
+    {
+        IReadOnlyList<WorkspaceSnapshot?> shown = shownBy;
         CancellationTokenSource mine = updating = new();
         CancellationToken stopped = mine.Token;
-        ExplorerMarks marks;
+        ExplorerMarks? marks;
         try
         {
-            marks = await Task.Run(() => ExplorerMarks.Of(snapshot, links ?? [], stopped), stopped);
+            marks = await Task.Run(() =>
+            {
+                if (ExplorerMarks.IsSame(shown, models)) return null;
+                Interlocked.Increment(ref updates);
+                return ExplorerMarks.Of(snapshot, links, stopped);
+            }, stopped);
         }
         catch (OperationCanceledException) when (stopped.IsCancellationRequested)
         {
             return;
+        }
+        catch when (ReferenceEquals(markedBy, models))
+        {
+            // The rows are of no model that is told of next.
+            markedBy = [];
+            throw;
         }
         finally
         {
@@ -264,6 +295,11 @@ public partial class ExplorerView : UserControl
             mine.Dispose();
         }
         if (stopped.IsCancellationRequested)
+        {
+            return;
+        }
+        shownBy = models;
+        if (marks is null)
         {
             return;
         }
@@ -286,6 +322,7 @@ public partial class ExplorerView : UserControl
     {
         StopUpdating();
         StopWatching();
+        markedBy = shownBy = [];
         folder = null;
         indexed = null;
         Tree.Clear();

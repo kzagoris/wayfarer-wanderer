@@ -47,6 +47,9 @@ internal sealed class KotlinWorkspaceExport : IDisposable
 
     public string File => Path.Combine(Folder, FileName);
 
+    /// <summary>Told each time a workspace is worked out of the models; for tests.</summary>
+    internal Action? Projected { get; set; }
+
     /// <summary>Told as a write is under way: the temporary file has its bytes and is about to take the other's place; for tests.</summary>
     internal Action<long>? Replacing { get; set; }
 
@@ -111,6 +114,7 @@ internal sealed class KotlinWorkspaceExport : IDisposable
 
     private KotlinWritten Write(Held hold, IReadOnlyList<KotlinOwner> owners, IReadOnlyDictionary<JvmSourceSetKey, string>? classes, long revision, Func<KotlinWritten, string, string?>? whyNot, CancellationToken cancel)
     {
+        Projected?.Invoke();
         KotlinProjection made = KotlinWorkspaceModels.Of([.. owners.Select(owner => owner with { Queries = owner.Queries.Observing(JvmObserved.Read(owner.Queries.Snapshot, classes: classes, cancel: cancel), cancel) })], hold.Opened, cancel: cancel);
         if (made.Workspace is not { } workspace)
             return Not(made.Gaps.Any(gap => gap.Build is not null) ? $"None of the project's Kotlin can be told to the Kotlin server. {string.Join("; ", made.Gaps)}. {Old}"

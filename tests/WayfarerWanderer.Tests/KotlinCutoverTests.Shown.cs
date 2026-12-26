@@ -120,6 +120,24 @@ public sealed partial class KotlinCutoverTests
         Assert.InRange(on.Stand.Count, 2, 3);
     }
 
+    /// <summary>Once for each time the project is read: read again to the very model there was, a silent server is replaced once more, and no other after that.</summary>
+    [AvaloniaFact]
+    public async Task ASilentServerIsReplacedAgainOnceTheSameModelIsRead()
+    {
+        await using Setting on = new();
+        on.Window.KotlinModelOptions = new(TimeSpan.FromMilliseconds(500));
+        on.Stand.IsSilentOn = libraries => libraries == "silent";
+        await on.OpenAsync("silent");
+        await on.AskAsync();
+        await Wait.UntilAsync(() => on.Stand.Count == 2 && on.State == "Kotlin · No model", "one new server that has no model either", now: () => $"{on.Stand.Count} {on.State}", cancel: Cancel);
+        WorkspaceSnapshot model = on.Window.Session!.Snapshot!;
+        await on.ImportAsync("silent");
+        Assert.Same(model, on.Window.Session!.Snapshot);
+        await Wait.UntilAsync(() => on.Stand.Count == 3 && on.State == "Kotlin · No model", "one more for the project read again", now: () => $"{on.Stand.Count} {on.State}", cancel: Cancel);
+        await Wait.ForAsync(TimeSpan.FromSeconds(1.5), "no fourth server to start", Cancel);
+        Assert.Equal(3, on.Stand.Count);
+    }
+
     /// <summary>The very first server says nothing of its model: nobody waits for that by then, and it is replaced all the same, once. Then the state says so, and the next good model allows one more.</summary>
     [AvaloniaFact]
     public async Task AServerThatIsSilentFromItsStartIsReplacedOnce()

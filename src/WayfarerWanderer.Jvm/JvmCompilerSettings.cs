@@ -128,6 +128,9 @@ public sealed record JvmCompilerSettings
     /// longer to make the first time than all of a kept model's settings do to read.</summary>
     private JvmOptionSource?[] Origins { get; init; } = new JvmOptionSource?[(int)JvmOption.Arguments + 1];
 
+    /// <summary>Whether each setting is from where <paramref name="other"/> has it from, and wins over the same: one that nothing says is not one that is unknown.</summary>
+    internal bool HasOriginsOf(JvmCompilerSettings other) => ReferenceEquals(Origins, other.Origins) || Enumerable.SequenceEqual(Origins, other.Origins);
+
     /// <summary>The level the Java is written in.</summary>
     public int? Level => Release ?? Source ?? Target;
 

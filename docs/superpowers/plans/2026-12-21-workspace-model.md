@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A to E (phases 0–11) and phases 12 to 14 of batch F implemented on 2026-12-21 to 25. Phase 15 is next: see the [handoff](#handoff-from-phase-14-to-phase-15).
+**Status:** Batches A to E (phases 0–11) and phases 12 to 15 (batch F) implemented on 2026-12-21 to 26. Phase 16 is next: see the [handoff](#handoff-from-phase-15-to-phase-16).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -244,9 +244,88 @@ The opened folder's own row has no Unlink…. The build that the selected run co
 
 ### Phase 15 — Publish meaningful changes and skip redundant work
 
-- [ ] Compare immutable revisions by stable IDs and semantic fields. Separate changes to roots, ordered dependencies, settings, outputs, health and display labels. Invalidate reverse dependents only for relevant scope changes. Include generated files and mixed-language outputs even when the import generation is unchanged.
-- [ ] Coalesce bursts through existing watchers. Suppress identical server writes. Use the current complete apply for adapters lacking proven delta support. Retain full recomputation as an oracle and recovery path for incomplete change information. Measure before adding finer caches.
+- [x] Compare immutable revisions by stable IDs and semantic fields. Separate changes to roots, ordered dependencies, settings, outputs, health and display labels. Invalidate reverse dependents only for relevant scope changes. Include generated files and mixed-language outputs even when the import generation is unchanged.
+- [x] Coalesce bursts through existing watchers. Suppress identical server writes. Use the current complete apply for adapters lacking proven delta support. Retain full recomputation as an oracle and recovery path for incomplete change information. Measure before adding finer caches.
 - **Exit** — New `WorkspaceChangeTests` compare incremental results with clean reconstruction across sequences of add, remove, reorder, rename, cancellation, failure, repair and unlink. A no-op causes zero projections, changing a single owner never evaluates unrelated builds, and full and incremental views agree.
+
+#### Phase 15 decisions (written before its code)
+
+**What is done again at the base**, counted by `RepeatedWorkTests` in a real window with a hand-made importer and servers. Java and Kotlin: projections built / file replaced / server asked. "Other" says whether the file then held anything new.
+
+| Change | Evaluations | Java | other | Kotlin | other | Trees marked | Indexes | JDK looks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| None, or other file stamps | 1 | 1/1/1 | no | 1/1/1 | no | 1 | 1 | 2 |
+| Dependency, source root or Java option | 1 | 1/1/1 | yes | 1/1/1 | yes | 1 | 1 | 2 |
+| Output folder | 1 | 1/1/1 | no | 1/1/1 | yes | 1 | 1 | 2 |
+| Health alone (fails, then the same) | 2 | 1/1/1 | no | 1/1/1 | no | 1 | 1 | 3 |
+| Label alone | 1 | 1/1/1 | no | 1/1/1 | no | 1 | 1 | 2 |
+| Five file events at once | 1 | 1/1/1 | no | 1/1/1 | no | 1, with a link 2 | 1 | 2 |
+| A link: none / dependency | its own 1, the opened folder's 0 | 1/1/1 | no / yes | 1/1/1 | no / yes | 1 | 1 | 1 |
+
+With a link beside it the opened folder's rows are the same but for a JDK look or two more. So no other build is evaluated today, and everything after the evaluation is always done again.
+
+**Meaning, label, health, stamp.** Each field of `WorkspaceSnapshot` and of every record reached from it is one of five, held in one table that a test compares with the records by reflection: a field with no entry fails it.
+- *Stamp*: `Generation`, and a build input's `Modified` and `Length`. Never a change of the model. The set of input paths is meaning, as it decides what is watched.
+- *Label*: a module's `Name`, a set's `Id`, an entry's `ModuleRef`, where a JDK requirement was read. A module's `Id` is meaning: command lines and saved configurations name it.
+- *Health*: `Problem`, `Failed`, `IsPartlyOld`, `Retained`, `IsRetained`, and every `Unresolved`, `Unknown`, `Unread`, `MadeByUnknown`, `Unplaced`, `Unselected`.
+- *Derived*: made of the others, and not compared twice.
+- *Meaning*: all else, origins of settings among it, as null, unknown and unsupported differ.
+
+Order counts for classpaths, options, arguments, source roots, sets, compilations, modules and boot classpath. It does not for builds, build inputs and `Retained`. Where it was not known, it counts: a change too many costs time, one too few is wrong. The comparison names what changed and never says a value, as options may hold secrets.
+
+**What a change invalidates**
+
+| Change | Itself | Users of it (`DependentsOf`, in the older and the newer revision) |
+| --- | --- | --- |
+| Module or set added or removed | all | those that have it, in turn |
+| Source roots | tree, owners of files, both servers, tests | those that compile against it |
+| Ordered dependencies | both servers, launches | none of itself: what they get is in their own lists, which are compared too |
+| Settings | the servers, launches where the JDK is another | none, but for Kotlin sets that depend on or are friends of it |
+| Outputs | the servers, launches | those that have it, in turn |
+| Health | banners, tree, status, edits of the whole workspace | none |
+| Labels | tree, lists, words | none |
+| Anything of the owner itself (root, build system, build file, settings) | all of that owner | all of that owner |
+
+No owner's change says anything of another's model. With no earlier revision, one of another owner or an incomplete reading, the answer is "all of it", never "nothing".
+
+**An import that gives an equal model** (nothing but stamps) leaves the session with the very snapshot it had, and the hold stays the same one. So indexes, marks and everything kept by reference stand without checks of their own. What is new of it goes where it is needed: the watcher, the cache, the time shown, the end of being stale, and the stamps by which a later import with failures is judged. The import still ends as succeeded, and is told of.
+
+**A server is left alone** only where all of this holds; else it is given the whole model as today:
+1. it took the last one without a problem, and nothing went, was replaced or lost its trust since;
+2. the holds are the same, or what is made of the newer model is equal but for its revision;
+3. the disk is as it was when the server took it: jars and outputs on the classpaths, folders generated or appeared, and the files of the source folders, by path, length and time. The server reads those again on every reload at the base (it refreshes folders in depth and jars rewritten in place), so a skipped request must not lose that. A folder that cannot be read, or more files than a bound, is doubt.
+
+Where the holds are the same nothing is projected. Where they are not, one projection is made, and an equal one is not written. No finer cache, and no projection by parts: both servers take a whole model, and neither has a proven delta.
+
+**The window.** The tree takes a new model without marking again where neither roots, modules, outputs, health nor labels changed. The JDK banner is still looked at, as a JDK may have been installed meanwhile, and drawn again only where its words change. A reload asked for by a person tries again what had failed, whatever the model.
+
+**Not changed for the user**, so nothing was asked. The base's one red test in the full run, `LinkedJavaServerTests.ModelsReplacedAsTheyWereMadeReadyAreNotGiven`, passed five times alone: the watcher imports the file that the test wrote once more, and the equal model counted as another.
+
+**After it**, the same counts (evaluations; Java; Kotlin; trees; indexes). At the base every row was 1/1/1 for both servers, one tree, one index.
+
+| Change | Evaluations | Java | Kotlin | Trees | Indexes |
+| --- | --- | --- | --- | --- | --- |
+| None, other file stamps, five file events | 1 | 0/0/0 | 0/0/0 | 0 | 0 |
+| Health alone (fails, then the same) | 2 | 0/0/0 | 0/0/0 | 0 | 0 |
+| Label alone | 1 | 1/0/0 | 1/0/0 | 1 | 1 |
+| Dependency or Java option | 1 | 1/1/1 | 1/1/1 | 0 | 1 |
+| Source root, output folder | 1 | 1/1/1 | 1/1/1 | 1 | 1 |
+| A link with nothing new | its own 1 | 0/0/0 | 0/0/0 | 0 | 0 |
+
+An output folder still costs Java a file and a request that say the same: another folder is another disk.
+
+**Times** in ms from an accepted import until all has settled, median (range) of three paired trials on 2026-12-26, with stand-in servers (`ReloadMeasurementTests`):
+
+| Clone | Case | Base | Now |
+| --- | --- | --- | --- |
+| jadx, 26 modules | equal import | 228 (215 to 253) | 141 (135 to 219) |
+| jadx | a dependency more | 229 (225 to 234) | 298 (297 to 355) |
+| dubbo, 117 modules, Java alone | equal import | 3,079 (3,053 to 3,136) | 433 (427 to 485) |
+| dubbo | a dependency more | 3,035 (3,023 to 3,167) | 3,366 (3,287 to 3,462) |
+
+A real change is slower by 69 and 331 ms, beside an import of 5.6 and 12.1 s. The reason is the look at the disk (95 ms for 5,156 files, 380 ms for 9,661), without which a skipped request would lose a jar or class rewritten in place. The comparison takes 1 and 7 ms, the check of where paths lead 54 and 129 ms. Opening and importing are within their ranges.
+
+**Added by the review.** One "dirty" state in `WorkspaceImportSession` says that a build file was written which the model is not known to have; only an accepted import that missed nothing ends it. A model with such a write is kept as an older one, so the next opening reads the build. Files that either build tool names whether or not they are there are looked at before the evaluation (`BuildInputWatcher.NamedAnyway`); a file first named by it that cannot be proved costs one evaluation more. A build that writes the same input in four imports in a row, with equal models, is taken to write it itself. An import stopped after a write leaves the model stale. A previewer starts once its files were read, a moment later than before.
 
 ### Phase 16 — Retire compatibility paths and validate release
 
@@ -362,7 +441,7 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
 | D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
 | E | Done | Phases 10–11, reviewed once each. The Kotlin server is given Wayfarer's model on Gradle and Maven, multiplatform and Android among them, and evaluates no build. Projects IntelliJ builds itself stay on the server's own import. See the handoffs below. |
-| F | Phases 12–14 written | Reviewed once each, 15, 25 and 15 blocking findings, all answered. Runs, debug, profile, tests, Gradle tasks, dependency edits, MCP and both language servers follow the owner of what was picked. Links are made, reloaded, cancelled, trusted and unlinked in Project Structure, the Build window and by commands. See the handoffs below. Next: phase 15. |
+| F | Done | Phases 12–15, reviewed once each, 15, 25, 15 and 13 blocking findings, all answered. Runs, debug, profile, tests, Gradle tasks, dependency edits, MCP and both language servers follow the owner of what was picked. Links are made, reloaded, cancelled, trusted and unlinked in Project Structure, the Build window and by commands. An import that changes nothing asks no server and draws nothing again. See the handoffs below. |
 | G | Pending | Requires completed consumer and link migrations. |
 
 ### Handoff from batch A to batch B
@@ -691,7 +770,7 @@ Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seve
 
 ### Handoff from phase 14 to phase 15
 
-**Base / commit** — on `65b553f9`, "Expose linked builds and their status". Rollback: revert that commit alone; kept links stay in their list, and phase 13's code goes on reading them. Refusals given to one link then no longer hold it.
+**Base / commit** — on `65b553f9`, two commits: `ed702589`, "Expose linked builds and their status", and `525ac1df`, "Hold every linked build to a kept refusal". Rollback: revert both, the later one first; kept links stay in their list, and phase 13's code goes on reading them. Refusals given to one link then no longer hold it.
 
 **Works** — One state for all surfaces: `LinkedBuildsState` over `LinkedImports.Statuses`; rows are keyed by the link's instance. `CancelAsync(owner)`, `WorkspaceTrust.TrustAlone`/`DeclineAlone`. Page, dialogs, strip, seven actions, JDK banner and Refresh Problems follow it.
 
@@ -707,3 +786,22 @@ Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seve
 **Not verified** — Linux and macOS; a screen reader; two real windows writing at once; the system's folder dialog; a program run to its end on the model from before a broken POM (Maven refuses the POM).
 
 **Calibration** — 11 agents: 7 step parts of 7–25 minutes, 4 for fixing of 11–25; review 7; gate 81, second full run 29. 27–36 tool calls, 130–209k average and 160–280k peak context, 32M cache reads.
+
+### Handoff from phase 15 to phase 16
+
+**Base / commit** — on `525ac1df`, "Skip what an import does not change". Host protocol and cache version as before. Rollback: revert that commit alone; a kept model is read by both.
+
+**Works** — `WorkspaceChanges.Between` compares two revisions; `WorkspaceDisk` says what the disk had. An equal import leaves the very snapshot, so what is kept by reference stands. `WorkspaceImportSession.Taken` counts imports, a model's `Generation` does not; one from the cache has 0.
+
+**Phase 16 meets**
+- Both servers still take a whole model; neither has a proven delta.
+- `WorkspaceChangeTests` is the oracle: a new kind of change belongs in it, and a new field of the snapshot in the comparison's table.
+- Limits: [to do](../../todo.md), among them the bridge's unbounded walks.
+
+**Changed without links** — A stop after a write leaves the model stale; a previewer starts a moment later.
+
+**Tests** — Gate: full 4,387 passed, 2 failed, 155 skipped; real servers 743, 5, 4; jadx and dubbo passed. Two causes mended, in the product and in a test. Two failures under load pass alone. The signpost test fails after others at the base too: in to do. Full again: 4,388 passed, 1 failed, a race in a test, mended; then its class ran, not the suite. The real servers did not run again after the last product change, two names in a list.
+
+**Not verified** — Linux and macOS; Kotlin's guard of trust by mutation; `time.sh` past a missing trial.
+
+**Calibration** — 19 agents, two sessions, a usage limit between; steps 10–40 minutes; review 6; fixing 45 and 170; gate 90, second full 34, timing 15.

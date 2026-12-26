@@ -130,8 +130,8 @@ public sealed partial class LinkedWorkTests
         get
         {
             TheoryData<string, bool, Work> cases = [];
-            foreach (string what in new[] { "nothing", "link", "folder", "unlinked", "replaced", "same again" })
-                foreach (Work work in Enum.GetValues<Work>()) cases.Add(what, what is "nothing" or "same again", work);
+            foreach (string what in new[] { "nothing", "link", "folder", "unlinked", "replaced", "same again", "another module" })
+                foreach (Work work in Enum.GetValues<Work>()) cases.Add(what, what is "nothing" or "same again" or "another module", work);
             return cases;
         }
     }
@@ -177,11 +177,19 @@ public sealed partial class LinkedWorkTests
     private async Task ChangeAsync(string what)
     {
         if (what == "unlinked") Assert.Null(await Session.Linked.UnlinkAsync(Session.Linked.Links[0], Cancel));
-        if (what is not ("replaced" or "same again")) return;
-        answers.Without = what == "replaced" ? In("server") : null;
-        WorkspaceSnapshot old = Slice("server")!.Snapshot!;
+        if (what is not ("replaced" or "same again" or "another module")) return;
+        await ReadAgainAsync("server", what);
+    }
+
+    /// <summary>Has the first link read again: "replaced" without its module core and "another module" with one more beside it, which are other models, and else to the same one, which stays the very one there was.</summary>
+    private async Task ReadAgainAsync(string folder, string what)
+    {
+        answers.Without = what == "replaced" ? In(folder) : null;
+        answers.Beside = what == "another module" ? In(folder) : null;
+        WorkspaceSnapshot old = Slice(folder)!.Snapshot!;
+        ImportsTaken before = Session.Linked.LinksTaken;
         await Session.Linked.ReloadAsync(Session.Linked.Links[0], Cancel);
-        await Wait.UntilAsync(() => !ReferenceEquals(Slice("server")!.Snapshot, old));
+        await Wait.UntilAsync(() => !Session.Linked.LinksTaken.IsSame(before) && ReferenceEquals(Slice(folder)!.Snapshot, old) == (what == "same again"), $"{folder} to be read again");
     }
 
     private static string? Refused(string said) =>
@@ -197,6 +205,7 @@ public sealed partial class LinkedWorkTests
     [InlineData("unlinked", false)]
     [InlineData("replaced", false)]
     [InlineData("same again", true)]
+    [InlineData("another module", true)]
     public async Task ADebuggeeStartsOnlyIfItsBuildIsThereOnceTheAdapterIs(string what, bool starts)
     {
         await OpenAsync(true, "server");

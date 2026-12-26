@@ -63,14 +63,14 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         return imports;
     }
 
-    private static void Write(string folder, string file, string text)
+    internal static void Write(string folder, string file, string text)
     {
         string full = Path.Combine(folder, file);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, text);
     }
 
-    private static void CopyTool(string fixture, string folder, params string[] parts)
+    internal static void CopyTool(string fixture, string folder, params string[] parts)
     {
         string source = WorkspaceImportTests.FixtureFolder(fixture);
         foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
@@ -84,14 +84,14 @@ public sealed class LinkedBuildTests : IAsyncLifetime
     }
 
     /// <summary>A Gradle build with a wrapper, which resolves nothing from any repository.</summary>
-    private static void Gradle(string folder, string settings, string? build = null)
+    internal static void Gradle(string folder, string settings, string? build = null)
     {
         CopyTool("gradle", folder, "gradlew", "gradlew.bat", "gradle");
         Write(folder, "settings.gradle", settings);
         if (build is not null) Write(folder, "build.gradle", build);
     }
 
-    private static string Pom(string name, string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"
+    internal static string Pom(string name, string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"
         + $"<groupId>example</groupId><artifactId>{name}</artifactId><version>1</version>{body}</project>";
 
     /// <summary>A Maven build with a wrapper and modules with a class each, or with one of its own.</summary>
@@ -192,9 +192,13 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         Assert.Same(desktop, Slice(imports, "desktop"));
         Assert.Equal(["server"], Asked().Distinct());
 
+        // Read again and found the same, it stays as it is.
+        JvmOwnerKey read = Kept(imports, "desktop").Build!.Key;
+        ImportsTaken taken = imports.TakenOf(read)!;
         await imports.ReloadAsync(Kept(imports, "desktop"), Cancel);
-        await UntilAsync(imports, "desktop", SliceState.Current, slice => !ReferenceEquals(slice.Snapshot, desktop.Snapshot));
-        EffectiveContexts.Same(EffectiveContexts.Of(desktop.Snapshot!), EffectiveContexts.Of(Slice(imports, "desktop")!.Snapshot!));
+        await UntilAsync(imports, "desktop", SliceState.Current, _ => !imports.TakenOf(read)!.IsSame(taken));
+        await imports.SettleAsync(Cancel);
+        Assert.Same(desktop, Slice(imports, "desktop"));
         Assert.Same(stale, Slice(imports, "server"));
         Assert.Equal(["desktop"], Asked());
 
@@ -384,6 +388,9 @@ public sealed class LinkedBuildTests : IAsyncLifetime
             go.Reset();
             said.Clear();
             Volatile.Write(ref holding, 0);
+            JvmOwnerKey[] both = [Kept(imports, held).Build!.Key, Kept(imports, other).Build!.Key];
+            ImportsTaken[] taken = [.. both.Select(owner => imports.TakenOf(owner)!)];
+            WorkspaceSnapshot ofHeld = Slice(imports, held)!.Snapshot!;
             Task one = imports.ReloadAsync(Kept(imports, held), Cancel);
             await Wait.UntilAsync(() => Volatile.Read(ref holding) == 1, limit: Long);
             Assert.All(imports.View.Slices, slice => Assert.Equal(SliceState.Current, slice.Health.State));
@@ -394,7 +401,10 @@ public sealed class LinkedBuildTests : IAsyncLifetime
             await Task.WhenAll(one, two).WaitAsync(Long, Cancel);
             Assert.Equal([other], Asked());
             Assert.All(imports.View.Slices, slice => Assert.Equal(SliceState.Current, slice.Health.State));
-            Assert.NotSame(first, Slice(imports, other)!.Snapshot);
+            // Both were taken, and each found the model it had.
+            Assert.Equal([false, false], both.Zip(taken, (owner, before) => imports.TakenOf(owner)!.IsSame(before)));
+            Assert.Same(ofHeld, Slice(imports, held)!.Snapshot);
+            Assert.Same(first, Slice(imports, other)!.Snapshot);
         }
         finally
         {

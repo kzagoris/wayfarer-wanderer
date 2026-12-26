@@ -29,7 +29,7 @@ public sealed class PreviewTargetTests : IDisposable
 
     /// <summary>A module read again with another classpath is another previewer's, and an answer of the one before is not shown over its.</summary>
     [AvaloniaFact]
-    public void AModuleThatChangedIsDrawnByAnotherPreviewer()
+    public async Task AModuleThatChangedIsDrawnByAnotherPreviewer()
     {
         List<Told> started = [];
         List<int> shown = [];
@@ -47,8 +47,10 @@ public sealed class PreviewTargetTests : IDisposable
         Assert.Null(host.Send(new PreviewTarget(view, root, Module("one.jar")), request));
         // Read again to the same: the same previewer.
         Assert.Null(host.Send(new PreviewTarget(view, root, Module("one.jar")), request with { Sequence = 2 }));
+        await Wait.UntilAsync(() => started.Count > 0, "the previewer to start");
         Assert.Single(started);
         Assert.Null(host.Send(new PreviewTarget(view, root, Module("two.jar")), request with { Sequence = 3 }));
+        await Wait.UntilAsync(() => started.Count > 1, "the other previewer to start");
         Assert.Equal(2, started.Count);
         Assert.True(started[0].Disposed);
         started[0].Reply(2);

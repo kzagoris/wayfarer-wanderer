@@ -27,7 +27,8 @@ internal enum SliceState
 /// <summary>What is known of an owner's model.</summary>
 /// <param name="State">How far it may be relied on.</param>
 /// <param name="Reason">Why it is not current, for a person; null for one that is.</param>
-/// <param name="LastSuccess">The workspace revision its last whole import came in with; null where there was none in this run.</param>
+/// <param name="LastSuccess">The workspace revision in which the model it has, or had last, was first shown as current or retained; null where none was in this run.
+/// An import that finds the same model leaves it: when that was is <see cref="WorkspaceImportSession.ModelHold.AcceptedAt"/>'s to say.</param>
 internal sealed record SliceHealth(SliceState State, string? Reason = null, long? LastSuccess = null);
 
 /// <summary>One owner's part of a workspace. Never changed: another takes its place.</summary>
@@ -101,14 +102,14 @@ internal sealed record LinkedWorkspace(long Revision, string Opened, IReadOnlyLi
     public WorkspaceSlice? At(int place) => Slices.FirstOrDefault(slice => slice.Place == place);
 
     /// <summary>The next workspace, in which one owner has what is given; this very one where that changes nothing. Which revision the
-    /// owner's last success came in with is told here, whatever the given health says of it.</summary>
+    /// owner's model was first good in is told here, whatever the given health says of it: a model kept from an earlier run and shown as stale is so once an import finds it again.</summary>
     public LinkedWorkspace With(WorkspaceSlice given)
     {
         WorkspaceSlice? last = At(given.Place)?.Own;
         bool isNew = given.Snapshot is not null && !ReferenceEquals(given.Snapshot, last?.Snapshot);
         SliceHealth health = given.Health with
         {
-            LastSuccess = isNew && given.Health.State is (SliceState.Current or SliceState.Retained) ? Revision + 1 : last?.Health.LastSuccess,
+            LastSuccess = (isNew || given.Snapshot is not null && last?.Health.LastSuccess is null) && given.Health.State is (SliceState.Current or SliceState.Retained) ? Revision + 1 : last?.Health.LastSuccess,
         };
         WorkspaceSlice now = last is not null && last.Key == given.Key && last.Health == health && ReferenceEquals(last.Snapshot, given.Snapshot)
             ? last : new(given.Place, given.Key, given.Snapshot, health, given.Claims, given.Root);

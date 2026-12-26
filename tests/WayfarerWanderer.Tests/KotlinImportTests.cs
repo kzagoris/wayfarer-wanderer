@@ -399,7 +399,8 @@ public sealed class KotlinImportTests
                 {
                     snapshot = (await session.OpenAsync(root, cancel))!;
                     Assert.False(snapshot.IsPartlyOld);
-                    await Wait.UntilAsync(() => File.Exists(cache) && WorkspaceModelCache.Read(cache, root)?.Snapshot.Generation == snapshot.Generation, "the model is not kept");
+                    await session.WhenWrittenAsync();
+                    Assert.True(File.Exists(cache), "the model is not kept");
                 }
                 return (snapshot, File.ReadAllText(Path.Combine(root, "evaluated.txt")));
             }

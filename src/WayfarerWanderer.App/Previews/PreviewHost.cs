@@ -1,6 +1,7 @@
 using Avalonia.Threading;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Previews;
 
@@ -23,6 +24,14 @@ public class PreviewHost<TRequest> : IDisposable
     private readonly string hungWords;
     private IPreviewTransport<TRequest>? live;
     private PreviewTarget? drawing;
+
+    /// <summary>What the disk had of the running previewer's classes and libraries as it was about to start.</summary>
+    private Task<WorkspaceDisk>? had;
+    private CancellationTokenSource? looking;
+
+    /// <summary>What is to be drawn by a previewer that starts once its files were looked at; null where none is about to.</summary>
+    private Queue<TRequest>? waiting;
+    private const int MostWaiting = 256;
     private WorkspaceTrust.TrustWatch? trust;
     private DispatcherTimer? hung;
     private int newest;
@@ -44,8 +53,11 @@ public class PreviewHost<TRequest> : IDisposable
     /// <summary>How many previewers were started: for tests.</summary>
     public int Started { get; private set; }
 
+    /// <summary>Done before the files a previewer runs on are looked at, not on the window's thread: for tests.</summary>
+    internal Action? Looking { get; set; }
+
     /// <summary>Whether a previewer is running, shown or kept hidden.</summary>
-    public bool IsRunning => live is not null;
+    public bool IsRunning => live is not null || waiting is not null;
 
     /// <summary>Whether the newest drawing sent is still unanswered, so a hang is watched for: for tests.</summary>
     public bool IsWaiting => hung is { IsEnabled: true };
@@ -65,7 +77,7 @@ public class PreviewHost<TRequest> : IDisposable
         {
             return "The window is closing";
         }
-        if (live is null || drawing?.Serves(target) != true || !SameTrust(target) || trust?.IsLost == true)
+        if (!IsRunning || drawing?.Serves(target) != true || !SameTrust(target) || trust?.IsLost == true)
         {
             Restart();
             // From before it is asked whether it may start.
@@ -74,17 +86,16 @@ public class PreviewHost<TRequest> : IDisposable
                 trust = WorkspaceTrust.Watch([.. target.Trusted]);
                 WorkspaceTrust.Changed += OnTrustChanged;
             }
-            (IPreviewTransport<TRequest>? transport, string? whyNot) = Connect(target);
-            if (transport is null)
-            {
-                Unwatch();
-                return whyNot ?? "The preview could not start";
-            }
-            Started++;
-            live = transport;
+            CancellationToken stopped = (looking = new()).Token;
             drawing = target;
-            transport.Replied += OnReplied;
-            transport.Ended += OnEnded;
+            // Its files are read before it starts, and not on this thread: what is written from then on is another disk than the one it is held to.
+            if (target.Module is not null)
+            {
+                had = Task.Run(() => DiskOf(target, stopped), stopped);
+                waiting = [];
+                UnawaitedWork.Observe(StartOnceLookedAsync(target, had, looking));
+            }
+            else if (Start(target) is { } whyNot) return whyNot;
         }
         newest = request.Sequence;
         if (trust?.IsLost == true)
@@ -93,8 +104,52 @@ public class PreviewHost<TRequest> : IDisposable
             Restart();
             return TrustLost;
         }
-        live.Send(request);
+        if (waiting is { } queue)
+        {
+            if (queue.Count == MostWaiting) queue.Dequeue();
+            queue.Enqueue(request);
+            return null;
+        }
+        live!.Send(request);
         WatchForHang();
+        return null;
+    }
+
+    /// <summary>Starts the previewer that waited for its files to be looked at, and sends it what is to be drawn. Why it cannot is told as of one that stopped.</summary>
+    private async Task StartOnceLookedAsync(PreviewTarget target, Task<WorkspaceDisk> before, CancellationTokenSource look)
+    {
+        await ((Task)before).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        // Let go of meanwhile.
+        if (looking != look || waiting is not { } queue) return;
+        waiting = null;
+        // Not started at all where trust went while it waited.
+        string? whyNot = trust?.IsLost == true ? null : Start(target);
+        if (whyNot is null && trust?.IsLost == true)
+        {
+            Restart();
+            whyNot = TrustLost;
+        }
+        if (whyNot is not null)
+        {
+            Stopped?.Invoke(this, whyNot);
+            return;
+        }
+        while (queue.TryDequeue(out TRequest? request)) live!.Send(request);
+        WatchForHang();
+    }
+
+    private string? Start(PreviewTarget target)
+    {
+        (IPreviewTransport<TRequest>? transport, string? whyNot) = Connect(target);
+        if (transport is null)
+        {
+            Restart();
+            return whyNot ?? "The preview could not start";
+        }
+        Started++;
+        live = transport;
+        transport.Replied += OnReplied;
+        transport.Ended += OnEnded;
         return null;
     }
 
@@ -103,16 +158,48 @@ public class PreviewHost<TRequest> : IDisposable
     public void Restart()
     {
         Unwatch();
+        StopLooking();
         hung?.Stop();
+        (drawing, waiting) = (null, null);
         if (live is not { } stopping)
         {
             return;
         }
         live = null;
-        drawing = null;
         stopping.Replied -= OnReplied;
         stopping.Ended -= OnEnded;
         stopping.Dispose();
+    }
+
+    /// <summary>Whether a previewer started now would draw otherwise than the one that runs: its module is of a model that is no more, or its classes and libraries on disk are others than
+    /// as it started, as after a build made outside the IDE. Where none runs, one would: what kept it from starting may be gone. False for one let go of meanwhile, as who did so starts
+    /// the next.</summary>
+    /// <param name="isCurrent">Whether a module is of a model there is.</param>
+    public async Task<bool> IsBehindAsync(Func<JvmModule, bool> isCurrent)
+    {
+        UiThread.Check();
+        ArgumentNullException.ThrowIfNull(isCurrent);
+        if (drawing is not { Module: { } module } target || had is not { } before || looking is not { } look || !isCurrent(module))
+        {
+            return true;
+        }
+        CancellationToken stopped = look.Token;
+        try
+        {
+            WorkspaceDisk was = await before;
+            WorkspaceDisk now = await Task.Run(() => DiskOf(target, stopped), stopped);
+            return looking == look && !now.IsSame(was);
+        }
+        catch (OperationCanceledException) when (stopped.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private WorkspaceDisk DiskOf(PreviewTarget target, CancellationToken cancel)
+    {
+        Looking?.Invoke();
+        return WorkspaceDisk.OfFiles(target.Module is { } module ? JvmPreviewers.Files(module, target.Set) : [], cancel);
     }
 
     public void Dispose()
@@ -120,6 +207,13 @@ public class PreviewHost<TRequest> : IDisposable
         Restart();
         disposed = true;
         GC.SuppressFinalize(this);
+    }
+
+    private void StopLooking()
+    {
+        looking?.Cancel();
+        looking?.Dispose();
+        (looking, had) = (null, null);
     }
 
     private const string TrustLost = "Trust in the linked build was taken back, so its preview was stopped";
@@ -140,7 +234,7 @@ public class PreviewHost<TRequest> : IDisposable
         if (trust is not { IsLost: true } lost) return;
         UiThread.Post(() =>
         {
-            if (trust != lost || live is null) return;
+            if (trust != lost || !IsRunning) return;
             Restart();
             Stopped?.Invoke(this, TrustLost);
         });

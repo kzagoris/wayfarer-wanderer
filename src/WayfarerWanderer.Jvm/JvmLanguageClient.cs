@@ -83,14 +83,15 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     /// <summary>Starts a server. The Kotlin server of a project it is given the model of is started by its session (<see cref="JvmLanguageSession.StartKotlinAsync"/>): here it is refused.</summary>
     public static Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
-        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null) =>
-        StartAsync(root, language, null, cancel, snapshot, cacheRoot, formatterChoice, heap);
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null, LinkedImports? owner = null) =>
+        StartAsync(root, language, null, cancel, snapshot, cacheRoot, formatterChoice, heap, owner: owner);
 
     /// <summary>Starts the Java server of a folder with linked builds, for all of them.</summary>
-    public static Task<JvmLanguageClient> StartAsync(string root, JavaModels models, CancellationToken cancel, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null)
+    public static Task<JvmLanguageClient> StartAsync(string root, JavaModels models, CancellationToken cancel, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null,
+        LinkedImports? owner = null)
     {
         ArgumentNullException.ThrowIfNull(models);
-        return StartAsync(root, "java", null, cancel, models.Own, cacheRoot, formatterChoice, heap, models);
+        return StartAsync(root, "java", null, cancel, models.Own, cacheRoot, formatterChoice, heap, models, owner);
     }
 
     /// <param name="root">The project's folder.</param>
@@ -102,7 +103,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <param name="formatterChoice">The Java formatter.</param>
     /// <param name="heap">The Java server's memory.</param>
     internal static async Task<JvmLanguageClient> StartAsync(string root, string language, KotlinStart? kotlin, CancellationToken cancel,
-        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null, JavaModels? several = null)
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null, JavaModels? several = null,
+        LinkedImports? owner = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
@@ -166,6 +168,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 lombok = language != "java" ? null : several is null ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : JdtlsLombok.JarOf(several.Snapshots, JdtlsLombok.Bundled()),
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
+            client.importing = owner?.Own;
             if (several is not null) client.Take(several);
             // Before it is told anything: what it says of the model from its first word on is heard.
             if (kotlin?.Models is { } models && await client.FollowModelAsync(models, kotlin.Install.Version, cancel, kotlin.Install.Settling, kotlin.Install.FirstLook).ConfigureAwait(false) is { } why) throw new KotlinAnswerNotCurrentException(why);
@@ -573,6 +576,14 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = options }, cancel).ConfigureAwait(false);
             MarkKotlinReady();
         }
+    }
+
+    /// <summary>The same of the opened folder's own model, which is given only while the session that imports it still has it, and the folder is open and trusted.</summary>
+    public Task ReloadModelAsync(WorkspaceSnapshot next, LinkedImports owner, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        importing = owner.Own;
+        return ReloadModelAsync(next, cancel);
     }
 
     /// <summary>Whether <paramref name="next"/> is an earlier import of the project <paramref name="current"/> is of: a lower generation of the
@@ -1109,6 +1120,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         lifetime.Cancel();
+        LetGivenGo();
         LetModelGo(null);
         if (!transport.HasExited)
         {

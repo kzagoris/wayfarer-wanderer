@@ -15,6 +15,7 @@ public sealed partial class LinkedKotlinServerTests : IAsyncDisposable
     private readonly Builds builds = new();
     private readonly KotlinStandIn stand = new();
     private readonly ConcurrentQueue<string> reads = [];
+    private readonly ConcurrentBag<WorkspaceImportSession> sessions = [];
     private LinkedImports? imports;
     private KotlinOfSession? kotlin;
     private JvmLanguageClient? client;
@@ -40,6 +41,7 @@ public sealed partial class LinkedKotlinServerTests : IAsyncDisposable
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private string In(params string[] parts) => Path.GetFullPath(Path.Combine([root, .. parts.Where(part => part != ".")]));
+
 
     private string Exports => Path.Combine(state, "exports");
 
@@ -70,7 +72,13 @@ public sealed partial class LinkedKotlinServerTests : IAsyncDisposable
 
         public string? Failing { get; set; }
 
+        /// <summary>What the answer for a folder is made into.</summary>
+        public Func<WorkspaceSnapshot, WorkspaceSnapshot> As { get; set; } = snapshot => snapshot;
+
         public string? Hanging { get; set; }
+
+        /// <summary>Whether the reading of that one was begun.</summary>
+        public bool IsHanging { get; private set; }
 
         public TaskCompletionSource Hung { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -79,11 +87,15 @@ public sealed partial class LinkedKotlinServerTests : IAsyncDisposable
             string folder = LinkAdmission.Folder(workspaceRoot);
             string file = OfIntelliJ.ContainsKey(folder) ? OfIdea : File.Exists(Path.Combine(folder, "settings.gradle")) ? "settings.gradle" : "pom.xml";
             if (!File.Exists(Path.Combine(folder, file)) || PathNames.Same(Failing ?? "", folder)) throw new ProjectHostFailed("The project could not be read.");
-            if (PathNames.Same(Hanging ?? "", folder)) await Hung.Task.WaitAsync(cancellationToken);
+            if (PathNames.Same(Hanging ?? "", folder))
+            {
+                IsHanging = true;
+                await Hung.Task.WaitAsync(cancellationToken);
+            }
             LinkedWorkspaceTests.Asked asked = new(workspaceRoot, generation, cancellationToken);
             if (Libraries[folder] is not { } library) return LinkedWorkspaceTests.Answer(asked, file: file);
             WorkspaceCandidate answer = LinkedWorkspaceTests.KotlinAnswer(asked, library, file: file);
-            if (!OfIntelliJ.ContainsKey(folder)) return answer;
+            if (!OfIntelliJ.ContainsKey(folder)) return new(As(answer.Snapshot), answer.Payload);
             JvmModule core = answer.Snapshot.Modules[0];
             JvmSourceSet main = core.SourceSets[0];
             return new(answer.Snapshot with { BuildSystem = JvmBuildSystem.Idea, Modules = [core with { Compilations = [], SourceSets = [main with { Roots = [.. main.Roots, new(Path.Combine(core.Root, "kotlin"), JvmSourceKind.MainKotlin)] }] }] });
@@ -99,7 +111,7 @@ public sealed partial class LinkedKotlinServerTests : IAsyncDisposable
     private async Task OpenAsync(bool hasOwn, params string[] links)
     {
         if (hasOwn) Build(".", builds.Libraries.GetValueOrDefault(LinkAdmission.Folder(root), "own"));
-        imports = new(root, () => builds, Path.Combine(state, WorkspaceModelCache.FileName), TimeSpan.FromMilliseconds(1));
+        imports = new(root, () => builds, Path.Combine(state, WorkspaceModelCache.FileName), TimeSpan.FromMilliseconds(1)) { Made = sessions.Add };
         if (hasOwn) await imports.OpenAsync(Cancel);
         else await Assert.ThrowsAsync<ProjectHostFailed>(() => imports.OpenAsync(Cancel));
         foreach (string link in links)
@@ -180,6 +192,71 @@ public sealed partial class LinkedKotlinServerTests : IAsyncDisposable
         await LinkAsync("b");
         await IsAsync("own,b", 5);
         Assert.Equal((1, false), (stand.Count, client!.HasExited));
+    }
+
+    /// <summary>A build file that was written is told of, and the build is read again for it once the person's own reload was taken: that is nothing more to give where the reload read what was
+    /// written, and read again where it failed, or read the file before.</summary>
+    [Theory]
+    [InlineData("read", 0)]
+    [InlineData("failed", 1)]
+    [InlineData("written meanwhile", 1)]
+    public async Task AWriteAReloadHasReadIsNotReadOnceMore(string reload, int more)
+    {
+        TaskCompletionSource told = new(TaskCreationOptions.RunContinuationsAsynchronously), go = new(TaskCreationOptions.RunContinuationsAsynchronously), done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int held = 0, begun = 0;
+        await OpenAsync(true, "a");
+        await StartAsync();
+        await Wait.UntilAsync(() => Now is { IsWorking: false }, "the start");
+        long asked = Now.Asked;
+        WorkspaceImportSession session = sessions.Single();
+        session.Started += _ => Interlocked.Increment(ref begun);
+        imports!.Rereading = async read =>
+        {
+            // Those told of after it are for nobody here.
+            if (Interlocked.Increment(ref held) > 1) return;
+            told.SetResult();
+            await go.Task;
+            await read();
+            done.SetResult();
+        };
+        string file = Path.Combine(In("a"), "pom.xml");
+        void Written(string text)
+        {
+            builds.Libraries[LinkAdmission.Folder(In("a"))] = "newer";
+            File.WriteAllText(file, text);
+        }
+        KeptLink kept = imports.Links.Single();
+        if (reload == "written meanwhile")
+        {
+            builds.Hanging = LinkAdmission.Folder(In("a"));
+            Task reading = imports.ReloadAsync(kept, Cancel);
+            await Wait.UntilAsync(() => builds.IsHanging, "the reload to read");
+            Written("<project>1</project>");
+            await told.Task.WaitAsync(Longest, Cancel);
+            builds.Hanging = null;
+            builds.Hung.SetResult();
+            await reading;
+        }
+        else
+        {
+            Written("<project>1</project>");
+            await told.Task.WaitAsync(Longest, Cancel);
+            if (reload == "failed") builds.Failing = LinkAdmission.Folder(In("a"));
+            await imports.ReloadAsync(kept, Cancel);
+            builds.Failing = null;
+        }
+        Assert.Equal(1, Volatile.Read(ref begun));
+        if (reload != "failed")
+        {
+            await FollowAsync();
+            Assert.Equal(("own,newer", asked + 1), (stand.Has, Now.Asked));
+        }
+        go.SetResult();
+        await done.Task.WaitAsync(Longest, Cancel);
+        Assert.Equal(1 + more, Volatile.Read(ref begun));
+        Assert.Equal(more == 1, Session.KotlinIsBehind(client!));
+        await FollowAsync();
+        Assert.Equal("own,newer", stand.Has);
     }
 
     /// <summary>With the last build that has Kotlin gone the server stays and has nothing of it, whether the folder has a build of its own or none; and takes the next.</summary>

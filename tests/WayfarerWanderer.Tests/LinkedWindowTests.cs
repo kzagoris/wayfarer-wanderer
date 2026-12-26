@@ -63,6 +63,11 @@ public sealed partial class LinkedWindowTests : IDisposable
         /// <summary>How often each folder was read.</summary>
         public System.Collections.Concurrent.ConcurrentDictionary<string, int> Reads { get; } = new(PathNames.Comparer);
 
+        /// <summary>How often each folder's build was edited: it has a task more for each, so that it is read to another model.</summary>
+        public System.Collections.Concurrent.ConcurrentDictionary<string, int> Edits { get; } = new(PathNames.Comparer);
+
+        public void Edit(string folder) => Edits.AddOrUpdate(LinkAdmission.Folder(folder), 1, (_, before) => before + 1);
+
         /// <summary>The folder whose build has a module <c>more</c> beside its core.</summary>
         public string? More { get; set; }
 
@@ -79,7 +84,7 @@ public sealed partial class LinkedWindowTests : IDisposable
         {
             string folder = LinkAdmission.Folder(workspaceRoot), core = Path.Combine(folder, "core"), name = Path.GetFileName(folder);
             Reads.AddOrUpdate(folder, 1, (_, before) => before + 1);
-            if (Hold is { } hold) await hold(folder).WaitAsync(cancellationToken);
+            if (Hold is { } hold) await hold(folder).WaitAsync(cancellationToken).ConfigureAwait(false);
             if (Failing is { } failing && PathNames.Same(failing, folder)) throw new ProjectHostFailed("The settings are wrong.");
             // One of IntelliJ's has a module file named as its folder is.
             bool isIdea = File.Exists(Path.Combine(folder, name + ".iml"));
@@ -88,7 +93,7 @@ public sealed partial class LinkedWindowTests : IDisposable
             if (!input.Exists) throw new ProjectHostFailed("The folder has no build.");
             string Source(string set, string type) => Path.Combine(core, "src", set, "java", "example", type + ".java");
             HostSourceSet Set(string set, bool test) => new("core:" + set, set, set, test, [new(Path.Combine(core, "src", set, "java"), test ? "testJava" : "java", false)], null, null, null);
-            HostBuildTarget target = new("core", ":", "core/build.gradle", "core", core, null, null, null, [Set("main", false), Set("test", true)], ["classes", "test"],
+            HostBuildTarget target = new("core", ":", "core/build.gradle", "core", core, null, null, null, [Set("main", false), Set("test", true)], ["classes", "test", .. Enumerable.Range(0, Edits.GetValueOrDefault(folder)).Select(at => "edited" + at)],
                 [new("example.Main", Source("main", "Main"), null, "main"), new("example.Only" + name, Source("main", "Only" + name), null, "main")], null, null, null);
             HostBuildTarget further = new("more", ":", "more/build.gradle", "more", Path.Combine(folder, "more"), null, null, null, [], ["classes"], [], null, null, null);
             HostWorkspaceResult result = new(generation, folder, isIdea ? "idea" : isMaven ? "maven" : "gradle", input.FullName, null, [new(":", folder)], More is { } more && PathNames.Same(more, folder) ? [target, further] : [target],
@@ -123,12 +128,82 @@ public sealed partial class LinkedWindowTests : IDisposable
         if (own) Build(".");
         foreach (string link in links) Build(link);
         await ShowAsync();
+        bool isTold = false, hadNoBuild = Session.WhyNoBuild is not null;
+        void Told() => isTold = true;
+        ProjectSession opened = Session;
+        opened.SnapshotChanged += Told;
         foreach (string link in links)
         {
             Assert.Null((await Session.Linked.LinkAsync(In(link), null, Cancel)).Refusal?.Reason);
+            linked?.Invoke(link);
             await ReadAsync(link);
         }
+        // A folder with no build is without its servers from the first link on, which the window hears in a turn of its own: until then what a test puts in goes with them.
+        if (!hadNoBuild && Session.WhyNoBuild is not null) await Wait.UntilAsync(() => isTold, "the window to have let go of the folder's own servers");
+        opened.SnapshotChanged -= Told;
     }
+
+    /// <summary>Run on the window's thread as a link was made, before its import is waited for.</summary>
+    private Action<string>? linked;
+
+    /// <summary>Closes the window once the models it shows are kept for the next one: what is still being written as a folder is closed is lost, and the build is read again.</summary>
+    private async Task CloseKeptAsync()
+    {
+        if (shown is null) return;
+        Task kept = Session.Linked.WhenWrittenAsync();
+        await Wait.UntilAsync(() => kept.IsCompleted, "the models to be kept");
+        await CloseAsync();
+    }
+
+    /// <summary>A folder with no build lets go of its language servers at its first link. That is told in the window's turn, so a link that is read before the window had one is no sign that
+    /// it was: a stand-in put in too early goes with them, and the next question starts a real server.</summary>
+    [AvaloniaFact]
+    public Task AStandInPutInOnceTheLinksAreReadStays() => ClosedAfterAsync(async () =>
+    {
+        // The window has no turn until the link was read.
+        linked = link => Assert.True(SpinWait.SpinUntil(() => Session.Linked.Builds.Any(build => PathNames.Same(build.Snapshot.Root, In(link))), TimeSpan.FromSeconds(30)));
+        await OpenAsync(own: false, "server");
+        Assert.NotNull(Session.WhyNoBuild);
+        TestLanguageSession.Install(Window, root);
+        JvmLanguageSession standIn = Window.LanguageSession;
+        // What was posted before this has run by then.
+        bool isTurn = false;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => isTurn = true);
+        await Wait.UntilAsync(() => isTurn, "the window's turn");
+        Assert.Same(standIn, Window.LanguageSession);
+    });
+
+    /// <summary>A model is shown before it is in its cache file. Closed in between, the folder's build is read once more as it is opened again; closed once it is kept, it is not.</summary>
+    [AvaloniaTheory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public Task AModelShownIsNotYetKept(bool isWaitedFor, int reads) => ClosedAfterAsync(async () =>
+    {
+        Build(".");
+        using ManualResetEventSlim write = new();
+        models.Hold = _ =>
+        {
+            Session.Imports.Replacing = _ => write.Wait(TimeSpan.FromSeconds(30));
+            return Task.CompletedTask;
+        };
+        Task opening = ShowAsync(), closing;
+        try
+        {
+            await Wait.UntilAsync(() => Session.Snapshot is not null && !Session.IsImporting, "the model to be shown");
+            WorkspaceImportSession.ModelHold shownModel = Session.Imports.Hold()!;
+            closing = isWaitedFor ? CloseKeptAsync() : CloseAsync();
+            if (!isWaitedFor) await Wait.UntilAsync(() => shownModel.End == HoldEnd.Closed, "the folder to be let go of");
+            // Its window is open for as long as the model is written.
+            else Assert.NotNull(shown);
+        }
+        finally { write.Set(); }
+        await closing;
+        await Wait.UntilAsync(() => opening.IsCompleted, "the opening to end");
+        models.Hold = null;
+        await ShowAsync();
+        await Wait.UntilAsync(() => Session.Snapshot is not null && !Session.IsStale && !Session.IsImporting, "the folder to be open again");
+        Assert.Equal(reads, ReadsOf("."));
+    });
 
     private async Task ShowAsync()
     {
@@ -363,6 +438,53 @@ public sealed partial class LinkedWindowTests : IDisposable
         Assert.Equal(ofB, [At("b"), At("b", "core")]);
         Assert.Same(ofB[1], Window.Explorer.Selected);
         Assert.Equal((readB, readOwn), (models.Reads[In("b")], models.Reads[root]));
+    });
+
+    /// <summary>Trust taken back, or its folder come to be the opened folder's own build's, takes a link's rows and state away though its model is the same; given back, the same model is shown
+    /// again. The build beside it keeps its very rows.</summary>
+    [AvaloniaTheory]
+    [InlineData("trust")]
+    [InlineData("conflict")]
+    public Task WhatIsShownOfALinkGoesWithItsTrustOrItsFolder(string how) => ClosedAfterAsync(async () =>
+    {
+        // Trust by folder, as a person gives it: what is trusted whatever it is cannot be taken back.
+        everything.Dispose();
+        WorkspaceTrust.Trust(root);
+        await OpenAsync(own: true, "a", "b");
+        ExplorerNode At(params string[] parts) => Window.Explorer.Tree.Rows.Single(row => row.Path is { } path && PathNames.Same(path, In(parts)));
+        string TagOf(string name) => Window.LinkedBuilds!.Builds.Single(item => item.Row.Name == name).Row.Tag;
+        foreach (string folder in new[] { "a", "b" })
+        {
+            Window.Explorer.Tree.Expand(At(folder));
+            await Wait.UntilAsync(() => Window.Explorer.Tree.Rows.Any(row => row.Path is { } path && PathNames.Same(path, In(folder, "core"))));
+        }
+        await Wait.UntilAsync(() => new[] { "a", "b" }.All(folder => At(folder, "core").JvmFolder == JvmFolder.Module && TagOf(folder) == "Up to date"));
+        ExplorerNode[] ofB = [At("b"), At("b", "core")];
+        int readB = models.Reads[In("b")];
+        string had = string.Join('\n', EffectiveContexts.Of(Session.Linked.Builds.Single(build => PathNames.Same(build.Snapshot.Root, In("a"))).Snapshot));
+
+        async Task TurnAsync(bool isTaken)
+        {
+            if (how == "trust")
+            {
+                if (isTaken) WorkspaceTrust.Decline(In("a"));
+                else WorkspaceTrust.Trust(In("a"));
+                return;
+            }
+            models.As = (folder, made) => isTaken && PathNames.Same(folder, root) ? made with { Builds = [.. made.Builds, made.Builds[0] with { Key = made.Builds[0].Key with { Root = In("a") } }] } : made;
+            await Session.ReimportAsync();
+        }
+        await TurnAsync(isTaken: true);
+        await Wait.UntilAsync(() => At("a", "core").JvmFolder == JvmFolder.None && TagOf("a") != "Up to date", "the rows of a to go", () => $"{At("a", "core").JvmFolder} {TagOf("a")}");
+        Assert.DoesNotContain(Session.Linked.Builds, build => PathNames.Same(build.Snapshot.Root, In("a")));
+        Assert.Equal((JvmFolder.Module, "Up to date"), (At("b", "core").JvmFolder, TagOf("b")));
+        Assert.Equal(ofB, [At("b"), At("b", "core")]);
+
+        await TurnAsync(isTaken: false);
+        await Wait.UntilAsync(() => At("a", "core").JvmFolder == JvmFolder.Module && TagOf("a") == "Up to date", "the rows of a to come back", () => $"{At("a", "core").JvmFolder} {TagOf("a")}");
+        Assert.Equal(had, string.Join('\n', EffectiveContexts.Of(Session.Linked.Builds.Single(build => PathNames.Same(build.Snapshot.Root, In("a"))).Snapshot)));
+        Assert.Equal(ofB, [At("b"), At("b", "core")]);
+        Assert.Equal(readB, models.Reads[In("b")]);
     });
 
     /// <summary>A file of Gradle runs that does not read keeps Run from starting anything where builds are linked. A notice says so and, once asked, gives the file another name: nothing is

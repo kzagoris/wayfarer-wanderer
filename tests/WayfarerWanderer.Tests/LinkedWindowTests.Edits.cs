@@ -144,6 +144,7 @@ public sealed partial class LinkedWindowTests
                         File.WriteAllText(Gradle("server"), expected = PlainGradle + "// another's\n");
                         break;
                     case "reload":
+                        models.Edit(In("server"));
                         await Session.Linked.ReloadAsync(Owner("server"), Cancel);
                         break;
                     case "stale":

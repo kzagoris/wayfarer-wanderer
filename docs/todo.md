@@ -651,6 +651,18 @@ With nothing linked, a JDK chosen for the opened folder is still set for it thou
 A Refresh Problems whose reload of the opened build is cancelled from elsewhere ends without a word; with links it says so and reads those.
 Trusting a refused folder in Settings while its project is not open trusts its whole Git repository and forgets the refusals of the folders beside it, as at 65b553f9.
 
+A build that writes the same one of its own build files in four imports in a row, each finding the model there was, is taken to write it itself and is not read again (`WorkspaceImportSession.MostAlike`). A
+person's write to that very file during the fourth cannot be told from it, and is read at the next change or reload.
+
+A build that fails each time and writes one of its own build files as it does is begun anew after each failure, as at 525ac1df: what a failed import read is not held against the watcher's next word.
+
+The bridge that gives Java other languages' classes walks sources and outputs without a bound, through links to folders, and reads each class file whole where it looks for sources, makes its fingerprint and
+copies, as at 525ac1df; only its look at whether a compile is needed again has bounds. A reload of the opened folder's build while the Java server starts compiles nothing by itself, also as there: classes made
+outside meanwhile come with the next reload or save. **To do:** one budget for those walks, and a refresh as of a reload once the server stands.
+
+`ShowUsagesAndSignpostsTests.MavenFixtureSignpostCountsAreBoundedAndFastOnceTheServerIsReady` passes alone, but after another test with real servers in the same process it may find a row above `main(String[])`
+and not the one above `Main`: twice of two at 525ac1df, once of two after it. **To do:** find what the Java server answers for the class then; the window may show the wrong row too.
+
 The Build window may show "Build succeeded in" above a build's last lines, and those lines after the next build's start: `ProjectSession.OnUi`
 runs at once on the UI thread, before the lines queued for it. With links or without. **To do:** queue every line of a run the same way.
 

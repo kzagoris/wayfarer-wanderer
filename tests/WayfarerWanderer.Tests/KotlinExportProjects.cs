@@ -64,6 +64,15 @@ internal static class KotlinExportProjects
         File.WriteAllText(file, text.Replace(use ? test : main, use ? main : test, StringComparison.Ordinal));
     }
 
+    /// <summary>Has the app's Kotlin compiled with an option that changes no answer, so that its model is another.</summary>
+    public static void OneMoreOptIn(string root, string system)
+    {
+        bool isGradle = system == "gradle";
+        string file = Path.Combine(root, isGradle ? "app/build.gradle.kts" : "app/pom.xml"), text = File.ReadAllText(file), had = isGradle ? "optIn.add(\"app.Careful\");" : "<arg>-opt-in=app.Careful</arg>";
+        Assert.Contains(had, text, StringComparison.Ordinal);
+        File.WriteAllText(file, text.Replace(had, had + (isGradle ? " optIn.add(\"kotlin.ExperimentalStdlibApi\");" : "<arg>-opt-in=kotlin.ExperimentalStdlibApi</arg>"), StringComparison.Ordinal));
+    }
+
     private static void Sources(string root)
     {
         Write(root, "plain/src/main/java/plain/Greeting.java", "package plain;\n\npublic class Greeting {\n    public static String message(String to) { return to; }\n}\n");

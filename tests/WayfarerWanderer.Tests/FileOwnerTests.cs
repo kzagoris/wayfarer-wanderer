@@ -473,7 +473,7 @@ public sealed class FileOwnerTests : IDisposable
         Assert.Equal(("demo.App", "main"), await window.ResolveCaretTargetAsync(Cancel) is { } main ? (main.MainClass, main.SourceSet) : default);
 
         on.Hold();
-        await on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] });
+        await on.ReadAgainAsync(ModelWindow.Another);
         Choose("app/src");
         Task<TestCaretTarget?> asked = window.ResolveCaretTargetAsync(Cancel);
         Assert.False(asked.IsCompleted);
@@ -495,9 +495,9 @@ public sealed class FileOwnerTests : IDisposable
         File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
         Assert.Equal((file, 5), await on.Window.ResolveTestCaseSourceAsync(ran, Cancel));
         on.Hold();
-        await on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] });
+        await on.ReadAgainAsync(ModelWindow.Another);
         Task<(string, int)?> asked = on.Window.ResolveTestCaseSourceAsync(ran, Cancel);
-        await on.ReadAgainAsync(had => had with { Modules = [.. had.Modules] });
+        await on.ReadAgainAsync(ModelWindow.Another);
         await on.AnsweredAsync();
         Assert.Null(await asked);
     }

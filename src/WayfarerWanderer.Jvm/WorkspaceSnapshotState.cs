@@ -58,6 +58,20 @@ public sealed class WorkspaceSnapshotState
         }
     }
 
+    /// <summary>Takes an import that found the very model there is, which stays: it is current again. False where a newer import was asked for, or there is no model.</summary>
+    internal bool Keep(long generation)
+    {
+        lock (gate)
+        {
+            if (generation != requestedGeneration || current is null)
+            {
+                return false;
+            }
+            stale = settled = false;
+            return true;
+        }
+    }
+
     /// <summary>Shows a model kept from an earlier run before any import of this one: current when every file its
     /// evaluation read still stands, else stale. Refused once a snapshot or an import of this run exists.</summary>
     public bool Restore(WorkspaceSnapshot snapshot, bool isCurrent)
@@ -134,6 +148,8 @@ public sealed class WorkspaceImportSession : IDisposable
     /// <summary>Goes up as the folder is closed, another is opened or its trust is taken back: what was begun before is of a
     /// session that is no more, trusted again or not.</summary>
     private int epoch;
+    /// <summary>The epoch in which work on the folder was last begun: in a later one there is nothing yet to let go of.</summary>
+    private int entered = -1;
     /// <summary>The generation of the last import begun: an open keeps its place while it is what it was.</summary>
     private long begun;
     /// <summary>The import whose answer is wanted, and every one whose end is not told yet, those that gave way to it among them.</summary>
@@ -141,11 +157,38 @@ public sealed class WorkspaceImportSession : IDisposable
     private readonly List<Run> running = [];
     private BuildInputWatcher? watcher;
     private bool disposed;
-    /// <summary>How many models were accepted: only the last one is put in the cache, whatever order their writes end in.</summary>
+    /// <summary>How many models were accepted, those of imports that found the one there was not among them: what tells one model from the next.</summary>
     private long accepted;
+    /// <summary>How many imports were accepted, whether or not each gave another model: only the last one's is put in the cache, whatever order their writes end in.</summary>
+    private long taken;
+    /// <summary>Whether a build file was written that the model is not known to have: found as an import was accepted, or told of by the watcher since. Only an import accepted that began after the
+    /// write ends it; one that was cancelled, failed or gave way does not.</summary>
+    private bool isDirty;
+    /// <summary>Whether the watcher told of a write that was not passed on, as the import under way reads it. Where that gives no model it is told of after all.</summary>
+    private bool isUnsaid;
+    /// <summary>How many imports under way were begun anew for a write since one last read all there was.</summary>
+    private int begunAnew;
+    /// <summary>The build's files as the last import accepted found them: later than the model's own (<see cref="WorkspaceSnapshot.BuildInputs"/>) where that was
+    /// found again since. Null for a model of an earlier run, whose own they are.</summary>
+    private IReadOnlyList<JvmBuildInput>? inputs;
+    /// <summary>How many imports in a row had a build file written while they read, and which files the last of them had.</summary>
+    private int missedInARow;
+    private HashSet<string> lastMissed = [];
+    /// <summary>How many of those in a row had the files of the one before, and found its model again.</summary>
+    private int missedAlike;
+    /// <summary>After so many the build writes the files itself, and would be read for ever: its model stands.</summary>
+    private const int MostAlike = 3;
+    /// <summary>How many times in a row an import under way is begun anew for a write. After that it is let run to its end first.</summary>
+    private const int MostBegunAnew = 3;
+    /// <summary>The longest wait before a build is read once more, in waits for quiet files: half a minute, as those are half a second.</summary>
+    internal const int LongestWait = 64;
+
+    /// <summary>How many waits for quiet files there are before a build is read once more, where that is the so many-th time in a row.</summary>
+    internal static int WaitsFor(int inARow) => inARow <= 3 ? 1 : inARow >= 9 ? LongestWait : 1 << (inARow - 3);
+
     /// <summary>The epoch the model was accepted or restored in: once it is another, the model is of a folder that was let go.</summary>
     private int modelled;
-    /// <summary>When the model was accepted; null for one of an earlier run.</summary>
+    /// <summary>When the last import that gave the model, or found it again, was accepted; null for one of an earlier run.</summary>
     private DateTimeOffset? acceptedAt;
     /// <summary>What is kept of the model that is the workspace's, for the modules the next one may have to keep of it: the cache's
     /// file may not have been written, or be gone. It shares its text with the model, and costs what its lists take.</summary>
@@ -208,6 +251,9 @@ public sealed class WorkspaceImportSession : IDisposable
     /// stand, and whoever owns the session reimports.</summary>
     public event Action? InputsChanged;
 
+    /// <summary>For tests: told as the folder was found trusted no more, before anything is let go of and with nothing held.</summary>
+    internal Action? Losing { get; set; }
+
     /// <summary>For tests: told of an import that ended, before anyone hears of it and with nothing held.</summary>
     internal Action<ImportEnding>? Ending { get; set; }
 
@@ -249,13 +295,51 @@ public sealed class WorkspaceImportSession : IDisposable
         if (Trust is { IsLost: true }) throw new UntrustedFolderException(folder);
     }
 
-    /// <summary>Whether a cancelled import leaves the model as good as it was before, asked as one ends and with nothing held. Where not, or null, it counts as older from then on.</summary>
+    /// <summary>Whether a cancelled import leaves the model as good as it was before, asked as one ends and with nothing held. Where not, or null, or a build file was written that it is not known to have, it counts as older from then on.</summary>
     internal Func<bool>? KeepsFreshness { get; init; }
 
     /// <summary>What time it is, asked with <see cref="gate"/> held.</summary>
     internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
+    /// <summary>Whether a build file was written that the model is not known to have: a cancelled import leaves such a model stale.</summary>
+    internal bool IsDirty { get { lock (gate) return isDirty; } }
+
     internal long LastBegun => Interlocked.Read(ref begun);
+
+    /// <summary>How many imports were accepted, those among them that found the model there was. It moves with each, as a model's own
+    /// <see cref="WorkspaceSnapshot.Generation"/> does not.</summary>
+    public long Taken => Interlocked.Read(ref taken);
+
+    /// <summary>The build's files as the last import that gave this model found them; null where it is not the session's model, or of an earlier run.</summary>
+    internal IReadOnlyList<JvmBuildInput>? InputsOf(WorkspaceSnapshot model)
+    {
+        lock (gate)
+        {
+            return ReferenceEquals(State.Current, model) ? inputs : null;
+        }
+    }
+
+    /// <summary>Whether an import gave the model there is, so that this one stays; asked with nothing held. For tests to put a wrong one in.</summary>
+    internal Func<WorkspaceSnapshot, WorkspaceSnapshot, bool> IsEqual { get; set; } = static (last, next) => WorkspaceChanges.Between(last, next).IsNone;
+
+    /// <summary>As <see cref="IsEqual"/> says; not where that fails, as a model taken for another costs time, and one taken for the same is wrong.</summary>
+    private bool FindsAgain(WorkspaceSnapshot last, WorkspaceSnapshot next)
+    {
+        try
+        {
+            return IsEqual(last, next);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Whether the paths of the model there is lead where they did as its answers were made, off the window's thread; not where that cannot be told, or none were made. The same words may name
+    /// other folders by now, through a link, and the older answers are of the older ones.</summary>
+    private async Task<bool> IsWhereItWasAsync(WorkspaceSnapshot last, CancellationToken cancel) =>
+        await WhenPreparedAsync().WaitAsync(cancel).ConfigureAwait(false) is { } made && ReferenceEquals(made.Snapshot, last)
+            && await Task.Run(() => made.IsWhereItWas(cancel), cancel).ConfigureAwait(false);
 
     /// <summary>
     /// Opens a trusted workspace: the model kept from the last run, when an evaluation now would find the same, is
@@ -280,14 +364,18 @@ public sealed class WorkspaceImportSession : IDisposable
             {
                 BuildInputWatcher? made = Watch(read.Snapshot);
                 bool restored;
+                // Written after it was held to the disk and before it was watched: nobody would tell of it.
+                bool isCurrent = read.Current && read.Snapshot.BuildInputs.All(WorkspaceModelCache.Stands);
                 lock (gate)
                 {
-                    restored = Holds(place) && !cancellationToken.IsCancellationRequested && Trusts(workspaceRoot) && State.Restore(read.Snapshot, read.Current);
+                    restored = Holds(place) && !cancellationToken.IsCancellationRequested && Trusts(workspaceRoot) && State.Restore(read.Snapshot, isCurrent);
                     if (restored)
                     {
                         held = read.Payload;
                         modelled = epoch;
                         acceptedAt = null;
+                        (isDirty, isUnsaid) = (!isCurrent, false);
+                        made?.Begin();
                         (watcher, made) = (made, watcher);
                     }
                 }
@@ -296,7 +384,7 @@ public sealed class WorkspaceImportSession : IDisposable
                 {
                     Prepare(read.Snapshot);
                 }
-                if (restored && read.Current)
+                if (restored && isCurrent)
                 {
                     return read.Snapshot;
                 }
@@ -329,27 +417,31 @@ public sealed class WorkspaceImportSession : IDisposable
     }
 
     /// <summary>Imports the workspace, in place of an import of it that runs. Answers once the model is accepted and written for the
-    /// next open; null where a newer import took its place, it was stopped, or its folder closed or no longer trusted.</summary>
+    /// next open, with the very one there was where the import found nothing else (<see cref="WorkspaceChanges.IsNone"/>); null where a newer import took its place, it was stopped, or its folder closed or no longer trusted.</summary>
     public Task<WorkspaceSnapshot?> RefreshAsync(string workspaceRoot, CancellationToken cancellationToken = default) => RefreshAsync(workspaceRoot, null, cancellationToken);
+
+    /// <summary>The same as its build files were written; nothing, and null, where an import accepted since they were told of has read them: the model would be given once more for nothing.</summary>
+    internal Task<WorkspaceSnapshot?> RefreshWrittenAsync(string workspaceRoot, CancellationToken cancellationToken) => RefreshAsync(workspaceRoot, null, cancellationToken, isForWritten: true);
 
     /// <param name="workspaceRoot">The folder.</param>
     /// <param name="place">Where an open asks for the import, the place it must still have.</param>
     /// <param name="cancellationToken">Stops it.</param>
-    private async Task<WorkspaceSnapshot?> RefreshAsync(string workspaceRoot, Place? place, CancellationToken cancellationToken)
+    /// <param name="isForWritten">Whether written build files ask for it, and nothing else does.</param>
+    private async Task<WorkspaceSnapshot?> RefreshAsync(string workspaceRoot, Place? place, CancellationToken cancellationToken, bool isForWritten = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         Run run;
         Run? previous;
         lock (gate)
         {
-            if (place is { } asked && !Holds(asked))
+            if (place is { } asked && !Holds(asked) || isForWritten && !isDirty)
             {
                 return null;
             }
-            int entered = Enter(workspaceRoot, cancellationToken);
+            int now = Enter(workspaceRoot, cancellationToken);
             previous = current;
             begun = State.BeginImport();
-            run = new(workspaceRoot, begun, entered, CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
+            run = new(workspaceRoot, begun, now, CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
             running.Add(run);
             Volatile.Write(ref current, run);
         }
@@ -370,11 +462,34 @@ public sealed class WorkspaceImportSession : IDisposable
                 // A newer import takes its place: no reason, so it ends as superseded.
                 await previous.StopAsync().ConfigureAwait(false);
             }
+            IReadOnlyList<JvmBuildInput> known;
+            lock (gate)
+            {
+                known = inputs ?? State.Current?.BuildInputs ?? [];
+            }
+            // It reads the files, and whoever asks may be the window's thread. Of a folder that is not trusted nothing is read, and nothing accepted.
+            CancellationToken stop = run.Cancellation.Token;
+            BuildInputWatcher.Outset? outset = Trusts(workspaceRoot) ? await Task.Run(() => BuildInputWatcher.Look(workspaceRoot, known, stop), stop).ConfigureAwait(false) : null;
+            run.Outset = outset;
+            if (!Holds(run))
+            {
+                // A newer one, a close or a stop came meanwhile: nothing is evaluated for nobody.
+                throw new OperationCanceledException(run.Cancellation.Token);
+            }
             WorkspaceCandidate candidate = await importer.EvaluateAsync(workspaceRoot, run.Generation, run.Cancellation.Token).ConfigureAwait(false);
             // No other import can be accepted between this and the gate and leave this one's place.
-            WorkspaceSnapshot snapshot = candidate.Snapshot.KeepingWhatFailed(State.Current);
+            WorkspaceSnapshot? last;
+            IReadOnlyList<JvmBuildInput>? read;
+            lock (gate)
+            {
+                (last, read) = (State.Current, inputs);
+            }
+            WorkspaceSnapshot snapshot = candidate.Snapshot.KeepingWhatFailed(last, read);
             WorkspaceModelPayload? payload = candidate.Payload is { } answered ? WorkspaceModelCache.Retaining(answered, snapshot, held) : null;
-            unused = Watch(snapshot);
+            BuildInputWatcher? made = unused = Watch(snapshot);
+            // From here on the new watcher hears of each write, and keeps it until it is the session's; what the last one heard of and did not say yet goes with it.
+            HashSet<string> missed = made is null || outset is null ? [] : await Task.Run(() => made.Missed(outset, stop), stop).ConfigureAwait(false);
+            bool isFoundAgain = last is not null && FindsAgain(last, snapshot) && await IsWhereItWasAsync(last, run.Cancellation.Token).ConfigureAwait(false), isKept;
             Task write = Task.CompletedTask;
             lock (gate)
             {
@@ -383,35 +498,51 @@ public sealed class WorkspaceImportSession : IDisposable
                     throw new OperationCanceledException(run.Cancellation.Token);
                 }
                 CheckTrust(workspaceRoot);
-                if (!State.Accept(snapshot))
+                // Not one of a folder that was let go since, trusted again or not: what was made of that is for nobody.
+                isKept = isFoundAgain && modelled == epoch && ReferenceEquals(State.Current, last);
+                if (!(isKept ? State.Keep(snapshot.Generation) : State.Accept(snapshot)))
                 {
                     throw new InvalidOperationException($"The importer answered for generation {snapshot.Generation} when asked for {run.Generation}.");
                 }
                 run.IsAccepted = true;
-                accepted++;
+                taken++;
+                inputs = snapshot.BuildInputs;
+                if (isKept) snapshot = last!;
+                else accepted++;
                 modelled = epoch;
                 acceptedAt = Now();
                 held = payload;
-                (watcher, unused) = (unused, watcher);
+                missedAlike = isKept && missed.Count > 0 && missed.SetEquals(lastMissed) ? missedAlike + 1 : 0;
+                bool isMissed = missed.Count > 0 && missedAlike < MostAlike;
+                (missedInARow, lastMissed) = isMissed ? (missedInARow + 1, missed) : (0, []);
+                if (!isMissed) (missedAlike, begunAnew) = (0, 0);
+                (isDirty, isUnsaid) = (made is null || isMissed, false);
+                (watcher, unused) = (made, watcher);
+                made?.Begin();
+                if (isMissed) made!.SayMissed(WaitsFor(missedInARow));
                 if (cacheFile is not null && payload is not null)
                 {
-                    write = Write(cacheFile, payload, snapshot);
+                    write = Write(cacheFile, payload, snapshot, !isMissed);
                 }
             }
-            Prepare(snapshot);
+            // The answers of a model that stays are made.
+            if (!isKept) Prepare(snapshot);
             End(run, ImportOutcome.Succeeded);
             await write.ConfigureAwait(false);
             return snapshot;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !Holds(run))
         {
-            if (KeepsFreshness?.Invoke() == true) State.Withdraw(run.Generation);
+            if (KeepsFreshness?.Invoke() == true && !IsDirty) State.Withdraw(run.Generation);
             End(run, run.Reason is null ? ImportOutcome.Superseded : ImportOutcome.Cancelled, run.Reason);
             return null;
         }
         catch (Exception failure)
         {
-            if (failure is OperationCanceledException && KeepsFreshness?.Invoke() == true) State.Withdraw(run.Generation);
+            if (failure is OperationCanceledException && KeepsFreshness?.Invoke() == true)
+            {
+                if (!IsDirty) State.Withdraw(run.Generation);
+            }
             else State.Reject(run.Generation);
             if (failure is OperationCanceledException)
             {
@@ -538,9 +669,19 @@ public sealed class WorkspaceImportSession : IDisposable
     /// not it is trusted again by then.</summary>
     private void OnTrustChanged(object? sender, EventArgs e)
     {
+        int then;
+        bool isLetGo;
+        lock (gate)
+        {
+            (then, isLetGo) = (epoch, entered != epoch);
+        }
         if (Volatile.Read(ref root) is { } open && !Trusts(open))
         {
-            Revoke(open);
+            Losing?.Invoke();
+            // Another let go of it before this one looked: what was begun since was begun after the trust was given again, or has a word of its own to come.
+            if (isLetGo) return;
+            // Each change of any folder's trust comes here on a thread of its own: where another let go of the model since, what is there now was begun after that.
+            LetModelGo(open, TrustLost, clear: false, then);
         }
     }
 
@@ -553,13 +694,19 @@ public sealed class WorkspaceImportSession : IDisposable
         }
     }
 
-    private void Revoke(string open) => LetModelGo(open, "trust in the folder was taken back", clear: false);
+    private const string TrustLost = "trust in the folder was taken back";
+
+    private void Revoke(string open) => LetModelGo(open, TrustLost, clear: false);
 
     /// <summary>Lets go of the model of a build that is no more, with what holds of it there are and what watches it, and of what is being
     /// evaluated. The folder may be imported again. Whether there was anything to let go of.</summary>
     internal bool Forget(string reason) => Volatile.Read(ref root) is { } open && LetModelGo(open, reason, clear: true);
 
-    private bool LetModelGo(string open, string reason, bool clear)
+    /// <param name="open">The folder it is of.</param>
+    /// <param name="reason">Why, for the import it ends.</param>
+    /// <param name="clear">Whether the model goes too.</param>
+    /// <param name="of">The epoch it was found in, which must be the one there is; null for any.</param>
+    private bool LetModelGo(string open, string reason, bool clear, int? of = null)
     {
         bool had;
         Run? stopping;
@@ -567,7 +714,7 @@ public sealed class WorkspaceImportSession : IDisposable
         CancellationTokenSource? preparation;
         lock (gate)
         {
-            if (disposed || root != open)
+            if (disposed || root != open || of is { } found && found != epoch)
             {
                 return false;
             }
@@ -582,6 +729,7 @@ public sealed class WorkspaceImportSession : IDisposable
             {
                 State.Clear();
                 held = null;
+                inputs = null;
             }
             (last, watcher) = (watcher, null);
             (preparation, preparing) = (preparing, null);
@@ -595,7 +743,7 @@ public sealed class WorkspaceImportSession : IDisposable
     /// <summary>The epoch of work on a folder begun now: a new one where another folder was open, which is watched no more.</summary>
     private int Enter(string workspaceRoot, CancellationToken cancellationToken = default)
     {
-        string entered = Path.GetFullPath(workspaceRoot);
+        string folder = Path.GetFullPath(workspaceRoot);
         BuildInputWatcher? last = null;
         CancellationTokenSource? preparation = null;
         int now;
@@ -606,14 +754,14 @@ public sealed class WorkspaceImportSession : IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 throw new ObjectDisposedException(nameof(WorkspaceImportSession));
             }
-            if (root is not null && !PathNames.Same(root, entered))
+            if (root is not null && !PathNames.Same(root, folder))
             {
                 epoch++;
                 (last, watcher) = (watcher, null);
                 (preparation, preparing) = (preparing, null);
             }
-            root = entered;
-            now = epoch;
+            root = folder;
+            now = entered = epoch;
         }
         Stop(preparation);
         last?.Dispose();
@@ -639,7 +787,7 @@ public sealed class WorkspaceImportSession : IDisposable
     {
         public WorkspaceSnapshot Snapshot => snapshot;
 
-        /// <summary>When the session accepted it; null for one of an earlier run.</summary>
+        /// <summary>When the session accepted it, or last found it again; null for one of an earlier run.</summary>
         public DateTimeOffset? AcceptedAt { get; init; }
 
         internal WorkspaceImportSession Session => session;
@@ -716,6 +864,11 @@ public sealed class WorkspaceImportSession : IDisposable
             if (ReferenceEquals(current, run))
             {
                 Volatile.Write(ref current, null);
+                if (isUnsaid)
+                {
+                    isUnsaid = false;
+                    watcher?.SayMissed();
+                }
             }
         }
         run.Done.TrySetResult();
@@ -744,37 +897,68 @@ public sealed class WorkspaceImportSession : IDisposable
         BuildInputWatcher made;
         try
         {
-            made = new(snapshot, debounce);
+            made = new(snapshot, debounce, isHeld: true);
         }
         catch (Exception unwatched) when (unwatched is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return null;
         }
-        made.Changed += () =>
-        {
-            lock (telling)
-            {
-                if (ReferenceEquals(Volatile.Read(ref watcher), made))
-                {
-                    InputsChanged?.Invoke();
-                }
-            }
-        };
+        made.Changed += () => Hear(made);
         Watching?.Invoke(made);
         return made;
     }
 
+    /// <summary>A build file was written. It is passed on, unless an import under way reads what is there now, or was begun anew too often: what it misses is found as it ends.</summary>
+    private void Hear(BuildInputWatcher made)
+    {
+        Run? run;
+        lock (gate)
+        {
+            if (!ReferenceEquals(watcher, made)) return;
+            run = current;
+        }
+        // It reads the files, so nothing is held. One that has not looked at them yet will.
+        bool isRead = run?.Outset is not { } outset || made.Missed(outset).Count == 0;
+        lock (telling)
+        {
+            lock (gate)
+            {
+                if (!ReferenceEquals(watcher, made)) return;
+                isDirty = true;
+                if (current is { } now)
+                {
+                    // One begun since has looked at them after they were written.
+                    if (isRead || !ReferenceEquals(now, run) || begunAnew >= MostBegunAnew)
+                    {
+                        isUnsaid = true;
+                        return;
+                    }
+                    begunAnew++;
+                }
+                isUnsaid = false;
+            }
+            InputsChanged?.Invoke();
+        }
+    }
+
     /// <summary>Begins writing the model just accepted, with the gate held. It is put in the cache's place only while it is the last
-    /// one accepted, whether or not a later one could be written, and the session goes on. Never fails (<see cref="WorkspaceModelCache.Write"/>).</summary>
-    private Task Write(string file, WorkspaceModelPayload payload, WorkspaceSnapshot snapshot)
+    /// one accepted, or found again, whether or not a later one could be written, and the session goes on. Never fails (<see cref="WorkspaceModelCache.Write"/>).</summary>
+    private Task Write(string file, WorkspaceModelPayload payload, WorkspaceSnapshot snapshot, bool isCurrent)
     {
         ModelHold hold = new(this, snapshot, epoch, accepted);
+        long import = taken;
         Task write = Task.Run(() => WorkspaceModelCache.Write(file, payload, replace =>
         {
             Replacing?.Invoke(snapshot);
-            if (Keeps is null) hold.Put(replace);
-            else Keeps(() => hold.Put(replace));
-        }));
+            if (Keeps is null) hold.Put(ReplaceIfLast);
+            else Keeps(() => hold.Put(ReplaceIfLast));
+
+            // Another import may have found the model again, with later stamps.
+            void ReplaceIfLast()
+            {
+                if (import == taken) replace();
+            }
+        }, isCurrent));
         writes = Task.WhenAll(writes, write);
         return write;
     }
@@ -788,6 +972,7 @@ public sealed class WorkspaceImportSession : IDisposable
         private const int Begun = 1, Over = 2;
         private int stage;
         private string? reason;
+        private BuildInputWatcher.Outset? outset;
 
         public string Root { get; } = root;
 
@@ -802,6 +987,13 @@ public sealed class WorkspaceImportSession : IDisposable
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool IsAccepted { get; set; }
+
+        /// <summary>What was there before it evaluated anything; null until that was looked at.</summary>
+        public BuildInputWatcher.Outset? Outset
+        {
+            get => Volatile.Read(ref outset);
+            set => Volatile.Write(ref outset, value);
+        }
 
         public ImportEnding? Ending { get; set; }
 
@@ -848,4 +1040,19 @@ internal enum HoldEnd
 
     /// <summary>Another model was accepted since.</summary>
     Replaced,
+}
+
+/// <summary>Which imports of some builds were accepted by a moment. An import that finds the model there was leaves the very snapshot, so that one alone does not tell whether a build was read again.</summary>
+public sealed class ImportsTaken
+{
+    private readonly (WorkspaceImportSession Session, long Count)[] taken;
+
+    internal ImportsTaken(IEnumerable<WorkspaceImportSession> sessions) => taken = [.. sessions.Select(session => (session, session.Taken))];
+
+    /// <summary>Whether none was accepted between the two: a build let go of and read anew counts as another, as its imports are counted anew.</summary>
+    public bool IsSame(ImportsTaken other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return taken.Length == other.taken.Length && taken.Zip(other.taken).All(pair => ReferenceEquals(pair.First.Session, pair.Second.Session) && pair.First.Count == pair.Second.Count);
+    }
 }

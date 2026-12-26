@@ -22,6 +22,9 @@ public sealed partial class JvmLanguageSession
     private KotlinModelLifecycle? kotlinModel;
     private bool modelClosed;
 
+    /// <summary>The imports accepted by now.</summary>
+    private ImportsTaken? Taken => Linked is { } all ? all.Taken : imports is { } own ? new([own]) : null;
+
     /// <summary>The opened folder's build with those linked in it, whose models the Kotlin server has together; null where there is but the one session.</summary>
     public LinkedImports? Linked { get; init; }
 
@@ -90,11 +93,13 @@ public sealed partial class JvmLanguageSession
         cancel.ThrowIfCancellationRequested();
         KotlinServerInstall install = KotlinServer?.Invoke() ?? KotlinServerInstall.Find();
         long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        ImportsTaken? tried = null;
         try
         {
             while (true)
             {
                 cancel.ThrowIfCancellationRequested();
+                tried = Taken;
                 if (Linked is { HasLinks: true } all && KotlinRoute is { IsGiven: true } shared)
                 {
                     if (await StartLinkedAsync(all, shared, install, began, stateFolder, cancel).ConfigureAwait(false) is { } started) return started;
@@ -134,6 +139,11 @@ public sealed partial class JvmLanguageSession
                 }
             }
         }
+        catch (KotlinAnswerNotCurrentException none)
+        {
+            none.Taken ??= tried;
+            throw;
+        }
         catch (ObjectDisposedException) when (cancel.IsCancellationRequested) { throw new OperationCanceledException(cancel); }
     }
 
@@ -143,7 +153,9 @@ public sealed partial class JvmLanguageSession
         if (KotlinWorkspaceFormat.Refusal(install.Version) is { } refusal) throw new KotlinLanguageServerUnusableException(install.Home, refusal);
         // One wait for builds that are read for the first time, however often this comes here; and time for what is read already to be shown.
         TimeSpan left = (KotlinModelOptions ?? new()).Patience - System.Diagnostics.Stopwatch.GetElapsedTime(began), least = TimeSpan.FromSeconds(1);
-        WorkspaceHold? hold = await all.SettledAsync(left > least ? left : least, cancel).ConfigureAwait(false);
+        await all.SettledAsync(left > least ? left : least, cancel).ConfigureAwait(false);
+        ImportsTaken taken = all.Taken;
+        WorkspaceHold? hold = Held();
         KotlinModelLifecycle models = KotlinModel;
         await models.GiveAsync(hold, cancel: cancel).ConfigureAwait(false);
         if (IsPassed(hold)) return null;
@@ -152,7 +164,7 @@ public sealed partial class JvmLanguageSession
         catch (KotlinAnswerNotCurrentException none)
         {
             if (IsPassed(hold)) return null;
-            (none.Of, none.Held) = (own, hold);
+            (none.Of, none.Held, none.Taken) = (own, hold, taken);
             throw;
         }
     }
@@ -162,22 +174,25 @@ public sealed partial class JvmLanguageSession
 
     private static WorkspaceSnapshot? OwnOf(WorkspaceHold? hold) => hold?.Owners.FirstOrDefault(owner => owner.Name.Folder is null)?.Snapshot;
 
-    /// <summary>Whether there are other models now than those a start of the Kotlin server failed with, of any build.</summary>
+    /// <summary>Whether there are other models now than those a start of the Kotlin server failed with, of any build, or one was read again since and found the same: what is on disk of it may be
+    /// another.</summary>
     public bool KotlinHasNewerSince(KotlinAnswerNotCurrentException failed)
     {
         ArgumentNullException.ThrowIfNull(failed);
-        return Linked is { HasLinks: true } ? Held() is { } now && (failed.Held is null || !failed.Held.IsSame(now)) : KotlinHasNewerThan(failed.Of);
+        bool isReadAgain = failed.Taken is { } tried && Taken is { } last && !last.IsSame(tried);
+        return Linked is { HasLinks: true } ? Held() is { } now && (isReadAgain || failed.Held is null || !failed.Held.IsSame(now)) : KotlinHasNewerThan(isReadAgain ? null : failed.Of);
     }
 
     /// <summary>Whether the project was read again since a start of the Kotlin server failed that was to have the model of <paramref name="tried"/>.</summary>
     public bool KotlinHasNewerThan(WorkspaceSnapshot? tried) => imports?.State.Current is { } now && !ReferenceEquals(now, tried);
 
-    /// <summary>Whether a Kotlin server that just started has an older project than there is now, or one by another route. One that reads the folder itself is told by its reloads alone.</summary>
+    /// <summary>Whether a Kotlin server that just started has an older project than there is now, or one by another route, or was given its model before a build was read again. One that reads the folder itself
+    /// is told by its reloads alone.</summary>
     public bool KotlinIsBehind(JvmLanguageClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
-        if (!IsLinked) return imports?.State.Current is { } now && !ReferenceEquals(now, client.Snapshot) && (client.HasGivenModel || KotlinRoute.IsGiven);
-        return !client.HasGivenModel ? KotlinRoute.IsGiven : Held() is { } held ? !KotlinModel.WasGiven(held) : KotlinModel.HasLinked;
+        if (!IsLinked) return imports?.State.Current is { } now && (!ReferenceEquals(now, client.Snapshot) && (client.HasGivenModel || KotlinRoute.IsGiven) || client.HasGivenModel && KotlinModel.IsReadSince);
+        return !client.HasGivenModel ? KotlinRoute.IsGiven : Held() is { } held ? !KotlinModel.WasGiven(held) || KotlinModel.IsReadSince : KotlinModel.HasLinked;
     }
 
     /// <summary>Has a running Kotlin server answer by the project as it is now: given its model, or told to read the folder again. Answers whether only a new server can.</summary>
@@ -195,7 +210,8 @@ public sealed partial class JvmLanguageSession
         return isGiven && (await KotlinModel.GiveAsync(Held(), cancel: cancel).ConfigureAwait(false)).NeedsRestart;
     }
 
-    /// <summary>The same where builds are linked or were: once for each set of models, whoever comes with it, and not for a build that only could not be read again.</summary>
+    /// <summary>The same where builds are linked or were: once for each set of models and each time one of the builds was read, whoever comes with it, and not for a build that only could
+    /// not be read again.</summary>
     private async Task<bool> ReloadLinkedAsync(JvmLanguageClient client, WorkspaceSnapshot? snapshot, CancellationToken cancel)
     {
         WorkspaceHold? hold = Held();
@@ -211,7 +227,9 @@ public sealed partial class JvmLanguageSession
         // One that is not shown yet is told of as it is (LinkedImports.LinksChanged).
         if (!isGiven || IsPassed(hold)) return false;
         if (!KotlinModel.WasGiven(hold)) return (await KotlinModel.GiveAsync(hold, cancel: cancel).ConfigureAwait(false)).NeedsRestart;
+        // The same is looked at once what is under way with it is over, and not in its place.
         await KotlinModel.WhenIdleAsync(cancel).ConfigureAwait(false);
+        if (KotlinModel.IsReadSince) return (await KotlinModel.GiveAsync(hold, cancel: cancel).ConfigureAwait(false)).NeedsRestart;
         return KotlinModel.State.NeedsRestart;
     }
 

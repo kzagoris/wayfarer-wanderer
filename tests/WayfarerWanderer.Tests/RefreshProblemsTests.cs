@@ -355,6 +355,8 @@ public sealed class RefreshProblemsTests : IDisposable
             Assert.Equal(2, importer.ImportCalls);
             Assert.Equal(3, buildWorkspaceCalls);
             Assert.DoesNotContain("Reloading changed build files", firstStages);
+            // The import found the model there was, whose own stamps are the first file's.
+            Assert.Equal((1, 2), (window.Session!.Snapshot!.Generation, window.Session.Imports.Taken));
         }
         finally
         {

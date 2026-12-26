@@ -215,6 +215,46 @@ public sealed partial class LinkedWindowTests
         Assert.Contains("Could not reload 'desktop': Its import was cancelled.", Window.BuildTool.Output);
     });
 
+    /// <summary>Retry Java Import gives way to an import that a build file's edit started, and that is over before the window hears of it. It found the very model there was: the Java server is
+    /// started again all the same. With no import accepted meanwhile the retry was stopped, and starts none.</summary>
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task RetryJavaImportGoesOnWhereANewerImportFoundTheSameModel(bool isReadAgain) => ClosedAfterAsync(async () =>
+    {
+        await OpenAsync(own: true);
+        WorkspaceSnapshot model = Session.Snapshot!;
+        // A start under way that is the test's own: the one asked for is that, so no server is started, and the retry hears what becomes of it.
+        TaskCompletionSource<JvmLanguageClient> start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((Dictionary<string, Task<JvmLanguageClient>>)typeof(EditorWindow).GetField("startingClients", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(Window)!)["java"] = start.Task;
+        TaskCompletionSource never = new();
+        int held = 0, reads = models.Reads[root];
+        models.Hold = _ => Interlocked.Increment(ref held) == 1 ? never.Task : Task.CompletedTask;
+        try
+        {
+            Task retry = Window.RetryJavaImportAsync(Session);
+            await Wait.UntilAsync(() => Volatile.Read(ref held) == 1, "the retry's import to be under way");
+            if (isReadAgain) ReadAgain();
+            else await Session.CancelAsync();
+            await Wait.ForTaskAsync(retry, TimeSpan.FromSeconds(20));
+            Assert.Same(model, Session.Snapshot);
+            Assert.Equal(reads + (isReadAgain ? 2 : 1), models.Reads[root]);
+            start.SetException(new InvalidOperationException("the start asked for"));
+            const string retried = "Could not retry the Java import. See Build for details.";
+            if (isReadAgain) await Wait.UntilAsync(() => Window.StatusText == retried, "the retry to hear of the start", () => Window.StatusText ?? "");
+            else
+            {
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.NotEqual(retried, Window.StatusText);
+            }
+        }
+        // However it ends, the window does not wait for that start as it closes.
+        finally { start.TrySetCanceled(Cancel); }
+
+        // The window's thread waits, so that the retry hears that it gave way only once the newer import is over.
+        void ReadAgain() => Assert.Same(model, Task.Run(() => Session.Imports.RefreshAsync(root, Cancel), Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel).GetAwaiter().GetResult());
+    });
+
     /// <summary>The opened folder's own reload cancelled during a refresh is said, and the linked builds are read all the same.</summary>
     [AvaloniaFact]
     public Task TheOpenedBuildsReloadCancelledDuringTheRefreshIsSaidAndLinksAreRead() => ClosedAfterAsync(async () =>

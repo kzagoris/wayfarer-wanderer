@@ -278,6 +278,35 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         Assert.Equal((BuildCondition.Current, null, false, Noon.AddMinutes(1)), (mended.Condition, mended.Reason, mended.HasFailed, mended.ImportedAt));
     }
 
+    /// <summary>A build file written that the model does not have: an import that is stopped then leaves the link said to be stale, whoever stopped it. With nothing written it is as good as it was.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AStoppedImportOfAWrittenBuildLeavesItStale(bool isWritten, bool isAlone)
+    {
+        LinkedImports imports = await OpenedAsync("a");
+        Task reload = imports.ReloadAsync(Key(imports, In("a")), Cancel);
+        Asked running = await NextAsync(In("a"));
+        if (isWritten) File.AppendAllText(Path.Combine(In("a"), "pom.xml"), "<!-- the last -->");
+        running.Answer(LinkedWorkspaceTests.Answer(running));
+        await reload.WaitAsync(Soon, Cancel);
+        reload = imports.ReloadAsync(Key(imports, In("a")), Cancel);
+        running = await NextAsync(In("a"));
+        using (running.Stopped.Register(() => running.Fail(new OperationCanceledException())))
+        {
+            if (isAlone) await imports.CancelAsync(Key(imports, In("a")), "Cancel was pressed");
+            else await imports.CancelAsync("Stop was pressed");
+        }
+        await reload.WaitAsync(Soon, Cancel);
+        await UntilAsync(imports, In("a"), build => !build.IsImporting);
+        BuildStatus left = Status(imports, In("a"));
+        Assert.Equal((isWritten ? BuildCondition.Stale : BuildCondition.Current, true, false), (left.Condition, left.HasModel, left.HasFailed));
+        // A Stop of everything has the slice older in any case, and the row says what is known of the model.
+        Assert.Equal(isWritten || !isAlone ? SliceState.Stale : SliceState.Current, imports.View.Slices.Single(slice => PathNames.Same(slice.Root, In("a"))).Health.State);
+    }
+
     [Fact]
     public async Task ALookAtAFolderWritesNothing()
     {

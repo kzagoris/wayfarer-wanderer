@@ -331,6 +331,13 @@ World, L11-lab, L12's Login form and the CounterGUI, GreetApp and TempConverter
 exercises in a headless window, with the real form previewer and compiler, and
 runs headless probes that exercise each program's panels and buttons.
 
+To time what follows an import, name a clone of jadx or dubbo, and a file that gets a line of JSON for each run. The test changes one build
+file there and restores it. `ReloadMeasurementTests.cs` alone can be copied to an older version, to compare the two:
+
+```sh
+WAYFARER_MEASURE_RELOAD=<clones>/jadx WAYFARER_MEASURE_OUT=reload.jsonl dotnet test tests/WayfarerWanderer.Tests --filter FullyQualifiedName~ReloadMeasurementTests
+```
+
 The `--acceptance <case-file> --results <directory>` application mode runs the
 normal host through Avalonia's headless Skia platform and writes a PNG plus
 structured observations. Trust remains disabled unless a case explicitly

@@ -241,7 +241,7 @@ public sealed partial class EditorWindow
     /// are <paramref name="failed"/> to add it to, as there are where builds are linked: those are read all the same.</summary>
     private async Task<(bool GoesOn, bool Reloaded)> RereadOwnBuildAsync(ProjectSession session, WorkspaceSnapshot snapshot, Working working, List<string>? failed, Func<bool> stillSameWorkspace, CancellationToken token)
     {
-        bool inputsChanged = session.IsStale || await Task.Run(() => BuildInputWatcher.HaveChanged(snapshot), token);
+        bool inputsChanged = session.IsStale || await Task.Run(() => session.Linked.HaveInputsChanged(snapshot), token);
         if (!stillSameWorkspace())
         {
             return (false, false);
@@ -318,7 +318,7 @@ public sealed partial class EditorWindow
         return (true, session is { IsStale: false, Snapshot: not null });
     }
 
-    /// <summary>Reads each linked build again whose files changed, one after another, and says of each that is passed over or fails why. Whether one has another model now.</summary>
+    /// <summary>Reads each linked build again whose files changed, one after another, and says of each that is passed over or fails why. Whether one was read, to another model or the same.</summary>
     private async Task<bool> RereadLinksAsync(ProjectSession session, Working working, List<string> failed, CancellationToken token)
     {
         bool reloaded = false;
@@ -334,18 +334,19 @@ public sealed partial class EditorWindow
             token.ThrowIfCancellationRequested();
             if (Now(id) is not { } link || IsPassedOver(link)) continue;
             if (session.Linked.Builds.FirstOrDefault(build => build.IsLink && PathNames.Same(build.Snapshot.Root, link.Root))?.Snapshot is not { } model) continue;
-            if (link.Condition != BuildCondition.Stale && !await Task.Run(() => BuildInputWatcher.HaveChanged(model), token)) continue;
+            if (link.Condition != BuildCondition.Stale && !await Task.Run(() => session.Linked.HaveInputsChanged(model), token)) continue;
             token.ThrowIfCancellationRequested();
             // It may have been unlinked, or its trust taken back, while its files were looked at.
             if (Now(id) is not { Owner: { } owner } still || IsPassedOver(still)) continue;
             working.Say("Reloading changed build files");
+            ImportsTaken? taken = session.Linked.TakenOf(owner);
             await session.Linked.ReloadAsync(owner, token);
             token.ThrowIfCancellationRequested();
             if (Now(id) is not { } after) continue;
             if (after is { HasFailed: true, IsImporting: false }) SayNotReloaded(after.Called, after.Reason, failed);
             else if (IsPassedOver(after)) continue;
-            // An import that was accepted has a model of its own, though nothing in it changed.
-            else if (ModelOf(session, owner) is { } now && !ReferenceEquals(now, model)) reloaded = true;
+            // One that was accepted and changed nothing left the very model there was.
+            else if (ModelOf(session, owner) is not null && session.Linked.TakenOf(owner) is { } now && taken?.IsSame(now) != true) reloaded = true;
             else SayNotReloaded(after.Called, "Its import was cancelled.", failed);
         }
         return reloaded;
@@ -402,7 +403,7 @@ public sealed partial class EditorWindow
             }
             else if (snapshot is not null)
             {
-                await java.ReloadModelAsync(snapshot, token);
+                await java.ReloadModelAsync(snapshot, Session!.Linked, token);
             }
         }
         if (RunningLanguageClient("kotlin") is { } kotlin)

@@ -127,6 +127,9 @@ public sealed record JvmKotlinSettings
     /// <summary>Where a setting is from; null for one that nothing sets.</summary>
     public JvmOptionSource? SourceOf(JvmKotlinOption option) => Sources[(int)option];
 
+    /// <summary>Whether each setting is from where <paramref name="other"/> has it from, and wins over the same.</summary>
+    internal bool HasSourcesOf(JvmKotlinSettings other) => ReferenceEquals(Sources, other.Sources) || Enumerable.SequenceEqual(Sources, other.Sources);
+
     /// <summary>Reads what a build said of a Kotlin compile. An argument wins over the setting beside it, as it does in the
     /// compiler, which reads them last. A list that both give is both, but for the friends of a Maven compile: its plugin gives the
     /// compiler its own before the arguments are read, and from Kotlin 2.4 on an argument then takes their place.</summary>

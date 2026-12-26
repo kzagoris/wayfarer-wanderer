@@ -1,7 +1,9 @@
 using System.Text.Json;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using ModelContextProtocol.Client;
 using Passenger.Core;
 using Passenger.Text;
@@ -37,6 +39,7 @@ public sealed partial class LinkedWindowTests
     {
         WorkspaceSnapshot? Now() => folder == "." ? Session.Snapshot : Session.Linked.Builds.Single(build => PathNames.Same(build.Snapshot.Root, In(folder))).Snapshot;
         WorkspaceSnapshot? before = Now();
+        models.Edit(In(folder));
         if (folder == ".") await Session.ImportOwnAsync(Cancel);
         else await Session.Linked.ReloadAsync(Owner(folder), Cancel);
         await Wait.UntilAsync(() => Now() is { } now && !ReferenceEquals(now, before), folder + " to be read again");
@@ -140,10 +143,14 @@ public sealed partial class LinkedWindowTests
         Window.Editor.Focus();
         Window.Editor.GoTo(new TextPosition(2, 14));
         int looked = 0;
+        // What was said, as it is said: that the opened folder was imported may be said right after, over it.
+        List<string?> said = [];
+        TextBlock line = Window.GetVisualDescendants().OfType<Button>().Select(button => button.Content).OfType<DockPanel>().SelectMany(panel => panel.Children).OfType<TextBlock>().Single(text => text.Text == Window.StatusText);
+        line.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) said.Add(line.Text); };
         Window.PreviewWorkspaceEdit = async _ => { await ReadAgainAsync(again); looked++; return true; };
         Assert.True(Window.Actions.TryExecute(AppActions.Inline));
         await Wait.UntilAsync(() => looked == 1, "the refactoring to be looked at", () => $"{Window.StatusText}");
-        if (isRefused) await Wait.UntilAsync(() => Window.StatusText?.Contains("was not applied", StringComparison.Ordinal) == true, "the refactoring to be refused", () => $"{Window.StatusText}");
+        if (isRefused) await Wait.UntilAsync(() => said.Any(words => words?.Contains("was not applied", StringComparison.Ordinal) == true), "the refactoring to be refused", () => string.Join('\n', said));
         else await Wait.UntilAsync(() => File.ReadAllText(other) != before, "the refactoring to be applied", () => $"{Window.StatusText}");
         Assert.Equal(isRefused, File.ReadAllText(other) == before);
 

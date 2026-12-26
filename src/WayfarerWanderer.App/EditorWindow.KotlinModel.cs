@@ -21,6 +21,9 @@ public sealed partial class EditorWindow
     /// <summary>The same where builds are linked: the models of all of them.</summary>
     private JavaModels? kotlinReplacedForAll;
 
+    /// <summary>The imports accepted by then: a project read again to the very same model was read again all the same.</summary>
+    private ImportsTaken? kotlinReplacedAt;
+
     /// <summary>What was last said of the Kotlin the server does not have.</summary>
     private string? kotlinLeftOut;
 
@@ -48,7 +51,7 @@ public sealed partial class EditorWindow
     /// <summary>The folder is left: nothing of its Kotlin server is shown any more. Done once the model's file is gone.</summary>
     private Task LetKotlinModelGo()
     {
-        (kotlinWithoutModel, kotlinReplacedFor, kotlinReplacedForAll) = (null, null, null);
+        (kotlinWithoutModel, kotlinReplacedFor, kotlinReplacedForAll, kotlinReplacedAt) = (null, null, null, null);
         SayWhatKotlinLeavesOut(null);
         return languageSession?.CloseKotlinModelAsync().AsTask() ?? Task.CompletedTask;
     }
@@ -85,16 +88,19 @@ public sealed partial class EditorWindow
 
     private Task ReplaceKotlinAsync(JvmLanguageClient client, CancellationToken token)
     {
+        ImportsTaken? taken = Session?.Linked.Taken;
+        bool isReadAgain = taken is not null && kotlinReplacedAt?.IsSame(taken) != true;
         if (Session?.Linked.JavaModels is { } all)
         {
-            if (kotlinReplacedForAll?.IsSame(all) == true) return Task.CompletedTask;
+            if (!isReadAgain && kotlinReplacedForAll?.IsSame(all) == true) return Task.CompletedTask;
             kotlinReplacedForAll = all;
         }
         else if (Session?.Snapshot is { } now)
         {
-            if (ReferenceEquals(now, kotlinReplacedFor)) return Task.CompletedTask;
+            if (!isReadAgain && ReferenceEquals(now, kotlinReplacedFor)) return Task.CompletedTask;
             kotlinReplacedFor = now;
         }
+        kotlinReplacedAt = taken;
         return RestartKotlinAsync(client, token);
     }
 

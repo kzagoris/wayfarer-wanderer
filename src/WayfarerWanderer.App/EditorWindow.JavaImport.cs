@@ -44,7 +44,7 @@ public sealed partial class EditorWindow
         ShowOver(anchor, [details, retry]);
     }
 
-    private async Task RetryJavaImportAsync(ProjectSession session)
+    internal async Task RetryJavaImportAsync(ProjectSession session)
     {
         if (retryingJavaImport || Session != session || !session.IsTrusted) return;
         retryingJavaImport = true;

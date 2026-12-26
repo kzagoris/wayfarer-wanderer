@@ -519,13 +519,15 @@ public sealed record WorkspaceSnapshot(
     /// half edited does not take its module's code from the editor. So are those that could not be resolved for want of one, and
     /// those below a Maven POM that does not read, which may be what lists them, unless their own file is gone. One missing
     /// otherwise was taken out of the build. However often it fails, what is kept is of the last import that had it.</summary>
-    public WorkspaceSnapshot KeepingWhatFailed(WorkspaceSnapshot? last)
+    /// <param name="last">The model there is.</param>
+    /// <param name="read">The build's files as they were when that was last found so, where that was after it was made; null for its own.</param>
+    public WorkspaceSnapshot KeepingWhatFailed(WorkspaceSnapshot? last, IReadOnlyList<JvmBuildInput>? read = null)
     {
         HashSet<JvmModuleKey> failed = [.. Modules.Where(module => module.Failed).Select(module => module.Key)];
         if (last is null || failed.Count == 0 || !Passenger.Core.PathNames.Same(last.Root, Root)) return this;
         Dictionary<JvmModuleKey, JvmModule> before = last.Modules.ToDictionary(module => module.Key);
         HashSet<JvmModuleKey> retained = [];
-        bool isSameChoice = ChoosesAs(last, failed);
+        bool isSameChoice = ChoosesAs(last, read ?? last.BuildInputs, failed);
         bool UsesFailed(JvmPlatforms platforms) => platforms.SourceSets.Any(set => set.CompileClasspath.Any(entry => entry.Target is { } used && failed.Contains(used.Module))
             || set.Kotlin?.Uses.Any(used => used.Target is { } other && failed.Contains(other.Module)) == true);
         // Gradle's settings and IntelliJ's modules.xml list every module; a Maven POM that has no sources of its own lists some.
@@ -572,7 +574,7 @@ public sealed record WorkspaceSnapshot(
     /// <summary>Whether this import chose, and for what failed in it would choose, the Android variants that <paramref name="last"/> did: it went by the same
     /// settings, each module read both times has the same selection whole, and no file but the failed modules' own is another. A variant follows of all the
     /// build's scripts (a fallback of the one that uses a library, the names there are), so what a changed one makes of a module that failed is not known.</summary>
-    private bool ChoosesAs(WorkspaceSnapshot last, HashSet<JvmModuleKey> failed)
+    private bool ChoosesAs(WorkspaceSnapshot last, IReadOnlyList<JvmBuildInput> read, HashSet<JvmModuleKey> failed)
     {
         if (last.AndroidVariant != AndroidVariant || last.AndroidSettings != AndroidSettings) return false;
         Dictionary<JvmModuleKey, JvmAndroid> before = last.Modules.Where(module => module.Platforms?.Android is not null).ToDictionary(module => module.Key, module => module.Platforms!.Android!);
@@ -582,7 +584,7 @@ public sealed record WorkspaceSnapshot(
         // The nearest module's: the root's script is not a failed one's for lying above it, nor is what a module below a failed one has.
         bool IsOfFailed(string path) => Modules.Where(module => Passenger.Core.PathNames.IsUnder(path, module.Root)).MaxBy(module => module.Root.Length) is { } of && roots.Contains(of.Root);
         Dictionary<string, JvmBuildInput> inputs = new(Passenger.Core.PathNames.Comparer);
-        foreach (JvmBuildInput input in last.BuildInputs) inputs[input.Path] = input;
+        foreach (JvmBuildInput input in read) inputs[input.Path] = input;
         foreach (JvmBuildInput input in BuildInputs)
             if (inputs.Remove(input.Path, out JvmBuildInput? then) ? then != input && !IsOfFailed(input.Path) : !IsOfFailed(input.Path)) return false;
         return inputs.Keys.All(IsOfFailed);

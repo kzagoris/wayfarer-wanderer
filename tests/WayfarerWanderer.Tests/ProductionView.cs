@@ -90,11 +90,23 @@ internal static partial class ProductionView
     private static async Task KotlinAsync(List<string> lines, WorkspaceSnapshot snapshot, CancellationToken cancel)
     {
         KotlinStandIn stand = new();
-        using WorkspaceImportSession imports = new(new Known(snapshot));
+        Known known = new(snapshot);
+        using WorkspaceImportSession imports = new(known);
         await using JvmLanguageSession session = new(snapshot.Root, "", null, (_, _) => throw new InvalidOperationException(), _ => null, _ => null, imports) { KotlinServer = stand.Install };
         await imports.RefreshAsync(snapshot.Root, cancel);
         await using (JvmLanguageClient client = await session.StartKotlinAsync(null, cancel))
-            Assert.False(await session.ReloadKotlinAsync(client, (await imports.RefreshAsync(snapshot.Root, cancel))!, cancel));
+        {
+            // Found the same it is the very model there was, and the server is asked nothing; it is asked for another one.
+            WorkspaceSnapshot had = imports.State.Current!;
+            int sent = stand.Server(0).Sent.Count();
+            Assert.Same(had, await imports.RefreshAsync(snapshot.Root, cancel));
+            Assert.False(await session.ReloadKotlinAsync(client, had, cancel));
+            Assert.Equal(sent, stand.Server(0).Sent.Count());
+            known.Now = WithoutALibrary(snapshot);
+            WorkspaceSnapshot another = (await imports.RefreshAsync(snapshot.Root, cancel))!;
+            Assert.NotSame(had, another);
+            Assert.False(await session.ReloadKotlinAsync(client, another, cancel));
+        }
         string folder = new Uri(KotlinStandIn.FolderIn(stand.Options(0)[0])!).AbsoluteUri;
         foreach (JsonElement said in stand.Server(0).Sent.Where(said => said.TryGetProperty("method", out _)))
         {
@@ -110,9 +122,21 @@ internal static partial class ProductionView
         }
     }
 
+    /// <summary>The model with one library fewer for each source set that has any.</summary>
+    private static WorkspaceSnapshot WithoutALibrary(WorkspaceSnapshot snapshot)
+    {
+        static JvmSourceSet[] Fewer(IReadOnlyList<JvmSourceSet> sets) => [.. sets.Select(set => set with { CompileClasspath = [.. set.CompileClasspath.SkipLast(1)] })];
+        return snapshot with
+        {
+            Modules = [.. snapshot.Modules.Select(module => module with { SourceSets = Fewer(module.SourceSets), Platforms = module.Platforms is { } platforms ? platforms with { SourceSets = Fewer(platforms.SourceSets) } : null })],
+        };
+    }
+
     private sealed class Known(WorkspaceSnapshot snapshot) : IWorkspaceImporter
     {
-        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) => Task.FromResult(new WorkspaceCandidate(snapshot with { Generation = generation }));
+        public WorkspaceSnapshot Now { get; set; } = snapshot;
+
+        public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) => Task.FromResult(new WorkspaceCandidate(Now with { Generation = generation }));
     }
 
     private static string Clean(string line, WorkspaceSnapshot snapshot)

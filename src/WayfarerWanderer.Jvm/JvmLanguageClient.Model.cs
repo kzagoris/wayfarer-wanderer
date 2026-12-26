@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Passenger.Core;
 
@@ -44,6 +45,31 @@ public sealed partial class JvmLanguageClient
     /// <summary>Of <see cref="linked"/> those the server could not take, which it was not asked again to.</summary>
     private JavaModels? untaken;
     private IReadOnlyList<JvmObserved> observed = [];
+
+    /// <summary>The session whose model the server is given where there is one build; null for a client that was given a model by itself.</summary>
+    private volatile WorkspaceImportSession? importing;
+
+    /// <summary>What the server has: the last model where it took all of it without a problem, and null where it did not, or is being given another.</summary>
+    private JavaGiven? had;
+
+    /// <summary>A model the server took whole.</summary>
+    /// <param name="Of">The models of several builds; null for one.</param>
+    /// <param name="Snapshots">Those of the builds.</param>
+    /// <param name="Classes">The classes of other languages it was made with.</param>
+    /// <param name="Disk">What the disk had before it was made.</param>
+    /// <param name="Print">What stands for the projects, without the revision.</param>
+    /// <param name="Trust">The trust of the builds' folders since before it was made.</param>
+    private sealed record JavaGiven(JavaModels? Of, WorkspaceSnapshot[] Snapshots, IReadOnlyDictionary<JvmSourceSetKey, string> Classes, WorkspaceDisk Disk, string Print, WorkspaceTrust.TrustWatch Trust)
+    {
+        /// <summary>Whether these are the very models and classes it was made of.</summary>
+        public bool IsOf(JavaModels? of, WorkspaceSnapshot[] snapshots, IReadOnlyDictionary<JvmSourceSetKey, string> classes) =>
+            (Of is null ? of is null && ReferenceEquals(snapshots[0], Snapshots[0]) : of is not null && Of.IsSame(of))
+            && Classes.Count == classes.Count && Classes.All(one => classes.TryGetValue(one.Key, out string? folder) && folder == one.Value);
+
+        /// <summary>Whether it may stay the server's beside these: no build of it went or lost its trust since, though it be linked or trusted again by now, and these stand too.</summary>
+        public bool MayStayFor(JavaModels? of) => (Of is null) == (of is null) && !Trust.IsLost && Of?.Hold.HasGone != true
+            && (of is null || of.Hold.Put(static () => { }) == HoldEnd.None);
+    }
 
     /// <summary>What the modules are called where there are several builds; null for one.</summary>
     private IReadOnlyDictionary<string, string>? moduleNames;
@@ -94,18 +120,27 @@ public sealed partial class JvmLanguageClient
     /// <summary>Whether those are the models the server's projects are to be of, given or about to be; not where it could not take them.</summary>
     public bool Has(JavaModels models) => linked is { } now && now.IsSame(models) && untaken?.IsSame(models) != true;
 
+    /// <summary>Told each time the server's projects are worked out of the models, on any thread; for tests.</summary>
+    internal Action? Projected { get; set; }
+
+    /// <summary>Told each time it is looked at what the disk has, on any thread; for tests.</summary>
+    internal Action? Looked { get; set; }
+
+    /// <summary>Whether the server is being given a model, or it is being looked at whether it needs one; for tests.</summary>
+    internal bool IsPublishing => publishing.CurrentCount == 0;
+
     /// <summary>Done as projects are made ready, just before the last look at whether what they are of still stands: for tests.</summary>
     internal Action? Giving { get; set; }
 
     /// <summary>Done as the server is about to be asked to take the models of several builds, which are held no more by then: for tests.</summary>
     internal Action? Asking { get; set; }
 
-    /// <summary>Has the server make its projects of the models of several builds: nothing where it has those already or newer ones, and nothing of what does not stand any more by the time
+    /// <summary>Has the server make its projects of the models of several builds: nothing where it has newer ones, or those already and the disk is as it was, and nothing of what does not stand any more by the time
     /// it would be given.</summary>
     public async Task ReloadModelAsync(JavaModels next, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(next);
-        if (Take(next)) await PublishModelAsync(cancel, onlyAnother: true).ConfigureAwait(false);
+        if (Take(next)) await PublishModelAsync(cancel).ConfigureAwait(false);
     }
 
     /// <summary>Takes these for what the server's projects are to be of; not where it has newer ones.</summary>
@@ -133,22 +168,23 @@ public sealed partial class JvmLanguageClient
 
     /// <summary>Has the server make its projects again of the snapshot, the Kotlin classes and the sources builds have
     /// generated, as each is now. What it cannot take is an import problem (<see cref="JavaImportProblems"/>). Answers
-    /// whether every project is now as the model has it, none left on what it had.</summary>
-    /// <param name="onlyAnother">Whether nothing is to be done where the server took these very models of several builds already.</param>
-    private async Task<bool> PublishModelAsync(CancellationToken cancel, bool onlyAnother = false)
+    /// whether every project is now as the model has it, none left on what it had. The server is not asked where it took the
+    /// very projects already without a problem and the disk is as it was then (<see cref="WorkspaceDisk"/>): it would read the same again.</summary>
+    private async Task<bool> PublishModelAsync(CancellationToken cancel)
     {
         await publishing.WaitAsync(cancel).ConfigureAwait(false);
         using IDisposable checking = BeginChecking();
         bool taken = false;
         JavaModels? of = null;
+        WorkspaceTrust.TrustWatch? trust = null;
         try
         {
             (IReadOnlyList<(WorkspaceSnapshot Snapshot, OwnerName Name)> builds, of) = Given();
             if (builds.Count == 0 || state is null) return false;
-            if (onlyAnother && of is not null && landed?.IsSame(of) == true) return true;
-            untaken = null;
             if (BundleProblem is { } missing)
             {
+                untaken = null;
+                LetGivenGo();
                 modelProblems = [new(null, "The Java language server could not load Wayfarer's extension, so it has no projects.", missing)];
                 return false;
             }
@@ -157,62 +193,132 @@ public sealed partial class JvmLanguageClient
             JdtProjection projection;
             Dictionary<string, bool> there;
             Task<JsonElement>? asking;
-            JsonElement answer;
+            JsonElement answer = default;
+            WorkspaceSnapshot[] snapshots;
+            WorkspaceDisk disk;
+            string print;
+            bool isHad;
             while (true)
             {
+                // Of one build it is held as its session has it. What took its place is given instead; where the folder was closed or lost its trust, nothing is.
+                WorkspaceHold? alone = null;
+                if (of is null && importing is { } session)
+                {
+                    alone = session.Hold();
+                    if (alone is null || !PathNames.Same(alone.Opened, builds[0].Snapshot.Root)) return false;
+                    if (alone.Owners[0].Snapshot is var newer && !ReferenceEquals(newer, builds[0].Snapshot))
+                    {
+                        lock (modelGate)
+                        {
+                            if (linked is null)
+                            {
+                                snapshot = newer;
+                                configuration = new(newer, language, formatterChoice: formatterChoice, folder: root);
+                            }
+                        }
+                        (builds, of) = Given();
+                        continue;
+                    }
+                }
+                (snapshots, print, isHad) = ([.. builds.Select(build => build.Snapshot)], "", false);
+                trust?.Dispose();
+                trust = WorkspaceTrust.Watch([.. snapshots.Select(one => one.Root)]);
+                WorkspaceTrust.TrustWatch watch = trust;
+                JavaModels? asked = of;
+                // Before anything is read for the projects: what is written meanwhile is another disk the next time.
+                (disk, bool isKnown) = await Task.Run(() =>
+                {
+                    Looked?.Invoke();
+                    WorkspaceDisk now = WorkspaceDisk.Read(snapshots, compiled, cancel);
+                    return (now, had is { } last && projectProblems.IsEmpty && last.IsOf(asked, snapshots, compiled) && now.IsSame(last.Disk) && last.MayStayFor(asked));
+                }, cancel).ConfigureAwait(false);
+                if (isKnown) return true;
+                // The projects made of another model, where they are the ones the server has: nothing is written then.
+                bool Has(JdtProjection made)
+                {
+                    print = PrintOf(made);
+                    return isHad = had is { } last && projectProblems.IsEmpty && print == last.Print && disk.IsSame(last.Disk) && last.MayStayFor(asked);
+                }
                 IReadOnlyList<JvmObserved> last = observed;
                 long next = ++modelRevision;
                 there = new(PathNames.Comparer);
                 asking = null;
                 Task<JsonElement> AskAsync() => RequestAsync("workspace/executeCommand", new { command = ModelCommand, arguments = new[] { file } }, cancel, TimeSpan.FromMinutes(30));
-                // Of several builds, nothing is given once one of them went, was replaced or lost its trust: looked at as they are held, with the server asked in the same breath.
+                WorkspaceHold? held = of?.Hold ?? alone;
+                bool HasGone() => asked is not null ? asked.Hold.HasGone : watch.IsLost || alone?.End is HoldEnd.Closed or HoldEnd.Untrusted or HoldEnd.Left;
+                // Nothing is given once one of them went, was replaced or lost its trust: looked at as they are held, with the server asked in the same breath.
                 HoldEnd Put(Action write)
                 {
                     Giving?.Invoke();
-                    if (of is null)
+                    LetGivenGo();
+                    cancel.ThrowIfCancellationRequested();
+                    HoldEnd refused = HoldEnd.None;
+                    void Give()
                     {
-                        write();
-                        return HoldEnd.None;
-                    }
-                    WorkspaceHold held = of.Hold;
-                    return held.Put(() =>
-                    {
+                        // One build that was not trusted for a moment since is not given, though it be trusted again.
+                        if (asked is null && watch.IsLost)
+                        {
+                            refused = HoldEnd.Untrusted;
+                            return;
+                        }
                         write();
                         asking = Task.Run(() =>
                         {
                             Asking?.Invoke();
+                            cancel.ThrowIfCancellationRequested();
                             // Held no more by now: of a build that went since nothing is asked.
-                            return held.HasGone ? Task.FromResult(default(JsonElement)) : AskAsync();
+                            return HasGone() ? Task.FromResult(default(JsonElement)) : AskAsync();
                         }, CancellationToken.None);
-                    });
+                    }
+                    if (held is null)
+                    {
+                        Give();
+                        return refused;
+                    }
+                    HoldEnd over = held.Put(Give);
+                    return over != HoldEnd.None ? over : refused;
                 }
                 (projection, IReadOnlyList<JvmObserved> readings, HoldEnd end) = await Task.Run(async () =>
                 {
                     foreach (JvmSourceRoot root in builds.SelectMany(build => build.Snapshot.Modules).SelectMany(module => module.SourceRoots).Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))
                         there[Path.GetFullPath(root.Path)] = Directory.Exists(root.Path);
-                    return await WriteModelAsync(builds, last, compiled, file, next, modelSession, Put, cancel).ConfigureAwait(false);
+                    return await WriteModelAsync(builds, last, compiled, file, next, modelSession, Put, cancel, Projected, Has).ConfigureAwait(false);
                 }, cancel).ConfigureAwait(false);
                 if (end == HoldEnd.None)
                 {
                     observed = readings;
+                    if (isHad) break;
                     answer = await (asking ?? AskAsync()).ConfigureAwait(false);
-                    if (of?.Hold.HasGone != true) break;
+                    if (!HasGone()) break;
+                    // The opened folder's own went, and nothing is left to give.
+                    if (of is null) return false;
                     // A build went as the server took it: that is no answer of the workspace as it is, and what is left is given at once.
                     landed = null;
                     linkedRoots = [.. linkedRoots.Union(projection.Projects.SelectMany(project => project.Roots).Select(root => root.Path), PathNames.Comparer)];
                     end = HoldEnd.Replaced;
                 }
                 // Those that took their place are given instead. Where they are yet to be merged, whoever hears of that gives them.
-                if (end != HoldEnd.Replaced || of!.Newest() is not { } newest || !Take(newest)) return false;
+                if (end != HoldEnd.Replaced || of is not null && (of.Newest() is not { } newest || !Take(newest))) return false;
                 (builds, of) = Given();
             }
             IReadOnlyList<JdtProject> projects = projection.Projects;
-            JavaModelApplied applied = answer.Deserialize<JavaModelApplied>(ModelJson) ?? throw new InvalidDataException("The Java server took the model without a word.");
+            JavaModelApplied applied = isHad ? ModelApplied! : answer.Deserialize<JavaModelApplied>(ModelJson) ?? throw new InvalidDataException("The Java server took the model without a word.");
             ModelApplied = applied;
-            landed = of;
+            (landed, untaken) = (of, null);
             moduleNames = of is null ? null : projection.Modules;
             javaRoots = there;
-            taken = !applied.Projects.Any(project => project.Kept);
+            // One it says nothing of is not known to be taken.
+            bool isWhole = applied.Projects.Select(project => project.Name).Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(projects.Select(project => project.Name).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+            taken = isWhole && !applied.Projects.Any(project => project.Kept);
+            // One it had a problem with is asked for again, whatever the model.
+            if (isHad || applied.Revision == modelRevision && isWhole && applied.Projects.All(project => project is { Kept: false, Problems.Count: 0 }))
+            {
+                LetGivenGo();
+                had = new(of, snapshots, compiled, disk, print, trust);
+                trust = null;
+                // Closed meanwhile: nobody lets go of it after this.
+                if (lifetime.IsCancellationRequested) LetGivenGo();
+            }
             madeProjects = projects.ToDictionary(project => project.Name, StringComparer.OrdinalIgnoreCase);
             foreach (string gone in projectProblems.Keys.Where(name => !madeProjects.ContainsKey(name))) projectProblems.TryRemove(gone, out _);
             string[] left = linkedRoots;
@@ -229,12 +335,33 @@ public sealed partial class JvmLanguageClient
             || error is TimeoutException && !cancel.IsCancellationRequested)
         {
             if (HasExited) throw;
+            LetGivenGo();
             (landed, untaken) = (null, of);
             modelProblems = [new(null, "The Java language server could not take the project's model: " + TextCuts.To(error.Message, 301), error.ToString())];
         }
-        finally { publishing.Release(); }
+        finally
+        {
+            trust?.Dispose();
+            publishing.Release();
+        }
         StatusChanged?.Invoke();
         return taken;
+    }
+
+    /// <summary>The server has nothing that may stand for another model any more.</summary>
+    private void LetGivenGo() => Interlocked.Exchange(ref had, null)?.Trust.Dispose();
+
+    /// <summary>What stands for the projects of a projection, whatever revision they are given as.</summary>
+    private static string PrintOf(JdtProjection made)
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (JdtProject project in made.Projects)
+        {
+            byte[] one = JsonSerializer.SerializeToUtf8Bytes(project, ModelJson);
+            hash.AppendData(BitConverter.GetBytes(one.Length));
+            hash.AppendData(one);
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     /// <summary>The builds the server's projects are to be of, as they are now, and what holds them where they are several.</summary>
@@ -261,9 +388,10 @@ public sealed partial class JvmLanguageClient
     }
 
     /// <summary>The same for the builds of one server together. The file is put in its place by <paramref name="put"/>, which does it where they still stand; else it is as it was, and
-    /// the answer says why.</summary>
+    /// the answer says why. Nothing is written where <paramref name="isHad"/> says that the server has those projects.</summary>
     private static async Task<(JdtProjection Projection, IReadOnlyList<JvmObserved> Readings, HoldEnd End)> WriteModelAsync(IReadOnlyList<(WorkspaceSnapshot Snapshot, OwnerName Name)> builds,
-        IReadOnlyList<JvmObserved> last, IReadOnlyDictionary<JvmSourceSetKey, string> classes, string file, long revision, string session, Func<Action, HoldEnd> put, CancellationToken cancel)
+        IReadOnlyList<JvmObserved> last, IReadOnlyDictionary<JvmSourceSetKey, string> classes, string file, long revision, string session, Func<Action, HoldEnd> put, CancellationToken cancel, Action? projected = null,
+        Func<JdtProjection, bool>? isHad = null)
     {
         List<JdtOwner> owners = [];
         List<JvmObserved> readings = [];
@@ -274,8 +402,10 @@ public sealed partial class JvmLanguageClient
             readings.Add(now);
             owners.Add(new(queries.Observing(now, cancel), name));
         }
+        projected?.Invoke();
         JdtProjection made = JdtWorkspaceModels.Of(owners);
         cancel.ThrowIfCancellationRequested();
+        if (isHad?.Invoke(made) == true) return (made, readings, HoldEnd.None);
         string staged = file + ".tmp";
         // With nothing linked what is left of a cancelled one stays for the next to write over, as ever.
         bool isLeft = builds.Any(build => build.Name.Folder is not null);

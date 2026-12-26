@@ -308,11 +308,14 @@ public sealed partial class ProjectTrustTests
             writing.TrySetResult();
             release.Task.Wait(cancel);
         };
+        // Each has a variant of its own: one equal to the last would leave that the model.
         void Answer(int generation)
         {
             HostWorkspaceResult result = new(generation, root, "maven", Path.Combine(root, "pom.xml"), null, [new(":", root)], [], [], null);
-            importer.Asked[generation - 1].SetResult(new(HostModel.ToSnapshot(result, new(root, null, null, null)), Payload(result)));
+            importer.Asked[generation - 1].SetResult(new(HostModel.ToSnapshot(result, new(root, null, null, null)) with { AndroidVariant = "v" + generation }, Payload(result)));
         }
+        // The build files are looked at first, on another thread.
+        Task AskedAsync(int generation) => Wait.UntilAsync(() => importer.Asked.Count >= generation, "evaluation " + generation);
         async Task SettledAsync(Task reimport)
         {
             await Task.WhenAny(reimport);
@@ -321,19 +324,24 @@ public sealed partial class ProjectTrustTests
         try
         {
             // The first gives way to the second.
-            Task first = session.ReimportAsync(), second = session.ReimportAsync();
+            Task first = session.ReimportAsync();
+            await AskedAsync(1);
+            Task second = session.ReimportAsync();
             Answer(1);
             await SettledAsync(first);
             Assert.Empty(changes);
+            await AskedAsync(2);
             Answer(2);
             await SettledAsync(second);
             Assert.Equal([2L], changes);
 
             // The third's write ends after the fourth is the model.
             Task third = session.ReimportAsync();
+            await AskedAsync(3);
             Answer(3);
-            await writing.Task.WaitAsync(cancel);
+            await writing.Task.WaitAsync(TimeSpan.FromSeconds(20), cancel);
             Task fourth = session.ReimportAsync();
+            await AskedAsync(4);
             Answer(4);
             await SettledAsync(fourth);
             Assert.Equal([2L, 4L], changes);
@@ -341,11 +349,18 @@ public sealed partial class ProjectTrustTests
             await SettledAsync(third);
             Assert.Equal([2L, 4L], changes);
 
+            // Told of a write that the fourth has read, as one is that comes to it late: nothing is asked for.
+            await session.ReimportAsync(isForWritten: true).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal((4, 2), (importer.Asked.Count, changes.Count));
+
             Task stopped = session.ReimportAsync();
+            await AskedAsync(5);
             await session.CancelAsync();
             Answer(5);
             await SettledAsync(stopped);
             Task failed = session.ReimportAsync();
+            await AskedAsync(6);
             importer.Asked[5].SetException(new ProjectHostFailed("broken on purpose"));
             await SettledAsync(failed);
             Assert.IsType<ProjectHostFailed>(failed.Exception?.InnerException);
@@ -367,12 +382,14 @@ public sealed partial class ProjectTrustTests
 
     private sealed class EachImporter : IWorkspaceImporter
     {
-        public List<TaskCompletionSource<WorkspaceCandidate>> Asked { get; } = [];
+        /// <summary>By their order, each there once it is counted: one is asked for on any thread.</summary>
+        public System.Collections.Concurrent.ConcurrentDictionary<int, TaskCompletionSource<WorkspaceCandidate>> Asked { get; } = [];
 
         public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
-            Asked.Add(new(TaskCreationOptions.RunContinuationsAsynchronously));
-            return Asked[^1].Task;
+            TaskCompletionSource<WorkspaceCandidate> made = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Asked[(int)generation - 1] = made;
+            return made.Task;
         }
     }
 

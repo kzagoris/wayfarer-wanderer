@@ -203,6 +203,8 @@ public sealed partial class LinkedWindowTests
         Assert.True(RowNamed("desktop").IsImporting);
         go.SetResult();
         await TaggedAsync("desktop", "Up to date");
+        // The row says so as the model is accepted; the command ends once the model is kept too.
+        await Wait.UntilAsync(() => WhyNot(EditorActions.ReloadLinkedBuilds) is null, "the reload of the links to end");
 
         ToEditor(".");
         foreach (string id in OfOneBuild) Assert.Equal($"'{Path.GetFileName(root)}' is the opened folder's own build", WhyNot(id));
@@ -293,8 +295,10 @@ public sealed partial class LinkedWindowTests
                 // The control: what is trusted is read again after that answer, and the two refused are not.
                 int server = ReadsOf("server");
                 ToEditor("desktop");
+                // The build is up to date a moment before the command that read it is done, and until then it is refused.
+                await Wait.UntilAsync(() => Window.LinkedBuilds!.WhyNotReloadLinks is null, "the reload before it to be done", () => $"{Window.LinkedBuilds!.WhyNotReloadLinks}");
                 Find("Reload All Linked Builds");
-                await Wait.UntilAsync(() => ReadsOf("server") == server + 1, "server to be read again");
+                await Wait.UntilAsync(() => ReadsOf("server") == server + 1, "server to be read again", () => $"{server} reads, then {ReadsOf("server")}: {RowNamed("server").Tag}, {Window.StatusText}");
                 await TaggedAsync("server", "Up to date");
                 Assert.Equal(("Not trusted", "Not trusted", desktop, legacy), (RowNamed("desktop").Tag, RowNamed("legacy").Tag, ReadsOf("desktop"), ReadsOf("legacy")));
                 Assert.Equal((false, false, true), (WorkspaceTrust.Trusts(In("desktop")), WorkspaceTrust.Trusts(In("legacy")), WorkspaceTrust.Trusts(In("server"))));

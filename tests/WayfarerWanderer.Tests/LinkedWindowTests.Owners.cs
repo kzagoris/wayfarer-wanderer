@@ -148,6 +148,7 @@ public sealed partial class LinkedWindowTests
         Window.BuildFileEditing = async () =>
         {
             if (happens == "stale") models.Failing = root;
+            else models.Edit(root);
             await Window.TryImportAgainAsync();
         };
         Assert.Contains(words, await RefusedAsync(agent, McpTools.LibraryAdd, ("coordinates", "org.example:lib:1.0"), ("module", $"core ({Path.GetFileName(root)})")), StringComparison.Ordinal);

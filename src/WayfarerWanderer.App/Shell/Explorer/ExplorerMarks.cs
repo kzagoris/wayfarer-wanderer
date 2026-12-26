@@ -55,6 +55,31 @@ internal sealed class ExplorerMarks
         }
     }
 
+    /// <summary>The folders the build of the opened folder writes, for tests.</summary>
+    internal IReadOnlyCollection<string> Output => output;
+
+    /// <summary>Whether the marks of the opened folder's own model, the first, and of those linked in it are surely the same after as before: nothing is another but what no mark is of,
+    /// as what a module is compiled with. It compares whole models: not for the window's thread.</summary>
+    public static bool IsSame(IReadOnlyList<WorkspaceSnapshot?> before, IReadOnlyList<WorkspaceSnapshot?> after) =>
+        before.Count == after.Count && before.Zip(after).All(pair => ReferenceEquals(pair.First, pair.Second) || pair is ({ } was, { } now) && IsSame(was, now));
+
+    private static bool IsSame(WorkspaceSnapshot before, WorkspaceSnapshot after)
+    {
+        const WorkspaceChangeKinds Unmarked = WorkspaceChangeKinds.CompileDependencies | WorkspaceChangeKinds.RuntimeDependencies | WorkspaceChangeKinds.Settings;
+        WorkspaceChanges changes = WorkspaceChanges.Between(before, after);
+        if (changes.IsNone) return true;
+        return !changes.ConcernsAll && (changes.Owner & (WorkspaceOwnerChanges.Health | WorkspaceOwnerChanges.Labels)) == 0
+            && Are(changes.Modules) && Are(changes.SourceSets) && Are(changes.Compilations) && Are(changes.Platforms) && Are(changes.PlatformSourceSets) && Are(changes.PlatformCompilations)
+            // Marks are of a few settings and classpaths too. No module or set came, went or moved, so they stand side by side.
+            && before.Modules.Zip(after.Modules).All(pair => Rest(pair.First, after.BuildSystem).SequenceEqual(Rest(pair.Second, after.BuildSystem)));
+
+        static bool Are<TKey>(WorkspacePartChanges<TKey> parts) where TKey : notnull =>
+            parts.Added.Count + parts.Removed.Count + parts.Reordered.Count == 0 && parts.Changed.All(part => (part.Kinds & ~Unmarked) == 0);
+
+        static IEnumerable<string> Rest(JvmModule module, JvmBuildSystem system) => module.SourceSets.Count == 0 ? module.Classpath.Runtime.Take(system == JvmBuildSystem.Idea ? 1 : 0)
+            : module.SourceSets.SelectMany(set => JvmFileOwners.GeneratedFolders(module, set).Prepend(set.IsTest ? "test" : "main"));
+    }
+
     /// <summary>The import's folders, by canonical path.</summary>
     public IReadOnlyDictionary<string, ExplorerMark> Folders { get; }
 

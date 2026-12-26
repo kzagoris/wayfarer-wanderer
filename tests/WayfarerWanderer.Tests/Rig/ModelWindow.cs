@@ -97,6 +97,9 @@ internal sealed class ModelWindow : IAsyncDisposable
         Assert.True(Directory.Exists(link));
     }
 
+    /// <summary>Another model with the very modules there are: only the JDK of the build tool is another, as an equal model leaves the one there is.</summary>
+    public static WorkspaceSnapshot Another(WorkspaceSnapshot had) => had with { ToolingToolchain = had.ToolingToolchain with { LanguageVersion = (had.ToolingToolchain.LanguageVersion ?? 16) + 1 } };
+
     /// <summary>The project read again, as after a build file changed, to what <paramref name="change"/> makes of the model there is.</summary>
     public async Task ReadAgainAsync(Func<WorkspaceSnapshot, WorkspaceSnapshot> change)
     {

@@ -203,7 +203,7 @@ public sealed partial class EditorWindow
                 UnawaitedWork.Observe(language == "kotlin" ? ReloadKotlinAsync(client, snapshot, token) : ReloadJavaAsync(client, snapshot, token));
         if (freshJava)
             UnawaitedWork.Observe(RestartJavaAfterImportAsync(token));
-        RefreshLanguageClasses(forceCompile: true);
+        RefreshLanguageClasses(forceCompile: true, isReload: true);
         StartLanguageServers();
     }
 
@@ -514,12 +514,14 @@ public sealed partial class EditorWindow
             liveStartingWords.Add(message);
             StatusText = message;
             JavaModels? tried = null;
+            ImportsTaken? readBefore = Session?.Linked.Taken;
             try
             {
                 // A server that could not take the project at all is followed by one with a fresh workspace.
                 JvmLanguageClient client = language == "kotlin" ? await LanguageSession.StartKotlinAsync(WorkspaceCacheRoot(), lifetime)
-                    : (tried = Session!.Linked.JavaModels) is { } models ? await JvmLanguageClient.StartAsync(Session.Root, models, lifetime, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap)
-                    : await JvmLanguageClient.StartAsync(Session.Root, language, lifetime, Session.Snapshot, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap);
+                    : JavaServer is { } stands ? await stands(tried = Session!.Linked.JavaModels, lifetime)
+                    : (tried = Session!.Linked.JavaModels) is { } models ? await JvmLanguageClient.StartAsync(Session.Root, models, lifetime, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap, Session.Linked)
+                    : await JvmLanguageClient.StartAsync(Session.Root, language, lifetime, Session.Snapshot, javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart), formatterAtStart, javaHeap, Session.Linked);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
@@ -541,20 +543,21 @@ public sealed partial class EditorWindow
                 if (language == "java")
                 {
                     javaImportCarryOver.Clear();
-                    // A project imported again while the server started: it was told of the one before.
+                    // A project imported again while the server started: it was told of the one before. Where that is the same, what is on disk may be another.
+                    bool isReadAgain = readBefore is not null && Session?.Linked.Taken.IsSame(readBefore) == false;
                     if (Session is { } opened && (client.HasLinked || opened.Linked.HasLinks))
                     {
                         // Once this start is over, as it may have to be started again or to go.
                         Shell.UiThread.Post(() =>
                         {
-                            if (!lifetime.IsCancellationRequested && Session == opened) JavaFollowsLinks(opened);
+                            if (!lifetime.IsCancellationRequested && Session == opened) JavaFollowsLinks(opened, isReadAgain);
                         });
                     }
-                    else if (Session?.Snapshot is { } latest && !ReferenceEquals(latest, client.Snapshot))
+                    else if (Session?.Snapshot is { } latest && (isReadAgain || !ReferenceEquals(latest, client.Snapshot)))
                     {
                         // Started again for another Lombok, once this start is over: until then it answers for that one too.
                         if (client.NeedsRestartFor(latest)) Shell.UiThread.Post(() => UnawaitedWork.Observe(RestartJavaAfterImportAsync(lifetime)));
-                        else UnawaitedWork.Observe(client.ReloadModelAsync(latest, lifetime));
+                        else UnawaitedWork.Observe(client.ReloadModelAsync(latest, Session.Linked, lifetime));
                     }
                 }
                 if (language == "kotlin") KotlinStarted(client, lifetime);
@@ -632,7 +635,8 @@ public sealed partial class EditorWindow
     /// declarations. Saves during a refresh coalesce into one more refresh. Where builds are linked each has its own.</summary>
     /// <param name="saved">Whether that is for files that were saved: of several builds only those whose files they are, are compiled.</param>
     /// <param name="forceLinks">Whether linked builds are compiled again too, not only the opened folder's.</param>
-    private void RefreshLanguageClasses(bool forceCompile = false, bool saved = false, bool forceLinks = false)
+    /// <param name="isReload">Whether a compile is forced only as the project was read again: one found the same, with its sources as they were, needs none.</param>
+    private void RefreshLanguageClasses(bool forceCompile = false, bool saved = false, bool forceLinks = false, bool isReload = false)
     {
         if (Session is not { IsTrusted: true } session) return;
         JavaModels? all = session.Linked.JavaModels;
@@ -640,8 +644,8 @@ public sealed partial class EditorWindow
         if (all is null && session.Snapshot is null && languageSession is null) return;
         CancellationToken lifetime = semanticLifetime.Token;
         JvmLanguageClient? java = languageClients.GetValueOrDefault("java");
-        if (all is not null) LanguageSession.RefreshLanguageClasses(all, java, forceCompile && !saved, forceLinks, lifetime, Report);
-        else LanguageSession.RefreshLanguageClasses(session.Snapshot, java, forceCompile, lifetime, Report);
+        if (all is not null) LanguageSession.RefreshLanguageClasses(all, java, forceCompile && !saved, forceLinks, lifetime, Report, isReload);
+        else LanguageSession.RefreshLanguageClasses(session.Snapshot, java, forceCompile, lifetime, Report, isReload);
 
         // The session reports from its refresh's continuation, off the UI thread; the build output is the UI's, and a
         // workspace closed meanwhile has no refresh left to report.

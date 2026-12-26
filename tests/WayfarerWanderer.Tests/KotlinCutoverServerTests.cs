@@ -269,7 +269,10 @@ public sealed partial class KotlinCutoverServerTests
             await SeenAsync(cold);
             project.Counts(1, "the first opening, with the server's start and its answers,");
             // The counter counts: one more that is asked for is one more.
-            await cold.ImportAndReloadAsync("the same again");
+            KotlinExportProjects.OneMoreOptIn(project.Root, system);
+            long asked = cold.Session.KotlinModel.Requests;
+            await cold.ImportAndReloadAsync("another option");
+            Assert.Equal(asked + 1, cold.Session.KotlinModel.Requests);
             await SeenAsync(cold);
             project.Counts(0, "a reload of the server's");
         }
@@ -432,14 +435,15 @@ public sealed partial class KotlinCutoverServerTests
         List<string> wrong = [];
         string path = PathNames.Canonical(project.At(Other));
         on.Client.DiagnosticsChanged += (of, _, said) => { if (PathNames.Same(of, path)) shown.Enqueue(string.Join(", ", Running.Errors(said))); };
-        foreach (string what in new[] { "a dependency more", "the same again", "a dependency fewer" })
+        foreach (string what in new[] { "a dependency more", "the same again", "an option more", "a dependency fewer" })
         {
             bool isMore = what != "a dependency fewer";
             // Before the import: from then on whoever asks has the server given the next.
             string before = string.Join(", ", (await on.PullAsync(Other))!), after = string.Join(", ", isMore ? new[] { NoCall, Sure } : [NoCall, NoText, Sure]);
             if (what != "the same again")
             {
-                KotlinExportProjects.UseText(project.Root, system, use: isMore);
+                if (what == "an option more") KotlinExportProjects.OneMoreOptIn(project.Root, system);
+                else KotlinExportProjects.UseText(project.Root, system, use: isMore);
                 await on.ImportAsync();
             }
             Dictionary<string, int> asked = [], settled = [];
@@ -466,7 +470,7 @@ public sealed partial class KotlinCutoverServerTests
             shown.Clear();
         }
         Assert.Empty(wrong);
-        project.Counts(0, "three reloads");
+        project.Counts(0, "the reloads");
     });
 
     /// <summary>What an agent is told of a file's problems, which it asks of files that are not open too: the errors there are, and "none" only of a file that has none. The same before and after a reload.</summary>
@@ -502,7 +506,15 @@ public sealed partial class KotlinCutoverServerTests
             await on.CloseAsync(Clean);
         }
         await AllAsync("at first");
+        long asked = on.Session.KotlinModel.Requests;
+        WorkspaceSnapshot had = on.Imports.State.Current!;
         await on.ImportAndReloadAsync("the same again");
+        Assert.Same(had, on.Imports.State.Current);
+        Assert.Equal(asked, on.Session.KotlinModel.Requests);
+        await AllAsync("after the same model");
+        KotlinExportProjects.OneMoreOptIn(project.Root, "maven");
+        await on.ImportAndReloadAsync("another option");
+        Assert.Equal(asked + 1, on.Session.KotlinModel.Requests);
         await AllAsync("after a reload");
         // Written by the agent itself a moment ago: closed, the server answers by what it read of it before, as it hears of the disk by itself and later. So the window gives it the text for the question.
         const string Wrong = "package app\n\nval clean: Int = \"text\"\n";

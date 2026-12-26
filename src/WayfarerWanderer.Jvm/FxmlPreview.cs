@@ -84,6 +84,14 @@ public static class JvmPreviewers
         ? (set.Outputs, [.. set.RuntimeClasspath.Select(entry => entry.Path)])
         : (JvmTarget.SetOf(module, "main")?.Outputs ?? [], module.Classpath.Runtime.Count > 0 ? module.Classpath.Runtime : module.Classpath.Compile);
 
+    /// <summary>The files and folders a previewer for a module's set has on its class path beside its own jar.</summary>
+    public static IReadOnlyList<string> Files(JvmModule module, JvmSourceSet? set)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        (IReadOnlyList<string> outputs, IReadOnlyList<string> classpath) = Classpath(module, set);
+        return [.. outputs, .. classpath];
+    }
+
     /// <summary>Whether a previewer running for a module's set draws as one started for them as they are now would: on the same JDK, classes and
     /// libraries.</summary>
     public static bool Serves(JvmModule module, JvmSourceSet? set, JvmModule now, JvmSourceSet? of)

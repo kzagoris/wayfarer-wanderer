@@ -530,7 +530,8 @@ public sealed partial class ProjectTrustTests
         Assembly jvm = typeof(LinkedImports).Assembly;
         Assert.Equal(["WayfarerWanderer.Tests"], jvm.GetCustomAttributes<InternalsVisibleToAttribute>().Select(seen => seen.AssemblyName));
         Assert.All(new[] { typeof(LinkedWorkspace), typeof(WorkspaceSlice) }, type => Assert.False(type.IsVisible));
-        Assert.Equal(["BuildOfFile", "Builds", "ImportAsync", "OpenAsync", "Own", "Selected", "SelectedAsync", "Snapshot"], typeof(LinkedImports).GetMembers(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly)
+        // HaveInputsChanged takes a model, and answers no more than yes or no.
+        Assert.Equal(["BuildOfFile", "Builds", "HaveInputsChanged", "ImportAsync", "OpenAsync", "Own", "Selected", "SelectedAsync", "Snapshot"], typeof(LinkedImports).GetMembers(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly)
             .Where(member => member switch
             {
                 PropertyInfo property => Leads(property.PropertyType),

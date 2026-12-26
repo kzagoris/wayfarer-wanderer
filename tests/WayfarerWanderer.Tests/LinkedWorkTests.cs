@@ -65,6 +65,9 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
         /// <summary>A folder whose build has its module core no more.</summary>
         public string? Without { get; set; }
 
+        /// <summary>A folder whose build has another module beside core, which stays as it was.</summary>
+        public string? Beside { get; set; }
+
         public ConcurrentDictionary<string, string> Tasks { get; } = new(PathNames.Comparer);
 
         public void Keep(string folder) => kept[folder] = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -94,6 +97,8 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
                 return set with { Outputs = [output], RuntimeClasspath = [new(output, null, set.Id) { Target = new(module.Key, set.Name) }] };
             })] })] } };
             if (ImportJdk is { } jdk) answer = answer with { Snapshot = answer.Snapshot with { Modules = [.. answer.Snapshot.Modules.Select(module => module with { ImportToolchain = new(jdk, 21, null) })] } };
+            if (Beside is { } more && PathNames.Same(more, folder) && answer.Snapshot.Modules[0] is { } core) answer = answer with { Snapshot = answer.Snapshot with { Modules = [core,
+                core with { Id = "beside", Name = "beside", Root = Path.Combine(folder, "beside"), Key = core.Key with { Path = ":beside" }, MainClasses = [], SourceSets = [], Compilations = [] }] } };
             return Without is { } emptied && PathNames.Same(emptied, folder) ? answer with { Snapshot = answer.Snapshot with { Modules = [] } } : answer;
         }
     }
@@ -295,10 +300,7 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
             case "unlinked": Assert.Null(await Session.Linked.UnlinkAsync(Session.Linked.Links[0], Cancel)); break;
             case "replaced":
             case "same again":
-                answers.Without = what == "replaced" ? In("server") : null;
-                WorkspaceSnapshot old = Slice("server")!.Snapshot!;
-                await Session.Linked.ReloadAsync(Session.Linked.Links[0], Cancel);
-                await Wait.UntilAsync(() => !ReferenceEquals(Slice("server")!.Snapshot, old));
+                await ReadAgainAsync("server", what);
                 break;
         }
         try
@@ -347,10 +349,7 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
             case "unlinked": Assert.Null(await Session.Linked.UnlinkAsync(Session.Linked.Links[0], Cancel)); break;
             case "replaced":
             case "same again":
-                answers.Without = what == "replaced" ? In("desktop") : null;
-                WorkspaceSnapshot old = Slice("desktop")!.Snapshot!;
-                await Session.Linked.ReloadAsync(Session.Linked.Links[0], Cancel);
-                await Wait.UntilAsync(() => !ReferenceEquals(Slice("desktop")!.Snapshot, old));
+                await ReadAgainAsync("desktop", what);
                 break;
         }
         try

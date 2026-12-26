@@ -87,6 +87,7 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
     {
         New();
         Task opening = session.OpenAsync(Cancel);
+        await importer.AskedAsync(1);
         importer.Answer(1, root);
         await DoneAsync("opened", opening);
     }
@@ -124,6 +125,7 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
             """, Model(1, 10));
     }
 
+    // A model from the cache is of no import of this run, so its generation is 0: each import of this run is newer.
     [AvaloniaFact]
     public async Task Warm()
     {
@@ -140,14 +142,15 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
             opened 1
               model 1; -
             again
-            opened 1
-              model 1; -
+            opened 0
+              model 0; -
             files: workspace-model.json
             log: Importing ROOT (generation 1)
             log: Import of ROOT finished in T.
             """, Model(1, 10));
     }
 
+    // A model from the cache is of no import of this run, so its generation is 0: each import of this run is newer.
     [AvaloniaFact]
     public async Task Stale()
     {
@@ -172,10 +175,10 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
             again
             started 1
             asked 1
-              model 1 stale importing not whole; The project is being read again: wait for it to end
+              model 0 stale importing not whole; The project is being read again: wait for it to end
             ended 1 Succeeded
-            opened 1
-              model 1; -
+            opened 0
+              model 0; -
             files: workspace-model.json
             log: Importing ROOT (generation 1)
             log: Import of ROOT finished in T.
@@ -189,12 +192,15 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
     {
         New();
         Task opening = session.OpenAsync(Cancel);
+        await importer.AskedAsync(1);
         importer.Fail(1);
         await DoneAsync("opened", opening);
         Task again = session.ImportAsync(Cancel);
+        await importer.AskedAsync(2);
         importer.Answer(2, root);
         await DoneAsync("imported", again);
         Task failing = session.ImportAsync(Cancel);
+        await importer.AskedAsync(3);
         importer.Fail(3);
         await DoneAsync("imported", failing);
         await session.DisposeAsync();
@@ -228,13 +234,16 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
     public async Task Superseded()
     {
         await OpenedAsync();
-        Task first = session.ImportAsync(Cancel), second = session.ReimportAsync();
+        Task first = session.ImportAsync(Cancel);
+        await importer.AskedAsync(2);
+        Task second = session.ReimportAsync();
         await importer.AskedAsync(3);
         importer.Answer(3, root);
         await DoneAsync("second", second);
         importer.Answer(2, root);
         await DoneAsync("first", first);
         Task stopped = session.ImportAsync(Cancel);
+        await importer.AskedAsync(4);
         await session.CancelAsync();
         importer.Answer(4, root);
         await DoneAsync("stopped", stopped);
@@ -250,17 +259,17 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
             started 3
             asked 3
             ended 3 Succeeded
-            changed 3
+            changed 1
             second
-              model 3; -
+              model 1; -
             ended 2 Superseded
             first cancelled
-              model 3; -
+              model 1; -
             started 4
             asked 4
             ended 4 Cancelled Stop was pressed
             stopped cancelled
-              model 3 stale not whole; The project's model is older than its build files: reload the project first
+              model 1 stale not whole; The project's model is older than its build files: reload the project first
             files: workspace-model.json
             log: Importing ROOT (generation 1)
             log: Import of ROOT finished in T.
@@ -278,6 +287,7 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
     {
         New();
         Task opening = session.OpenAsync(Cancel);
+        await importer.AskedAsync(1);
         Task closing = session.DisposeAsync().AsTask();
         await DoneAsync("closed", closing);
         importer.Answer(1, root);
@@ -311,6 +321,7 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
         int ready = 0;
         session.AnswersReady += model => ready = (int)model.Generation;
         Task opening = session.OpenAsync(Cancel);
+        await importer.AskedAsync(1);
         importer.Report(1, "of it");
         importer.Report(7, "of another");
         importer.Answer(1, root);
@@ -358,8 +369,8 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
             opened 1
               model 1; -
             hosts 1, exited False
-            imported 2
-              model 2; -
+            imported 1
+              model 1; -
             the same True, exited False
             hosts 0, exited True
             files: workspace-model.json
@@ -432,6 +443,7 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
             }
         }
 
+        /// <summary>The build files are looked at first, on another thread.</summary>
         public Task AskedAsync(int count) => Wait.UntilAsync(() => { lock (asked) return asked.Count >= count; });
 
         private (long Generation, TaskCompletionSource<WorkspaceCandidate> Answer) At(int number)

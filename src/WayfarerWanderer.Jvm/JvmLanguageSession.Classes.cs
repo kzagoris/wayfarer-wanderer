@@ -18,6 +18,9 @@ public sealed partial class JvmLanguageSession
         public Task Refresh { get; set; } = Task.CompletedTask;
         public bool IsQueued { get; set; }
         public bool ForceCompile { get; set; }
+
+        /// <summary>Whether that is for more than a project that was read again.</summary>
+        public bool IsForSaved { get; set; }
         public WorkspaceSnapshot? Snapshot { get; set; }
         public JvmLanguageClient? Java { get; set; }
 
@@ -99,11 +102,12 @@ public sealed partial class JvmLanguageSession
 
     /// <summary>Refreshes the Kotlin classes the Java server sees, coalescing saves into one more refresh. Nothing is linked: what was compiled of links goes.
     /// <paramref name="report"/> hears a failure that is not cancellation.</summary>
-    public void RefreshLanguageClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null)
+    /// <param name="isReload">Whether a compile is forced only as the project was read again, which one found the same needs none for.</param>
+    public void RefreshLanguageClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null, bool isReload = false)
     {
         LetGoOfAllBut([]);
         if (snapshot is null || java is null || !LanguageClassBridge.Applies(snapshot)) return;
-        Queue(ownClasses, snapshot, java, forceCompile, among: null, token, report);
+        Queue(ownClasses, snapshot, java, forceCompile, among: null, token, report, isReload);
     }
 
     /// <summary>The same of several builds, each by its own wrapper and settings: the opened folder's own at once, and of the links two at a time
@@ -111,13 +115,14 @@ public sealed partial class JvmLanguageSession
     /// stopped; the others' stay as they are. What is not forced is compiled where its sources or build files changed.</summary>
     /// <param name="forceOwn">Whether the opened folder's own build is compiled though nothing of it changed.</param>
     /// <param name="forceLinks">Whether the links are.</param>
-    public void RefreshLanguageClasses(JavaModels models, JvmLanguageClient? java, bool forceOwn, bool forceLinks, CancellationToken token, Action<Exception>? report = null)
+    /// <param name="isReload">Whether that is only as the opened folder's build was read again, which one found the same needs none for.</param>
+    public void RefreshLanguageClasses(JavaModels models, JvmLanguageClient? java, bool forceOwn, bool forceLinks, CancellationToken token, Action<Exception>? report = null, bool isReload = false)
     {
         ArgumentNullException.ThrowIfNull(models);
         HeldOwner[] links = [.. models.Hold.Owners.Where(owner => owner.Name.Folder is not null && LanguageClassBridge.Applies(owner.Snapshot))];
         LetGoOfAllBut(links);
         if (models.Hold.Owners.FirstOrDefault(owner => owner.Name.Folder is null) is { } own && java is not null && LanguageClassBridge.Applies(own.Snapshot))
-            Queue(ownClasses, own.Snapshot, java, forceOwn, (models.Hold, own), token, report);
+            Queue(ownClasses, own.Snapshot, java, forceOwn, (models.Hold, own), token, report, isReload);
         foreach (HeldOwner link in links)
         {
             BuildClasses? classes;
@@ -137,12 +142,13 @@ public sealed partial class JvmLanguageSession
         }
     }
 
-    private void Queue(BuildClasses of, WorkspaceSnapshot snapshot, JvmLanguageClient java, bool forceCompile, (WorkspaceHold All, HeldOwner Owner)? among, CancellationToken token, Action<Exception>? report)
+    private void Queue(BuildClasses of, WorkspaceSnapshot snapshot, JvmLanguageClient java, bool forceCompile, (WorkspaceHold All, HeldOwner Owner)? among, CancellationToken token, Action<Exception>? report,
+        bool isReload = false)
     {
         TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (bridgeGate)
         {
-            if (forceCompile) of.ForceCompile = true;
+            if (forceCompile) (of.ForceCompile, of.IsForSaved) = (true, of.IsForSaved || !isReload);
             // The refresh queued takes the latest snapshot and server asked for, whichever asked first.
             (of.Snapshot, of.Java, of.Among) = (snapshot, java, among);
             if (of.IsQueued) return;
@@ -191,7 +197,7 @@ public sealed partial class JvmLanguageSession
                 // One given up as it waits goes on to say below that nothing is queued.
                 await turn.Came.Task.WaitAsync(either.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
-            bool compile, besideOthers;
+            bool compile, isOfReload, besideOthers;
             WorkspaceSnapshot latest;
             JvmLanguageClient server;
             LanguageClassBridge refreshing;
@@ -199,12 +205,12 @@ public sealed partial class JvmLanguageSession
             {
                 of.IsQueued = false;
                 if (either.IsCancellationRequested) return;
-                compile = of.ForceCompile;
-                of.ForceCompile = false;
+                (compile, isOfReload) = (of.ForceCompile, !of.IsForSaved);
+                (of.ForceCompile, of.IsForSaved) = (false, false);
                 (latest, server, besideOthers) = (of.Snapshot!, of.Java!, of.Among is not null);
                 refreshing = of.Open(BridgeBuild);
             }
-            try { await refreshing.RefreshAsync(server, latest, cancel: either.Token, forceCompile: compile, now: Latest, beside: besideOthers, compiled: () => LeaveLine(turn)).ConfigureAwait(false); }
+            try { await refreshing.RefreshAsync(server, latest, cancel: either.Token, forceCompile: compile, now: Latest, beside: besideOthers, compiled: () => LeaveLine(turn), isReload: isOfReload).ConfigureAwait(false); }
             // Another model came as this one waited: the refresh asked for with it is of that.
             catch (TargetChangedException) { }
             catch (OperationCanceledException) { }

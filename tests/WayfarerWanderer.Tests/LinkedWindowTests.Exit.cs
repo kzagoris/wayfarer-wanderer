@@ -84,7 +84,7 @@ public sealed partial class LinkedWindowTests
     {
         Directory.CreateDirectory(In(".git"));
         await OpenAsync(own: true, "legacy", "other", "server");
-        await CloseAsync();
+        await CloseKeptAsync();
         async Task StandAsync(string legacy)
         {
             await TaggedAsync("legacy", legacy);
@@ -94,7 +94,7 @@ public sealed partial class LinkedWindowTests
         StateStore person = StateStore.Open(Path.Combine(state, "unused"));
         async Task RestartAsync(TrustState? answers = null)
         {
-            await CloseAsync();
+            await CloseKeptAsync();
             State.SetValue(null, null);
             person.Release();
             person = await StartAsync(answers);
@@ -139,7 +139,7 @@ public sealed partial class LinkedWindowTests
     {
         string[] links = ["desktop", "legacy", "server"];
         await OpenAsync(own: false, links);
-        await CloseAsync();
+        await CloseKeptAsync();
         // The model kept of it is an old one, so trusting it has it read.
         File.AppendAllText(In("desktop", "settings.gradle"), "\n");
         Build("other");
@@ -174,7 +174,7 @@ public sealed partial class LinkedWindowTests
             Assert.Equal((reads[0] + 1, reads[1]), (ReadsOf("desktop"), ReadsOf("legacy")));
             Assert.Equal((true, false), (WorkspaceTrust.Trusts(In("desktop")), WorkspaceTrust.Trusts(In("legacy"))));
             LinkedKeys.TabTo(page, "Close");
-            await CloseAsync();
+            await CloseKeptAsync();
             State.SetValue(null, null);
             person.Release();
 

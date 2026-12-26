@@ -86,6 +86,73 @@ public sealed partial class LinkedWorkspaceTests
         Assert.Equal(2, puts);
     }
 
+    /// <summary>Trust taken back and given again, and then an import: what ends late of the time before says nothing of it. Late is the import that was under way as trust went,
+    /// the word of the loss itself, which each change of any folder's trust carries on a thread of its own, or such a word that was heard only after the model was let go of.</summary>
+    [Theory]
+    [InlineData("import")]
+    [InlineData("word")]
+    [InlineData("word of another folder")]
+    public async Task WhatIsLateOfALossOfTrustSaysNothingOfTheNextImport(string late)
+    {
+        LinkedImports imports = Imports();
+        await OpenAsync(imports);
+        using ManualResetEventSlim go = new();
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(Soon);
+        int times = 0;
+        void Hold() { if (Interlocked.Increment(ref times) == 1) go.Wait(limit.Token); }
+        Task first;
+        if (late == "import")
+        {
+            BuildInputWatcher.Looking.Value = Hold;
+            first = imports.ImportAsync(Cancel);
+            await UntilAsync(() => Volatile.Read(ref times) == 1);
+            WorkspaceTrust.TakeBack(root);
+        }
+        else if (late == "word of another folder")
+        {
+            first = Task.Run(() =>
+            {
+                WorkspaceTrust.TakeBack(root);
+                int own = Environment.CurrentManagedThreadId;
+                imports.Own.Losing = () => { if (Environment.CurrentManagedThreadId == own) Hold(); };
+                WorkspaceTrust.Trust(state);
+                WorkspaceTrust.TakeBack(state);
+            }, Cancel);
+            await UntilAsync(() => Volatile.Read(ref times) == 1);
+        }
+        else
+        {
+            imports.Own.Losing = Hold;
+            first = Task.Run(() => WorkspaceTrust.TakeBack(root), Cancel);
+            await UntilAsync(() => Volatile.Read(ref times) == 1);
+            // Another folder's trust changes meanwhile: the loss is heard of by that too.
+            WorkspaceTrust.Trust(state);
+            WorkspaceTrust.TakeBack(state);
+        }
+        await UntilAsync(() => Slice(imports, root)?.Health.State == SliceState.Untrusted);
+        WorkspaceTrust.Trust(root);
+        Task<WorkspaceSnapshot?> second = imports.ImportAsync(Cancel);
+        // Evaluated while what is late is held still.
+        Asked asked = await NextAsync(root);
+        Assert.False(first.IsCompleted);
+        go.Set();
+        await first.WaitAsync(Soon, Cancel);
+        asked.Answer(Answer(asked, "two"));
+        Assert.NotNull(await second.WaitAsync(Soon, Cancel));
+        await imports.SettleAsync(Cancel);
+        WorkspaceSlice slice = Slice(imports, root)!;
+        Assert.Equal((SliceState.Current, null, "two"), (slice.Health.State, slice.Health.Reason, slice.Snapshot?.Modules[0].Tasks[0]));
+        Assert.Equal(HoldEnd.None, imports.Hold()!.End);
+        // One that comes in time ends what is under way.
+        Task<WorkspaceSnapshot?> third = imports.ImportAsync(Cancel);
+        Asked ended = await NextAsync(root);
+        WorkspaceTrust.TakeBack(root);
+        ended.Answer(Answer(ended, "three"));
+        Assert.Null(await third.WaitAsync(Soon, Cancel));
+        Assert.Equal((SliceState.Untrusted, null), (Slice(imports, root)!.Health.State, imports.Hold()));
+    }
+
     /// <summary>A failed reload changes what is known of the model and not the model: another revision, and the same hold.</summary>
     [Fact]
     public async Task AChangeOfHealthAloneIsTheSameHold()
