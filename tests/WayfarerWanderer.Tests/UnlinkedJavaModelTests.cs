@@ -26,7 +26,7 @@ public sealed partial class UnlinkedJavaModelTests
     internal static JvmModule Module(JvmModuleKey key, string id, string folder, int jdk, params JvmSourceSet[] sets)
     {
         JvmToolchain with = Jdk with { LanguageVersion = jdk };
-        return new(id, id.Split(':')[^1], folder, [.. sets.SelectMany(set => set.Roots)], new JvmClasspath([], [], []), with, with, with, [], []) { Key = key, SourceSets = sets };
+        return new(id, id.Split(':')[^1], folder, with, with, with, [], []) { Key = key, SourceSets = sets };
     }
 
     internal static JvmClasspathEntry Uses(JvmSourceSet set, string? path = null) => new(path ?? set.Outputs[0], null, set.Id) { Target = set.Key };

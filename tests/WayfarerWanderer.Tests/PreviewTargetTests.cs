@@ -23,8 +23,8 @@ public sealed class PreviewTargetTests : IDisposable
             [new(At("app", "src", name, "resources"), name == "test" ? JvmSourceKind.TestResources : JvmSourceKind.MainResources)],
             [Directory.CreateDirectory(At("out", name, "classes")).FullName, Directory.CreateDirectory(At("out", name, "resources")).FullName], [],
             [.. more.Prepend(At("out", name, "classes")).Select(path => new JvmClasspathEntry(path, null, null))]) { Key = TestKeys.Set($"app:{name}") };
-        return new("app", "app", At("app"), [], new JvmClasspath([], [], []), jdk, jdk, jdk, [], [])
-            { Key = TestKeys.Module("app"), SourceSets = [Set("main", At(library)), Set("test", At("junit.jar")), Set("samples", At("samples.jar"))] };
+        return new("app", "app", At("app"), jdk, jdk, jdk, [], [])
+            { Key = TestKeys.Module("app"), SourceSets = [Set("main", At(library), At("shared.jar"), At(library)), Set("test", At("junit.jar")), Set("samples", At("samples.jar"))] };
     }
 
     /// <summary>A module read again with another classpath is another previewer's, and an answer of the one before is not shown over its.</summary>
@@ -65,10 +65,11 @@ public sealed class PreviewTargetTests : IDisposable
 
     /// <summary>A file is drawn with what its own set runs on, both its outputs among it, and one of no set with what main does.</summary>
     [Theory]
-    [InlineData("main", "one.jar")]
+    // In the set's own order, and one that is there twice stays twice.
+    [InlineData("main", "one.jar", "shared.jar", "one.jar")]
     [InlineData("test", "junit.jar")]
     [InlineData("samples", "samples.jar")]
-    public async Task AFileIsDrawnWithItsOwnSet(string set, string library)
+    public async Task AFileIsDrawnWithItsOwnSet(string set, params string[] libraries)
     {
         JvmModule app = Module("one.jar");
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle", app.ImportToolchain, [app]);
@@ -78,7 +79,7 @@ public sealed class PreviewTargetTests : IDisposable
         await snapshot.PrepareQueriesAsync(TestContext.Current.CancellationToken);
         JvmTarget held = JvmTarget.OfFile(snapshot, view)!;
         Assert.Equal((set, set), (before.SetName, held.SetName));
-        string expected = string.Join(Path.PathSeparator, "previewer.jar", At("out", set, "classes"), At(library), At("out", set, "resources"));
+        string expected = string.Join(Path.PathSeparator, ["previewer.jar", At("out", set, "classes"), .. libraries.Select(library => At(library)), At("out", set, "resources")]);
         foreach (Previewer previewer in new[] { Previewer.Fxml, Previewer.Form, Previewer.Compose })
         {
             ProcessStartInfo start = previewer.Command(held.Of, held.In, "previewer.jar").Start!;

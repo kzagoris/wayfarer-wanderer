@@ -139,9 +139,9 @@ public sealed class ProjectHostTests
         Assert.Equal(HostProtocol.Version, ready.Protocol);
         Assert.Equal(24, ready.Java.Feature);
 
-        HostTargetEvaluated partial = Value("partial-target.json", "partial").Deserialize<HostTargetEvaluated>(HostProtocol.Json)!;
+        HostImportPartial partial = Value("partial-target.json", "partial").Deserialize<HostImportPartial>(HostProtocol.Json)!;
         HostWorkspaceResult result = Value("result-import.json", "result").Deserialize<HostWorkspaceResult>(HostProtocol.Json)!;
-        WorkspaceSnapshot whole = HostModel.ToSnapshot(result with { Targets = [.. result.Targets, partial.Target] }, ready.Java);
+        WorkspaceSnapshot whole = HostModel.ToSnapshot(result with { Targets = [.. result.Targets, partial.Target!] }, ready.Java);
         JvmModule app = whole.Module("app")!;
         Assert.Equal((":app", ":core"), (app.Key.Path, whole.Modules[0].Key.Path));
         Assert.Equal([":", ":tools"], whole.Builds.Select(build => build.Path));

@@ -1,0 +1,27 @@
+m.main: project of m:main in m at <root> test False
+m.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+m.main root[0]: <root>/src/main/java includes [] excludes [alpha/, zeta/]
+m.main entry: none
+m.main add-exports: none
+m.main add-reads: none
+m.main processor path: -
+m.main processor: -
+m.main processor option: -
+m.zeta: project of m:zeta in m at <root> test False
+m.zeta compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+m.zeta root[0]: <root>/src/main/java/zeta includes [] excludes []
+m.zeta entry: none
+m.zeta add-exports: none
+m.zeta add-reads: none
+m.zeta processor path: -
+m.zeta processor: -
+m.zeta processor option: -
+m.alpha: project of m:alpha in m at <root> test False
+m.alpha compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+m.alpha root[0]: <root>/src/main/java/alpha includes [] excludes []
+m.alpha entry: none
+m.alpha add-exports: none
+m.alpha add-reads: none
+m.alpha processor path: -
+m.alpha processor: -
+m.alpha processor option: -

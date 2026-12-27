@@ -577,7 +577,7 @@ public class McpPhase5Tests
         Assert.False(JvmUiInspector.SupportsJavaExecutable("/nonexistent/bin/java"));
 
         JvmModule unknownJdk = new(
-            "unknown", "unknown", "/tmp/proj", [], new JvmClasspath([], [], []),
+            "unknown", "unknown", "/tmp/proj",
             new JvmToolchain(null, 21, null), new JvmToolchain(null, 21, null), new JvmToolchain(null, 21, null), [], []) { Key = TestKeys.Module("unknown") };
         JvmModule realJdk = unknownJdk with
         {

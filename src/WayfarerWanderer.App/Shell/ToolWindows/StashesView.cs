@@ -56,6 +56,9 @@ public sealed class StashesView : DockPanel
     private readonly Button drop;
     private readonly Border actions;
     private List<StashNode> roots = [];
+
+    /// <summary>The stashes, by their commits, asked to open and neither opened nor closed since.</summary>
+    private readonly HashSet<string> opening = [];
     private bool stale = true;
     private bool running;
     private int loads;
@@ -205,6 +208,7 @@ public sealed class StashesView : DockPanel
         vcs.Changed += OnChanged;
         vcs.BusyChanged += OnBusyChanged;
         roots = [];
+        opening.Clear();
         rows.Show([]);
         OnChanged(this, EventArgs.Empty);
     }
@@ -238,8 +242,17 @@ public sealed class StashesView : DockPanel
         if (!stash.IsExpanded)
         {
             await OpenAsync(stash);
+            // Closed, or another row chosen, while its files were read: that choice is the person's.
+            if (list.SelectedItem is not StashNode { File: null, IsExpanded: true } chosen || chosen.Stash.Commit != stash.Stash.Commit)
+            {
+                return;
+            }
         }
-        list.SelectedItem = stash.Files?.FirstOrDefault(f => f.File!.Name == file);
+        // The list read again meanwhile has the stash in a row of its own.
+        if (roots.FirstOrDefault(r => r.Stash.Commit == stash.Stash.Commit) is { } shown)
+        {
+            list.SelectedItem = shown.Files?.FirstOrDefault(f => f.File!.Name == file);
+        }
     }
 
     /// <summary>Reads the stashes again, the one chosen and those open kept by their commits, an open one's files read again.</summary>
@@ -248,15 +261,19 @@ public sealed class StashesView : DockPanel
         int load = ++loads;
         stale = false;
         IReadOnlyList<StashInfo> stashes = await vcs.StashesAsync();
-        HashSet<string> open = [.. roots.Where(r => r.IsExpanded).Select(r => r.Stash.Commit)];
-        List<StashNode> made = [.. stashes.Select(s => new StashNode(s) { IsExpanded = open.Contains(s.Commit) })];
-        foreach (StashNode stash in made.Where(s => s.IsExpanded))
+        List<StashNode> made = [.. stashes.Select(s => new StashNode(s))];
+        // Which are open is asked again after each read: the person opens and closes them meanwhile.
+        while (load == loads && made.FirstOrDefault(s => s.Files is null && IsOpen(s)) is { } stash)
         {
             stash.Files = [.. (await vcs.StashFilesAsync(stash.Stash)).Select(f => new StashNode(stash.Stash, f))];
         }
         if (load != loads)
         {
             return;
+        }
+        foreach (StashNode stash in made)
+        {
+            stash.IsExpanded = IsOpen(stash);
         }
         (string? Commit, string? File) chosen = list.SelectedItem is StashNode node ? (node.Stash.Commit, node.File?.Path) : (null, null);
         roots = made;
@@ -267,6 +284,8 @@ public sealed class StashesView : DockPanel
         empty.Offer(vcs.Repository is null ? null : AppActions.Stash, "Stash Changes…");
         empty.IsVisible = roots.Count == 0;
         Lay();
+
+        bool IsOpen(StashNode stash) => roots.Any(r => r.IsExpanded && r.Stash.Commit == stash.Stash.Commit);
     }
 
     /// <summary>Opens or closes a stash, its files read as it first opens.</summary>
@@ -279,6 +298,7 @@ public sealed class StashesView : DockPanel
         if (node.IsExpanded)
         {
             node.IsExpanded = false;
+            opening.Remove(node.Stash.Commit);
             rows.Close(node);
             list.SelectedItem = node;
             return;
@@ -286,16 +306,32 @@ public sealed class StashesView : DockPanel
         IdeErrors.Observe(OpenAsync(node));
     }
 
+    /// <summary>Chooses a stash at once, and opens it when its files are read, unless it was opened or closed meanwhile.</summary>
     private async Task OpenAsync(StashNode node)
     {
+        opening.Add(node.Stash.Commit);
+        list.SelectedItem = node;
         node.Files ??= [.. (await vcs.StashFilesAsync(node.Stash)).Select(f => new StashNode(node.Stash, f))];
-        if (node.IsExpanded || !rows.Contains(node))
+        if (!opening.Remove(node.Stash.Commit))
+        {
+            return;
+        }
+        if (!rows.Contains(node))
+        {
+            // The list was read again meanwhile: the stash's row of now opens in its place, unless the stash has gone.
+            if (roots.FirstOrDefault(r => r.Stash.Commit == node.Stash.Commit) is not { } now)
+            {
+                return;
+            }
+            now.Files ??= [.. node.Files.Select(f => new StashNode(now.Stash, f.File))];
+            node = now;
+        }
+        if (node.IsExpanded)
         {
             return;
         }
         node.IsExpanded = true;
         rows.Open(node, node.Files);
-        list.SelectedItem = node;
         Lay();
     }
 

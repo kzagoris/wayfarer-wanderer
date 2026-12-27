@@ -56,9 +56,6 @@ public sealed partial class JvmLanguageSession : IAsyncDisposable
     /// <summary>The running server of a language, or null.</summary>
     public JvmLanguageClient? Running(string language) => runningFor(language);
 
-    /// <summary>The running server of a file's language, or null.</summary>
-    public JvmLanguageClient? RunningFor(string path) => LanguageOf(path) is { } language ? runningFor(language) : null;
-
     /// <summary>The text the server was last sent for a file, with its version, or null.</summary>
     public (int Version, string Text)? SentText(string path) => sentTextFor(path);
 

@@ -50,7 +50,7 @@ internal static partial class ProductionView
         }
         foreach ((string folder, ExplorerMark mark) in ExplorerMarks.Of(snapshot, cancel).Folders.OrderBy(mark => mark.Key, StringComparer.Ordinal)) lines.Add($"tree {folder}: {mark}");
         await ServersAsync(lines, snapshot, cancel);
-        return [.. lines.Select(line => Clean(line, snapshot))];
+        return [.. lines.Select(line => Clean(line, snapshot.Root))];
     }
 
     private static string Target(JvmTarget? target) => target is null ? "none"
@@ -139,10 +139,11 @@ internal static partial class ProductionView
         public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) => Task.FromResult(new WorkspaceCandidate(Now with { Generation = generation }));
     }
 
-    private static string Clean(string line, WorkspaceSnapshot snapshot)
+    /// <summary>A line with no folder of this machine in it: the build's is <c>&lt;root&gt;</c> and Gradle's own <c>&lt;gradle&gt;</c>.</summary>
+    internal static string Clean(string line, string root)
     {
         string gradle = Environment.GetEnvironmentVariable("GRADLE_USER_HOME") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gradle");
-        foreach ((string path, string name) in new[] { (Path.GetFullPath(snapshot.Root), "<root>"), (PathNames.Canonical(snapshot.Root), "<root>"), (Path.GetFullPath(gradle), "<gradle>") })
+        foreach ((string path, string name) in new[] { (Path.GetFullPath(root), "<root>"), (PathNames.Canonical(root), "<root>"), (Path.GetFullPath(gradle), "<gradle>") })
             foreach (string form in new[] { JsonSerializer.Serialize(path)[1..^1], new Uri(path).AbsoluteUri, path, path.Replace('\\', '/') })
                 line = line.Replace(form, name, PathNames.Comparison);
         return line.Replace("\\\\", "/", StringComparison.Ordinal).Replace('\\', '/');

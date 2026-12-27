@@ -271,9 +271,8 @@ public sealed partial class ProjectStructureDialog
 
     /// <summary>The source folders of a module's sets, in the build's order, each with what it is marked as and the set, where that is neither main nor
     /// test.</summary>
-    private static IEnumerable<(string Path, string Mark)> Marks(JvmModule module) => module.SourceSets.Count == 0
-        ? module.SourceRoots.Select(root => (root.Path, KindWords(root.Kind)))
-        : module.SourceSets.SelectMany(set => set.Roots.Select(root => (root.Path, set.Name is "main" or "test" ? KindWords(root.Kind) : $"{KindWords(root.Kind)} of {set.Name}")));
+    private static IEnumerable<(string Path, string Mark)> Marks(JvmModule module) =>
+        module.SourceSets.SelectMany(set => set.Roots.Select(root => (root.Path, set.Name is "main" or "test" ? KindWords(root.Kind) : $"{KindWords(root.Kind)} of {set.Name}")));
 
     /// <summary>Marks a folder of an IntelliJ module as <paramref name="kind"/> (one of
     /// <see cref="IdeaProjectWriter.FolderKinds"/>), or unmarks it when null.</summary>

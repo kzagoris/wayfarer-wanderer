@@ -1,0 +1,45 @@
+app.main: project of app:main in app at <root>/app test False
+app.main compiler: JDK <jdk> level 22 release False preview False parameters False encoding - modular False
+app.main root[0]: <root>/app/src/main/java includes [] excludes []
+app.main entry: none
+app.main add-exports: none
+app.main add-reads: none
+app.main processor path: -
+app.main processor: -
+app.main processor option: -
+app.test: project of app:test in app at <root>/app test True
+app.test compiler: JDK <jdk> level 22 release False preview False parameters False encoding - modular False
+app.test root[0]: <root>/app/src/test/java includes [] excludes []
+app.test entry[0]: <gradle>/caches/modules-2/files-2.1/org.junit.jupiter/junit-jupiter-params/5.13.4/c8930eb7fcfbed0b191703ab53f48475a75bd17/junit-jupiter-params-5.13.4.jar sources <gradle>
+app.test entry[1]: <gradle>/caches/modules-2/files-2.1/org.junit.jupiter/junit-jupiter-api/5.13.4/2817f736551fe4949b79924715ef6f594ee072f4/junit-jupiter-api-5.13.4.jar sources <gradle>
+app.test entry[2]: <gradle>/caches/modules-2/files-2.1/org.junit.platform/junit-platform-commons/1.13.4/8f63c7ed05b473d95cc63d1082054d7bfcf9c0e5/junit-platform-commons-1.13.4.jar sources <gradle>
+app.test entry[3]: <gradle>/caches/modules-2/files-2.1/org.junit.jupiter/junit-jupiter/5.13.4/93547b3eca48a61f65f735c1898d3ec196e34149/junit-jupiter-5.13.4.jar sources <gradle>
+app.test entry[4]: <gradle>/caches/modules-2/files-2.1/org.opentest4j/opentest4j/1.3.0/152ea56b3a72f655d4fd677fc0ef2596c3dd5e6e/opentest4j-1.3.0.jar sources <gradle>
+app.test entry[5]: <gradle>/caches/modules-2/files-2.1/org.apiguardian/apiguardian-api/1.1.2/a231e0d844d2721b0fa1b238006d15c6ded6842a/apiguardian-api-1.1.2.jar sources <gradle>
+app.test entry[6]: <gradle>/caches/modules-2/files-2.1/org.junit.jupiter/junit-jupiter-engine/5.13.4/d29fc8b6a28d21b8741f299ae4deb3e3aa68b2e8/junit-jupiter-engine-5.13.4.jar sources <gradle> closed
+app.test entry[7]: <gradle>/caches/modules-2/files-2.1/org.junit.platform/junit-platform-launcher/1.13.4/e72a4d00af6177569fd57df4c8c4bb241c6aa4b6/junit-platform-launcher-1.13.4.jar sources <gradle> closed
+app.test entry[8]: <gradle>/caches/modules-2/files-2.1/org.junit.platform/junit-platform-engine/1.13.4/cdd49063ae6e25494d1a9a08f4a9ab5de2b73bcb/junit-platform-engine-1.13.4.jar sources <gradle> closed
+app.test add-exports: none
+app.test add-reads: none
+app.test processor path: -
+app.test processor: -
+app.test processor option: -
+core.main: project of core:main in core at <root>/core test False
+core.main compiler: JDK <jdk> level 8 release False preview False parameters False encoding - modular False
+core.main root[0]: <root>/core/src/main/java includes [] excludes []
+core.main root[1]: <root>/core/src/extra/java includes [] excludes []
+core.main entry: none
+core.main add-exports: none
+core.main add-reads: none
+core.main processor path: -
+core.main processor: -
+core.main processor option: -
+core.testFixtures: project of core:testFixtures in core at <root>/core test False
+core.testFixtures compiler: JDK <jdk> level 8 release False preview False parameters False encoding - modular False
+core.testFixtures root[0]: <root>/core/src/testFixtures/java includes [] excludes []
+core.testFixtures entry: none
+core.testFixtures add-exports: none
+core.testFixtures add-reads: none
+core.testFixtures processor path: -
+core.testFixtures processor: -
+core.testFixtures processor option: -

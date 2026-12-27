@@ -459,7 +459,7 @@ public static class McpHost
         }
         foreach (string path in Directory.EnumerateFiles(sockets))
         {
-            if (Path.GetExtension(path) is ".sock" or ".folder" or ".relay" or ".ending" or ".follow" or ".held" or ".session"
+            if (Path.GetExtension(path) is ".sock" or ".folder" or ".relay" or ".follow" or ".held" or ".session"
                 && !path.EndsWith(AtomicFile.Temporary, StringComparison.Ordinal)
                 && ProcessOf(path) is int pid && of(pid))
             {

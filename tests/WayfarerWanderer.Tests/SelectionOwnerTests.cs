@@ -44,7 +44,7 @@ public sealed class SelectionOwnerTests : IDisposable
         {
             string[] parts = said.Split('=');
             string at = parts[0] == "." ? folder : Path.Combine(folder, parts[0]);
-            return new JvmModule(parts[0], parts[0], at, [], new JvmClasspath([], [], []), jdk, jdk, jdk, ["classes", "test"],
+            return new JvmModule(parts[0], parts[0], at, jdk, jdk, jdk, ["classes", "test"],
                 [.. (parts.Length > 1 ? parts[1].Split(',') : []).Select(main => new JvmMainClass("demo." + main, ""))])
             {
                 Key = new(build, ":" + parts[0]),
@@ -459,6 +459,76 @@ public sealed class SelectionOwnerTests : IDisposable
         Assert.Equal(("one", one.Slices[1].Key), (its.Id, its.Owner));
         // Wanted of a link that is gone, it is not the opened folder's settings that are taken.
         Assert.Null(JvmTarget.Saved([old], alone.Slices[0].Snapshot!, wanted with { Owner = both.Slices[1].Key }, alone));
+    }
+
+    /// <summary>A launch and the Gradle runs as 0.6.3 wrote them (its <c>LaunchConfigurationStore</c> and <c>GradleRunConfigurations</c>, before owners and source sets) read whole, and are saved word for word as they were.</summary>
+    [Fact]
+    public async Task WhatTheLastReleaseWithoutLinksKeptOpensAndIsSavedAsItWas()
+    {
+        const string launch = """
+            {
+              "id": "one",
+              "name": "Main",
+              "module": ":core",
+              "mainClass": "demo.Main",
+              "workingDirectory": "core",
+              "jdk": "",
+              "javaHome": "C:/jdks/old",
+              "profile": "dev",
+              "vmOptions": [
+                "-Xmx64m"
+              ],
+              "arguments": [
+                "a"
+              ],
+              "environment": {
+                "K": "V"
+              },
+              "buildTask": "classes",
+              "buildArguments": [
+                "--info"
+              ]
+            }
+            """;
+        const string runs = """
+            {
+              "configurations": [
+                {
+                  "id": "00000001-0000-0000-0000-000000000000",
+                  "name": "Say",
+                  "task": ":core:say",
+                  "arguments": [
+                    "--info"
+                  ]
+                }
+              ],
+              "selected": "00000001-0000-0000-0000-000000000000"
+            }
+            """;
+        string file = Path.Combine(Launches, "one.json");
+        Directory.CreateDirectory(Launches);
+        Directory.CreateDirectory(Path.GetDirectoryName(Runs)!);
+        await File.WriteAllTextAsync(file, launch, Cancel);
+        await File.WriteAllTextAsync(Runs, runs, Cancel);
+
+        LaunchConfigurationStore store = new(Launches);
+        JvmLaunchConfiguration read = Assert.Single(await store.ListAsync(Cancel));
+        Assert.Equal((":core", "demo.Main", "", "C:/jdks/old", "core", "dev", "classes"), (read.Module, read.MainClass, read.SourceSet, read.JavaHome, read.WorkingDirectory, read.Profile, read.BuildTask));
+        Assert.Equal(["-Xmx64m", "a", "--info", "V"], [.. read.VmOptions, .. read.Arguments, .. read.BuildArguments, read.Environment["K"]]);
+        Assert.Equal((null, null), (read.Owner, read.OwnerProblem));
+        File.Delete(file);
+        await store.SaveAsync(read, Cancel);
+        Assert.Equal(launch.ReplaceLineEndings("\n"), (await File.ReadAllTextAsync(file, Cancel)).ReplaceLineEndings("\n"));
+
+        GradleRunConfigurations kept = new(Runs, root);
+        GradleRunConfiguration run = Assert.Single(kept.Read().Configurations);
+        Assert.Equal(("Say", ":core:say", "--info", run.Id), (run.Name, run.Task, Assert.Single(run.Arguments), kept.Read().Selected));
+        Assert.Equal((null, null, null, null), (run.Owner, run.OwnerProblem, kept.WhyNotRead, kept.WhyNotSelected));
+        kept.Select(null);
+        Assert.NotEqual(runs.ReplaceLineEndings("\n"), (await File.ReadAllTextAsync(Runs, Cancel)).ReplaceLineEndings("\n"));
+        kept.Select(run.Id);
+        Assert.Equal(runs.ReplaceLineEndings("\n"), (await File.ReadAllTextAsync(Runs, Cancel)).ReplaceLineEndings("\n"));
+        Assert.False(File.Exists(LinkedRuns));
     }
 
     [Fact]

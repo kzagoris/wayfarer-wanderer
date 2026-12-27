@@ -203,12 +203,13 @@ public sealed partial class LinkedWorkTests
         answers.Keep(In("desktop"));
         Task reload = Session.Linked.ReloadAsync(Owner("desktop"), Cancel);
         await Wait.UntilAsync(() => answers.Asked.Count(folder => PathNames.Same(folder, In("desktop"))) == 2);
+        // It waits for the shell's environment first: with that there, it comes to the import at once.
+        await ShellReady.Landed.WaitAsync(Cancel);
         HeldContext held = new();
         JvmOwnerKey owner = Owner("desktop");
         Task asked = discovers ? held.Begin(() => Session.DiscoverGradleTasksAsync(Cancel, owner)) : held.Begin(() => Session.BuildAsync(".", cancellationToken: Cancel, owner: owner));
-        // Past the shell's environment, which it may wait for first, to the import.
-        await Wait.UntilAsync(() => { held.GoOn(); return !asked.IsCompleted; });
         Assert.False(asked.IsCompleted);
+        Assert.Equal(0, held.Count);
         if (!ends) Session.ClosesInHaste();
         Task closing = Session.DisposeAsync().AsTask();
         await Wait.UntilAsync(() => held.Count > 0 || closing.IsCompleted, "the work to hear of the close");
@@ -223,6 +224,41 @@ public sealed partial class LinkedWorkTests
         held.GoOn();
         await Wait.UntilAsync(() => { held.GoOn(); return asked.IsCompleted; });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+        await Record.ExceptionAsync(() => reload);
+        Assert.Empty(runs.Starts);
+    }
+
+    /// <summary>The close has ended the import that a build or a listing of tasks waits for, and has not come to the work itself: that hears of the close, and not of a build that failed.</summary>
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkWhoseImportTheCloseEndedIsCancelledAndHasNotFailed(bool discovers)
+    {
+        await OpenAsync(true, "desktop");
+        answers.Keep(In("desktop"));
+        Task reload = Session.Linked.ReloadAsync(Owner("desktop"), Cancel);
+        await Wait.UntilAsync(() => answers.Asked.Count(folder => PathNames.Same(folder, In("desktop"))) == 2);
+        await ShellReady.Landed.WaitAsync(Cancel);
+        HeldContext held = new(), closes = new();
+        JvmOwnerKey owner = Owner("desktop");
+        Task asked = discovers ? held.Begin(() => Session.DiscoverGradleTasksAsync(Cancel, owner)) : held.Begin(() => Session.BuildAsync(".", cancellationToken: Cancel, owner: owner));
+        Assert.False(asked.IsCompleted);
+        Assert.Equal(0, held.Count);
+        Task closing = closes.Begin(async () => { await Session.DisposeAsync(); return true; });
+        try
+        {
+            // The close goes no further than it must for the import to end: what comes after that is kept from it.
+            await Wait.UntilAsync(() => { if (held.Count == 0) closes.GoOn(); return held.Count > 0; }, "the import to end by the close");
+            await Wait.UntilAsync(() => { held.GoOn(); return asked.IsCompleted; }, "the work to end");
+            Assert.False(closing.IsCompleted);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+            Assert.Equal(0, Said("Build failed"));
+        }
+        finally
+        {
+            await Wait.UntilAsync(() => { closes.GoOn(); held.GoOn(); return closing.IsCompleted; }, "the close");
+        }
+        await closing;
         await Record.ExceptionAsync(() => reload);
         Assert.Empty(runs.Starts);
     }

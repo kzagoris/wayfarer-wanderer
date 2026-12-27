@@ -519,7 +519,7 @@ public sealed class KotlinVariantTests
     private static JvmCompilation Compiled(string task, string target, JvmKotlinSettings? kotlin, params string[] sets) =>
         new(new(TestKeys.Module("shared"), task, target), "kotlin", target, false, [.. sets.Select(name => TestKeys.Set("shared:" + name))]) { Kotlin = kotlin };
 
-    private static JvmModule Module(string name, JvmPlatforms? platforms) => new(name, name, Path.Combine(Work, name), [], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, [], []) { Key = TestKeys.Module(name), Platforms = platforms };
+    private static JvmModule Module(string name, JvmPlatforms? platforms) => new(name, name, Path.Combine(Work, name), Jdk, Jdk, Jdk, [], []) { Key = TestKeys.Module(name), Platforms = platforms };
 
     private static KotlinProjection Of(params JvmModule[] modules) => KotlinWorkspaceModels.Of(new WorkspaceSnapshot(1, Work, JvmBuildSystem.Gradle, Path.Combine(Work, "settings.gradle"), Jdk, modules).Queries, Everything);
 

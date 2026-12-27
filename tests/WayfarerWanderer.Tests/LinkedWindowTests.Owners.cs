@@ -108,6 +108,99 @@ public sealed partial class LinkedWindowTests
         Assert.Equal(ran, (Ran(".").Length, Ran("server").Length));
     });
 
+    /// <summary>A build whose module core has besides its main set that of an execution of Maven's compiler, called <c>main</c> too, with a main class of its own.</summary>
+    private static WorkspaceSnapshot WithExecution(WorkspaceSnapshot made) => Each(made, module => Path.Combine(module.Root, "src", "extra", "java") is var sources && module.SourceSets.Count > 0 ? module with
+    {
+        SourceSets = [.. module.SourceSets, module.SourceSets[0] with { Id = "core:execution:main", Key = new(module.Key, "execution:main"), Roots = [new(sources, JvmSourceKind.MainJava)] }],
+        MainClasses = [.. module.MainClasses, new("example.Extra", Path.Combine(sources, "example", "Extra.java")) { SourceSet = "main" }],
+    } : module);
+
+    /// <summary>A main in the folder of an execution called as the module's main set is: Run, Debug and Profile of its gutter save and take a configuration of the execution, and not the one of the class
+    /// that the main set's was saved with.</summary>
+    [AvaloniaTheory]
+    [InlineData("Run")]
+    [InlineData("Debug")]
+    [InlineData("Profile")]
+    public Task AMainOfAnExecutionCalledMainIsOfItInTheGutter(string how) => ClosedAfterAsync(async () =>
+    {
+        models.As = (_, made) => WithExecution(made);
+        Put("<project/>\n", "pom.xml");
+        // It compiles nothing, so no program is started.
+        Put("@echo ran^|%CD%^|%*>> \"%~dp0ran.txt\"\r\n@exit /b 1\r\n", "mvnw.cmd");
+        TestFolders.MakeExecutable(Put("#!/bin/sh\necho \"ran|$PWD|$*\" >> \"$(dirname \"$0\")/ran.txt\"\nexit 1\n", "mvnw"));
+        string file = Put("package example;\n\npublic class Extra {\n    public static void main(String[] args) {\n    }\n}\n", "core", "src", "extra", "java", "example", "Extra.java");
+        await OpenAsync(true);
+        Assert.Equal(JvmBuildSystem.Maven, Session.Snapshot!.BuildSystem);
+        await Session.Launches.SaveAsync(new() { Id = "of-main", Name = "Extra", Module = "core", MainClass = "example.Extra", SourceSet = "main", Arguments = ["main's"] });
+        Window.OpenSource(file);
+        FromGutter(how + " 'Extra.main()'");
+        IReadOnlyList<JvmLaunchConfiguration> saved = [];
+        Task looking = LookAsync();
+        await Wait.UntilAsync(() => looking.IsCompleted, "the configuration to be saved");
+        await looking;
+        Assert.Equal(["execution:main", "main"], saved.Select(one => one.SourceSet).Order(StringComparer.Ordinal));
+        JvmLaunchConfiguration its = saved.Single(one => one.Id != "of-main");
+        Assert.Empty(its.Arguments);
+        Assert.Equal("execution:main", JvmTarget.Resolve(Session.Snapshot!, its).Set!.Name);
+        await Wait.UntilAsync(() => !Session.IsRunning, "the build to end");
+
+        async Task LookAsync()
+        {
+            string folder = In(".wayfarer", "launches");
+            await Wait.UntilAsync(() => Directory.EnumerateFiles(folder, "*.json").Count() == 2 || Ran(".").Length > 0, "a configuration beside the main set's, or a build");
+            saved = await Session.Launches.ListAsync(Cancel);
+        }
+    });
+
+    /// <summary>An agent names a main class with its module and the key of its source set, which may have a colon, with links as without them. What two modules' sets are told by is refused in the same words.</summary>
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AnAgentNamesASetByItsKey(bool isLinked) => ClosedAfterAsync(async () =>
+    {
+        bool alike = false;
+        models.As = (folder, made) => WithExecution(made) is var with && !alike ? with : with with
+        {
+            // A module whose name and set read as core's set does.
+            Modules = [.. with.Modules, with.Modules[0] with
+            {
+                Id = "core:execution", Name = "core:execution", Root = Path.Combine(folder, "other"), Key = new(with.Modules[0].Key.Build, "other"), Compilations = [],
+                SourceSets = [with.Modules[0].SourceSets[0] with { Id = "core:execution:main", Key = new(new(with.Modules[0].Key.Build, "other"), "main"), Roots = [new(Path.Combine(folder, "other", "src"), JvmSourceKind.MainJava)] }],
+            }],
+        };
+        await OpenAsync(true, isLinked ? ["server"] : []);
+        Assert.Equal(isLinked, Session.Linked.HasLinks);
+        async Task<(string, string, string?)> NamedAsync(string words)
+        {
+            JvmLaunchConfiguration launch = (await Window.ResolveAgentLaunchAsync(words, null, forDebug: false, Cancel)).Main!;
+            return (launch.MainClass, launch.SourceSet, launch.Owner is { } owner ? Path.GetFileName(owner.Root) : null);
+        }
+        async Task<string> NotAsync(string words) => (await Assert.ThrowsAsync<ArgumentException>(() => NamedAsync(words))).Message;
+        string core = isLinked ? "core (server)" : "core";
+        string? of = isLinked ? "server" : null;
+        Assert.Equal(("example.Extra", "execution:main", of), await NamedAsync(core + ":execution:main: example.Extra"));
+        Assert.Equal(("example.Extra", "execution:main", of), await NamedAsync(core + ":execution:main: Extra"));
+        Assert.Equal(("example.Extra", "execution:main", of), await NamedAsync(core + ": example.Extra"));
+        Assert.Equal(("example.Main", "main", of), await NamedAsync(core + ":main: example.Main"));
+        Assert.Contains("execution:gone", await NotAsync(core + ":execution:gone: example.Extra"), StringComparison.Ordinal);
+        if (isLinked)
+        {
+            Assert.Equal(("example.Extra", "execution:main", Path.GetFileName(root)), await NamedAsync($"core ({Path.GetFileName(root)}):execution:main: example.Extra"));
+            // Both builds have it: as is said of a set whose key is a plain word.
+            string plain = await NotAsync("core:main: example.Main");
+            Assert.Contains("cannot be told", plain, StringComparison.Ordinal);
+            Assert.Equal(plain, await NotAsync("core:execution:main: example.Extra"));
+        }
+
+        alike = true;
+        foreach (string folder in isLinked ? new[] { ".", "server" } : ["."]) models.Edit(In(folder));
+        foreach (string folder in isLinked ? new[] { "server" } : ["."]) File.AppendAllText(In(folder, "settings.gradle"), "// again\n");
+        await Window.TryImportAgainAsync();
+        await Wait.UntilAsync(() => Session.Linked.Builds.Any(build => build.Snapshot.Modules.Count > 1 && (build.IsLink || !isLinked)), "the other module to be read", () => $"{string.Join(", ", Session.Linked.Builds.Select(build => build.Snapshot.Modules.Count))}");
+        Assert.Contains("cannot be told: 2 modules have it", await NotAsync(core + ":execution:main: example.Extra"), StringComparison.Ordinal);
+        Assert.Equal(("example.Main", "main", of), await NamedAsync(core + ":main: example.Main"));
+    });
+
     /// <summary>A module of the opened folder that is called as another build's module, or its source set, is labelled: no dependency goes into the wrong one.</summary>
     [AvaloniaTheory]
     [InlineData("core (server)")]

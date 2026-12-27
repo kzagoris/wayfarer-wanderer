@@ -15,7 +15,11 @@ public sealed class KotlinModelMeasurementTests
     /// <summary>What to measure: <c>gradle</c>, <c>maven</c>, or a folder to copy with a Kotlin file of it, a line, a word there and the file that declares it, apart by bars.</summary>
     private const string Variable = "WAYFARER_KOTLIN_MEASURE";
 
-    private const int Trials = 3;
+    /// <summary>How many pairs are kept: three, unless this says another number, for a script that takes turns with another version.</summary>
+    private static int Trials => int.TryParse(Environment.GetEnvironmentVariable(Variable + "_TRIALS"), out int asked) && asked > 0 ? asked : 3;
+
+    /// <summary>Whether Wayfarer's model alone is measured, for a comparison of two versions: the server's own import is the same in both, and not every server can make it.</summary>
+    private static bool IsAlone => Environment.GetEnvironmentVariable(Variable + "_ALONE") is { Length: > 0 };
 
     public static bool HasProject => Environment.GetEnvironmentVariable(Variable) is { Length: > 0 };
 
@@ -33,7 +37,7 @@ public sealed class KotlinModelMeasurementTests
         // One more, not kept: what the machine and the build tool's daemon have to warm is no trial's.
         for (int trial = 0; trial <= Trials; trial++)
         {
-            foreach (bool isNew in trial % 2 == 0 ? new[] { true, false } : [false, true])
+            foreach (bool isNew in IsAlone ? [true] : trial % 2 == 0 ? new[] { true, false } : [false, true])
             {
                 string root = asked.Length == 1 ? KotlinExportProjects.Create(name, repository, "wayfarer-measure-") : Copy(asked[0]), state = TestFolders.Create("wayfarer-measure-state-");
                 WorkspaceTrust.Trust(root);

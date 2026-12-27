@@ -17,11 +17,18 @@ internal static class HandModels
     public static JvmSourceSet Set(string module, string name, bool test, params JvmSourceRoot[] roots) =>
         new($"{module}:{name}", name, test, roots, [], [], []) { Key = TestKeys.Set($"{module}:{name}"), Compile = Java(module, name) };
 
+    /// <summary>The main set of a module that is told by its folders and libraries alone, of which no compilation is known.</summary>
+    public static JvmSourceSet MainSet(string module, IReadOnlyList<JvmSourceRoot>? roots = null, IReadOnlyList<string>? compile = null, IReadOnlyList<string>? runtime = null, string? output = null)
+    {
+        static JvmClasspathEntry[] Entries(IReadOnlyList<string>? paths) => [.. (paths ?? []).Select(path => new JvmClasspathEntry(path, null, null))];
+        return new($"{module}:main", "main", false, roots ?? [], output is null ? [] : [output], Entries(compile), Entries(runtime)) { Key = TestKeys.Set($"{module}:main") };
+    }
+
     public static JvmCompilationKey Java(string module, string name) => new(TestKeys.Module(module), "java-" + name);
 
     /// <summary>A module compiled for Java 17, where <paramref name="options"/> says no other of a set.</summary>
     public static JvmModule Module(string id, string folder, JvmSourceSet[] sets, Func<JvmSourceSet, JvmCompilerSettings?>? options = null) =>
-        new(id, id[(id.LastIndexOf(':') + 1)..], folder, [], new JvmClasspath([], [], []), None, new(null, 17, null), None, [], [])
+        new(id, id[(id.LastIndexOf(':') + 1)..], folder, None, new(null, 17, null), None, [], [])
         {
             Key = TestKeys.Module(id),
             SourceSets = sets,

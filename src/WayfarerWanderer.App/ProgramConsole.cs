@@ -139,7 +139,7 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         session = next;
         view.Session = next;
         ConsoleProgram program = new(next, start);
-        next.Exited += (_, code) => program.End(code);
+        next.Exited += (_, code) => program.Left(code);
         string folder = string.IsNullOrEmpty(start.WorkingDirectory) ? Environment.CurrentDirectory : start.WorkingDirectory;
         Dictionary<string, string> variables = Variables(start);
         ready?.Invoke();
@@ -184,6 +184,10 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         private readonly Stopwatch time = Stopwatch.StartNew();
         private int? id;
         private bool asked;
+        private bool stopping;
+
+        /// <summary>The program's process on Windows, held until its end is told: its id is no other's meanwhile, though its terminal is gone. Null where it had ended at once.</summary>
+        private Process? held;
 
         public Task<int> Exited => exited.Task;
 
@@ -192,6 +196,7 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         public void Adopted(int processId)
         {
             id = processId;
+            if (OperatingSystem.IsWindows()) held = Held(processId);
             ChildProcesses.Adopt(processId, ChildProcesses.TakesAsking(start));
         }
 
@@ -214,12 +219,19 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
             return asked = ChildProcesses.AskToEnd(processId, start);
         }
 
+        /// <summary>The program has ended. Of one that is being stopped, <see cref="Stop"/> says it once all is gone.</summary>
+        public void Left(int code)
+        {
+            if (!stopping) End(code);
+        }
+
         /// <summary>The program's end, told once on the window's thread, after its last output.</summary>
         public void End(int code)
         {
             if (exited.Task.IsCompleted) return;
             // What it started and left running goes with it, as with one ended.
             if (asked && id is int left) ChildProcesses.KillLeft(left);
+            held?.Dispose();
             exited.SetResult(code);
             session.Say($"\x1b[0m\r\nProcess finished with exit code {code}\r\n");
             if (id is int processId) ChildProcesses.Exited(processId, start, code, time.Elapsed);
@@ -227,11 +239,37 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
 
         public void Stop() => UiThread.Post(() =>
         {
-            if (exited.Task.IsCompleted) return;
-            Task ending = session.DisposeAsync().AsTask();
+            if (exited.Task.IsCompleted || stopping) return;
+            stopping = true;
+            Task ending = GoneAsync();
             IdeErrors.Observe(ending.ContinueWith(_ => UiThread.Post(() => End(OperatingSystem.IsWindows() ? -1 : 130)),
                 TaskScheduler.Default));
         });
+
+        /// <summary>Ends it with all it started, and its terminal. Windows says that a program has ended before that has let go of its folder and files, and the
+        /// terminal waits for none there: so they are ended and waited for first.</summary>
+        private async Task GoneAsync()
+        {
+            if (held is { } program) await Task.Run(() => ChildProcesses.Kill(program));
+            await session.DisposeAsync();
+        }
+
+        private static Process? Held(int processId)
+        {
+            Process? program = null;
+            try
+            {
+                program = Process.GetProcessById(processId);
+                // Opened by this, and kept open.
+                _ = program.SafeHandle;
+                return program;
+            }
+            catch (Exception gone) when (gone is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                program?.Dispose();
+                return null;
+            }
+        }
 
         public async ValueTask DisposeAsync()
         {

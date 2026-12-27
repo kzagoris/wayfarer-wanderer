@@ -1,0 +1,27 @@
+x.main: project of x:main in x at <root>/one test False
+x.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+x.main root[0]: <root>/one/src/main/java includes [] excludes []
+x.main entry: none
+x.main add-exports: none
+x.main add-reads: none
+x.main processor path: -
+x.main processor: -
+x.main processor option: -
+x.main~<1>: project of x:main in x at <root>/two test False
+x.main~<1> compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+x.main~<1> root[0]: <root>/two/src/main/java includes [] excludes []
+x.main~<1> entry: none
+x.main~<1> add-exports: none
+x.main~<1> add-reads: none
+x.main~<1> processor path: -
+x.main~<1> processor: -
+x.main~<1> processor option: -
+x.main~<2>: project of x:main in x at <root>/three test False
+x.main~<2> compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+x.main~<2> root[0]: <root>/three/src/main/java includes [] excludes []
+x.main~<2> entry: none
+x.main~<2> add-exports: none
+x.main~<2> add-reads: none
+x.main~<2> processor path: -
+x.main~<2> processor: -
+x.main~<2> processor option: -

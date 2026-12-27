@@ -1,0 +1,9 @@
+Course.main: project of Course:main in Course at <root> test False
+Course.main compiler: JDK <jdk> level 25 release True preview False parameters False encoding UTF-8 modular False
+Course.main root[0]: <root>/src includes [] excludes []
+Course.main entry: none
+Course.main add-exports: none
+Course.main add-reads: none
+Course.main processor path: -
+Course.main processor: -
+Course.main processor option: -

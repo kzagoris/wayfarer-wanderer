@@ -472,7 +472,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             {
                 return;
             }
-            foreach (JvmClasspathEntry entry in current.SourceSet("main")?.CompileClasspath ?? [])
+            foreach (JvmClasspathEntry entry in JvmTarget.SetOf(current, "main")?.CompileClasspath ?? [])
             {
                 if (entry.Target is { Name: "main" } used && snapshot.Module(used.Module) is { } dependency)
                 {

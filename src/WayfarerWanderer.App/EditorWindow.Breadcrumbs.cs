@@ -185,6 +185,7 @@ public sealed partial class EditorWindow
         }
         TextDocument? document = Editor.IsVisible ? Editor.Document : null;
         int version = document?.Version ?? 0;
+        long generation = signpostGeneration;
         try
         {
             Jvm.JvmLanguageClient client = await LanguageClientAsync(path, semanticLifetime.Token);
@@ -192,7 +193,11 @@ public sealed partial class EditorWindow
             IReadOnlyList<SymbolRow> symbols = DocumentSymbols(answer, path);
             if (document is not null)
             {
-                cachedOutlines[document] = (version, symbols);
+                // One asked for before the server was ready may be empty: kept, no signposts would show until the next edit.
+                if (generation == signpostGeneration)
+                {
+                    cachedOutlines[document] = (version, symbols);
+                }
                 // Another split is worked in since: the bars of those showing the file have its outline all the same.
                 if (SourcePath != path)
                 {

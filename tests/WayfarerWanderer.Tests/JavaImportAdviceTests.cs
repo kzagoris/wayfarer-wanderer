@@ -176,8 +176,11 @@ public sealed class JavaImportAdviceTests
     private WorkspaceSnapshot Snapshot(int java)
     {
         JvmToolchain jdk = new(null, java, null);
-        JvmModule module = new("untitled2", "untitled2", root,
-            [new(Path.Combine(root, "src", "main", "java"), JvmSourceKind.MainJava)], new([], [], []), jdk, jdk, jdk, [], []) { Key = TestKeys.Module("untitled2") };
+        JvmModule module = new("untitled2", "untitled2", root, jdk, jdk, jdk, [], [])
+        {
+            Key = TestKeys.Module("untitled2"),
+            SourceSets = [HandModels.MainSet("untitled2", [new(Path.Combine(root, "src", "main", "java"), JvmSourceKind.MainJava)])],
+        };
         return new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), jdk, [module]);
     }
 }

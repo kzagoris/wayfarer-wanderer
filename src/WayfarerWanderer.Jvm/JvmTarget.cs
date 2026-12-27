@@ -21,8 +21,8 @@ public sealed record JvmTarget
         CompileJdk = set?.Jdk?.Home ?? module.CompileToolchain.Home;
         RuntimeJdk = new[] { module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }.FirstOrDefault(home => !string.IsNullOrWhiteSpace(home));
         Outputs = set?.Outputs ?? [];
-        Runtime = main ? module.Classpath.Runtime : [.. set!.RuntimeClasspath.Select(entry => entry.Path)];
-        Classpath = main && Runtime.Count == 0 ? module.Classpath.Compile : Runtime;
+        Runtime = [.. (set?.RuntimeClasspath ?? []).Select(entry => entry.Path)];
+        Classpath = !main || Runtime.Count > 0 ? Runtime : [.. (set?.CompileClasspath ?? []).Select(entry => entry.Path)];
     }
 
     /// <summary>The snapshot it was resolved in.</summary>
@@ -65,9 +65,8 @@ public sealed record JvmTarget
     /// <summary>The folders the build writes the set's classes and resources to, in its order.</summary>
     public IReadOnlyList<string> Outputs { get; }
 
-    /// <summary>The folder Wayfarer's own compile of an IntelliJ module writes to: the first its set declares; null where it declares none. Only
-    /// a module made by hand with no sets has it at the head of what it runs on, where another's classes may be too.</summary>
-    public string? Output => In is not null ? Outputs.FirstOrDefault() : Of.SourceSets.Count == 0 ? Runtime.FirstOrDefault() : null;
+    /// <summary>The folder Wayfarer's own compile of an IntelliJ module writes to: the first its set declares; null where it declares none.</summary>
+    public string? Output => Outputs.FirstOrDefault();
 
     /// <summary>What its programs run on, in the build's order; empty where the build resolved nothing.</summary>
     public IReadOnlyList<string> Runtime { get; }
@@ -154,7 +153,7 @@ public sealed record JvmTarget
         if (configuration.SourceSet.Length > 0)
         {
             set = SetOf(module, configuration.SourceSet);
-            // A model made by hand may have no sets: its folders are its main set's.
+            // A module that builds nothing now has no sets, and a configuration saved of its main one still names it: it goes on as one that names none.
             if (set is null && (module.SourceSets.Count > 0 || configuration.SourceSet != "main")) return (null, NoSet(module, configuration.SourceSet));
         }
         // A task of the build's own starts what it is configured to, of whichever set.
@@ -214,7 +213,7 @@ public sealed record JvmTarget
             _ => [],
         };
         // A package's or a whole set's tests too are run by the set's own task, where a set is named.
-        if (snapshot.BuildSystem == JvmBuildSystem.Gradle && selector.SourceSet.Length > 0 && module.SourceSets.Count > 0)
+        if (snapshot.BuildSystem == JvmBuildSystem.Gradle && selector.SourceSet.Length > 0)
         {
             chosen = SetOf(module, selector.SourceSet);
             if (chosen is null) return (null, NoSet(module, selector.SourceSet));
@@ -275,7 +274,8 @@ public sealed record JvmTarget
     {
         ArgumentNullException.ThrowIfNull(saved);
         ArgumentNullException.ThrowIfNull(wanted);
-        JvmModuleKey? of = Named(snapshot, wanted.Module).Module?.Key;
+        JvmModule? module = Named(snapshot, wanted.Module).Module;
+        JvmModuleKey? of = module?.Key;
         JvmOwnerKey? owner = wanted.Owner ?? of?.Build.Owner;
         WorkspaceSlice? slice = workspace is null || !SelectionOwners.IsLinked(workspace) ? null : SelectionOwners.SliceOf(workspace, wanted.Owner, snapshot);
         bool IsOwners(JvmLaunchConfiguration item) => item.Owner is not null ? SelectionOwners.Same(item.Owner, slice?.Key ?? owner)
@@ -284,8 +284,10 @@ public sealed record JvmTarget
         JvmLaunchConfiguration[] same = [.. saved.Where(item => item.MainClass == wanted.MainClass
             && (item.Module == wanted.Module || of is not null && Named(snapshot, item.Module).Module?.Key == of) && IsOwners(item))
             .Select(item => item.Owner is null && wanted.Owner is not null ? item with { Owner = wanted.Owner } : item)];
-        if (same.FirstOrDefault(item => item.SourceSet == wanted.SourceSet) is { } its) return its;
-        if (wanted.SourceSet.Length == 0) return same.Select(item => item.SourceSet).Distinct(StringComparer.Ordinal).Count() == 1 ? same[0] : null;
+        // One saved before a set was said by its key says it by its name.
+        string SetOfIt(string name) => name.Length > 0 && module is not null && SetOf(module, name) is { } set ? set.Key.Name : name;
+        if ((same.FirstOrDefault(item => item.SourceSet == wanted.SourceSet) ?? same.FirstOrDefault(item => SetOfIt(item.SourceSet) == SetOfIt(wanted.SourceSet))) is { } its) return its;
+        if (wanted.SourceSet.Length == 0) return same.Select(item => SetOfIt(item.SourceSet)).Distinct(StringComparer.Ordinal).Count() == 1 ? same[0] : null;
         return same.FirstOrDefault(item => item.SourceSet.Length == 0) is { } any ? any with { SourceSet = wanted.SourceSet } : null;
     }
 
@@ -323,8 +325,7 @@ public sealed record JvmTarget
     {
         if (now.Module(Module) is not { Failed: false } module || Named(now, module.Id).Module != module) return null;
         JvmSourceSet? set = Set is null ? SetOf(module, "main") : module.SourceSets.FirstOrDefault(one => one.Key == Set);
-        // A set made for a module by hand, which has none, is still that.
-        if (Set is not null && set is null && (Of.SourceSets.Count > 0 || module.SourceSets.Count > 0)) return null;
+        if (Set is not null && set is null) return null;
         if (RunsTests && Of.Tasks.Contains(Task, StringComparer.Ordinal) && !module.Tasks.Contains(Task, StringComparer.Ordinal)) return null;
         JvmTarget again = new(now, module, set) { Folder = Folder };
         return RunsTests ? again with { Task = Task, RunsTests = true } : again;
@@ -343,8 +344,11 @@ public sealed record JvmTarget
     }
 
     /// <summary>A set by the build tool's own key of it, else, as an older configuration may say it, by its name where one set alone has it.</summary>
-    internal static JvmSourceSet? SetOf(JvmModule module, string name) => module.SourceSets.FirstOrDefault(set => set.Key.Name == name)
-        ?? (module.SourceSets.Where(set => set.Name == name).Take(2).ToArray() is [var one] ? one : null);
+    internal static JvmSourceSet? SetOf(JvmModule module, string name) => SetOf(module.SourceSets, name);
+
+    /// <summary>The same among a module's sets: the one rule for which is its main one.</summary>
+    internal static JvmSourceSet? SetOf(IReadOnlyList<JvmSourceSet> sets, string name) => sets.FirstOrDefault(set => set.Key.Name == name)
+        ?? (sets.Where(set => set.Name == name).Take(2).ToArray() is [var one] ? one : null);
 
     /// <summary>The set a listed main class is in: of those that have the name the list says, the one whose folder holds its file, as an
     /// execution of Maven's may be called <c>main</c> beside the module's own main set. Null where the module has none of the name.</summary>

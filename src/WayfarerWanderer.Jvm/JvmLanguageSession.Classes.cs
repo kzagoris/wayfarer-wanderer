@@ -287,15 +287,6 @@ public sealed partial class JvmLanguageSession
         get { lock (bridgeGate) return linkedClasses.Count == 0 && removing.IsCompleted ? ownClasses.Refresh : Task.WhenAll([ownClasses.Refresh, removing, .. linkedClasses.Values.Select(classes => classes.Refresh)]); }
     }
 
-    /// <summary>Forgets the bridge's queue, as a workspace change does.</summary>
-    public void ResetKotlinBridge()
-    {
-        lock (bridgeGate)
-        {
-            foreach (BuildClasses classes in linkedClasses.Values.Append(ownClasses)) (classes.IsQueued, classes.ForceCompile) = (false, false);
-        }
-    }
-
     /// <summary>Ends the refreshes. What was compiled of a link stays for the next time the folder is opened.</summary>
     private async Task CloseClassesAsync()
     {

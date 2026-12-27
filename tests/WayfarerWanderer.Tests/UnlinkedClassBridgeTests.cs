@@ -41,7 +41,7 @@ public sealed class UnlinkedClassBridgeTests
             JvmSourceRoot kotlin = new(Path.GetDirectoryName(source)!, JvmSourceKind.MainKotlin), java = new(Path.Combine(core, "src", "main", "java"), JvmSourceKind.MainJava);
             Directory.CreateDirectory(java.Path);
             JvmSourceSet set = new("core:main", "main", false, [java, kotlin], [Path.Combine(core, "target", "classes")], [], []) { Key = new(key, "main") };
-            JvmModule module = new("core", "core", core, [java, kotlin], new JvmClasspath([], [], []), jdk, jdk, jdk, [], []) { Key = key, SourceSets = [set] };
+            JvmModule module = new("core", "core", core, jdk, jdk, jdk, [], []) { Key = key, SourceSets = [set] };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), jdk, [module]);
 
             int models = 0;

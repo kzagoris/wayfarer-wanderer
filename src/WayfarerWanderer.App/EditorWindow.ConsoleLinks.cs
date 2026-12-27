@@ -41,9 +41,6 @@ public sealed partial class EditorWindow
     /// link, in order, kept since the headless platform opens none.</summary>
     public IReadOnlyList<string> ShownInFileManager => shownInFileManager;
 
-    /// <summary>The links finders attached to the Run console, the Debug console and the Terminal, as they were made.</summary>
-    internal IReadOnlyList<WayfarerWanderer.App.Shell.ToolWindows.ConsoleLinks> AttachedConsoleLinks => consoleLinksAttached;
-
     /// <summary>Makes a links finder for a console or the terminal: frames are found under the open folder's source
     /// roots (the snapshot's modules once it is read, the customary layouts before), relative paths under the folders
     /// <see cref="ConsoleFolders"/> names, and a class neither holds is resolved through <see cref="ResolveConsoleClassAsync"/>.</summary>

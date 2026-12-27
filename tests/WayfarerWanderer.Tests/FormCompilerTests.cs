@@ -151,10 +151,10 @@ public sealed class FormCompilerTests
             string coreOutput = Path.Combine(root, "out", "production", "core");
             string appOutput = Path.Combine(root, "out", "production", "app");
             JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 17, null);
-            JvmModule core = new("core", "core", Path.Combine(root, "core"), [new JvmSourceRoot(coreSource, JvmSourceKind.MainJava)],
-                new JvmClasspath([], [], [coreOutput]), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("core") };
+            JvmModule core = new("core", "core", Path.Combine(root, "core"), toolchain, toolchain, toolchain, ["classes"], [])
+                { Key = TestKeys.Module("core"), SourceSets = [HandModels.MainSet("core", [new JvmSourceRoot(coreSource, JvmSourceKind.MainJava)], runtime: [coreOutput], output: coreOutput)] };
             JvmClasspathEntry usesCore = new(coreOutput, null, "core:main") { Target = TestKeys.Set("core:main") };
-            JvmModule app = new("app", "app", Path.Combine(root, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes"], [])
+            JvmModule app = new("app", "app", Path.Combine(root, "app"), toolchain, toolchain, toolchain, ["classes"], [])
             {
                 Key = TestKeys.Module("app"),
                 SourceSets = [new JvmSourceSet("app:main", "main", false, [new JvmSourceRoot(appSource, JvmSourceKind.MainJava)], [appOutput], [usesCore],
@@ -266,8 +266,8 @@ public sealed class FormCompilerTests
             string jdk8 = Directory.CreateDirectory(Path.Combine(root, "jdk8")).FullName;
             JvmToolchain toolchain = new(jdk8, 8, "1.8");
             string output = Path.Combine(root, "out");
-            JvmModule module = new("app", "app", root, [new JvmSourceRoot(src, JvmSourceKind.MainJava)],
-                new JvmClasspath([], [], [output]), toolchain, toolchain, toolchain, ["classes"], []) { Key = TestKeys.Module("app") };
+            JvmModule module = new("app", "app", root, toolchain, toolchain, toolchain, ["classes"], [])
+                { Key = TestKeys.Module("app"), SourceSets = [HandModels.MainSet("app", [new JvmSourceRoot(src, JvmSourceKind.MainJava)], runtime: [output], output: output)] };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, Path.Combine(root, "app.iml"), toolchain, [module]);
 
             var command = new IdeaJvmBuildAdapter().Command(snapshot, new JvmBuildRequest(root, "app", "classes", []));

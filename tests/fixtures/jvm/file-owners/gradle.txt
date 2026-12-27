@@ -1,0 +1,220 @@
+../elsewhere/Asked.java | of - set - | shown - | before the answers - | run - | output False
+.gradle/asked.properties | of . set - | shown .:- | before the answers .:- | run - | output True
+.gradle/demo/Asked.java | of . set - | shown .:- | before the answers .:- | run - | output True
+.gradle/demo/Asked.kt | of . set - | shown .:- | before the answers .:- | run - | output True
+app/.gradle/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/.gradle/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/.gradle/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output False
+app/build.gradle.kts | of app set - | shown app:main | before the answers app:main | run - | output False
+app/build/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/java/main/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/java/main/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/java/main/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/java/test/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/java/test/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/java/test/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/kotlin/main/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/kotlin/main/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/kotlin/main/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/kotlin/test/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/kotlin/test/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/classes/kotlin/test/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/generated/sources/annotationProcessor/java/main/asked.properties | of app set main | shown app:main | before the answers app:main | run app:main | output True
+app/build/generated/sources/annotationProcessor/java/main/demo/Asked.java | of app set main | shown app:main | before the answers app:main | run app:main | output True
+app/build/generated/sources/annotationProcessor/java/main/demo/Asked.kt | of app set main | shown app:main | before the answers app:main | run app:main | output True
+app/build/generated/sources/annotationProcessor/java/test/asked.properties | of app set test | shown app:test | before the answers app:test | run app:test | output True
+app/build/generated/sources/annotationProcessor/java/test/demo/Asked.java | of app set test | shown app:test | before the answers app:test | run app:test | output True
+app/build/generated/sources/annotationProcessor/java/test/demo/Asked.kt | of app set test | shown app:test | before the answers app:test | run app:test | output True
+app/build/resources/main/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/resources/main/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/resources/main/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/resources/test/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/resources/test/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output True
+app/build/resources/test/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output True
+app/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output False
+app/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output False
+app/src/main/java/asked.properties | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/java/demo/Asked.java | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/java/demo/Asked.kt | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/kotlin/asked.properties | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/kotlin/demo/Asked.java | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/kotlin/demo/Asked.kt | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/kotlin/example/Main.kt | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/resources/asked.properties | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/resources/demo/Asked.java | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/main/resources/demo/Asked.kt | of app set main | shown app:main | before the answers app:main | run app:main | output False
+app/src/test/java/asked.properties | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/java/demo/Asked.java | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/java/demo/Asked.kt | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/kotlin/asked.properties | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/kotlin/demo/Asked.java | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/kotlin/demo/Asked.kt | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/resources/asked.properties | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/resources/demo/Asked.java | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/src/test/resources/demo/Asked.kt | of app set test | shown app:test | before the answers app:test | run app:test | output False
+app/target/asked.properties | of app set - | shown app:main | before the answers app:main | run - | output False
+app/target/demo/Asked.java | of app set - | shown app:main | before the answers app:main | run - | output False
+app/target/demo/Asked.kt | of app set - | shown app:main | before the answers app:main | run - | output False
+asked.properties | of . set - | shown .:- | before the answers .:- | run - | output False
+build/asked.properties | of . set - | shown .:- | before the answers .:- | run - | output True
+build/demo/Asked.java | of . set - | shown .:- | before the answers .:- | run - | output True
+build/demo/Asked.kt | of . set - | shown .:- | before the answers .:- | run - | output True
+demo/Asked.java | of . set - | shown .:- | before the answers .:- | run - | output False
+demo/Asked.kt | of . set - | shown .:- | before the answers .:- | run - | output False
+gradle/wrapper/gradle-wrapper.jar | of . set - | shown .:- | before the answers .:- | run - | output False
+gradle/wrapper/gradle-wrapper.properties | of . set - | shown .:- | before the answers .:- | run - | output False
+gradlew | of . set - | shown .:- | before the answers .:- | run - | output False
+gradlew.bat | of . set - | shown .:- | before the answers .:- | run - | output False
+library/.gradle/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output True
+library/.gradle/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output True
+library/.gradle/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output True
+library/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output False
+library/build.gradle | of library set - | shown library:main | before the answers library:main | run - | output False
+library/build/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/classes/java/main/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/classes/java/main/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/classes/java/main/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/classes/java/test/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/classes/java/test/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/classes/java/test/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/generated/sources/annotationProcessor/java/main/asked.properties | of library set main | shown library:main | before the answers library:main | run library:main | output True
+library/build/generated/sources/annotationProcessor/java/main/demo/Asked.java | of library set main | shown library:main | before the answers library:main | run library:main | output True
+library/build/generated/sources/annotationProcessor/java/main/demo/Asked.kt | of library set main | shown library:main | before the answers library:main | run library:main | output True
+library/build/generated/sources/annotationProcessor/java/test/asked.properties | of library set test | shown library:test | before the answers library:test | run library:test | output True
+library/build/generated/sources/annotationProcessor/java/test/demo/Asked.java | of library set test | shown library:test | before the answers library:test | run library:test | output True
+library/build/generated/sources/annotationProcessor/java/test/demo/Asked.kt | of library set test | shown library:test | before the answers library:test | run library:test | output True
+library/build/resources/main/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/resources/main/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/resources/main/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/resources/test/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/resources/test/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output True
+library/build/resources/test/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output True
+library/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output False
+library/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output False
+library/src/main/java/asked.properties | of library set main | shown library:main | before the answers library:main | run library:main | output False
+library/src/main/java/demo/Asked.java | of library set main | shown library:main | before the answers library:main | run library:main | output False
+library/src/main/java/demo/Asked.kt | of library set main | shown library:main | before the answers library:main | run library:main | output False
+library/src/main/java/example/Greeting.java | of library set main | shown library:main | before the answers library:main | run library:main | output False
+library/src/main/resources/asked.properties | of library set main | shown library:main | before the answers library:main | run library:main | output False
+library/src/main/resources/demo/Asked.java | of library set main | shown library:main | before the answers library:main | run library:main | output False
+library/src/main/resources/demo/Asked.kt | of library set main | shown library:main | before the answers library:main | run library:main | output False
+library/src/test/java/asked.properties | of library set test | shown library:test | before the answers library:test | run library:test | output False
+library/src/test/java/demo/Asked.java | of library set test | shown library:test | before the answers library:test | run library:test | output False
+library/src/test/java/demo/Asked.kt | of library set test | shown library:test | before the answers library:test | run library:test | output False
+library/src/test/resources/asked.properties | of library set test | shown library:test | before the answers library:test | run library:test | output False
+library/src/test/resources/demo/Asked.java | of library set test | shown library:test | before the answers library:test | run library:test | output False
+library/src/test/resources/demo/Asked.kt | of library set test | shown library:test | before the answers library:test | run library:test | output False
+library/target/asked.properties | of library set - | shown library:main | before the answers library:main | run - | output False
+library/target/demo/Asked.java | of library set - | shown library:main | before the answers library:main | run - | output False
+library/target/demo/Asked.kt | of library set - | shown library:main | before the answers library:main | run - | output False
+rename-expected.json | of . set - | shown .:- | before the answers .:- | run - | output False
+service/.gradle/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output True
+service/.gradle/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output True
+service/.gradle/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output True
+service/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output False
+service/build.gradle | of service set - | shown service:main | before the answers service:main | run - | output False
+service/build/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/classes/java/main/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/classes/java/main/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/classes/java/main/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/classes/java/test/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/classes/java/test/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/classes/java/test/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/generated/sources/annotationProcessor/java/main/asked.properties | of service set main | shown service:main | before the answers service:main | run service:main | output True
+service/build/generated/sources/annotationProcessor/java/main/demo/Asked.java | of service set main | shown service:main | before the answers service:main | run service:main | output True
+service/build/generated/sources/annotationProcessor/java/main/demo/Asked.kt | of service set main | shown service:main | before the answers service:main | run service:main | output True
+service/build/generated/sources/annotationProcessor/java/test/asked.properties | of service set test | shown service:test | before the answers service:test | run service:test | output True
+service/build/generated/sources/annotationProcessor/java/test/demo/Asked.java | of service set test | shown service:test | before the answers service:test | run service:test | output True
+service/build/generated/sources/annotationProcessor/java/test/demo/Asked.kt | of service set test | shown service:test | before the answers service:test | run service:test | output True
+service/build/resources/main/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/resources/main/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/resources/main/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/resources/test/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/resources/test/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output True
+service/build/resources/test/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output True
+service/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output False
+service/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output False
+service/src/main/java/asked.properties | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/main/java/demo/Asked.java | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/main/java/demo/Asked.kt | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/main/java/example/KotlinCaller.java | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/main/java/example/Service.java | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/main/resources/asked.properties | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/main/resources/demo/Asked.java | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/main/resources/demo/Asked.kt | of service set main | shown service:main | before the answers service:main | run service:main | output False
+service/src/test/java/asked.properties | of service set test | shown service:test | before the answers service:test | run service:test | output False
+service/src/test/java/demo/Asked.java | of service set test | shown service:test | before the answers service:test | run service:test | output False
+service/src/test/java/demo/Asked.kt | of service set test | shown service:test | before the answers service:test | run service:test | output False
+service/src/test/resources/asked.properties | of service set test | shown service:test | before the answers service:test | run service:test | output False
+service/src/test/resources/demo/Asked.java | of service set test | shown service:test | before the answers service:test | run service:test | output False
+service/src/test/resources/demo/Asked.kt | of service set test | shown service:test | before the answers service:test | run service:test | output False
+service/target/asked.properties | of service set - | shown service:main | before the answers service:main | run - | output False
+service/target/demo/Asked.java | of service set - | shown service:main | before the answers service:main | run - | output False
+service/target/demo/Asked.kt | of service set - | shown service:main | before the answers service:main | run - | output False
+settings.gradle.kts | of . set - | shown .:- | before the answers .:- | run - | output False
+target/asked.properties | of . set - | shown .:- | before the answers .:- | run - | output False
+target/demo/Asked.java | of . set - | shown .:- | before the answers .:- | run - | output False
+target/demo/Asked.kt | of . set - | shown .:- | before the answers .:- | run - | output False
+app uses COMPILE library org.jetbrains.kotlin:kotlin-stdlib:2.4.20
+app uses COMPILE module library:main
+app uses COMPILE library org.jetbrains:annotations:13.0
+app uses RUNTIME module library:main
+service uses COMPILE module library:main
+service uses COMPILE module app:main
+service uses COMPILE module app:main
+service uses COMPILE library org.springframework.boot:spring-boot-starter-web:4.0.6
+service uses COMPILE library org.jetbrains.kotlin:kotlin-stdlib:2.4.20
+service uses COMPILE library org.springframework.boot:spring-boot-starter-jackson:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-starter-tomcat:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-http-converter:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-webmvc:4.0.6
+service uses COMPILE library org.jetbrains:annotations:13.0
+service uses COMPILE library org.springframework.boot:spring-boot-starter:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-jackson:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-starter-tomcat-runtime:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-tomcat:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-servlet:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-autoconfigure:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot-web-server:4.0.6
+service uses COMPILE library org.springframework.boot:spring-boot:4.0.6
+service uses COMPILE library org.springframework:spring-webmvc:7.0.7
+service uses COMPILE library org.springframework:spring-web:7.0.7
+service uses COMPILE library org.springframework.boot:spring-boot-starter-logging:4.0.6
+service uses COMPILE library jakarta.annotation:jakarta.annotation-api:3.0.0
+service uses COMPILE library org.yaml:snakeyaml:2.5
+service uses COMPILE library tools.jackson.core:jackson-core:3.1.2
+service uses COMPILE library tools.jackson.core:jackson-databind:3.1.2
+service uses COMPILE library org.apache.tomcat.embed:tomcat-embed-websocket:11.0.21
+service uses COMPILE library org.apache.tomcat.embed:tomcat-embed-core:11.0.21
+service uses COMPILE library org.apache.tomcat.embed:tomcat-embed-el:11.0.21
+service uses COMPILE library org.springframework:spring-context:7.0.7
+service uses COMPILE library org.springframework:spring-aop:7.0.7
+service uses COMPILE library org.springframework:spring-beans:7.0.7
+service uses COMPILE library org.springframework:spring-expression:7.0.7
+service uses COMPILE library org.springframework:spring-core:7.0.7
+service uses COMPILE library io.micrometer:micrometer-observation:1.16.5
+service uses COMPILE library ch.qos.logback:logback-classic:1.5.32
+service uses COMPILE library org.apache.logging.log4j:log4j-to-slf4j:2.25.4
+service uses COMPILE library org.slf4j:jul-to-slf4j:2.0.17
+service uses COMPILE library com.fasterxml.jackson.core:jackson-annotations:2.21
+service uses COMPILE library commons-logging:commons-logging:1.3.5
+service uses COMPILE library io.micrometer:micrometer-commons:1.16.5
+service uses COMPILE library org.apache.logging.log4j:log4j-api:2.25.4
+service uses COMPILE library org.jspecify:jspecify:1.0.0
+service uses COMPILE library ch.qos.logback:logback-core:1.5.32
+service uses COMPILE library org.slf4j:slf4j-api:2.0.17
+service uses COMPILE library biz.aQute.bnd:biz.aQute.bnd.annotation:7.1.0
+service uses COMPILE library com.google.errorprone:error_prone_annotations:2.38.0
+service uses COMPILE library org.osgi:org.osgi.annotation.bundle:2.0.0
+service uses COMPILE library org.osgi:org.osgi.annotation.versioning:1.1.2
+service uses COMPILE library org.osgi:org.osgi.resource:1.0.0
+service uses COMPILE library org.osgi:org.osgi.service.serviceloader:1.0.0
+service uses RUNTIME module app:main
+service uses RUNTIME module library:main

@@ -1,0 +1,39 @@
+core.main: project of core:main in core at <root>/core test False
+core.main compiler: JDK <jdk> level 8 release True preview False parameters False encoding UTF-8 modular False
+core.main root[0]: <root>/core/src/main/java includes [] excludes []
+core.main root[1]: <root>/core/src/extra/java includes [] excludes []
+core.main entry[0]: <maven>/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar sources <maven>
+core.main add-exports: none
+core.main add-reads: none
+core.main processor path: -
+core.main processor: -
+core.main processor option: -
+app.main: project of app:main in app at <root>/app test False
+app.main compiler: JDK <jdk> level 22 release True preview False parameters False encoding UTF-8 modular False
+app.main root[0]: <root>/app/src/main/java includes [] excludes []
+app.main entry[0]: project core.main sources -
+app.main entry[1]: <maven>/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar sources <maven>
+app.main add-exports: none
+app.main add-reads: none
+app.main processor path: -
+app.main processor: -
+app.main processor option: -
+app.test: project of app:test in app at <root>/app test True
+app.test compiler: JDK <jdk> level 22 release True preview False parameters False encoding UTF-8 modular False
+app.test root[0]: <root>/app/src/test/java includes [] excludes []
+app.test entry[0]: project app.main sources -
+app.test entry[1]: project core.main sources -
+app.test entry[2]: <maven>/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar sources <maven>
+app.test entry[3]: <maven>/org/junit/jupiter/junit-jupiter/5.13.4/junit-jupiter-5.13.4.jar sources <maven>
+app.test entry[4]: <maven>/org/junit/jupiter/junit-jupiter-api/5.13.4/junit-jupiter-api-5.13.4.jar sources <maven>
+app.test entry[5]: <maven>/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar sources <maven>
+app.test entry[6]: <maven>/org/junit/platform/junit-platform-commons/1.13.4/junit-platform-commons-1.13.4.jar sources <maven>
+app.test entry[7]: <maven>/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar sources <maven>
+app.test entry[8]: <maven>/org/junit/jupiter/junit-jupiter-params/5.13.4/junit-jupiter-params-5.13.4.jar sources <maven>
+app.test entry[9]: <maven>/org/junit/jupiter/junit-jupiter-engine/5.13.4/junit-jupiter-engine-5.13.4.jar sources <maven>
+app.test entry[10]: <maven>/org/junit/platform/junit-platform-engine/1.13.4/junit-platform-engine-1.13.4.jar sources <maven>
+app.test add-exports: none
+app.test add-reads: none
+app.test processor path: -
+app.test processor: -
+app.test processor option: -

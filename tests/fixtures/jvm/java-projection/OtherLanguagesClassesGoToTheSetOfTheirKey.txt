@@ -1,0 +1,18 @@
+App.main: project of App:main in App at <root>/Upper test False
+App.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+App.main root[0]: <root>/Upper/src/main/java includes [] excludes []
+App.main entry: none
+App.main add-exports: none
+App.main add-reads: none
+App.main processor path: -
+App.main processor: -
+App.main processor option: -
+app.main~<1>: project of app:main in app at <root>/lower test False
+app.main~<1> compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+app.main~<1> root[0]: <root>/lower/src/main/java includes [] excludes []
+app.main~<1> entry[0]: <root>/kotlin-classes sources -
+app.main~<1> add-exports: none
+app.main~<1> add-reads: none
+app.main~<1> processor path: -
+app.main~<1> processor: -
+app.main~<1> processor option: -

@@ -139,13 +139,15 @@ public sealed class JvmRuntimeFoundationTests
             "service",
             "service",
             root,
-            [],
-            new JvmClasspath(["app.jar", "library.jar"], [], ["app.jar", "library.jar"]),
             toolchain,
             toolchain,
             toolchain,
             ["run"],
-            [new JvmMainClass("example.Service", string.Empty)]) { Key = TestKeys.Module("service") };
+            [new JvmMainClass("example.Service", string.Empty)])
+        {
+            Key = TestKeys.Module("service"),
+            SourceSets = [HandModels.MainSet("service", compile: ["app.jar", "library.jar"], runtime: ["app.jar", "library.jar"])],
+        };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [module]);
         JvmLaunchConfiguration configuration = new()
         {
@@ -156,7 +158,7 @@ public sealed class JvmRuntimeFoundationTests
             Arguments = ["--port=0"],
             Environment = new Dictionary<string, string>(StringComparer.Ordinal) { ["MODE"] = "test" },
         };
-        ProcessStartInfo start = new JvmLaunch(adapter: new DirectJvmLaunchAdapter()).Command(snapshot, configuration);
+        ProcessStartInfo start = new DirectJvmLaunchAdapter().Command(snapshot, configuration);
         Assert.Equal(Path.Combine(javaHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), start.FileName);
         Assert.Equal(
             ["-Dspring.profiles.active=local", "-cp", "app.jar" + Path.PathSeparator + "library.jar", "example.Service", "--port=0"],
@@ -203,7 +205,7 @@ public sealed class JvmRuntimeFoundationTests
             JvmToolchain chosen = new(jdk, 21, null);
             WorkspaceSnapshot snapshot = Snapshot(root) with
             {
-                Modules = [new JvmModule(".", "app", root, [], new JvmClasspath([], [], []), chosen, chosen, chosen, ["compile"], [new JvmMainClass("example.Main", string.Empty)]) { Key = TestKeys.Module(".") }],
+                Modules = [new JvmModule(".", "app", root, chosen, chosen, chosen, ["compile"], [new JvmMainClass("example.Main", string.Empty)]) { Key = TestKeys.Module(".") }],
             };
             Assert.All(snapshot.Modules, module => Assert.Equal(jdk, module.RuntimeToolchain.Home));
 
@@ -516,8 +518,11 @@ public sealed class JvmRuntimeFoundationTests
         try
         {
             JvmToolchain toolchain = new(null, 21, null);
-            JvmModule module = new("app", "app", moduleRoot, [], new JvmClasspath([], [], [Path.Combine(moduleRoot, "target", "classes")]),
-                toolchain, toolchain, toolchain, ["compile"], [new JvmMainClass("example.Main", string.Empty)]) { Key = TestKeys.Module("app") };
+            JvmModule module = new("app", "app", moduleRoot, toolchain, toolchain, toolchain, ["compile"], [new JvmMainClass("example.Main", string.Empty)])
+            {
+                Key = TestKeys.Module("app"),
+                SourceSets = [HandModels.MainSet("app", runtime: [Path.Combine(moduleRoot, "target", "classes")], output: Path.Combine(moduleRoot, "target", "classes"))],
+            };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), toolchain, [module]);
             RecordingRunner runner = new(exitCode: 1, stderr: "App.java:6: error: incompatible types");
             JvmLaunchConfiguration configuration = new() { Name = "Run", Module = "app", MainClass = "example.Main" };
@@ -659,7 +664,7 @@ public sealed class JvmRuntimeFoundationTests
     private static WorkspaceSnapshot Snapshot(string root)
     {
         JvmToolchain toolchain = new(null, null, null);
-        JvmModule module = new("app", "app", root, [], new JvmClasspath("", "", ""), toolchain, toolchain, toolchain, ["test"], []) { Key = TestKeys.Module("app") };
+        JvmModule module = new("app", "app", root, toolchain, toolchain, toolchain, ["test"], []) { Key = TestKeys.Module("app") };
         return new WorkspaceSnapshot(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), toolchain, [module]);
     }
 

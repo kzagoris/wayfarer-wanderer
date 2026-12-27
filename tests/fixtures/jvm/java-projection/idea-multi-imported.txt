@@ -1,0 +1,18 @@
+app.main: project of app:main in app at <root>/app test False
+app.main compiler: JDK <jdk> level 17 release True preview False parameters False encoding UTF-8 modular False
+app.main root[0]: <root>/app/src includes [] excludes []
+app.main entry[0]: project core.main sources -
+app.main add-exports: none
+app.main add-reads: none
+app.main processor path: -
+app.main processor: -
+app.main processor option: -
+core.main: project of core:main in core at <root>/core test False
+core.main compiler: JDK <jdk> level 17 release True preview False parameters False encoding UTF-8 modular False
+core.main root[0]: <root>/core/src includes [] excludes []
+core.main entry: none
+core.main add-exports: none
+core.main add-reads: none
+core.main processor path: -
+core.main processor: -
+core.main processor option: -

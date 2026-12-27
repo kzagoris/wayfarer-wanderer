@@ -330,6 +330,33 @@ public sealed partial class LinkedWorkTests
         await two;
     }
 
+    /// <summary>A program that was ended has its exit code before it is gone, and may have its folder open until then. The close waits for the program and for what it started, run or debugged.</summary>
+    [AvaloniaTheory]
+    [InlineData("server", false)]
+    [InlineData("server-child", false)]
+    [InlineData("server", true)]
+    [InlineData("server-child", true)]
+    public async Task ACloseWaitsUntilWhatItEndedHasLetGoOfItsFolder(string dying, bool isDebugged)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows keeps a folder that a program runs in.");
+        await OpenRealAsync("server");
+        Task asked = isDebugged ? Session.DebugAsync(Real("server", child: true), new Dictionary<string, int[]>()) : Session.RunAsync(Real("server", child: true), Cancel);
+        int[] pids = [await PidAsync("server"), await PidAsync("server-child")];
+        using DyingProcess held = new(pids[dying == "server" ? 0 : 1]);
+        await held.Attached;
+        Task closing = Session.DisposeAsync().AsTask();
+        await Wait.UntilAsync(() => held.IsDying, "the program to be ended");
+        Assert.False(Lives(pids[dying == "server" ? 0 : 1]));
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "a close that does not wait has ended by then");
+        bool isEarly = closing.IsCompleted;
+        held.LetGo();
+        await Wait.ForTaskAsync(closing, TimeSpan.FromSeconds(20));
+        Assert.False(isEarly, "The close was over while a program it ended was not gone yet.");
+        Assert.DoesNotContain(pids, Lives);
+        Directory.Delete(In("server"), recursive: true);
+        await Record.ExceptionAsync(() => asked);
+    }
+
     [AvaloniaTheory]
     [InlineData("conflict")]
     [InlineData("unlinked")]

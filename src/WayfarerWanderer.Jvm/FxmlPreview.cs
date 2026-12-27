@@ -43,7 +43,7 @@ public static class FxmlPreviewer
     [
         .. JvmPreviewers.OwnRoots(set),
         .. (JvmTarget.SetOf(module, "main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
-        .. (JvmTarget.SetOf(module, "main")?.Roots ?? (module.SourceSets.Count == 0 ? module.SourceRoots : [])).Where(root => root.Kind == JvmSourceKind.MainResources).Select(root => root.Path),
+        .. (JvmTarget.SetOf(module, "main")?.Roots ?? []).Where(root => root.Kind == JvmSourceKind.MainResources).Select(root => root.Path),
     ];
 
     /// <summary>The previewer's jar beside the app (<c>fxml-previewer/fxml-previewer.jar</c>), else under the repository's
@@ -79,10 +79,14 @@ public static class JvmPreviewers
         return (ChildProcesses.Command(java, [.. HelperFolders.JvmOptions(), .. options, "-cp", path, mainClass], module.Root), null);
     }
 
-    /// <summary>A set's outputs and what it runs on, those of the module's main set for none.</summary>
-    private static (IReadOnlyList<string> Outputs, IReadOnlyList<string> Classpath) Classpath(JvmModule module, JvmSourceSet? set) => set is { Key.Name: not "main" }
-        ? (set.Outputs, [.. set.RuntimeClasspath.Select(entry => entry.Path)])
-        : (JvmTarget.SetOf(module, "main")?.Outputs ?? [], module.Classpath.Runtime.Count > 0 ? module.Classpath.Runtime : module.Classpath.Compile);
+    /// <summary>A set's outputs and what it runs on, those of the module's main set for none; for that one what it is compiled with where the build resolved nothing it runs on.</summary>
+    private static (IReadOnlyList<string> Outputs, IReadOnlyList<string> Classpath) Classpath(JvmModule module, JvmSourceSet? set)
+    {
+        static IReadOnlyList<string> Paths(IReadOnlyList<JvmClasspathEntry> entries) => [.. entries.Select(entry => entry.Path)];
+        if (set is { Key.Name: not "main" }) return (set.Outputs, Paths(set.RuntimeClasspath));
+        return JvmTarget.SetOf(module, "main") is { } main ? (main.Outputs, Paths(main.RuntimeClasspath.Count > 0 ? main.RuntimeClasspath : main.CompileClasspath))
+            : ([], []);
+    }
 
     /// <summary>The files and folders a previewer for a module's set has on its class path beside its own jar.</summary>
     public static IReadOnlyList<string> Files(JvmModule module, JvmSourceSet? set)

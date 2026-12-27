@@ -1,0 +1,18 @@
+a.main: project of a:main in a at <root>/a test False
+a.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+a.main root[0]: <root>/a/src/main/java includes [] excludes []
+a.main entry: none
+a.main add-exports: none
+a.main add-reads: none
+a.main processor path: -
+a.main processor: -
+a.main processor option: -
+c.main: project of c:main in c at <root>/c test False
+c.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+c.main root[0]: <root>/c/src/main/java includes [] excludes []
+c.main entry[0]: project a.main sources -
+c.main add-exports: none
+c.main add-reads: none
+c.main processor path: -
+c.main processor: -
+c.main processor option: -

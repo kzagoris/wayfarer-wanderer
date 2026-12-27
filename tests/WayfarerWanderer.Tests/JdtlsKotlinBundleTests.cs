@@ -258,7 +258,7 @@ public sealed class JdtlsKotlinBundleTests
             WorkspaceTrust.Trust(root);
             JvmToolchain none = new(null, null, null);
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, pom, none,
-                [new(".", "generated", root, [], new JvmClasspath([], [], []), none, none, none, [], [])
+                [new(".", "generated", root, none, none, none, [], [])
                 {
                     Key = TestKeys.Module("."),
                     SourceSets = [new(".:main", "main", false, [new(Path.Combine(root, "src", "main", "java"), JvmSourceKind.MainJava)],
@@ -312,7 +312,7 @@ public sealed class JdtlsKotlinBundleTests
             string newer = Path.Combine(folder, "lombok-1.18.39-4050.jar"), older = Path.Combine(folder, "lombok-1.18.9.jar");
             JvmToolchain none = new(null, null, null);
             WorkspaceSnapshot With(params string[] compile) => new(1, folder, JvmBuildSystem.Maven, "pom.xml", none,
-                [new("app", "app", folder, [], new JvmClasspath(compile, [], []), none, none, none, [], []) { Key = TestKeys.Module("app") }]);
+                [new("app", "app", folder, none, none, none, [], []) { Key = TestKeys.Module("app"), SourceSets = [HandModels.MainSet("app", compile: compile)] }]);
 
             Assert.Null(JdtlsLombok.Jar(null, [newer]));
             Assert.Null(JdtlsLombok.Jar(With(binding), [newer]));

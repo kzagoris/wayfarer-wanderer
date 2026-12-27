@@ -44,7 +44,7 @@ public sealed class WorkspaceQueryTests : IDisposable
         };
 
     private JvmModule Module(string id, string folder, JvmSourceSet[] sets, JvmCompilation[]? compilations = null, string? problem = null) =>
-        new(id, id, At(folder), [], new JvmClasspath([], [], []), None, None, None, [], []) { Key = ModuleKey(id), SourceSets = sets, Compilations = compilations ?? [], Problem = problem };
+        new(id, id, At(folder), None, None, None, [], []) { Key = ModuleKey(id), SourceSets = sets, Compilations = compilations ?? [], Problem = problem };
 
     private WorkspaceSnapshot Snapshot(params JvmModule[] modules) => new(1, root, JvmBuildSystem.Gradle, At("settings.gradle"), None, modules);
 

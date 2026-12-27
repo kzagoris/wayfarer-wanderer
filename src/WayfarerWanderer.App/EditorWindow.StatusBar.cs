@@ -415,10 +415,11 @@ public sealed partial class EditorWindow
     internal void LanguageServerChanged()
     {
         ShowLanguage();
+        // First, as it lets every kept outline go: the one asked for next is of the server as it is now.
+        SignpostsWhenServerChanged();
         OutlineWhenUnseen();
         HintsWhenServerChanged();
         UsagesWhenServerChanged();
-        SignpostsWhenServerChanged();
         LightBulbWhenServerChanged();
         FoldsWhenModelChanged();
         FollowActionButtons();

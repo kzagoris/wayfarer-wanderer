@@ -75,7 +75,7 @@ public sealed partial class LinkedJavaServerTests : IAsyncDisposable
                 Outputs = [Path.Combine(module.Root, "target", "classes")], CompileClasspath = uses, RuntimeClasspath = uses, Compiler = new JvmCompilerSettings { Release = made.Level },
             };
             if (made.Kotlin) set = set with { Roots = [.. set.Roots, new JvmSourceRoot(Path.Combine(module.Root, "kotlin"), JvmSourceKind.MainKotlin)] };
-            return new(module.Id, made.Label ?? module.Name, module.Root, [.. set.Roots], new JvmClasspath([], [], []), made.On ?? Jdk, made.On ?? Jdk, made.On ?? Jdk, [], []) { Key = module.Key, SourceSets = [set] };
+            return new(module.Id, made.Label ?? module.Name, module.Root, made.On ?? Jdk, made.On ?? Jdk, made.On ?? Jdk, [], []) { Key = module.Key, SourceSets = [set] };
         }
     }
 

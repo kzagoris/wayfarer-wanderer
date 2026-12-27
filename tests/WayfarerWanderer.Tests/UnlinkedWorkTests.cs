@@ -49,7 +49,7 @@ public sealed partial class UnlinkedWorkTests : IAsyncDisposable
                     return new($"{id}:{name}", name, name == "test", [new(Path.Combine(at, "src", name, "java"), name == "test" ? JvmSourceKind.TestJava : JvmSourceKind.MainJava)],
                         [Path.Combine(at, "out", name)], path[1..], path) { Key = TestKeys.Set($"{id}:{name}") };
                 }
-                return new(id, id, at, [], new JvmClasspath([], [], []), jdk, jdk, jdk, ["classes", "test"], [new JvmMainClass("demo.App", "")])
+                return new(id, id, at, jdk, jdk, jdk, ["classes", "test"], [new JvmMainClass("demo.App", "")])
                 {
                     Key = TestKeys.Module(id),
                     SourceSets = [Set("main", uses), Set("test", [$"{id}:main", .. uses])],

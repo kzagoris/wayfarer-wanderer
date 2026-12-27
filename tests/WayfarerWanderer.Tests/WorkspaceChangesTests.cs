@@ -29,7 +29,7 @@ public sealed class WorkspaceChangesTests(ITestOutputHelper said)
         // The walk goes all the way down.
         Assert.Contains((typeof(JvmKotlinPluginOption), "Value"), reached);
         Assert.Contains((typeof(JvmOptionSource), "Overrides"), reached);
-        Assert.Contains((typeof(JvmModule), "classpath"), reached);
+        Assert.Contains((typeof(JvmModule), "sets"), reached);
         Assert.All(Fields.Values.Where(field => field.Role == WorkspaceFieldRole.Derived), field =>
         {
             Assert.NotEmpty(field.From);
@@ -181,8 +181,7 @@ public sealed class WorkspaceChangesTests(ITestOutputHelper said)
     {
         foreach (WorkspaceField field in WorkspaceFields.All.Where(field => field.Of == record.GetType() && field.Role != WorkspaceFieldRole.Derived))
         {
-            // Derived there: of the sets, and of the compilation, whose own fields are changed.
-            if (record is JvmModule { SourceSets.Count: > 0 } && field.Name is "SourceRoots" or "Classpath") continue;
+            // Derived there of the compilation, whose own fields are changed.
             if (record is JvmSourceSet { Compile: not null } && field.Name is "Compiler" or "Jdk" && !path.Contains("Platforms", StringComparison.Ordinal)) continue;
             PropertyInfo property = field.Of.GetProperty(field.Name, Members)!;
             if (property.GetValue(record) is not { } value) continue;
@@ -369,7 +368,7 @@ public sealed class WorkspaceChangesTests(ITestOutputHelper said)
     private static JvmModule Module(string name, JvmClasspathEntry[]? compile = null, JvmClasspathEntry[]? runtime = null, JvmCompilerSettings? options = null)
     {
         JvmCompilation own = new(new(ModuleKey(name), "compileJava"), "java", "jvm", false, [MainOf(name)]) { Options = options ?? new() { Release = 21, Arguments = ["-g"] } };
-        return new(name, name, Path.Combine(Folder, name), [], new([], [], []), Java, Java, Java, ["build"], [])
+        return new(name, name, Path.Combine(Folder, name), Java, Java, Java, ["build"], [])
         {
             Key = ModuleKey(name), Compilations = [own],
             SourceSets = [new(name + ":main", "main", false, [new(Path.Combine(Folder, name, "src"), JvmSourceKind.MainJava)], [Classes(name)], compile ?? [], runtime ?? []) { Key = MainOf(name), Compile = own.Key }],

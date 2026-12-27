@@ -25,7 +25,7 @@ public class ProjectStructureDialogTests
             {
                 string folder = Directory.CreateDirectory(Path.Combine(root, at)).FullName;
                 File.Copy(Path.Combine(WorkspaceImportTests.FixtureFolder("idea/multi"), "core", "core.iml"), Path.Combine(folder, "util.iml"));
-                return new JvmModule(at + "/util.iml", "util", folder, [], new JvmClasspath([], [], []), none, none, none, [], []) { Key = TestKeys.Module(at) };
+                return new JvmModule(at + "/util.iml", "util", folder, none, none, none, [], []) { Key = TestKeys.Module(at) };
             })];
             ProjectStructureDialog dialog = new(root, new WorkspaceSnapshot(1, root, JvmBuildSystem.Idea, Path.Combine(root, ".idea", "modules.xml"), none, modules));
             dialog.Choose = (_, _, items, _) =>

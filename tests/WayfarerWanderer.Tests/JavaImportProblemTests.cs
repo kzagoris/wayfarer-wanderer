@@ -12,7 +12,7 @@ public sealed class JavaImportProblemTests
     public void AProblemBearsOnItsOwnModulesFilesAndOneOfTheWholeProjectOnAll()
     {
         string linked = Path.Combine(Path.GetTempPath(), "shared-sources");
-        WorkspaceSnapshot snapshot = Snapshot(Module("app") with { SourceRoots = [new(linked, JvmSourceKind.MainJava)] }, Module("other"));
+        WorkspaceSnapshot snapshot = Snapshot(Module("app") with { SourceSets = [HandModels.MainSet("app", [new(linked, JvmSourceKind.MainJava)])] }, Module("other"));
         string app = Path.Combine(root, "app", "src", "Application.java"), other = Path.Combine(root, "other", "src", "Other.java");
         JavaImportProblem own = new(Path.Combine(root, "app"), "One module.", "One module."), all = new(null, "All of it.", "All of it.");
         Assert.Same(own, JavaImportProblem.For(snapshot, [own], app));
@@ -55,7 +55,8 @@ public sealed class JavaImportProblemTests
     private JvmModule Module(string name)
     {
         JvmToolchain jdk = new(null, 27, null);
-        return new(name, name, Path.Combine(root, name), [new(Path.Combine(root, name, "src"), JvmSourceKind.MainJava)], new([], [], []), jdk, jdk, jdk, [], []) { Key = TestKeys.Module(name) };
+        return new(name, name, Path.Combine(root, name), jdk, jdk, jdk, [], [])
+            { Key = TestKeys.Module(name), SourceSets = [HandModels.MainSet(name, [new(Path.Combine(root, name, "src"), JvmSourceKind.MainJava)])] };
     }
 
     private WorkspaceSnapshot Snapshot(params JvmModule[] modules) =>

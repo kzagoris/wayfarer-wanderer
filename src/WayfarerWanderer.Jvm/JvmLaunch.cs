@@ -89,17 +89,6 @@ public interface IJvmLaunchAdapter
         Func<WorkspaceSnapshot?>? now, CancellationToken cancellationToken);
 }
 
-/// <summary>Commands of a configuration that is not resolved yet.</summary>
-public static class JvmLaunchAdapters
-{
-    /// <summary>The command of what the configuration names in <paramref name="snapshot"/> (<see cref="JvmTarget.Resolve"/>).</summary>
-    public static ProcessStartInfo Command(this IJvmLaunchAdapter adapter, WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
-    {
-        ArgumentNullException.ThrowIfNull(adapter);
-        return adapter.Command(JvmTarget.Resolve(snapshot, configuration), configuration);
-    }
-}
-
 public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
 {
     /// <summary>The JDK environment a named JDK resolves through; the app's by default, a test's own when set.</summary>
@@ -486,9 +475,6 @@ public sealed class JvmLaunch
         // The JDK a launch is checked against is the one it runs on: the default adapter resolves through the same table.
         this.adapter = adapter ?? new WrapperJvmLaunchAdapter { Jdks = this.environment };
     }
-
-    public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration) =>
-        adapter.Command(snapshot, configuration);
 
     /// <summary>Whether what a configuration was resolved to is Wayfarer's own <c>java</c>, made of the snapshot, and not a run of the build tool: the
     /// process started is then the program's JVM.</summary>

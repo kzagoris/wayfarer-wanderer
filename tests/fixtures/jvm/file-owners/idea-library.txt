@@ -1,0 +1,25 @@
+../elsewhere/Asked.java | of - set - | shown - | before the answers - | run - | output False
+.gradle/asked.properties | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+.gradle/demo/Asked.java | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+.gradle/demo/Asked.kt | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+.idea/libraries/demo.xml | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+.idea/misc.xml | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+Library.iml | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+asked.properties | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+build/asked.properties | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+build/demo/Asked.java | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+build/demo/Asked.kt | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+demo/Asked.java | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+demo/Asked.kt | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+lib/demo.jar | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+out/production/Library/asked.properties | of Library set - | shown Library:main | before the answers Library:main | run - | output True
+out/production/Library/demo/Asked.java | of Library set - | shown Library:main | before the answers Library:main | run - | output True
+out/production/Library/demo/Asked.kt | of Library set - | shown Library:main | before the answers Library:main | run - | output True
+src/Main.java | of Library set main | shown Library:main | before the answers Library:main | run Library:main | output False
+src/asked.properties | of Library set main | shown Library:main | before the answers Library:main | run Library:main | output False
+src/demo/Asked.java | of Library set main | shown Library:main | before the answers Library:main | run Library:main | output False
+src/demo/Asked.kt | of Library set main | shown Library:main | before the answers Library:main | run Library:main | output False
+target/asked.properties | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+target/demo/Asked.java | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+target/demo/Asked.kt | of Library set - | shown Library:main | before the answers Library:main | run - | output False
+Library uses COMPILE library demo.jar

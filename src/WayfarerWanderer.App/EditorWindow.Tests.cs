@@ -162,7 +162,7 @@ public sealed partial class EditorWindow
         // Results name a module by its id: of a file of one of two modules of an id none is known. Of a file that several sets have, the first of them it ran in.
         bool Known(JvmModule module) => owners.Snapshot.Only(module.Id) is not null;
         return owners is not { All.Count: > 0 } ? owners?.Module is { } around && !Known(around) ? null : Of(owners?.Module?.Id, null)
-            : owners.All.Where(owner => Known(owner.Module)).Select(owner => Of(owner.Module.Id, owner.Set?.Key.Name)).FirstOrDefault(outcome => outcome is not null);
+            : owners.All.Where(owner => Known(owner.Module)).Select(owner => Of(owner.Module.Id, owner.Set.Key.Name)).FirstOrDefault(outcome => outcome is not null);
 
         TestOutcome? Of(string? module, string? set) => mark.Kind switch
         {
@@ -302,8 +302,8 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Whether a module has a set of tests with code, whatever it is called.</summary>
-    internal static bool HasTests(JvmModule module) => module.SourceSets.Count == 0 ? module.SourceRoots.Any(root => SourceScan.HoldsTests(module, null, root.Kind))
-        : module.SourceSets.Any(set => set.IsTest && set.Roots.Any(root => root.Kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources)));
+    internal static bool HasTests(JvmModule module) =>
+        module.SourceSets.Any(set => set.IsTest && set.Roots.Any(root => root.Kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources)));
 
     private static TestCaretTarget TargetForMark(WorkspaceSnapshot snapshot, RunMark mark) => TargetForMark(snapshot, mark.Kind, mark.ClassName, mark.MethodName, mark.Path);
 
@@ -322,7 +322,7 @@ public sealed partial class EditorWindow
         {
             return CannotRun(owners.WhyNotRun ?? $"{Path.GetFileName(path)} is in no module of this project.", label);
         }
-        string id = owner.Module.Id, set = owner.Set?.Name ?? string.Empty;
+        string id = owner.Module.Id, set = owner.Set?.Key.Name ?? string.Empty;
         return kind == RunMarkKind.Main ? new TestCaretTarget(null, className, id, label) { SourceSet = set }
             : new TestCaretTarget(new TestSelector(snapshot.BuildSystem, id, className, kind == RunMarkKind.TestMethod ? methodName : null) { SourceSet = set }, null, id, label);
     }
@@ -399,7 +399,7 @@ public sealed partial class EditorWindow
                 return (OfModule(snapshot, module), true);
             }
             module = root.Module;
-            if (SourceScan.HoldsTests(module, root.Set, kind) && kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources))
+            if (root.Set.IsTest && kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources))
             {
                 TestSelector tests = root.Package.Length == 0 ? new TestSelector(snapshot.BuildSystem, module.Id, string.Empty) : TestSelector.ForPackage(snapshot.BuildSystem, module.Id, root.Package);
                 // The usual set's are the usual task's; another set's are its own.

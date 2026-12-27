@@ -42,7 +42,7 @@ internal static class EffectiveContexts
             // The module's own views, which run, test and the language servers still read.
             to.List($"{of} module root", module.SourceRoots, root => $"{root.Kind} {to.At(root.Path)}");
             to.List($"{of} module compile", module.Classpath.Compile, to.At);
-            to.List($"{of} module test", module.Classpath.Test, to.At);
+            to.List($"{of} module test", (module.SourceSet("test") ?? module.SourceSets.FirstOrDefault(set => set.IsTest))?.RuntimeClasspath.Select(entry => entry.Path).ToArray() ?? [], to.At);
             to.List($"{of} module runtime", module.Classpath.Runtime, to.At);
             foreach (JvmCompilation compilation in module.Compilations) Compilation(to, module, compilation);
             if (module.Platforms is { } platforms) Platforms(to, module, platforms);

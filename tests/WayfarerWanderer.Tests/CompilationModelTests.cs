@@ -60,8 +60,8 @@ public sealed class CompilationModelTests
         Assert.Equal(17, none.Compiler!.Release);
     }
 
-    /// <summary>A module's folders and classpaths are its sets', in their order, in a copy with other sets too. One of which no set is
-    /// known has those it is given.</summary>
+    /// <summary>A module's folders and classpaths are its sets', in their order, in a copy with other sets too: a folder that two sets have is there
+    /// twice, and a module without sets has none.</summary>
     [Fact]
     public void AModulesFoldersAndClasspathsAreItsSets()
     {
@@ -69,19 +69,26 @@ public sealed class CompilationModelTests
         JvmSourceSet Set(string name, bool test) => new($"app:{name}", name, test, [new(name + "/java", test ? JvmSourceKind.TestJava : JvmSourceKind.MainJava)], [name], [At(name + "-compile.jar")], [At(name), At(name + "-run.jar")])
             { Key = TestKeys.Set($"app:{name}") };
         JvmToolchain jdk = new(null, null, null);
-        JvmModule bare = new("app", "app", Work, [new("given", JvmSourceKind.MainJava)], new JvmClasspath(["given.jar"], [], []), jdk, jdk, jdk, [], []) { Key = TestKeys.Module("app"), SourceSets = [] };
-        Assert.Equal(("given", "given.jar"), (Assert.Single(bare.SourceRoots).Path, Assert.Single(bare.Classpath.Compile)));
+        JvmModule bare = new("app", "app", Work, jdk, jdk, jdk, [], []) { Key = TestKeys.Module("app") };
+        void HasNone(JvmModule none)
+        {
+            Assert.Empty(none.SourceRoots);
+            Assert.Empty(none.Classpath.Compile.Concat(none.Classpath.Runtime));
+        }
+        HasNone(bare);
 
         JvmModule module = bare with { SourceSets = [Set("extra", false), Set("main", false), Set("slow", true)] };
         Assert.Equal(["extra/java", "main/java", "slow/java"], module.SourceRoots.Select(source => source.Path));
         Assert.Equal(["main-compile.jar"], module.Classpath.Compile);
         Assert.Equal(["main", "main-run.jar"], module.Classpath.Runtime);
-        // The set called test, else the first of tests.
-        Assert.Equal(["slow", "slow-run.jar"], module.Classpath.Test);
-        Assert.Equal(["test", "test-run.jar"], (module with { SourceSets = [.. module.SourceSets, Set("test", true)] }).Classpath.Test);
-        Assert.Equal(module.SourceRoots, (module with { SourceRoots = [], Name = "other" }).SourceRoots);
-        // With no sets again, what it was given.
-        Assert.Equal("given", Assert.Single((module with { SourceSets = [] }).SourceRoots).Path);
+        // A set of tests has its own, whatever it is called.
+        Assert.Equal(["slow", "slow-run.jar"], module.SourceSet("slow")!.RuntimeClasspath.Select(entry => entry.Path));
+        Assert.Null(module.SourceSet("test"));
+        Assert.Equal(["test", "test-run.jar"], (module with { SourceSets = [.. module.SourceSets, Set("test", true)] }).SourceSet("test")!.RuntimeClasspath.Select(entry => entry.Path));
+        Assert.Equal(module.SourceRoots, (module with { Name = "other" }).SourceRoots);
+        Assert.Equal(["extra/java", "main/java", "extra/java"], (module with { SourceSets = [module.SourceSets[0], module.SourceSets[1], Set("slow", true) with { Roots = module.SourceSets[0].Roots }] }).SourceRoots.Select(source => source.Path));
+        // With no sets again, none.
+        HasNone(module with { SourceSets = [] });
     }
 
     /// <summary>However a copy changes the sets or the compilations, and in whichever order it gives them, what is read is whole: no set

@@ -452,8 +452,8 @@ public sealed class FormPreviewPaneTests : IDisposable
             string uiSrc = Path.Combine(root, "src", "ui");
             string coreSrc = Path.Combine(root, "src", "core");
             JvmToolchain tc = new(null, 17, null);
-            JvmModule core = new("core", "core", modulesDir, [new JvmSourceRoot(coreSrc, JvmSourceKind.MainJava)], new JvmClasspath([], [], []), tc, tc, tc, [], []) { Key = TestKeys.Module("core") };
-            JvmModule ui = new("ui", "ui", modulesDir, [new JvmSourceRoot(uiSrc, JvmSourceKind.MainJava)], new JvmClasspath([], [], []), tc, tc, tc, [], []) { Key = TestKeys.Module("ui") };
+            JvmModule core = new("core", "core", modulesDir, tc, tc, tc, [], []) { Key = TestKeys.Module("core"), SourceSets = [HandModels.MainSet("core", [new JvmSourceRoot(coreSrc, JvmSourceKind.MainJava)])] };
+            JvmModule ui = new("ui", "ui", modulesDir, tc, tc, tc, [], []) { Key = TestKeys.Module("ui"), SourceSets = [HandModels.MainSet("ui", [new JvmSourceRoot(uiSrc, JvmSourceKind.MainJava)])] };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, Path.Combine(modulesDir, "ui.iml"), tc, [core, ui]);
             Assert.Equal("ui", EditorWindow.FormModuleOf(snapshot, Path.Combine(uiSrc, "Main.form"))?.Id);
 

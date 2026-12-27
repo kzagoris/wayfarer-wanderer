@@ -202,7 +202,8 @@ public sealed class FileOwnerTests : IDisposable
         string loose = Write("loose/Main.java");
         WorkspaceSnapshot twice = Of([.. new[] { "a", "b" }.Select(id => One(id, id) with { MainClasses = [new JvmMainClass("demo.Loose", loose)] })]);
         Assert.Null(EditorWindow.LaunchOfFile(twice, loose));
-        Assert.Equal("a", EditorWindow.LaunchOfFile(Of(twice.Modules[0]), loose)?.Module);
+        // Nor of the one module that lists it: an import lists the mains of its sets' folders alone (WorkspaceImportTests.AMainInALinkedSourceFolderIsItsSets).
+        Assert.Null(EditorWindow.LaunchOfFile(Of(twice.Modules[0]), loose));
     }
 
     /// <summary>A report that two modules match alike is neither's.</summary>

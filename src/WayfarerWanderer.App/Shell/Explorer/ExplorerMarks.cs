@@ -71,13 +71,13 @@ internal sealed class ExplorerMarks
         return !changes.ConcernsAll && (changes.Owner & (WorkspaceOwnerChanges.Health | WorkspaceOwnerChanges.Labels)) == 0
             && Are(changes.Modules) && Are(changes.SourceSets) && Are(changes.Compilations) && Are(changes.Platforms) && Are(changes.PlatformSourceSets) && Are(changes.PlatformCompilations)
             // Marks are of a few settings and classpaths too. No module or set came, went or moved, so they stand side by side.
-            && before.Modules.Zip(after.Modules).All(pair => Rest(pair.First, after.BuildSystem).SequenceEqual(Rest(pair.Second, after.BuildSystem)));
+            && before.Modules.Zip(after.Modules).All(pair => Rest(pair.First).SequenceEqual(Rest(pair.Second)));
 
         static bool Are<TKey>(WorkspacePartChanges<TKey> parts) where TKey : notnull =>
             parts.Added.Count + parts.Removed.Count + parts.Reordered.Count == 0 && parts.Changed.All(part => (part.Kinds & ~Unmarked) == 0);
 
-        static IEnumerable<string> Rest(JvmModule module, JvmBuildSystem system) => module.SourceSets.Count == 0 ? module.Classpath.Runtime.Take(system == JvmBuildSystem.Idea ? 1 : 0)
-            : module.SourceSets.SelectMany(set => JvmFileOwners.GeneratedFolders(module, set).Prepend(set.IsTest ? "test" : "main"));
+        static IEnumerable<string> Rest(JvmModule module) =>
+            module.SourceSets.SelectMany(set => JvmFileOwners.GeneratedFolders(module, set).Prepend(set.IsTest ? "test" : "main"));
     }
 
     /// <summary>The import's folders, by canonical path.</summary>
@@ -107,11 +107,6 @@ internal sealed class ExplorerMarks
                 {
                     output.Add(snapshot.OutputRoot);
                 }
-                // A module made by hand may have no sets to say where it is compiled to.
-                if (module.SourceSets.Count == 0 && module.Classpath.Runtime.FirstOrDefault() is { } classes)
-                {
-                    output.Add(classes);
-                }
             }
             else
             {
@@ -123,10 +118,10 @@ internal sealed class ExplorerMarks
             }
         }
         // A folder is what it is to a production main first, then to the other sets; one of sources before one of resources or generated ones.
-        IEnumerable<(JvmModule Module, JvmSourceSet? Set)> sets = modules.SelectMany(module => module.SourceSets.Count == 0 ? [(module, (JvmSourceSet?)null)]
-            : module.SourceSets.OrderBy(set => set.IsTest ? 2 : set.Key.Name == "main" ? 0 : 1).ThenBy(set => set.Key.Name, StringComparer.Ordinal).Select(set => (module, (JvmSourceSet?)set)));
-        foreach (((JvmModule module, JvmSourceSet? set), JvmSourceRoot source) in sets.SelectMany(of => (of.Set?.Roots ?? of.Module.SourceRoots).Select(root => (of, root)))
-            .OrderBy(one => one.of.Set is { IsTest: true }).ThenBy(one => one.root.Kind switch { JvmSourceKind.Generated => 2, JvmSourceKind.MainResources or JvmSourceKind.TestResources => 1, _ => 0 }).ToArray())
+        IEnumerable<(JvmModule Module, JvmSourceSet Set)> sets = modules.SelectMany(module =>
+            module.SourceSets.OrderBy(set => set.IsTest ? 2 : set.Key.Name == "main" ? 0 : 1).ThenBy(set => set.Key.Name, StringComparer.Ordinal).Select(set => (module, set)));
+        foreach ((_, JvmSourceRoot source) in sets.SelectMany(of => of.Set.Roots.Select(root => (of, root)))
+            .OrderBy(one => one.of.Set.IsTest).ThenBy(one => one.root.Kind switch { JvmSourceKind.Generated => 2, JvmSourceKind.MainResources or JvmSourceKind.TestResources => 1, _ => 0 }).ToArray())
         {
             cancel.ThrowIfCancellationRequested();
             string folder = PathNames.Canonical(source.Path);
@@ -136,14 +131,14 @@ internal sealed class ExplorerMarks
                 kept.Add(folder);
             }
         }
-        foreach ((JvmModule module, JvmSourceSet? set) in sets)
+        foreach ((JvmModule module, JvmSourceSet set) in sets)
         {
             cancel.ThrowIfCancellationRequested();
-            foreach (string generated in set is null ? [] : JvmFileOwners.GeneratedFolders(module, set))
+            foreach (string generated in JvmFileOwners.GeneratedFolders(module, set))
             {
                 marked.TryAdd(PathNames.Canonical(generated), new(JvmFolder.SourceRoot, Words(JvmSourceKind.Generated)));
             }
-            written.UnionWith(set?.Outputs ?? []);
+            written.UnionWith(set.Outputs);
         }
         foreach (string folder in written.Select(PathNames.Canonical).Order(PathNames.Comparer))
         {

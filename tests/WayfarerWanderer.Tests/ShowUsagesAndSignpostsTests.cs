@@ -330,6 +330,294 @@ public sealed class ShowUsagesAndSignpostsTests
         }
     }
 
+    /// <summary>The rows a pass sets move the text, which asks for a pass as a scroll does. That one has nothing new to count, so it
+    /// leaves the counts on their way alone: a slow server would else begin them again.</summary>
+    [AvaloniaFact]
+    public async Task APassWithNothingNewInSightLeavesTheCountsOnTheirWay()
+    {
+        TimeSpan delay = EditorWindow.SignpostDelay;
+        EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
+        try
+        {
+            await WithFilesAsync(async (window, files, asked) =>
+            {
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
+                Assert.True(window.CloseTab(window.ShownDocument!));
+                TaskCompletionSource held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                int references = 0;
+                TestLanguageSession.Install(window, Path.GetDirectoryName(files.Greeter)!, responder: async (method, request, _) =>
+                {
+                    if (method == "textDocument/references")
+                    {
+                        Interlocked.Increment(ref references);
+                        await held.Task;
+                    }
+                    return Answer(method, request, files, asked);
+                });
+                window.OpenSource(files.Greeter);
+                await Wait.UntilAsync(() => Volatile.Read(ref references) == 2 && Words(window).Contains("…"));
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "for the pass that the rows themselves ask for");
+                Assert.Equal(2, Volatile.Read(ref references));
+
+                // An edit is something new: both are asked for again.
+                window.Editor.Document.Edit([new TextEdit(0, 0, "// note\n")], window.Editor.Selections, window.Editor.Selections);
+                await Wait.UntilAsync(() => Volatile.Read(ref references) == 4);
+                held.SetResult();
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages") && !Words(window).Contains("…"));
+            });
+        }
+        finally
+        {
+            EditorWindow.SignpostDelay = delay;
+        }
+    }
+
+    /// <summary>An outline asked for before the server was ready may be empty and come after it is: kept, it would leave the file
+    /// without signposts until the next edit.</summary>
+    [AvaloniaFact]
+    public async Task AnOutlineAskedForBeforeTheServerWasReadyIsNotKeptAfterwards()
+    {
+        TimeSpan delay = EditorWindow.SignpostDelay;
+        EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(500);
+        try
+        {
+            await WithFilesAsync(async (window, files, asked) =>
+            {
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
+                Assert.True(window.CloseTab(window.ShownDocument!));
+                string folder = Path.GetDirectoryName(files.Greeter)!;
+                TaskCompletionSource held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                int early = 0;
+                TestLanguageSession.Install(window, folder, responder: async (method, request, _) =>
+                {
+                    if (method != "textDocument/documentSymbol") return Answer(method, request, files, asked);
+                    Interlocked.Increment(ref early);
+                    await held.Task;
+                    return JsonSerializer.SerializeToElement(Array.Empty<object>());
+                });
+                window.OpenSource(files.Greeter);
+                await Wait.UntilAsync(() => Volatile.Read(ref early) > 0);
+
+                TestLanguageSession.Install(window, folder, responder: (method, request, _) => Task.FromResult(Answer(method, request, files, asked)));
+                window.SignpostsWhenServerChanged();
+                held.SetResult();
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"), "the empty outline from before was kept");
+            });
+        }
+        finally
+        {
+            EditorWindow.SignpostDelay = delay;
+        }
+    }
+
+    /// <summary>A count the server did not give in time is asked for again: nothing else would, in a file left as it is.</summary>
+    [AvaloniaFact]
+    public async Task ACountThatTimedOutIsAskedForAgain()
+    {
+        TimeSpan delay = EditorWindow.SignpostDelay;
+        EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
+        try
+        {
+            await WithFilesAsync(async (window, files, asked) =>
+            {
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
+                Assert.True(window.CloseTab(window.ShownDocument!));
+                TaskCompletionSource late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool isLate = true;
+                TestLanguageSession.Install(window, Path.GetDirectoryName(files.Greeter)!, responder: async (method, request, _) =>
+                {
+                    if (method == "textDocument/references" && Volatile.Read(ref isLate))
+                    {
+                        await late.Task;
+                        throw new TimeoutException("The language server did not answer in time.");
+                    }
+                    return Answer(method, request, files, asked);
+                });
+                window.OpenSource(files.Greeter);
+                await Wait.UntilAsync(() => Words(window).Contains("…"));
+                // Past the passes that the rows themselves ask for, so only the time that ran out can bring another.
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "for the pass that the rows themselves ask for");
+                Volatile.Write(ref isLate, false);
+                late.SetResult();
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages") && !Words(window).Contains("…"), "a count that timed out was not asked for again");
+            });
+        }
+        finally
+        {
+            EditorWindow.SignpostDelay = delay;
+        }
+    }
+
+    /// <summary>A server that never answers in time is asked three times for what is in sight, then left alone until something
+    /// changes: an edit, the setting turned on again, or the server.</summary>
+    [AvaloniaFact]
+    public async Task AServerThatNeverAnswersInTimeIsAskedAFewTimesUntilSomethingChanges()
+    {
+        TimeSpan delay = EditorWindow.SignpostDelay;
+        EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
+        try
+        {
+            await WithFilesAsync(async (window, files, asked) =>
+            {
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
+                Assert.True(window.CloseTab(window.ShownDocument!));
+                string folder = Path.GetDirectoryName(files.Greeter)!;
+                int references = 0;
+                Install();
+                window.OpenSource(files.Greeter);
+                // The type and its method, three times each.
+                await AskedInAllAsync(6, "of the file opened");
+
+                window.Editor.Document.Edit([new TextEdit(0, 0, "// note\n")], window.Editor.Selections, window.Editor.Selections);
+                await AskedInAllAsync(12, "after an edit");
+
+                window.SettingsKept.Update(s => s with { ShowUsageCounts = false });
+                await Wait.UntilAsync(() => Words(window).Length == 0);
+                window.SettingsKept.Update(s => s with { ShowUsageCounts = true });
+                await AskedInAllAsync(18, "after the setting was turned on again");
+
+                Install();
+                window.SignpostsWhenServerChanged();
+                await AskedInAllAsync(24, "after the server changed");
+
+                async Task AskedInAllAsync(int times, string when)
+                {
+                    await Wait.UntilAsync(() => Volatile.Read(ref references) >= times, $"{when}: fewer than {times} requests");
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "for a request too many");
+                    Assert.Equal((when, times), (when, Volatile.Read(ref references)));
+                    Assert.Contains("…", Words(window));
+                }
+
+                void Install() => TestLanguageSession.Install(window, folder, responder: (method, request, _) =>
+                {
+                    if (method == "textDocument/references")
+                    {
+                        Interlocked.Increment(ref references);
+                        throw new TimeoutException("The language server did not answer in time.");
+                    }
+                    return Task.FromResult(Answer(method, request, files, asked));
+                });
+            });
+        }
+        finally
+        {
+            EditorWindow.SignpostDelay = delay;
+        }
+    }
+
+    /// <summary>Once a server that never answers in time is left alone, a scroll that shows nothing new asks nothing, and one to
+    /// declarations not asked for yet asks for them.</summary>
+    [AvaloniaFact]
+    public async Task AScrollToOtherDeclarationsAsksAServerLeftAloneAgain()
+    {
+        TimeSpan delay = EditorWindow.SignpostDelay;
+        EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
+        try
+        {
+            await WithFilesAsync(async (window, files, asked) =>
+            {
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
+                string file = Path.Combine(Path.GetDirectoryName(files.Greeter)!, "Deep.java");
+                const int Bottom = 202;
+                File.WriteAllText(file, string.Join("\n",
+                    ["class Deep {", "    int top() { return 1; }", .. Enumerable.Repeat("    // filler", Bottom - 2), "    int bottom() { return 2; }", "}", ""]));
+                List<int> lines = [];
+                TestLanguageSession.Install(window, Path.GetDirectoryName(files.Greeter)!, responder: (method, request, _) =>
+                {
+                    if (method == "textDocument/references")
+                    {
+                        lock (lines)
+                        {
+                            lines.Add(request.GetProperty("params").GetProperty("position").GetProperty("line").GetInt32());
+                        }
+                        throw new TimeoutException("The language server did not answer in time.");
+                    }
+                    return Task.FromResult<JsonElement?>(method == "textDocument/documentSymbol"
+                        ? JsonSerializer.SerializeToElement(new[] { Symbol("Deep", 5, 0, 6), Symbol("top", 6, 1, 8), Symbol("bottom", 6, Bottom, 8) }) : null);
+                });
+                window.OpenSource(file);
+                await AskedAsync([0, 0, 0, 1, 1, 1]);
+
+                window.Editor.ScrollTo(new Avalonia.Vector(0, 40));
+                await AskedAsync([0, 0, 0, 1, 1, 1]);
+
+                window.Editor.ScrollTo(new Avalonia.Vector(0, 100000));
+                await AskedAsync([0, 0, 0, 1, 1, 1, Bottom, Bottom, Bottom]);
+
+                window.Editor.ScrollTo(new Avalonia.Vector(0, 0));
+                await AskedAsync([0, 0, 0, 1, 1, 1, Bottom, Bottom, Bottom]);
+
+                async Task AskedAsync(int[] wanted)
+                {
+                    await Wait.UntilAsync(() => Lines().Length >= wanted.Length, $"fewer than {wanted.Length} requests");
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "for a request too many");
+                    Assert.Equal(wanted, Lines());
+                }
+
+                int[] Lines()
+                {
+                    lock (lines)
+                    {
+                        return [.. lines.Order()];
+                    }
+                }
+
+                static object Symbol(string name, int kind, int line, int column)
+                {
+                    var range = new { start = new { line, character = column }, end = new { line, character = column + name.Length } };
+                    return new { name, kind, range, selectionRange = range };
+                }
+            });
+        }
+        finally
+        {
+            EditorWindow.SignpostDelay = delay;
+        }
+    }
+
+    /// <summary>An outline that never comes in time is bounded the same way: the navigation bar asks for it once, the signposts three
+    /// times, and again after an edit.</summary>
+    [AvaloniaFact]
+    [ExpectsIdeError("The language server did not answer in time.")]
+    public async Task AnOutlineThatNeverComesInTimeIsAskedForAFewTimesUntilAnEdit()
+    {
+        TimeSpan delay = EditorWindow.SignpostDelay;
+        EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
+        try
+        {
+            await WithFilesAsync(async (window, files, asked) =>
+            {
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
+                Assert.True(window.CloseTab(window.ShownDocument!));
+                int outlines = 0;
+                TestLanguageSession.Install(window, Path.GetDirectoryName(files.Greeter)!, responder: (method, request, _) =>
+                {
+                    if (method == "textDocument/documentSymbol")
+                    {
+                        Interlocked.Increment(ref outlines);
+                        throw new TimeoutException("The language server did not answer in time.");
+                    }
+                    return Task.FromResult(Answer(method, request, files, asked));
+                });
+                window.OpenSource(files.Greeter);
+                await AskedInAllAsync(4);
+                window.Editor.Document.Edit([new TextEdit(0, 0, "// note\n")], window.Editor.Selections, window.Editor.Selections);
+                await AskedInAllAsync(8);
+
+                async Task AskedInAllAsync(int times)
+                {
+                    await Wait.UntilAsync(() => Volatile.Read(ref outlines) >= times, $"fewer than {times} requests");
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(800), "for a request too many");
+                    Assert.Equal(times, Volatile.Read(ref outlines));
+                }
+            });
+        }
+        finally
+        {
+            EditorWindow.SignpostDelay = delay;
+        }
+    }
+
     [AvaloniaFact]
     public async Task ClickingAShiftedSignpostAsksForTheDeclarationWhereItNowStands()
     {
@@ -578,6 +866,11 @@ public sealed class ShowUsagesAndSignpostsTests
             int requests = 1 + 2 * declarations + implementations;
 
             window.OpenSource(greeting);
+            // It believes that nothing implements a declaration only once its first look through the project is over, over a minute on a
+            // busy machine. It is asked for problems only then, so an answer to that says that it is.
+            JvmLanguageClient kotlin = await window.LanguageSession.ClientAsync(greeting, Cancel);
+            await kotlin.WaitUntilReadyAsync(Cancel);
+            await kotlin.PullDiagnosticsAsync(greeting, Cancel);
             await WaitResolvedAsync(window, "Greeting.kt's signposts never resolved");
 
             // Likewise timed with its server ready: a fresh pass over the same declaration.

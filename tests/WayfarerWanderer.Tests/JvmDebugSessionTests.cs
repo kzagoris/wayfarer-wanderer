@@ -154,7 +154,7 @@ public sealed class JvmDebugSessionTests
             JvmSourceSet Set(string name) => new($"app:{name}", name, false, [new(Path.Combine(root, "src", name), JvmSourceKind.MainJava)], [Path.Combine(root, "out", name)], [],
                 [new(Path.Combine(root, "out", name), null, null)]) { Key = TestKeys.Set($"app:{name}") };
             JvmToolchain jdk = new(Path.Combine(root, "jdk"), 21, null);
-            JvmModule app = new("app", "app", root, [], new JvmClasspath([], [], []), jdk, jdk, jdk, [], [new JvmMainClass("demo.App", "")]) { Key = TestKeys.Module("app"), SourceSets = [Set("main"), Set("jmh")] };
+            JvmModule app = new("app", "app", root, jdk, jdk, jdk, [], [new JvmMainClass("demo.App", "")]) { Key = TestKeys.Module("app"), SourceSets = [Set("main"), Set("jmh")] };
             await using InMemoryDap dap = new(Path.Combine(root, "App.java"));
             RecordedPrograms programs = new();
             await using var session = new JvmDebugSession(programs, dap, new JvmBuild(new RecordedRuns()));

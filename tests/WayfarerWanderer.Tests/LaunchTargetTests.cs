@@ -47,7 +47,7 @@ public sealed class LaunchTargetTests : IDisposable
     }
 
     private JvmModule Module(string id, string name, params JvmSourceSet[] sets) =>
-        new(id, name, At(id), [], new JvmClasspath([], [], []), jdk, jdk, jdk, ["classes", "test"], [new JvmMainClass("demo.App", "")])
+        new(id, name, At(id), jdk, jdk, jdk, ["classes", "test"], [new JvmMainClass("demo.App", "")])
             { Key = TestKeys.Module(id), SourceSets = sets.Length > 0 ? sets : [Set(id, "main")] };
 
     private WorkspaceSnapshot Of(JvmBuildSystem system, params JvmModule[] modules) => new(1, root, system, At("build"), jdk, modules);
@@ -468,6 +468,87 @@ public sealed class LaunchTargetTests : IDisposable
         }
     }
 
+    /// <summary>Where another execution's set is called <c>main</c> too and is listed first, the module's own main set, the one of that key, gives the target's outputs and
+    /// its classpath, a program's and a preview's: with what it is compiled with where the build resolved nothing to run it on. A preview's is the set's in the set's own order, what is there twice
+    /// included, after the previewer's jar; an output that the set's lacks comes last, as in a program's.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheMainSetsOutputsAndClasspathAreOfOneSet(bool resolved)
+    {
+        string own = At("own.jar"), shared = At("shared.jar"), theirs = At("theirs.jar"), output = Directory.CreateDirectory(At("app", "out", "main")).FullName;
+        Directory.CreateDirectory(At("app", "out", "extra"));
+        JvmSourceSet main = Set("app", "main", new(own, "demo:own:1", null), new(shared, "demo:shared:1", null), new(own, "demo:own:1", null)), extra = Set("app", "extra", new JvmClasspathEntry(theirs, "demo:theirs:1", null))
+            with { Name = "main", Key = new(TestKeys.Module("app"), "execution:main") };
+        if (!resolved) main = main with { RuntimeClasspath = [] };
+        WorkspaceSnapshot snapshot = Of(JvmBuildSystem.Maven, Module("app", "app", extra, main));
+        JvmModule app = snapshot.Modules[0];
+
+        JvmTarget target = JvmTarget.To(snapshot, app);
+        Assert.Equal(main.Key, target.Set);
+        Assert.Equal((main.Key, extra.Key), (app.SourceSet("main")!.Key, app.SourceSet("execution:main")!.Key));
+        Assert.Equal([output], target.Outputs);
+        Assert.Equal(resolved ? [output, own, shared, own] : [], target.Runtime);
+        Assert.Equal(resolved ? [output, own, shared, own] : [own, shared, own], target.Classpath);
+        // A program is not started on what a set is compiled with, nor on the other set's.
+        if (resolved) Assert.Equal(string.Join(Path.PathSeparator, output, own, shared, own), Classpath(await RunAsync(snapshot, App("app", "main"))));
+        else Assert.Contains("has no runtime classpath", (await Assert.ThrowsAsync<InvalidDataException>(() => RunAsync(snapshot, App("app", "main")))).Message, StringComparison.Ordinal);
+        foreach (JvmSourceSet? asked in new[] { target.In, null })
+        {
+            ProcessStartInfo preview = Previewer.Fxml.Command(app, asked, "previewer.jar").Start!;
+            string[] expected = resolved ? ["previewer.jar", output, own, shared, own] : ["previewer.jar", own, shared, own, output];
+            Assert.Equal(expected, Classpath(preview).Split(Path.PathSeparator));
+            Assert.Equal(expected[1..], DirectJvmLaunchAdapter.LaunchClasspath(target));
+        }
+        // The other execution's set, asked for by its own key, is as whole.
+        JvmTarget other = JvmTarget.To(snapshot, app, app.SourceSets[0]);
+        Assert.Equal((extra.Key, At("app", "out", "extra")), (other.Set, other.Output));
+        Assert.Equal([At("app", "out", "extra"), theirs], other.Classpath);
+        Assert.Equal(["previewer.jar", At("app", "out", "extra"), theirs], Classpath(Previewer.Fxml.Command(app, other.In, "previewer.jar").Start!).Split(Path.PathSeparator));
+    }
+
+    /// <summary>What takes a module whole goes by that same main set: its classpath, whether it draws with Compose, Wayfarer's own compile of it with its forms, and which modules are compiled before it.</summary>
+    [Fact]
+    public void AModuleTakenWholeHasTheClasspathOfItsOwnMainSet()
+    {
+        string compose = At("androidx.compose.runtime", "runtime-desktop-1.12.1.jar"), own = At("own.jar");
+        JvmModule core = Module("core", "core");
+        JvmClasspathEntry usesCore = new(core.SourceSets[0].Outputs[0], null, "core:main") { Target = core.SourceSets[0].Key };
+        JvmSourceSet main = Set("app", "main", new(own, "demo:own:1", null), usesCore), extra = Set("app", "extra", new JvmClasspathEntry(compose, null, null))
+            with { Name = "main", Key = new(TestKeys.Module("app"), "execution:main") };
+        WorkspaceSnapshot snapshot = Of(JvmBuildSystem.Idea, Module("app", "app", extra, main), core);
+        JvmModule app = snapshot.Modules[0];
+
+        Assert.Equal([own, usesCore.Path], app.Classpath.Compile);
+        Assert.Equal([main.Outputs[0], own, usesCore.Path], app.Classpath.Runtime);
+        Assert.Equal(["core", "app"], IdeaJvmBuildAdapter.CompileOrder(snapshot, app).Select(module => module.Id));
+        Assert.False(ComposeHotReload.UsesCompose(app));
+        Assert.Equal(["--output", main.Outputs[0], "--classpath", own, "--classpath", usesCore.Path], FormCompiler.Arguments(snapshot, app, []).Take(6));
+        string[] made = [.. IdeaJvmBuildAdapter.Made(JvmTarget.To(snapshot, app))];
+        Assert.Contains(own, made);
+        Assert.DoesNotContain(compose, made);
+        // The other way about, Compose is the main set's own.
+        Assert.True(ComposeHotReload.UsesCompose(Module("app", "app", extra with { CompileClasspath = [], RuntimeClasspath = [] }, main with { RuntimeClasspath = extra.RuntimeClasspath })));
+    }
+
+    /// <summary>A saved configuration names the main set, and its module builds nothing now, so it has no sets. The name is taken as it is where none is named, and any other is refused for what it
+    /// is; a module that could not be read is refused for that, whatever is named.</summary>
+    [Fact]
+    public void TheMainSetMayBeNamedOfAModuleThatHasNoSets()
+    {
+        WorkspaceSnapshot snapshot = Of(JvmBuildSystem.Gradle, Module("app", "app") with { SourceSets = [] });
+        (JvmTarget? named, string? whyNot) = JvmTarget.ForLaunch(snapshot, App("app", "main"));
+        Assert.Null(whyNot);
+        Assert.Equal((snapshot.Modules[0].Key, null, "main"), (named!.Module, named.Set, named.SetName));
+        Assert.NotNull(JvmTarget.ForLaunch(snapshot, App("app")).Target);
+        (JvmTarget? wrong, string? refused) = JvmTarget.ForLaunch(snapshot, App("app", "mian"));
+        Assert.Null(wrong);
+        Assert.Equal("Module 'app' has no source set 'mian' now. It has none.", refused);
+        WorkspaceSnapshot failed = Of(JvmBuildSystem.Gradle, snapshot.Modules[0] with { Problem = "its build file is wrong" });
+        foreach (string set in new[] { "", "main", "mian" })
+            Assert.Equal((null, "Module 'app' could not be read: its build file is wrong"), JvmTarget.ForLaunch(failed, App("app", set)));
+    }
+
     /// <summary>An execution of Maven's compiler may be called as the module's own main set is: a main in its folder is run of it.</summary>
     [Fact]
     public async Task AMainOfAnExecutionCalledMainIsRunOfTheExecution()
@@ -483,6 +564,65 @@ public sealed class LaunchTargetTests : IDisposable
         // Named by nothing but the class, it is found where it is listed.
         Assert.Equal(extra.Outputs[0], Classpath(await RunAsync(snapshot, App("app"))));
         Assert.Equal("main", JvmTarget.Resolve(snapshot, App("app", "main")).Set!.Name);
+    }
+
+    /// <summary>A configuration saved with the name that an execution's set is shown by is the one of its main class still, with what it was given; one saved of the module's own
+    /// main set is not taken for that of an execution called <c>main</c>.</summary>
+    [Fact]
+    public void AConfigurationSavedByASetsShownNameIsStillItsOwn()
+    {
+        JvmSourceSet Execution(string name) => Set("app", name) with { Key = new(TestKeys.Module("app"), "execution:" + name) };
+        WorkspaceSnapshot snapshot = Of(JvmBuildSystem.Maven, Module("app", "app", Set("app", "main"), Execution("extra"), Execution("again") with { Name = "main", Key = new(TestKeys.Module("app"), "execution:main") }));
+        JvmLaunchConfiguration extra = App("app", "extra") with { Id = "extra", Arguments = ["kept"] }, main = App("app", "main") with { Id = "main", Arguments = ["main's"] };
+
+        JvmLaunchConfiguration found = JvmTarget.Saved([main, extra], snapshot, App("app", "execution:extra"))!;
+        Assert.Equal(("extra", "extra"), (found.Id, found.SourceSet));
+        Assert.Equal(["kept"], found.Arguments);
+        Assert.Equal("execution:extra", JvmTarget.Resolve(snapshot, found).Set!.Name);
+        // One that says the key is before one that says the name.
+        Assert.Equal("key", JvmTarget.Saved([extra, App("app", "execution:extra") with { Id = "key" }], snapshot, App("app", "execution:extra"))!.Id);
+        // Two that say one set in two ways are of one set.
+        Assert.Equal("extra", JvmTarget.Saved([extra, App("app", "execution:extra") with { Id = "key" }], snapshot, App("app"))!.Id);
+        Assert.Null(JvmTarget.Saved([main, extra], snapshot, App("app")));
+
+        Assert.Null(JvmTarget.Saved([main, extra], snapshot, App("app", "execution:main")));
+        Assert.Equal("main", JvmTarget.Saved([main, extra], snapshot, App("app", "main"))!.Id);
+        Assert.Equal("main", JvmTarget.Resolve(snapshot, main).Set!.Name);
+    }
+
+    /// <summary>A folder that a module's main set shares with an execution called <c>main</c> is opened by the Java server in the module's own main set.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASharedFolderIsTheMainSetsOwn(bool mainFirst)
+    {
+        JvmSourceSet main = Set("app", "main"), extra = Set("app", "extra") with { Name = "main", Key = new(TestKeys.Module("app"), "execution:main"), Roots = main.Roots };
+        File.WriteAllText(Path.Combine(main.Roots[0].Path, "App.java"), "class App { }\n");
+        WorkspaceSnapshot snapshot = Of(JvmBuildSystem.Maven, mainFirst ? Module("app", "app", main, extra) : Module("app", "app", extra, main));
+        string note = Assert.Single(JdtWorkspaceModels.Of(snapshot.Queries.Observing(JvmObserved.Read(snapshot, cancel: Cancel), Cancel)).Notes);
+        Assert.Contains("is in 2 source sets", note, StringComparison.Ordinal);
+        Assert.EndsWith("opens its files in app:main.", note, StringComparison.Ordinal);
+    }
+
+    /// <summary>Tests chosen of a Gradle source set are not run by the task <c>test</c> once their module has no sets: it is said, and nothing runs. Those that name no set go on as they did.</summary>
+    [Theory]
+    [InlineData("integration")]
+    [InlineData("test")]
+    [InlineData("main")]
+    public async Task TestsOfASetOfAModuleWithoutSetsAreRefused(string set)
+    {
+        WorkspaceSnapshot had = Of(JvmBuildSystem.Gradle, Module("app", "app", Set("app", "main"), Set("app", "test"), Set("app", "integration") with { IsTest = true }) with { Tasks = ["test", "integration"] });
+        WorkspaceSnapshot snapshot = had with { Modules = [had.Modules[0] with { SourceSets = [] }] };
+        TestSelector flow = TestSelector.ForClass(JvmBuildSystem.Gradle, "app", "demo.FlowTest");
+        foreach (TestSelector named in new[] { flow with { SourceSet = set }, TestSelector.ForModule(JvmBuildSystem.Gradle, "app") with { SourceSet = set } })
+        {
+            Assert.Equal(set == "integration" ? set : "test", JvmTarget.ForTests(had, named).Target!.Task);
+            Assert.Equal((null, $"Module 'app' has no source set '{set}' now. It has none."), JvmTarget.ForTests(snapshot, named));
+            Assert.Equal((null, $"Module 'app' has no source set '{set}' now. It has none."), await JvmTarget.ForTestsAsync(snapshot, named, Cancel));
+        }
+        Assert.Equal("test", (await JvmTarget.ForTestsAsync(snapshot, flow, Cancel)).Target!.Task);
+        // Maven's tests are its own to find: the set is not asked for there.
+        Assert.Null(JvmTarget.ForTests(snapshot with { BuildSystem = JvmBuildSystem.Maven }, flow with { SourceSet = set }).WhyNot);
     }
 
     /// <summary>A file at the same place in another set makes the class that set's only where it declares it.</summary>

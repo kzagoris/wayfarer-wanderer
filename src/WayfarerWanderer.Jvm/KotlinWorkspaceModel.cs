@@ -269,7 +269,7 @@ internal static partial class KotlinWorkspaceModels
 
     /// <summary>Whether a module has Kotlin, whatever is known of how it is compiled.</summary>
     internal static bool HasKotlin(JvmModule module) => module.Platforms is not null || module.Compilations.Any(compilation => compilation.Language == "kotlin")
-        || module.SourceSets.SelectMany(set => set.Roots).Concat(module.SourceRoots).Any(root => root.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin);
+        || module.SourceSets.SelectMany(set => set.Roots).Any(root => root.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin);
 
     /// <summary>A path made full, with no separator at its end; null for one that names no place.</summary>
     private static string? Full(string? path)

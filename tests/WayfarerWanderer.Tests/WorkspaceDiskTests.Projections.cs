@@ -46,7 +46,7 @@ public sealed partial class WorkspaceDiskTests
             ],
             [new(compiles, "kotlin", "android", false, [android, common]) { Kotlin = new() { PluginVersion = "2.4.20", JdkHome = Path.Combine(root, "platform-jdk"), PluginClasspath = [Jar("lib/phone-plugin.jar")] } }])
             { Android = new(["debug"]) { Selected = "debug", BootClasspath = [Jar("sdk/android.jar")] } };
-        JvmModule Module(string name, JvmModuleKey key) => new(name, name, Path.Combine(root, name), [], new JvmClasspath([], [], []), java, java, java, [], []) { Key = key };
+        JvmModule Module(string name, JvmModuleKey key) => new(name, name, Path.Combine(root, name), java, java, java, [], []) { Key = key };
         return new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle"), java,
             [Module("plain", plain) with { SourceSets = [set], Compilations = [kotlin] }, Module("phone", phone) with { Platforms = platforms }]);
     }

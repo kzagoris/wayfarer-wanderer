@@ -287,6 +287,8 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
     public async Task AStoppedImportOfAWrittenBuildLeavesItStale(bool isWritten, bool isAlone)
     {
         LinkedImports imports = await OpenedAsync("a");
+        // The import that the write asks for by itself would take the place of the one that is stopped here: AWrittenBuildIsStaleFromTheStopOnWheneverTheWriteIsHeardOf has both.
+        imports.Rereading = _ => Task.CompletedTask;
         Task reload = imports.ReloadAsync(Key(imports, In("a")), Cancel);
         Asked running = await NextAsync(In("a"));
         if (isWritten) File.AppendAllText(Path.Combine(In("a"), "pom.xml"), "<!-- the last -->");
@@ -305,6 +307,46 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         Assert.Equal((isWritten ? BuildCondition.Stale : BuildCondition.Current, true, false), (left.Condition, left.HasModel, left.HasFailed));
         // A Stop of everything has the slice older in any case, and the row says what is known of the model.
         Assert.Equal(isWritten || !isAlone ? SliceState.Stale : SliceState.Current, imports.View.Slices.Single(slice => PathNames.Same(slice.Root, In("a"))).Health.State);
+    }
+
+    /// <summary>The word of the write comes after the stop, or before it, so that the import that is stopped is the one it asked for. Either way the model is older at
+    /// each moment at which nothing imports it, the one before the stop is told of too, and the word that is left has it read.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWrittenBuildIsStaleFromTheStopOnWheneverTheWriteIsHeardOf(bool isHeardFirst)
+    {
+        LinkedImports imports = await OpenedAsync("a");
+        ConcurrentQueue<Func<Task>> heard = [];
+        imports.Rereading = read =>
+        {
+            heard.Enqueue(read);
+            return Task.CompletedTask;
+        };
+        Task reload = imports.ReloadAsync(Key(imports, In("a")), Cancel);
+        Asked running = await NextAsync(In("a"));
+        File.AppendAllText(Path.Combine(In("a"), "pom.xml"), "<!-- the last -->");
+        running.Answer(LinkedWorkspaceTests.Answer(running));
+        await reload.WaitAsync(Soon, Cancel);
+        await Wait.UntilAsync(() => !heard.IsEmpty);
+        Assert.True(heard.TryDequeue(out Func<Task>? word));
+        reload = isHeardFirst ? word() : imports.ReloadAsync(Key(imports, In("a")), Cancel);
+        running = await NextAsync(In("a"));
+        List<(bool, BuildCondition, string?)> between = [];
+        // Its end is noted, and not shown yet.
+        imports.Merging = _ => between.Add((Status(imports, In("a")).IsImporting, Status(imports, In("a")).Condition, Status(imports, In("a")).Reason));
+        using (running.Stopped.Register(() => running.Fail(new OperationCanceledException()))) await imports.CancelAsync(Key(imports, In("a")), "Cancel was pressed");
+        await reload.WaitAsync(Soon, Cancel);
+        imports.Merging = null;
+        Assert.Equal([(false, BuildCondition.Stale, "Cancel was pressed")], between);
+        BuildStatus left = Status(imports, In("a"));
+        Assert.Equal((false, BuildCondition.Stale, "Cancel was pressed", true, false), (left.IsImporting, left.Condition, left.Reason, left.HasModel, left.HasFailed));
+
+        clock.Go(TimeSpan.FromMinutes(1));
+        Task again = word();
+        await AnswerAsync(In("a"));
+        await again.WaitAsync(Soon, Cancel);
+        Assert.Equal((BuildCondition.Current, Noon.AddMinutes(1)), (Status(imports, In("a")).Condition, Status(imports, In("a")).ImportedAt));
     }
 
     [Fact]
@@ -941,6 +983,29 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         finally
         {
             WorkspaceTrust.ForgetAlone(In("a"));
+        }
+    }
+
+    /// <summary>The answers as 0.6.3 kept them (its <c>TrustState</c>, which had no folders trusted alone) stand, and one trusted alone is put beside them.</summary>
+    [AvaloniaFact]
+    public void TheTrustOfTheLastReleaseIsReadAndKept()
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(state, "last-release")).FullName, a = In("a"), b = In("b"), inner = In("b", "inner");
+        File.WriteAllText(Path.Combine(folder, "trust.json"), $$"""{ "version": 1, "trusted": [ {{System.Text.Json.JsonSerializer.Serialize(a)}} ], "untrusted": [ {{System.Text.Json.JsonSerializer.Serialize(b)}} ] }""");
+        for (int opened = 1; opened <= 2; opened++)
+        {
+            StateStore store = StateStore.Open(folder);
+            try
+            {
+                Assert.Equal(opened == 1 ? [a] : [a, inner], store.Trust.Value.Trusted);
+                Assert.Equal([b], store.Trust.Value.Untrusted);
+                Assert.Equal(opened == 1 ? [] : [inner], store.Trust.Value.Alone);
+                if (opened == 1) store.Trust.Set(store.Trust.Value.WithAlone(inner));
+            }
+            finally
+            {
+                store.Release();
+            }
         }
     }
 

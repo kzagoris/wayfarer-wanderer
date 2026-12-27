@@ -4,15 +4,15 @@ namespace WayfarerWanderer.Jvm;
 
 /// <summary>A source set that has a file, by the best of its folders that hold it.</summary>
 /// <param name="Module">The module.</param>
-/// <param name="Set">The set; null in a module made by hand that has folders and no sets, whose folders are its main set's.</param>
+/// <param name="Set">The set.</param>
 /// <param name="Folder">The folder, full.</param>
 /// <param name="Compiled">Whether a compilation of the set takes the file: false for one its patterns leave out, and for a file no compiler
 /// reads.</param>
 /// <param name="Depth">How deep the folder is, as the file is spelled.</param>
-public sealed record JvmFileOwner(JvmModule Module, JvmSourceSet? Set, string Folder, bool Compiled, int Depth)
+public sealed record JvmFileOwner(JvmModule Module, JvmSourceSet Set, string Folder, bool Compiled, int Depth)
 {
     /// <summary>The set's name to the build tool.</summary>
-    public string SetName => Set?.Name ?? "main";
+    public string SetName => Set.Name;
 
     /// <summary>Whether it is code of the build's tests: the set says so, whatever it is called.</summary>
     public bool IsTest { get; internal init; }
@@ -53,7 +53,7 @@ public sealed class JvmFileOwners
         Snapshot = snapshot;
         Path = path;
         this.held = held;
-        All = [.. held.DistinctBy(one => (one.Module.Key, one.Set?.Key))];
+        All = [.. held.DistinctBy(one => one.Set.Key)];
         around = new(() => full is null ? null : Deepest(snapshot, full));
     }
 
@@ -121,7 +121,7 @@ public sealed class JvmFileOwners
     public JvmFileOwner? RootOf(Func<JvmFileOwner, JvmSourceKind, bool> wanted)
     {
         ArgumentNullException.ThrowIfNull(wanted);
-        return All.Select(owner => held.Where(one => one.Module.Key == owner.Module.Key && one.Set?.Key == owner.Set?.Key && one.Kind is { } kind && wanted(one, kind)).MaxBy(one => one.Depth))
+        return All.Select(owner => held.Where(one => one.Set.Key == owner.Set.Key && one.Kind is { } kind && wanted(one, kind)).MaxBy(one => one.Depth))
             .FirstOrDefault(root => root is not null);
     }
 
@@ -134,11 +134,8 @@ public sealed class JvmFileOwners
         IEnumerable<JvmSourceSet?> uses = (Set?.CompileClasspath ?? []).Select(entry => entry.Target).OfType<JvmSourceSetKey>().Where(key => key.Module == module.Key)
             .Select(key => module.SourceSets.FirstOrDefault(set => set.Key == key));
         JvmSourceSet[] sets = [.. uses.Prepend(Set).Append(main).OfType<JvmSourceSet>().DistinctBy(set => set.Key)];
-        return [.. (sets.Length > 0 ? sets.SelectMany(set => set.Roots) : RootsOf(module, null)).Where(root => kind(root.Kind)).Select(root => root.Path).Distinct(PathNames.Comparer)];
+        return [.. sets.SelectMany(set => set.Roots).Where(root => kind(root.Kind)).Select(root => root.Path).Distinct(PathNames.Comparer)];
     }
-
-    /// <summary>A set's roots; for none, those of a module made by hand without sets.</summary>
-    private static IReadOnlyList<JvmSourceRoot> RootsOf(JvmModule module, JvmSourceSet? set) => set?.Roots ?? (module.SourceSets.Count == 0 ? module.SourceRoots : []);
 
     /// <summary>What a file is of in a snapshot.</summary>
     public static JvmFileOwners Of(WorkspaceSnapshot snapshot, string path)
@@ -150,13 +147,7 @@ public sealed class JvmFileOwners
         WorkspaceQueries? answers = snapshot.ReadyQueries;
         bool leftOut = false;
         List<JvmFileOwner> held = answers is not null ? answers.OwnersOf(full, ref leftOut) : ByFolders(snapshot, full, ref leftOut);
-        // A module made by hand may have folders and no sets, which the answers do not have.
-        foreach (JvmModule module in snapshot.Modules.Where(module => module.SourceSets.Count == 0))
-        {
-            foreach (JvmSourceRoot root in module.SourceRoots)
-                if (WorkspaceQueries.Full(root.Path) is { } folder && PathNames.Within(full, folder)) held.Add(new(module, null, folder, false, folder.Length) { IsTest = IsTests(root.Kind), Kind = root.Kind, Relative = Under(full, folder) });
-        }
-        JvmFileOwner[] ordered = [.. held.OrderByDescending(one => one.Compiled).ThenByDescending(one => one.Depth).ThenBy(Rank).ThenBy(one => $"{Stable(one.Module)}\n{one.Set?.Key.Name}", StringComparer.Ordinal)];
+        JvmFileOwner[] ordered = [.. held.OrderByDescending(one => one.Compiled).ThenByDescending(one => one.Depth).ThenBy(one => WorkspaceQueries.Rank(one.Set)).ThenBy(one => $"{Stable(one.Module)}\n{one.Set.Key.Name}", StringComparer.Ordinal)];
         return new(snapshot, path, full, ordered) { IsLeftOut = leftOut && !ordered.Any(one => one.Compiled) };
     }
 
@@ -195,18 +186,12 @@ public sealed class JvmFileOwners
     private static string Below(string full, string folder) =>
         Under(full, folder) is { Length: > 0 } below ? below : System.IO.Path.GetFileName(full);
 
-    /// <summary>A production main first, then other production sets, then tests.</summary>
-    private static int Rank(JvmFileOwner one) => one.Set is null ? one.IsTest ? 2 : 0 : WorkspaceQueries.Rank(one.Set);
-
     /// <summary>The folders a set's generators and annotation processors write to, there or not, full.</summary>
     public static IEnumerable<string> GeneratedFolders(JvmModule module, JvmSourceSet set) =>
         JvmSetFolder.Of(module, set).Where(folder => folder.Role is JvmFileRole.Generator or JvmFileRole.Processed or JvmFileRole.Generated).Select(folder => folder.Path);
 
     /// <summary>A module's place among others that are as good, whatever order the build gave them in.</summary>
     internal static string Stable(JvmModule module) => $"{module.Key.Build.Root}\n{module.Key.Path}";
-
-    /// <summary>Whether a folder of the kind holds tests' code.</summary>
-    internal static bool IsTests(JvmSourceKind kind) => kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin;
 
     /// <summary>The first names of a list and how many more there are, each and all of them cut where they are longer than a person reads.</summary>
     internal static string Several(IReadOnlyList<string> names, int most)

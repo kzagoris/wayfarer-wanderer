@@ -311,7 +311,7 @@ public class McpPartsTests
     {
         string root = Path.Combine(Path.GetTempPath(), "runs");
         JvmToolchain toolchain = new(null, 21, null);
-        JvmModule app = new("app", "app", Path.Combine(root, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
+        JvmModule app = new("app", "app", Path.Combine(root, "app"), toolchain, toolchain, toolchain,
             ["run"], [new JvmMainClass("example.MainKt", Path.Combine(root, "app", "Main.kt")) { Configured = true }]) { Key = TestKeys.Module("app") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), toolchain, [app]);
         JvmLaunchConfiguration current = new() { Module = "app", MainClass = "example.MainKt" };

@@ -1,0 +1,29 @@
+tools.main: project of tools:main in tools at <root>/tools test False
+tools.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+tools.main root[0]: <root>/tools/src/main/java includes [] excludes []
+tools.main entry[0]: project tools.main~<1> sources -
+tools.main add-exports: none
+tools.main add-reads: none
+tools.main processor path: -
+tools.main processor: -
+tools.main processor option: -
+tools.test: project of tools:test in tools at <root>/tools test True
+tools.test compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+tools.test root[0]: <root>/tools/src/test/java includes [] excludes []
+tools.test entry[0]: project tools.main sources -
+tools.test entry[1]: <root>/unknown sources -
+tools.test entry[2]: project tools.main~<1> sources - closed
+tools.test add-exports: none
+tools.test add-reads: none
+tools.test processor path: -
+tools.test processor: -
+tools.test processor option: -
+tools.main~<1>: project of tools:main in tools at <root>/included test False
+tools.main~<1> compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+tools.main~<1> root[0]: <root>/included/src/main/java includes [] excludes []
+tools.main~<1> entry[0]: project tools.main sources -
+tools.main~<1> add-exports: none
+tools.main~<1> add-reads: none
+tools.main~<1> processor path: -
+tools.main~<1> processor: -
+tools.main~<1> processor option: -

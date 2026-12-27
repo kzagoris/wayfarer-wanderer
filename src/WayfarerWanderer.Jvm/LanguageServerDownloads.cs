@@ -37,7 +37,6 @@ public static class LanguageServerCatalogue
 
     public const string KotlinVersion = "271.4960.0";
     private const string KotlinDownloadRoot = "https://download.jetbrains.com/language-server/kotlin-server/";
-    public static Uri DefaultKotlinBaseUri { get; } = new($"{KotlinDownloadRoot}{KotlinVersion}/");
     private static readonly Uri KotlinLatestRelease = new("https://api.github.com/repos/Kotlin/kotlin-lsp/releases/latest");
 
     /// <summary>The human-readable name of the server for <paramref name="language"/>.</summary>

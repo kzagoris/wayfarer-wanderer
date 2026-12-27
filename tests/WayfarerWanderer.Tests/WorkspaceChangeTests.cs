@@ -419,7 +419,7 @@ public sealed partial class WorkspaceChangeTests(ITestOutputHelper output)
             WorkspaceChanges told = WorkspaceChanges.Between(before, after);
             Assert.False(told.IsWhole);
             Assert.Equal(Deep.Of(before) == Deep.Of(after), told.IsNone);
-            Parts(told.Modules, before.Modules, after.Modules, module => module.Key, module => module.SourceSets.Count > 0 ? ["SourceSets", "Compilations", "Platforms", "SourceRoots", "Classpath"] : ["Compilations", "Platforms", "SourceSets"]);
+            Parts(told.Modules, before.Modules, after.Modules, module => module.Key, _ => ["SourceSets", "Compilations", "Platforms"]);
             // The order of sets and compilations is told within a module, as that of the modules is theirs.
             foreach (JvmModuleKey key in before.Modules.Concat(after.Modules).Select(module => module.Key).Distinct())
             {

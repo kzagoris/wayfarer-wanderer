@@ -461,19 +461,14 @@ public sealed record WorkspaceChanges
         private static WorkspaceChangeKinds Of(JvmModule a, JvmModule b)
         {
             if (ReferenceEquals(a, b)) return None;
-            bool hasNoSets = a.SourceSets.Count == 0 && b.SourceSets.Count == 0;
             return (a.Id == b.Id ? None : Settings | Labels) | If(a.Name == b.Name, Labels) | If(a.Root == b.Root, Roots)
                 | Of(a.ImportToolchain, b.ImportToolchain) | Of(a.CompileToolchain, b.CompileToolchain) | Of(a.RuntimeToolchain, b.RuntimeToolchain)
                 | Strings(a.Tasks, b.Tasks, Settings) | List(a.MainClasses, b.MainClasses, Settings, static (was, now) => was == now)
                 | Strings(a.AbsentLibraries, b.AbsentLibraries, Compiled | Run) | Strings(a.ActiveProfiles, b.ActiveProfiles, Settings)
                 | If(a.Problem == b.Problem && a.Failed == b.Failed, Health)
                 | List(a.Siblings, b.Siblings, Compiled | Run, static (was, now) => was.Module == now.Module && was.Type == now.Type && was.Classifier == now.Classifier
-                    && was.Scope == now.Scope && was.Target == now.Target, static one => one.Unresolved)
-                | (hasNoSets ? List(a.SourceRoots, b.SourceRoots, Roots, static (was, now) => was == now) | Of(a.Classpath, b.Classpath) : None);
+                    && was.Scope == now.Scope && was.Target == now.Target, static one => one.Unresolved);
         }
-
-        private static WorkspaceChangeKinds Of(JvmClasspath a, JvmClasspath b) =>
-            Strings(a.Compile, b.Compile, Compiled) | Strings(a.Test, b.Test, Run) | Strings(a.Runtime, b.Runtime, Run);
 
         private static WorkspaceChangeKinds Of(JvmToolchain? a, JvmToolchain? b)
         {
@@ -674,17 +669,11 @@ internal static class WorkspaceFields
         .. Meaning<JvmModule>("ImportToolchain CompileToolchain RuntimeToolchain Tasks MainClasses ActiveProfiles", Settings),
         .. Meaning<JvmModule>("AbsentLibraries Siblings", Compiled | Run),
         .. Health<JvmModule>("Problem"),
-        // Compared for a module that has no sets; derived of the sets for any other.
-        .. Meaning<JvmModule>("SourceRoots", Roots),
-        .. Meaning<JvmModule>("Classpath", Compiled | Run),
+        .. Derived<JvmModule>("SourceRoots Classpath", "SourceSets"),
         // Said as health where it changes, as the sets alone may make it so.
         .. Derived<JvmModule>("Failed", "Problem SourceSets"),
         .. Derived<JvmModule>("sets compilations made Of", "SourceSets Compilations"),
-        .. Derived<JvmModule>("roots", "SourceRoots"),
-        .. Derived<JvmModule>("classpath", "Classpath"),
         .. Meaning<JvmSourceRoot>("Path Kind"),
-        .. Meaning<JvmClasspath>("Compile", Compiled),
-        .. Meaning<JvmClasspath>("Test Runtime", Run),
         .. Meaning<JvmToolchain>("Home LanguageVersion Vendor Requirement"),
         .. Derived<JvmToolchain>("Missing", "Home Requirement"),
         .. Meaning<JdkRequirement>("Name Feature Vendor"),

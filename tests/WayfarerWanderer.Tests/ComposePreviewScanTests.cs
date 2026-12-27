@@ -143,7 +143,7 @@ public sealed class ComposePreviewScanTests
             string runtime = Path.Combine("caches", "androidx.compose.runtime", "runtime-desktop", "1.12.1", "runtime-desktop-1.12.1.jar");
             JvmModule gui = Module(Path.Combine(root, "gui"), [runtime], [new JvmSourceRoot(Path.Combine(root, "gui", "src", "main", "kotlin"), JvmSourceKind.MainKotlin)]) with { Id = ":gui", Name = "gui" };
             JvmModule plain = Module(Path.Combine(root, "core"), [Path.Combine("caches", "kotlin-stdlib-2.4.21.jar")], []) with { Id = ":core", Name = "core" };
-            JvmModule kmp = gui with { SourceRoots = [new JvmSourceRoot(Path.Combine(root, "gui", "src", "jvmMain", "kotlin"), JvmSourceKind.MainKotlin)] };
+            JvmModule kmp = gui with { SourceSets = [HandModels.MainSet("app", [new JvmSourceRoot(Path.Combine(root, "gui", "src", "jvmMain", "kotlin"), JvmSourceKind.MainKotlin)], [runtime], [runtime])] };
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), gui.RuntimeToolchain, [gui, plain]);
 
             Assert.True(ComposeHotReload.UsesCompose(gui));
@@ -169,8 +169,8 @@ public sealed class ComposePreviewScanTests
     }
 
     private static JvmModule Module(string root, IReadOnlyList<string> runtime, IReadOnlyList<JvmSourceRoot> sources) =>
-        new("app", "app", root, sources, new JvmClasspath(runtime, [], runtime), new JvmToolchain(null, null, null),
-            new JvmToolchain(null, null, null), new JvmToolchain(Path.Combine(Path.GetTempPath(), "wayfarer-compose", "jdk"), 21, "Temurin"), [], []) { Key = TestKeys.Module("app") };
+        new("app", "app", root, new JvmToolchain(null, null, null),
+            new JvmToolchain(null, null, null), new JvmToolchain(Path.Combine(Path.GetTempPath(), "wayfarer-compose", "jdk"), 21, "Temurin"), [], []) { Key = TestKeys.Module("app"), SourceSets = [HandModels.MainSet("app", sources, runtime, runtime)] };
 
     private static int Line(string start) => Previews[..Previews.IndexOf(start, StringComparison.Ordinal)].Count(c => c == '\n') + 1;
 }

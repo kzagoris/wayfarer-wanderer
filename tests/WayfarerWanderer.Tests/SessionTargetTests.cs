@@ -60,7 +60,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
     {
         string at = Path.Combine(root, id);
         JvmToolchain home = new(Path.Combine(root, jdk), 21, null);
-        return new(id, id, at, [], new JvmClasspath([], [], []), home, home, home, ["classes", "test", "check", "integration"], [new JvmMainClass("demo.App", "")])
+        return new(id, id, at, home, home, home, ["classes", "test", "check", "integration"], [new JvmMainClass("demo.App", "")])
         {
             Key = TestKeys.Module(id),
             SourceSets = [.. sets.Prepend("main").Select(name =>

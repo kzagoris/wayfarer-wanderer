@@ -669,10 +669,7 @@ public sealed partial class EditorWindow
         {
             return LaunchFor(held.Of, its, held.Set);
         }
-        // One in no folder of a set's that is known, as in a model made by hand, is the one module's that lists it.
-        return JvmFileOwners.Of(snapshot, path).All.Count > 0 ? null
-            : snapshot.Modules.SelectMany(module => module.MainClasses.Where(main => main.SourcePath.Length > 0 && PathNames.Same(path, main.SourcePath)).Take(1).Select(main => (Module: module, Main: main)))
-                .Take(2).ToArray() is [var listed] ? LaunchFor(listed.Module, listed.Main) : null;
+        return null;
     }
 
     /// <summary>Why the file worked in cannot be run, though it has a main class: two modules or sets have it alike, or the build leaves it out; or why nothing of its build can. Null where it can, and

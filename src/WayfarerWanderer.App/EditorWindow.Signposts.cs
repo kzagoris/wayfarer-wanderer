@@ -31,6 +31,9 @@ public sealed partial class EditorWindow
     /// <summary>The most declarations counted at once in a pass.</summary>
     private const int SignpostsInFlight = 2;
 
+    /// <summary>How often a server that does not answer in time is asked, for one text in one generation, before it is left alone.</summary>
+    private const int SignpostTries = 3;
+
     /// <summary>How long typing or scrolling pauses before counts are asked for again.</summary>
     internal static TimeSpan SignpostDelay { get; set; } = TimeSpan.FromMilliseconds(300);
 
@@ -38,6 +41,9 @@ public sealed partial class EditorWindow
     private TextDocument? signpostedText;
     private CancellationTokenSource? signpostAsking;
     private bool usageCountsOn = true;
+
+    /// <summary>What the pass under way counts: the text, its declarations, and those of them in sight. Null while none has come so far.</summary>
+    private (TextDocument Document, int Version, long Generation, List<SymbolRow> Declarations, List<SymbolRow> InSight)? signpostsCounting;
 
     /// <summary>Counts kept per open file, tagged with the file's version and the generation they were asked
     /// in: scrolling back over counted lines makes no further requests; an edit (a new version), a reopened
@@ -52,6 +58,19 @@ public sealed partial class EditorWindow
         public long Generation = -1;
         public int Version = -1;
         public readonly Dictionary<string, (int Usages, int? Implementations)> Counts = [];
+
+        /// <summary>The passes that ran out of time since a declaration not in <see cref="Tried"/> came into sight.</summary>
+        public int TimedOut;
+
+        /// <summary>The declarations in sight of the passes so far. It only grows: rows that move a declaration out of sight and
+        /// in again bring no new tries.</summary>
+        public readonly HashSet<string> Tried = [];
+
+        public void TryAnew()
+        {
+            TimedOut = 0;
+            Tried.Clear();
+        }
     }
 
     /// <summary>The shown file's server, and whether it was ready, when its signposts were last asked for.</summary>
@@ -152,6 +171,7 @@ public sealed partial class EditorWindow
             state.Generation = signpostGeneration;
             state.Version = version;
             state.Counts.Clear();
+            state.TryAnew();
         }
         return state;
     }
@@ -189,6 +209,13 @@ public sealed partial class EditorWindow
             }
             return;
         }
+        foreach (OpenDocument open in documents.Values)
+        {
+            if (signpostStates.TryGetValue(open, out SignpostDocState? state))
+            {
+                state.TryAnew();
+            }
+        }
         SignpostsSoon();
     }
 
@@ -206,12 +233,24 @@ public sealed partial class EditorWindow
         return null;
     }
 
+    /// <summary>Whether the pass under way counts all that is in sight now. The rows it sets move the text, which asks for a pass as a
+    /// scroll does: begun anew each time, the counts of a slow server would come later still.</summary>
+    private bool IsCountingWhatIsInSight() =>
+        signpostAsking is { IsCancellationRequested: false } && signpostsCounting is { } now
+        && ReferenceEquals(now.Document, Editor.Document) && now.Version == now.Document.Version && now.Generation == signpostGeneration
+        && InSight(now.Declarations, now.Document).SequenceEqual(now.InSight);
+
     /// <summary>One pass over the declarations on screen: their rows set from what is counted, then the
     /// uncounted among them counted in a small batch, nearest the caret first, each row set again as its
-    /// count lands. A later pause, an edit, another file or the setting off cancels this pass.</summary>
+    /// count lands. A later pause with others in sight, an edit, another file or the setting off cancels this pass.</summary>
     private async Task SignpostsAsync()
     {
+        if (SignpostsOn && Editor.IsVisible && IsCountingWhatIsInSight())
+        {
+            return;
+        }
         signpostAsking?.Cancel();
+        signpostsCounting = null;
         if (!SignpostsOn || SourcePath is not { } path || !Editor.IsVisible || Language(path) is null
             || RunningServerFor(path) is null)
         {
@@ -223,6 +262,12 @@ public sealed partial class EditorWindow
         TextDocument document = Editor.Document;
         try
         {
+            // No outline came in time, and none has been kept since: which declarations are in sight is not known.
+            if (OpenFor(path, document) is { } asked && SignpostStateFor(asked, document.Version).TimedOut >= SignpostTries
+                && !(cachedOutlines.TryGetValue(document, out (int Version, IReadOnlyList<SymbolRow> Rows) kept) && kept.Version == document.Version))
+            {
+                return;
+            }
             JvmLanguageClient client = await LanguageClientAsync(path, asking.Token);
             if (!client.HasReferences)
             {
@@ -241,7 +286,18 @@ public sealed partial class EditorWindow
             SignpostRules rules = new(outline, snapshot, path);
             List<SymbolRow> declarations = [.. outline.Where(rules.Heads)];
             List<SymbolRow> inSight = InSight(declarations, document);
+            signpostsCounting = (document, version, generation, declarations, inSight);
             SetSignpostRows(document, snapshot, state, path, inSight, rules, decorations);
+            int tried = state.Tried.Count;
+            state.Tried.UnionWith(inSight.Select(SymbolKey));
+            if (state.Tried.Count > tried)
+            {
+                state.TimedOut = 0;
+            }
+            if (state.TimedOut >= SignpostTries)
+            {
+                return;
+            }
             int caretLine = Editor.CaretPosition.Line;
             // Bounded batches, nearest the caret first, until every declaration in sight is counted:
             // more in sight than one batch holds asks for the next batch in this pass, not on the next pause.
@@ -279,11 +335,21 @@ public sealed partial class EditorWindow
         {
             // The rows shown stay; the next pause asks again.
         }
+        catch (TimeoutException)
+        {
+            // Nothing may come that would ask again: the server is as it was, and so is the text. One that never answers is not asked for ever.
+            if (!asking.IsCancellationRequested && generation == signpostGeneration && OpenFor(path, document) is { } open
+                && ++SignpostStateFor(open, document.Version).TimedOut < SignpostTries)
+            {
+                SignpostsSoon();
+            }
+        }
         finally
         {
             if (ReferenceEquals(signpostAsking, asking))
             {
                 signpostAsking = null;
+                signpostsCounting = null;
             }
             asking.Dispose();
         }

@@ -12,9 +12,9 @@ public sealed partial class WorkspacePublicationTests
     private int said;
 
     /// <summary>A session that is imported again as its build files change, as the window does it.</summary>
-    private WorkspaceImportSession Following(Func<WorkspaceSnapshot, bool>? takes = null, bool keepsFreshness = false)
+    private WorkspaceImportSession Following(Func<WorkspaceSnapshot, bool>? takes = null, bool keepsFreshness = false, TimeSpan? quiet = null)
     {
-        WorkspaceImportSession session = new(importer, Cache, Quiet) { Watching = watchers.Enqueue, Takes = takes, KeepsFreshness = () => keepsFreshness };
+        WorkspaceImportSession session = new(importer, Cache, quiet ?? Quiet) { Watching = watchers.Enqueue, Takes = takes, KeepsFreshness = () => keepsFreshness };
         session.InputsChanged += () =>
         {
             Interlocked.Increment(ref said);
@@ -28,7 +28,7 @@ public sealed partial class WorkspacePublicationTests
         return session;
     }
 
-    private Task NothingMoreAsync() => Wait.ForAsync(Quiet * 2.5, "another import would be asked for once the files were quiet", Cancel);
+    private Task NothingMoreAsync(TimeSpan? quiet = null) => Wait.ForAsync((quiet ?? Quiet) * 2.5, "another import would be asked for once the files were quiet", Cancel);
 
     /// <summary>The build tool read the file, and it was written before the import ended. The host's stamps are of before the write or after it; either way the model is of the older bytes.</summary>
     [Theory]
@@ -223,7 +223,9 @@ public sealed partial class WorkspacePublicationTests
     [InlineData("forgotten", true)]
     public async Task ABurstEndsWithItsFolder(string how, bool isDuring)
     {
-        WorkspaceImportSession session = Following();
+        // The folder has to end within the wait, which began in the import where the write came during it: on a busy machine a second is over before.
+        TimeSpan quiet = isDuring && how.Length > 0 ? Quiet * 4 : Quiet;
+        WorkspaceImportSession session = Following(quiet: quiet);
         void Write() => File.WriteAllText(Pom, "<project><!-- the last --></project>");
         await ImportAsync(session, asked =>
         {
@@ -237,10 +239,11 @@ public sealed partial class WorkspacePublicationTests
             // The system may tell of it a moment later.
             watchers.Last().Seen(Pom);
         }
+        if (how.Length > 0) Assert.False(importer.IsAsked, "The wait for quiet files was over before the folder ended: nothing is shown by this run");
         if (how == "closed") session.Dispose();
         else if (how == "untrusted") WorkspaceTrust.TakeBack(root);
         else if (how == "forgotten") session.Forget("it was unlinked");
-        await NothingMoreAsync();
+        await NothingMoreAsync(quiet);
         Assert.Equal((how.Length == 0 ? 1 : 0, how.Length == 0), (Volatile.Read(ref said), importer.IsAsked));
         Assert.Equal(how.Length == 0 ? 1 : 0, Watchers);
     }

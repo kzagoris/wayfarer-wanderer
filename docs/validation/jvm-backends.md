@@ -91,8 +91,8 @@ which depends on JDK launcher internals.
 
 ## Measurements
 
-`JvmMeasurementTests` runs under `WAYFARER_MEASURE=1` and writes
-`artifacts/test-results/jvm-measurements-<tool>.json`. It used a fresh project copy, with
+These figures are history: the test that took them is gone, and `tools/measure-workspace.py` measures now
+(see "Measured after the shared workspace model" below). It used a fresh project copy, with
 the user's Gradle and Maven caches and the Gradle daemon left warm. Both
 language servers run together, so the memory peak covers the pair.
 
@@ -180,7 +180,8 @@ returns once the new workspace is loaded. The JetBrains Kotlin server build that
 came with the VS Code extension 0.0.12 no longer starts (it asks for a newer
 build); these runs used the standalone 271.2085.0 archive unpacked under
 `%LOCALAPPDATA%\wayfarer\kotlin-lsp\271.2085.0`, its SHA-256 checked against the
-published one.
+published one. All this is of the server's own import. On Maven and Gradle it has been given Wayfarer's model since
+2026-12-23, by the same request: see "The Kotlin server given Wayfarer's model" below.
 
 ### Failure, repair and switch
 
@@ -201,8 +202,7 @@ Complete Code stays, the unsaved edit survives, and the repair turns Rename back
 
 ### Measurements
 
-`JvmMeasurementTests.MeasureHostImportAndMemory` (`WAYFARER_MEASURE=1`) writes
-`artifacts/test-results/jvm-host-measurements-<tool>.json`. Recorded 2026-11-20
+History too, by a test that is gone. Recorded 2026-11-20
 on an Intel Core i7-8700K (6 cores, 12 threads) with 32 GiB of RAM, Windows 11
 (10.0.26300), win-x64. The host and the imports ran on Temurin 24.0.2. The user's
 Gradle caches, Maven repository and wrapper distributions were warm. For the
@@ -354,7 +354,7 @@ Ten repositories, 2026-12-17, on Windows with JDT LS 1.64.0, after the work in
 ### Baseline before the shared workspace model
 
 Taken 2026-12-21 at `0577b18e`, before any production change of the
-[workspace model plan](../superpowers/plans/2026-12-21-workspace-model.md), to compare its phases with.
+[workspace model plan](../archive/plans/2026-12-21-workspace-model.md), to compare its phases with.
 
 ```sh
 python3 tools/measure-workspace.py gradle --build
@@ -397,20 +397,20 @@ itself are Java that uses Kotlin, before `LanguageClassBridge` has the build com
 
 The effective contexts (`EffectiveContexts` in the tests: each set's roots, outputs, ordered classpaths, compiler settings, JDKs, and
 the Java server's projects made of them) were the same in each trial of the `imports` runs, cold and warm, jadx's 7,551 lines
-too. They are in `artifacts/workspace-model/imports-<name>`, so a later phase can be compared with `diff`.
+too. They are in `artifacts/workspace-model/imports-<name>`, so a later version can be compared with `diff`.
 
 Evaluations are counted by a line the measured copy's settings script writes, so one that Gradle's configuration cache spared
 would not count. **Not measured:** evaluations on Maven, which runs nothing on reading a POM and whose servers read it in their
 own process; the memory of a server's child processes; the daemon's memory while a server or a build uses it; and
-guava, dubbo and spring-boot, left to the phases that need them. The Kotlin server keeps its index in the user's own
+guava, dubbo and spring-boot. The Kotlin server keeps its index in the user's own
 `JetBrains/IntelliJServer` folder by the project's path, which is new in each trial, so its cold start is cold there too.
 
 `WorkspaceImportTests`, `CompilerSettingsTests` and `LanguageServerModelTests` hold what each set sees and does not. Where the
 import differs from the build is in [to do](../todo.md#import-where-the-model-differs-from-the-build-2026-12-21), each with a skipped test.
 
-### The Kotlin server given Wayfarer's model (experiment)
+### The Kotlin server given Wayfarer's model
 
-Taken 2026-12-22, before any switch: the Kotlin server importing the build itself, as the IDE has it do, against the same server given a `workspace.json` made of
+Taken 2026-12-22, before the switch of 2026-12-23: the Kotlin server importing the build itself, as the IDE had it do then, against the same server given a `workspace.json` made of
 Wayfarer's import ([to do](../todo.md#kotlin-server-give-it-wayfarers-model-2026-12-17)). Seconds from the server's start until, its import done, Go to Declaration into another
 module was right, and until a type error in the file was said. Both copies of a pair were first imported by Wayfarer, untimed, as the IDE does either way, and the
 host it ran in was let go, so both start with the same build state and daemon. Making and writing the file is in the new (at most 0.2 s; 10, 25 and 257 KB).
@@ -445,9 +445,116 @@ Evaluations of the build, counted in each trial: none by the server with Wayfare
 | warm | 21.9 (20.6–23.4) / 24.0 (23.9–26.1) | 13.8 (12.2–16.7) / 25.4 (24.1–28.1) |
 
 The first problems of a warm start are the one figure where Wayfarer's model was not the faster, by 6 % and with ranges that overlap. The server looks through the whole project again at each start, whoever imports it,
-and that decides it. Peak memory was not measured.
+and that decides it. Peak memory was not measured then.
 
 An earlier table here had only the new copies imported first, and other figures (jadx, its own import: 23.0 and 39.3). Raw figures: `artifacts/workspace-model/kotlin-model-<name>.json`.
+
+### Measured after the shared workspace model
+
+Taken 2026-12-26. "Now" is the last phase of the plan, "base" is `1b9ae8d1`, the commit before it, and "phase 0" is from the two sections above. Base and now ran in turn on one machine, three
+pairs each; twelve pairs of Maven, nine of the Kotlin projects and six of jadx, where the figure says so. Three of the Maven pairs and six of the Kotlin project on Gradle ran on 2026-12-27, after the last repairs. Median (range). Lower is better.
+
+| Case | Measure | Phase 0 | Base | Now | Now against base |
+| --- | --- | --- | --- | --- | --- |
+| Gradle fixture | Cold open | 17.4 s (17.3–19.8) | 18.8 s (17.9–19.5) | 18.3 s (18.1–19.4) | -3 % |
+| | Warm open, model kept | 6 ms (5–6) | 17 ms (12–21) | 13 ms (12–164) | -24 % |
+| | Java server to first right declaration, cold | 8.3 s (7.1–9.4) | 6.3 s (6.3–6.9) | 6.4 s (6.3–6.4) | +1 % |
+| | The same, warm | 9.0 s (7.8–9.0) | 7.1 s (7.0–7.6) | 7.1 s (7.0–8.4) | -1 % |
+| | Kotlin server to first right declaration, cold | 17.1 s (16.1–19.2) | 8.0 s (7.7–8.0) | 7.4 s (7.3–7.8) | -8 % |
+| | The same, warm | 7.3 s (7.1–7.5) | 7.3 s (7.1–8.5) | 7.1 s (7.0–9.1) | -2 % |
+| | Build evaluations by the import, cold / warm | 1 / 0 | 1 / 0 | 1 / 0 | same |
+| | Build evaluations by the Kotlin server, cold / warm | 1 / 0 | 0 / 0 | 0 / 0 | same |
+| | Peak memory: project host | 253 MiB (250–259) | 273 MiB (273–278) | 277 MiB (262–277) | +1 % |
+| | Gradle's daemon during the import | 637 MiB (631–701) | 681 MiB (658–696) | 660 MiB (605–692) | -3 % |
+| | Java server, cold | 842 MiB (812–867) | 894 MiB (859–900) | 899 MiB (829–910) | +1 % |
+| | Kotlin server, cold | 892 MiB (885–911) | 1,087 MiB (1,002–1,160) | 1,146 MiB (1,138–1,256) | +5 % |
+| | All processes at one moment | not measured | 2,118 MiB (2,115–2,120) | 2,165 MiB (2,064–2,174) | +2 % |
+| Maven fixture | Cold open, 12 pairs | 2.4 s (2.3–2.4) | 2.7 s (2.3–3.9) | 2.8 s (2.3–3.1) | +3 % |
+| | Warm open, model kept | 5 ms (5–5) | 10 ms (10–11) | 11 ms (10–12) | +10 % |
+| | Java server to first right declaration, cold | 7.3 s (6.5–9.7) | 6.3 s (6.2–6.4) | 6.5 s (6.2–6.9) | +4 % |
+| | The same, warm, 12 pairs | 7.5 s (7.4–8.4) | 7.1 s (6.9–9.3) | 7.9 s (6.8–9.0) | +12 % |
+| | Kotlin server to first right declaration, cold | 12.5 s (12.4–17.5) | 8.1 s (8.1–9.3) | 7.6 s (7.5–7.7) | -7 % |
+| | The same, warm | 7.7 s (7.4–7.7) | 8.6 s (7.7–9.3) | 8.2 s (7.8–9.1) | -5 % |
+| | Peak memory: project host | 197 MiB (196–197) | 200 MiB (195–201) | 197 MiB (196–199) | -2 % |
+| | Java server, cold | 815 MiB (810–917) | 827 MiB (775–887) | 864 MiB (863–926) | +4 % |
+| | Kotlin server, cold | 724 MiB (664–742) | 1,100 MiB (1,087–1,147) | 1,127 MiB (993–1,215) | +2 % |
+| | All processes at one moment | not measured | 1,843 MiB (1,794–2,029) | 1,849 MiB (1,754–1,974) | 0 % |
+| jadx `63356dd4` | Cold open | 38.9 s (37.3–49.4) | 39.5 s (37.8–39.8) | 38.8 s (38.8–41.3) | -2 % |
+| | Warm open, model kept | 17 ms (14–18) | 23 ms (22–24) | 22 ms (21–25) | -4 % |
+| | Java server to first right declaration, cold | 12.2 s (11.3–12.5) | 10.6 s (10.4–11.3) | 11.5 s (10.2–13.0) | +8 % |
+| | The same, warm, 6 pairs | 11.5 s (11.0–14.0) | 10.7 s (9.9–14.4) | 11.6 s (10.1–15.0) | +8 % |
+| | Peak memory: project host | 252 MiB (249–259) | 259 MiB (259–263) | 261 MiB (255–263) | +1 % |
+| | Gradle's daemon during the import | 729 MiB (720–734) | 742 MiB (734–788) | 792 MiB (752–824) | +7 % |
+| | Java server, cold | 1,179 MiB (1,176–1,201) | 1,193 MiB (1,167–1,239) | 1,170 MiB (1,164–1,198) | -2 % |
+| | All processes at one moment | not measured | 2,106 MiB (2,103–2,185) | 2,122 MiB (2,059–2,155) | +1 % |
+| Kotlin project on Gradle | Cold, declaration / problems, 9 pairs | 7.8 / 25.6 s, of 2026-12-23 | 6.6 / 24.2 s | 6.8 / 23.2 s | +3 % / -4 % |
+| | Warm, declaration, 9 pairs | 13.8 s (12.2–16.7), of 2026-12-23 | 11.2 s (7.2–18.0) | 13.2 s (11.5–16.0) | +18 % |
+| | Warm, problems, 9 pairs | 25.4 s (24.1–28.1), of 2026-12-23 | 23.3 s (19.8–30.2) | 24.2 s (22.4–27.9) | +4 % |
+| Its Maven twin | Cold, declaration, 9 pairs | 7.3 s (7.1–7.4), of 2026-12-22 | 6.6 s (6.4–8.1) | 6.6 s (6.4–8.0) | 0 % |
+| | Cold, problems | 26.2 s (24.9–28.9), of 2026-12-22 | 25.9 s (25.2–26.6) | 25.1 s (24.4–26.0) | -3 % |
+| | Warm, declaration | 14.0 s (8.6–16.5), of 2026-12-22 | 10.7 s (10.5–15.7) | 10.8 s (10.6–17.2) | +1 % |
+| | Warm, problems | 15.5 s (10.2–17.9), of 2026-12-22 | 21.6 s (21.4–25.6) | 21.7 s (19.8–27.7) | 0 % |
+| jadx, imported again | Equal model, until settled | not measured | 141 ms (120–163) | 140 ms (137–142) | -1 % |
+| | One dependency more, until settled | not measured | 334 ms (286–396) | 322 ms (288–415) | -4 % |
+| dubbo, imported again | Equal model, until settled | not measured | 417 ms (414–515) | 443 ms (418–451) | +6 % |
+| | One dependency more, until settled | not measured | 3,243 ms (3,195–3,383) | 3,162 ms (3,156–3,258) | -2 % |
+
+An equal model is given to neither language server; one with a dependency more is given once to each that runs (on dubbo Java's alone).
+
+**More than 10 % worse than the base.** Two figures, both inside the base's own range, and all pairs are counted, the first ones too.
+
+- **Reopening Maven, the first Java navigation**: 7.9 s (6.8–9.0) against 7.1 s (6.9–9.3). No cause was found in the code. What the Java server is given for this project equals the pins made at the base, and its client and
+  what publishes the model are the same files. The same code built in a second folder was at times slower still (median 8.8 s). Where the work of other programs was recorded, the time followed it (correlation 0.96, or 0.83 with
+  one run of 13.3 s), and the base had slow runs too. In runs with little else going on the difference was 3 %, a split made after the figures were seen: so small an effect of the code is not ruled out. jadx has 8 % in the same measure.
+- **The Kotlin project on Gradle, warm, the first declaration**: 13.2 s (11.5–16.0) against 11.2 s (7.2–18.0). The first three pairs gave 35 %, the six after them 3 %.
+
+Three more measures were over 10 % in the first three pairs and are not with more: Maven's cold open, jadx's first Java navigation on reopening, and the cold declaration of the Kotlin project on Maven.
+
+**More than 10 % worse than phase 0.** All of it is in the base too, so it came before the last phase.
+
+- The Kotlin server's memory, and the first problems of a warm start on Maven: phase 0 and the run of 2026-12-22 used kotlin-lsp 271.3588.0, which has expired, and phase 0 used the server's own import. These runs used 271.4960.0 with Wayfarer's model.
+  How much is due to which was not separated. The newer server was already seen to be slower to its first problems on a warm start.
+- Warm open: 5 to 7 ms more. The cause was not looked for.
+- Maven's cold open: 0.3 s more. The cause was not looked for.
+
+**Teardown.** `TeardownMeasurementTests` opens a window, links a Maven build, unlinks it, and does so ten times; its control leaves a link in place in each of six cycles. The importer is real and the language servers are stand-ins. Three
+trials, median, now:
+
+| Count | Links that come and go: cycle 2 / 10 / window closed | Links that stay: cycle 2 / 6 / window closed |
+| --- | --- | --- |
+| Managed memory, KiB | 47,571 / 48,073 / 19,874 | 50,072 / 54,100 / 20,302 |
+| Handles | 437 / 439 / 426 | 458 / 499 / 439 |
+| Threads | 23 / 23 / 23 | 24 / 24 / 23 |
+| Project hosts, and their child processes | 1 / 1 / 0 | 1 / 1 / 0 |
+| Folders the hosts serve | 1 / 1 / 0 | 3 / 7 / 0 |
+| Import sessions of links | 1 / 1 / 0 | 2 / 6 / 0 |
+| Watchers of build files | 0 / 0 / 0 | 2 / 6 / 0 |
+| Entries in the state folders | 7 / 7 / 2 | 10 / 14 / 9 |
+| Entries in the temporary folders | 4,638 / 4,638 / 4,637 | 4,638 / 4,638 / 4,637 |
+
+No leak was found: with links that come and go every count is level between cycle 2 and 10, but for 2 handles and about 60 KiB a cycle, and the base does much the same (40 KiB). The control shows that the counts see what stays: one session, one
+watcher and one state entry a cycle, with about 1 MiB and 10 handles. Its state entries after the close are the links themselves, kept for the next opening. The session of the last unlinked build stays in memory until the window closes, and does not add up.
+Hosts, child processes and threads do not rise in the control either, as one host serves all links, so nothing shows that those counts would see a leak.
+
+**To repeat it,** run each command in turn in a checkout of each version, with no other build or test running:
+
+```sh
+python3 tools/measure-workspace.py gradle --trials 1       # and maven, and <clones>/jadx
+WAYFARER_KOTLIN_MEASURE=gradle WAYFARER_KOTLIN_MEASURE_TRIALS=1 WAYFARER_KOTLIN_MEASURE_ALONE=1 \
+  dotnet test tests/WayfarerWanderer.Tests --filter "FullyQualifiedName~.KotlinModelMeasurementTests."   # and maven
+WAYFARER_MEASURE_RELOAD=<clones>/jadx WAYFARER_MEASURE_OUT=reload.jsonl \
+  dotnet test tests/WayfarerWanderer.Tests --filter FullyQualifiedName~ReloadMeasurementTests            # and dubbo
+WAYFARER_MEASURE_TEARDOWN=1 WAYFARER_MEASURE_OUT=teardown.jsonl \
+  dotnet test tests/WayfarerWanderer.Tests --filter FullyQualifiedName~TeardownMeasurementTests
+```
+
+`ReloadMeasurementTests.cs`, `KotlinModelMeasurementTests.cs` and `TeardownMeasurementTests.cs` can be copied to the older version. The memory of all processes at one moment came from a sampler that is not in the repository.
+
+Windows 11 (26300), Intel i7-8700K, 12 threads, Temurin 24.0.2, JDT LS 1.63.0, kotlin-lsp 271.4960.0; the same fixtures and jadx commit as phase 0.
+
+**Not measured:** Linux and macOS; the app itself, as the test program stands in for it and so takes less memory than the app; evaluations on Maven; the Kotlin server's own import, now that Wayfarer does not use it for Maven and Gradle; ten different
+folders linked one after another, as the test links one folder ten times. The memory at one moment is the sum of working sets read about every 110 ms, so pages that processes share are counted in each. Another session's
+work on the machine during the runs was not ruled out.
 
 ## Classes of other languages for Java
 

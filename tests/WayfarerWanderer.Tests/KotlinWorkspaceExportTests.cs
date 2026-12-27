@@ -40,7 +40,7 @@ public sealed class KotlinWorkspaceExportTests
         new(new(TestKeys.Module(set.Split(':')[0]), name ?? "compile" + set.Split(':')[1]), "kotlin", "jvm", set.EndsWith(":test", StringComparison.Ordinal), [TestKeys.Set(set)]) { Kotlin = kotlin ?? Kotlin() };
 
     private static JvmModule Module(string name, JvmSourceSet[] sets, params JvmCompilation[] compilations) =>
-        new(name, name, At(name), [], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, [], []) { Key = TestKeys.Module(name), SourceSets = sets, Compilations = compilations };
+        new(name, name, At(name), Jdk, Jdk, Jdk, [], []) { Key = TestKeys.Module(name), SourceSets = sets, Compilations = compilations };
 
     private static WorkspaceSnapshot Snapshot(params JvmModule[] modules) => Snapshot(1, Work, modules);
 

@@ -75,6 +75,21 @@ public sealed class JdkRegistryTests : IDisposable
         Assert.Equal(Path.GetFullPath(second), reopened.Named("TEMURIN-21.0.7")!.Home);
     }
 
+    /// <summary>The table as 0.6.3 wrote it (its <c>JdkRegistry.Save</c>) is read, and one more JDK leaves what it had.</summary>
+    [Fact]
+    public void TheTableOfTheLastReleaseIsReadAndKept()
+    {
+        string home = FakeJdk("a", "21.0.5", "Eclipse Adoptium"), file = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "state")).FullName, "jdks.json");
+        File.WriteAllText(file, $$"""{ "schema": 1, "jdks": [ { "name": "work", "home": {{System.Text.Json.JsonSerializer.Serialize(home)}}, "origin": "Added" } ], "tooling": "work" }""");
+        JdkRegistry registry = Isolated(file);
+        Jdk work = Assert.Single(registry.All());
+        Assert.Equal(("work", Path.GetFullPath(home), JdkOrigin.Added, "work"), (work.Name, work.Home, work.Origin, registry.ToolingName));
+        registry.Add(FakeJdk("b", "17.0.1", "Eclipse Adoptium"), "second");
+        JdkRegistry again = Isolated(file);
+        Assert.Equal(["work", "second"], again.All().Select(jdk => jdk.Name));
+        Assert.Equal((JdkOrigin.Added, "work"), (again.Named("work")!.Origin, again.ToolingName));
+    }
+
     [Fact]
     public void AddRefusesAFolderWithoutAJdkAndANameAlreadyTaken()
     {

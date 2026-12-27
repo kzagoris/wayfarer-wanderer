@@ -1,0 +1,37 @@
+lib.main: project of lib:main in lib at <root>/lib-build/lib test False
+lib.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+lib.main root[0]: <root>/lib-build/lib/src/main/java includes [] excludes []
+lib.main entry: none
+lib.main add-exports: none
+lib.main add-reads: none
+lib.main processor path: -
+lib.main processor: -
+lib.main processor option: -
+x.main: project of x:main in x at <root>/x test False
+x.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+x.main root[0]: <root>/x/src/main/java includes [] excludes []
+x.main entry[0]: project lib.main sources -
+x.main add-exports: none
+x.main add-reads: none
+x.main processor path: -
+x.main processor: -
+x.main processor option: -
+app.main: project of app:main in app at <root>/app test False
+app.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+app.main root[0]: <root>/app/src/main/java includes [] excludes []
+app.main entry[0]: <root>/lib-build/lib/build/libs/lib.jar sources -
+app.main entry[1]: project x.main sources -
+app.main add-exports: none
+app.main add-reads: none
+app.main processor path: -
+app.main processor: -
+app.main processor option: -
+app2.main: project of app2:main in app2 at <root>/app2 test False
+app2.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+app2.main root[0]: <root>/app2/src/main/java includes [] excludes []
+app2.main entry[0]: project lib.main sources -
+app2.main add-exports: none
+app2.main add-reads: none
+app2.main processor path: -
+app2.main processor: -
+app2.main processor option: -

@@ -24,33 +24,15 @@ public sealed record JvmClasspath
 {
     public JvmClasspath(
         IReadOnlyList<string> compile,
-        IReadOnlyList<string> test,
         IReadOnlyList<string> runtime)
     {
         Compile = compile ?? throw new ArgumentNullException(nameof(compile));
-        Test = test ?? throw new ArgumentNullException(nameof(test));
         Runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
-    }
-
-    public JvmClasspath(string compile, string test, string runtime)
-        : this(Split(compile), Split(test), Split(runtime))
-    {
     }
 
     public IReadOnlyList<string> Compile { get; }
 
-    public IReadOnlyList<string> Test { get; }
-
     public IReadOnlyList<string> Runtime { get; }
-
-    private static IReadOnlyList<string> Split(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return [];
-        }
-        return value.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    }
 }
 
 public sealed record JvmToolchain(string? Home, int? LanguageVersion, string? Vendor)
@@ -222,8 +204,6 @@ public sealed record JvmModule(
     string Id,
     string Name,
     string Root,
-    IReadOnlyList<JvmSourceRoot> SourceRoots,
-    JvmClasspath Classpath,
     JvmToolchain ImportToolchain,
     JvmToolchain CompileToolchain,
     JvmToolchain RuntimeToolchain,
@@ -240,8 +220,6 @@ public sealed record JvmModule(
     // The sets and compilations as they were given, whichever order a copy gives them in, and what is made of them once asked for.
     private readonly IReadOnlyList<JvmSourceSet> sets = [];
     private readonly IReadOnlyList<JvmCompilation> compilations = [];
-    private readonly IReadOnlyList<JvmSourceRoot> roots = SourceRoots;
-    private readonly JvmClasspath classpath = Classpath;
     private Made made = new();
 
     /// <summary>The module's source sets as the build evaluates them, each compiled as its own compilation here is.</summary>
@@ -255,29 +233,13 @@ public sealed record JvmModule(
         }
     }
 
-    /// <summary>The folders of the module's sets in order, for what takes a module whole. Derived from <see cref="SourceSets"/>, and
-    /// what was given only for a module that has none.</summary>
-    public IReadOnlyList<JvmSourceRoot> SourceRoots
-    {
-        get => Of.Roots;
-        init
-        {
-            roots = value;
-            made = new();
-        }
-    }
+    /// <summary>The folders of the module's sets in order, for what takes a module whole: one that two sets have is there twice, and a module without sets has none.
+    /// Derived from <see cref="SourceSets"/>.</summary>
+    public IReadOnlyList<JvmSourceRoot> SourceRoots => Of.Roots;
 
     /// <summary>The compile and runtime classpaths of the module's main set and the runtime one of its tests, for what runs and tests
-    /// a module whole. Derived from <see cref="SourceSets"/>, and what was given only for a module that has none.</summary>
-    public JvmClasspath Classpath
-    {
-        get => Of.Classpath;
-        init
-        {
-            classpath = value;
-            made = new();
-        }
-    }
+    /// a module whole; empty where it has no such set. Derived from <see cref="SourceSets"/>.</summary>
+    public JvmClasspath Classpath => Of.Classpath;
 
     /// <summary>What the build compiles of the module, each of sets the module has; one that is there twice is had once.</summary>
     public IReadOnlyList<JvmCompilation> Compilations
@@ -307,8 +269,8 @@ public sealed record JvmModule(
     /// <summary>The Maven profiles active for the module.</summary>
     public IReadOnlyList<string> ActiveProfiles { get; init; } = [];
 
-    public JvmSourceSet? SourceSet(string name) =>
-        SourceSets.FirstOrDefault(set => string.Equals(set.Name, name, StringComparison.Ordinal));
+    /// <summary>The module's set of a name, by the one rule there is for it: <see cref="JvmTarget.SetOf(IReadOnlyList{JvmSourceSet}, string)"/>.</summary>
+    public JvmSourceSet? SourceSet(string name) => JvmTarget.SetOf(SourceSets, name);
 
     /// <summary>The folder of the JDK that compiles code of the module whose own JDK is <paramref name="own"/> (a compilation's, a set's):
     /// that one, else the module's, else the one the import ran on, the first whose folder is there; null for none. It asks the disk.</summary>
@@ -319,9 +281,9 @@ public sealed record JvmModule(
 
     private static JvmClasspath ClasspathOf(IReadOnlyList<JvmSourceSet> sets)
     {
-        JvmSourceSet? main = sets.FirstOrDefault(set => set.Name == "main"), test = sets.FirstOrDefault(set => set.Name == "test") ?? sets.FirstOrDefault(set => set.IsTest);
+        JvmSourceSet? main = JvmTarget.SetOf(sets, "main");
         static IReadOnlyList<string> Paths(IReadOnlyList<JvmClasspathEntry>? entries) => entries is null ? [] : [.. entries.Select(entry => entry.Path)];
-        return new(Paths(main?.CompileClasspath), Paths(test?.RuntimeClasspath), Paths(main?.RuntimeClasspath));
+        return new(Paths(main?.CompileClasspath), Paths(main?.RuntimeClasspath));
     }
 
     private Views Of => made.Views ?? made.Publish(Normalized());
@@ -344,7 +306,7 @@ public sealed record JvmModule(
         }
         JvmSourceSet[] compiled = [.. sets.Select(set => set.CompiledBy(set.Compile is { } key && byKey.TryGetValue(key, out JvmCompilation? own)
             && own.Language == "java" && own.Sets.Contains(set.Key) ? own : null))];
-        return new(compiled, kept, compiled.Length > 0 ? RootsOf(compiled) : roots, compiled.Length > 0 ? ClasspathOf(compiled) : classpath);
+        return new(compiled, kept, RootsOf(compiled), ClasspathOf(compiled));
     }
 
     private sealed record Views(IReadOnlyList<JvmSourceSet> Sets, IReadOnlyList<JvmCompilation> Compilations, IReadOnlyList<JvmSourceRoot> Roots, JvmClasspath Classpath);

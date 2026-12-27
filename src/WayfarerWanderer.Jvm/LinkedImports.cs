@@ -139,6 +139,9 @@ public sealed class LinkedImports : IAsyncDisposable
         /// <summary>What was known of the model before the import that was cancelled last; null once another ended by itself.</summary>
         public SliceHealth? Before { get; set; }
 
+        /// <summary>What the model is worth since an import was stopped that its written build files needed, until its slice says so too; null at any other time.</summary>
+        public SliceHealth? Written { get; set; }
+
         /// <summary>Whether the import that runs was cancelled for this owner alone, whose slice stays as it is then.</summary>
         public bool IsCancelledAlone { get; set; }
     }
@@ -1476,7 +1479,7 @@ public sealed class LinkedImports : IAsyncDisposable
         else
         {
             // A cancelled import says nothing of the model.
-            health = course.Before ?? health ?? (course.HasFailed ? new(SliceState.Failed, course.Problem) : null);
+            health = course.Written ?? course.Before ?? health ?? (course.HasFailed ? new(SliceState.Failed, course.Problem) : null);
             condition = course.IsUnavailable ? BuildCondition.Unavailable : health?.State switch
             {
                 null => BuildCondition.NotImported,
@@ -1897,7 +1900,7 @@ public sealed class LinkedImports : IAsyncDisposable
                 if (session.IsDirty && session.KeepsFreshness?.Invoke() == true && course.Before is null or { State: SliceState.Current or SliceState.Retained })
                 {
                     // Its build files were written, which nobody has read: the model is older than they are, whoever stopped the import.
-                    course.Before = null;
+                    (course.Before, course.Written) = (null, new(SliceState.Stale, Bounded(ToldOf(ending))));
                     return true;
                 }
                 course.Before ??= slice.Health;
@@ -1931,7 +1934,7 @@ public sealed class LinkedImports : IAsyncDisposable
                 }
                 else
                 {
-                    Publish(link, session, ending.Reason is { } said ? Secrets.WithoutTokens(said) : "The import failed.", ending.Generation);
+                    Publish(link, session, ToldOf(ending), ending.Generation);
                 }
             }
         }
@@ -1947,10 +1950,13 @@ public sealed class LinkedImports : IAsyncDisposable
                     word.Last = Math.Max(word.Last, ending.Generation);
                 }
                 word.Heard();
+                (link?.Course ?? ownCourse).Written = null;
             }
             Progressed();
         }
     }
+
+    private static string ToldOf(ImportEnding ending) => ending.Reason is { } said ? Secrets.WithoutTokens(said) : "The import failed.";
 
     /// <summary>Says that an evaluation goes on though it was cancelled, and that nobody waits for it any more. With no link nobody did.</summary>
     private void GivenUp(Link? link, WorkspaceImportSession session, long generation)

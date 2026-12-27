@@ -87,7 +87,7 @@ public sealed class JavaFxLaunchTests : IDisposable
     {
         File.WriteAllText(Path.Combine(root, OperatingSystem.IsWindows() ? "mvnw.cmd" : "mvnw"), "");
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
-        JvmModule module = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["compile"],
+        JvmModule module = new(".", "app", root, toolchain, toolchain, toolchain, ["compile"],
             [new JvmMainClass("example.Launcher", string.Empty)]) { Key = TestKeys.Module(".") };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, "pom.xml", toolchain, [module]);
 
@@ -208,11 +208,11 @@ public sealed class JavaFxLaunchTests : IDisposable
     private ProcessStartInfo Command(IReadOnlyList<string> runtime, IReadOnlyList<string>? options = null, IReadOnlyList<JvmSourceSet>? sets = null)
     {
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
-        JvmModule module = new("app", "app", root, [], new JvmClasspath(runtime, [], runtime), toolchain, toolchain, toolchain, ["run"],
+        JvmModule module = new("app", "app", root, toolchain, toolchain, toolchain, ["run"],
             [new JvmMainClass("example.App", string.Empty)])
         {
             Key = TestKeys.Module("app"),
-            SourceSets = sets ?? [],
+            SourceSets = sets ?? [HandModels.MainSet("app", compile: runtime, runtime: runtime)],
         };
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, "pom.xml", toolchain, [module]);
         return new DirectJvmLaunchAdapter().Command(snapshot,

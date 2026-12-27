@@ -20,6 +20,16 @@ public class TestApp
     {
         EditorApplication.Identify();
         TestRun.Begin();
+        // Work for the UI thread that comes before the first window test (a local history's, in a test with no window) goes to a
+        // dispatcher nothing runs. Without one, Avalonia takes the thread that asks as the UI thread, and the first window
+        // test's application, being set up then, fails: "a different thread owns it". No lambda: it would wait for this method.
+        // Not in a Wayfarer that loaded this assembly as a startup hook (LoudStartupHook): its UI thread is its own.
+        if (System.Reflection.Assembly.GetEntryAssembly() == typeof(TestApp).Assembly)
+        {
+            Thread owner = new(WayfarerWanderer.App.Shell.UiThread.Own);
+            owner.Start();
+            owner.Join();
+        }
         // Opening a fixture folder starts no language server; a test that wants one asks for it.
         EditorWindow.StartsLanguageServersOnOpen = false;
     }
@@ -28,6 +38,8 @@ public class TestApp
     {
         return AppBuilder.Configure<EditorApplication>()
         .UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+        // Before the application's own start, which checks it: the thread the windows' tests run on takes over from Identify's.
+        .AfterPlatformServicesSetup(_ => WayfarerWanderer.App.Shell.UiThread.Own())
         .AfterSetup(built => TakeWindowsMenuKeys(built.Instance!));
     }
 

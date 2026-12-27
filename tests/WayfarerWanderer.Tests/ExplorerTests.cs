@@ -367,16 +367,19 @@ public sealed class ExplorerTests : IDisposable
     private WorkspaceSnapshot Snapshot()
     {
         JvmToolchain none = new(null, null, null);
-        JvmClasspath empty = new([], [], []);
         string app = Path.Combine(root, "app");
         return new WorkspaceSnapshot(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), none,
         [
-            new JvmModule(".", Path.GetFileName(root), root, [], empty, none, none, none, [], []) { Key = TestKeys.Module(".") },
-            new JvmModule("app", "demo-app", app,
-            [
-                new JvmSourceRoot(Path.Combine(app, "src", "main", "java"), JvmSourceKind.MainJava),
-                new JvmSourceRoot(Path.Combine(app, "src", "test", "java"), JvmSourceKind.TestJava),
-            ], empty, none, none, none, [], []) { Key = TestKeys.Module("app") },
+            new JvmModule(".", Path.GetFileName(root), root, none, none, none, [], []) { Key = TestKeys.Module(".") },
+            new JvmModule("app", "demo-app", app, none, none, none, [], [])
+            {
+                Key = TestKeys.Module("app"),
+                SourceSets =
+                [
+                    HandModels.Set("app", "main", false, new JvmSourceRoot(Path.Combine(app, "src", "main", "java"), JvmSourceKind.MainJava)),
+                    HandModels.Set("app", "test", true, new JvmSourceRoot(Path.Combine(app, "src", "test", "java"), JvmSourceKind.TestJava)),
+                ],
+            },
         ]);
     }
 

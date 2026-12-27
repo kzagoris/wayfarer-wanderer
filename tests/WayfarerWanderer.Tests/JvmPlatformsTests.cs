@@ -42,7 +42,7 @@ public sealed class JvmPlatformsTests
         JvmModule Read(string example)
         {
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(ProjectHostTests.Example(example)));
-            HostBuildTarget target = document.RootElement.GetProperty("partial").Deserialize<HostTargetEvaluated>(HostProtocol.Json)!.Target;
+            HostBuildTarget target = document.RootElement.GetProperty("partial").Deserialize<HostImportPartial>(HostProtocol.Json)!.Target!;
             return Snapshot(Answer(target)).Modules[0];
         }
         JvmPlatforms shared = Read("partial-target-multiplatform.json").Platforms!, app = Read("partial-target-android.json").Platforms!;

@@ -22,7 +22,7 @@ public sealed class EffectiveContextsTests
             Set("main", false, Library("first"), Library("second"), Library("first")),
             Set("test", true, new JvmClasspathEntry(At("app/build/main"), null, "app:main"), Library("junit")),
         ];
-        JvmModule app = new("app", "app", At("app"), [.. sets.SelectMany(set => set.Roots)], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, ["build"], [])
+        JvmModule app = new("app", "app", At("app"), Jdk, Jdk, Jdk, ["build"], [])
         { Key = TestKeys.Module("app"), SourceSets = sets, Problem = $"Nothing at {At("app")}: gone" };
         return new WorkspaceSnapshot(generation, root, JvmBuildSystem.Gradle, At("settings.gradle"), Jdk, [app]) { BuildInputs = [new(At("settings.gradle"), stamp, stamp), new(At("gradle.properties"), 0, -1)] };
     }

@@ -1,0 +1,9 @@
+Library.main: project of Library:main in Library at <root> test False
+Library.main compiler: JDK <jdk> level 21 release True preview False parameters False encoding UTF-8 modular False
+Library.main root[0]: <root>/src includes [] excludes []
+Library.main entry[0]: <root>/lib/demo.jar sources -
+Library.main add-exports: none
+Library.main add-reads: none
+Library.main processor path: -
+Library.main processor: -
+Library.main processor option: -

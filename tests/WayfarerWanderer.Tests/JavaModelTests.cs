@@ -46,7 +46,7 @@ public sealed class JavaModelTests
             }
             JvmSourceSet[] sets = [Set("main", main, compiler), Set("test", test ?? [], testCompiler)];
             Modules.RemoveAll(module => module.Id == name);
-            Modules.Add(new JvmModule(name, name, at, [.. sets.SelectMany(set => set.Roots)], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, [], []) { Key = TestKeys.Module(name), SourceSets = sets });
+            Modules.Add(new JvmModule(name, name, at, Jdk, Jdk, Jdk, [], []) { Key = TestKeys.Module(name), SourceSets = sets });
         }
 
         private string Output(string set) => Path.Combine(Root, set.Split(':')[0], "target", set.EndsWith(":test", StringComparison.Ordinal) ? "test-classes" : "classes");

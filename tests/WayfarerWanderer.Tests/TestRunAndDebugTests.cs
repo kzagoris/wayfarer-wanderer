@@ -391,7 +391,7 @@ public sealed class TestRunAndDebugTests
         try
         {
             JvmToolchain jdk = new(JdkEnvironment.Current.FindTooling().Home, null, null);
-            JvmModule Module(string id, string path) => new(id, "core", Path.Combine(root, path), [], new JvmClasspath([], [], []), jdk, jdk, jdk, ["test", "integration"], [])
+            JvmModule Module(string id, string path) => new(id, "core", Path.Combine(root, path), jdk, jdk, jdk, ["test", "integration"], [])
             {
                 Key = TestKeys.Module(id),
                 SourceSets = [new($"{id}:integration", "integration", true, [], [], [], []) { Key = new(TestKeys.Module(id), "integration") }],

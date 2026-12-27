@@ -1,0 +1,9 @@
+mr.main: project of mr:main in mr at <root>/mr test False
+mr.main compiler: JDK <jdk> level 17 release True preview False parameters False encoding - modular False
+mr.main root[0]: <root>/mr/src/main/java includes [] excludes []
+mr.main entry: none
+mr.main add-exports: none
+mr.main add-reads: none
+mr.main processor path: -
+mr.main processor: -
+mr.main processor option: -

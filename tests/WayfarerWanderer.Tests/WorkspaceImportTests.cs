@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Passenger.Core;
 using WayfarerWanderer.Jvm;
 
@@ -1114,6 +1115,55 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>What another version kept, or what does not read, is no model and no error: the folder is imported once. The first is as 0.6.3 wrote it, in <c>WorkspaceModelCache.Write</c>.</summary>
+    [Theory]
+    [InlineData("0.6.3")]
+    [InlineData("newer")]
+    [InlineData("damaged")]
+    [InlineData("too long")]
+    public async Task AModelOfAnotherVersionOrADamagedOneIsImportedAnew(string kept)
+    {
+        string root = TestFolders.Create("wayfarer-warm-");
+        WorkspaceTrust.Trust(root);
+        string cache = KeepModel(root);
+        JsonNode now = JsonNode.Parse(await File.ReadAllTextAsync(cache, TestContext.Current.CancellationToken))!;
+        if (kept == "too long")
+        {
+            using FileStream file = File.OpenWrite(cache);
+            file.SetLength(WorkspaceModelCache.Longest + 1);
+        }
+        else
+        {
+            string text = now.ToJsonString();
+            if (kept == "newer") now["version"] = WorkspaceModelCache.Version + 1;
+            await File.WriteAllTextAsync(cache, kept switch
+            {
+                "0.6.3" => new JsonObject { ["version"] = 7, ["result"] = now["result"]!.DeepClone(), ["toolingJvm"] = now["toolingJvm"]!.DeepClone() }.ToJsonString(),
+                "newer" => now.ToJsonString(),
+                _ => text[..(text.Length / 2)],
+            }, TestContext.Current.CancellationToken);
+        }
+        GatedImporter importer = new();
+        WorkspaceImportSession session = new(importer, cache);
+        try
+        {
+            Task<WorkspaceSnapshot?> opening = session.OpenAsync(root, TestContext.Current.CancellationToken);
+            // An open that takes the file for a model ends without an import.
+            Assert.Same(importer.Started.Task, await Task.WhenAny(importer.Started.Task, opening));
+            Assert.Null(session.State.Current);
+            importer.Release.TrySetResult();
+            Assert.NotNull(await opening);
+            Assert.Same(await opening, session.State.Current);
+            Assert.Equal((1, false), (session.Taken, session.State.IsStale));
+        }
+        finally
+        {
+            session.Dispose();
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
     [Fact]
     public async Task AKeptModelWhoseInputChangedIsStaleWhileItImports()
     {
@@ -1883,6 +1933,39 @@ public sealed class WorkspaceImportTests
                 await Wait.ForAsync(Timeout.InfiniteTimeSpan, "an import that goes on until it is cancelled", cancellationToken);
             }
             return new(Snapshot(workspaceRoot) with { Generation = generation });
+        }
+    }
+
+    /// <summary>A source folder that a junction leads out of the project: its mains are listed by the path through the link, as the set's folder is, so each is a file of that set
+    /// and Run starts it as that set's. By the path behind the link it is no file of the project.</summary>
+    [Theory]
+    [InlineData("gradle", "kotlin", "example/Main.kt")]
+    [InlineData("maven", "java", "example/Main.java")]
+    public async Task AMainInALinkedSourceFolderIsItsSets(string fixture, string folder, string file)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows has junctions.");
+        string root = Copy(fixture), elsewhere = TestFolders.Create("wayfarer-linked-source-"), link = Path.Combine(root, "app", "src", "main", folder);
+        Directory.Move(link, Path.Combine(elsewhere, folder));
+        WorkspaceDiskTests.LinkFolder(link, Path.Combine(elsewhere, folder), isJunction: true);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            using WorkspaceImportSession session = new(new ProjectHostImporter(), null);
+            await session.OpenAsync(root, TestContext.Current.CancellationToken);
+            WorkspaceSnapshot snapshot = session.State.Current!;
+            JvmMainClass[] listed = [.. snapshot.Modules.SelectMany(module => module.MainClasses).Where(main => main.SourcePath.Length > 0)];
+            JvmMainClass its = Assert.Single(listed, main => PathNames.Same(main.SourcePath, Path.GetFullPath(Path.Combine(link, file))));
+            Assert.All(listed, main => Assert.NotEmpty(JvmFileOwners.Of(snapshot, main.SourcePath).All));
+            Assert.Equal(("app", its.ClassName), App.EditorWindow.LaunchOfFile(snapshot, its.SourcePath) is { } run ? (snapshot.Module(run.Module)!.Name, run.MainClass) : default);
+            Assert.Null(App.EditorWindow.LaunchOfFile(snapshot, Path.GetFullPath(Path.Combine(elsewhere, folder, file))));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+            Directory.Delete(link);
+            TestFolders.Delete(root);
+            TestFolders.Delete(elsewhere);
         }
     }
 }

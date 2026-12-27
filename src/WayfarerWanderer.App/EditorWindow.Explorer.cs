@@ -741,9 +741,9 @@ public sealed partial class EditorWindow
         string? java = null;
         string? resources = null;
         string? package = null;
-        if (OwnersOf(canonical)?.RootOf((owner, kind) => owner.Set is null or { Key.Name: "main" } && kind is JvmSourceKind.MainJava or JvmSourceKind.MainResources) is { } held)
+        if (OwnersOf(canonical)?.RootOf((owner, kind) => owner.Set.Key.Name == "main" && kind is JvmSourceKind.MainJava or JvmSourceKind.MainResources) is { } held)
         {
-            IReadOnlyList<JvmSourceRoot> roots = held.Set?.Roots ?? held.Module.SourceRoots;
+            IReadOnlyList<JvmSourceRoot> roots = held.Set.Roots;
             string main = Path.Combine(held.Module.Root, "src", "main");
             root = held.Folder;
             package = held.Package;

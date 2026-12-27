@@ -17,8 +17,7 @@ internal static partial class JdtlsLombok
     internal static string? JarOf(IReadOnlyList<WorkspaceSnapshot> snapshots, IEnumerable<string> bundled)
     {
         string[] own = [.. snapshots.SelectMany(snapshot => snapshot.Modules)
-            .SelectMany(module => module.SourceSets.SelectMany(set => set.CompileClasspath.Select(entry => entry.Path))
-                .Concat(module.Classpath.Compile))
+            .SelectMany(module => module.SourceSets.SelectMany(set => set.CompileClasspath.Select(entry => entry.Path)))
             .Distinct(PathNames.Comparer)
             .Where(path => VersionOf(path) is not null && File.Exists(path))];
         return own.Length == 0 ? null : own.Concat(bundled.Where(path => VersionOf(path) is not null)).MaxBy(VersionOf);

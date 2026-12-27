@@ -41,7 +41,7 @@ Show line numbers toggle switches between On and Off.
 
 ## Kotlin server: give it Wayfarer's model (2026-12-17)
 
-**Status:** switched for Gradle and Maven (2026-12-23, phase 11 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md)); a project IntelliJ builds itself and a
+**Status:** switched for Gradle and Maven on 2026-12-23; a project IntelliJ builds itself and a
 folder with no build stay on the server's own import, and the status bar's tip says why. The import kotlin-lsp would make of a build is not made any more. Its `json` build tool reads a `workspace.json` instead, named by
 `initializationOptions.projects: [{"type": "json", "path": "file:///<folder>"}]`, so the file lies in Wayfarer's own folder and no build is evaluated again.
 
@@ -61,7 +61,7 @@ Else the last file stays and `KotlinWritten.Why` says it is out of date.
 processor configurations of the variants that are not read are resolved, and with an SDK that lacks the platform Android's plugin looks for it once for each compile, and would
 fetch it under a licence that was accepted. What is read for platforms adds neither (`KotlinVariantImportTests`).
 
-**What the server (271.3588.0) does, for the switch to go by:**
+**What the server does** (seen on 271.3588.0):
 
 - It takes a changed file by `intellij/reloadWorkspace` in one to three seconds and keeps unsaved text, so it is not restarted. The request's answer is the same
   for a file it could not read, and for about a second after a good one it still answers by the old model, then with no problems at all.
@@ -86,7 +86,7 @@ spring-boot 136 / 22 on a first open and 17 / 26 on a reopen; jadx 17 / 24 and 1
   An expired server is replaced by JetBrains' latest (`LatestKotlinAsync`), so each new release is to be tried with the format: run the Kotlin classes with `WAYFARER_LANGUAGE_ACCEPTANCE=1`.
   271.3588.0 and 271.4960.0 take it. The first stopped starting in the afternoon of 2026-12-23, 30 days after `majorVersionReleaseDate` in its `product-info.json`. By that 271.4960.0,
   the default since, ends on about 2027-01-09, and the real-server tests with it.
-- **Kotlin compiler settings in the model:** there since phase 8 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md)
+- **Kotlin compiler settings in the model:** there
   (`JvmCompilation.Kotlin`), read in the one import: versions, JVM target, opt-ins, arguments, compiler plugins and their options, and whose
   `internal` a compile sees, each with where it is from or why it is not known.
 - **What of them is not known, and is not guessed:**
@@ -125,21 +125,21 @@ spring-boot 136 / 22 on a first open and 17 / 26 on a reopen; jadx 17 / 24 and 1
 - **A refusal is said without the server's reason,** as its words may hold a repository's address or a compiler argument.
 - **Files that go quiet in the middle of a build in a terminal** may have the model given early; it is given again after.
 - **Two Wayfarers on one folder:** a second server of the same project fails at `initialize`. Not tried with two windows.
-- **Memory of the server** by one way and the other was not measured.
+- **Memory of the server** on its own import was not measured. With Wayfarer's model it is in [the measurements](validation/jvm-backends.md#measured-after-the-shared-workspace-model).
 
 ## Import: where the model differs from the build (2026-12-21)
 
-Found by the comparisons of phase 0 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md). Each has a
-skipped test that states what the build does and was seen to fail without its `Skip`.
+Found by comparing the import with the build. The first and the second have a skipped test that states what the build does and was seen to fail
+without its `Skip`; the test named under the third holds what the import does now.
 
 ### Maven import: generated folders, and modules beside an unreadable POM
 
 - A folder that build-helper's `add-source` adds below `target` is the project's own source (`MainJava`), where Gradle's import
-  calls one in its build folder generated. `WorkspaceImportTests.ASourceFolderMavenAddsInItsBuildFolderIsGenerated`. Tried in phase 4
-  of the workspace model plan and undone: it needs Maven's evaluated build directory from the importer (the parent of the classes
+  calls one in its build folder generated. `WorkspaceImportTests.ASourceFolderMavenAddsInItsBuildFolderIsGenerated`. Tried once
+  and undone: it needs Maven's evaluated build directory from the importer (the parent of the classes
   folder is not it: `outputDirectory` may be `src/classes` or `target/output/classes`), the root's language and test role kept beside
   its generated status, and a root the build names kept as the Java server's root, not left to `GeneratedRoots.Compiled`'s guess
-  (an empty folder, or one with only `module-info.java`, would go). It goes with phase 5 or a protocol change.
+  (an empty folder, or one with only `module-info.java`, would go). It needs a change of the host's protocol.
 - While an aggregator's POM cannot be read, the modules it listed are kept from the last import only where they lie below its folder.
   Those it lists beside it (`../core`) leave the model until the POM is repaired, as the model does not say which POM lists a module.
 
@@ -153,9 +153,9 @@ from how IntelliJ works, not run against it here. `WorkspaceImportTests.AnIntell
 A `JavaCompile` task that is no set's own (a multi-release jar's `compileJava21Java`) is placed in the sets whose folders hold the
 files it lists at import, at most 10,000 of them, an archive not opened. Nothing the build declares says so, and no file of the
 build changes when a source file is added or deleted, so a kept model keeps the sets it saw until the next import. Such a compilation
-says `Observed`. Phase 4's index of files is the place to settle it: keep the task's folders and patterns and place files by them as
-they come and go. Phase 4 left it, as the model has the sets the task was seen to compile and not its folders and patterns, which the
-host would have to send (a new protocol). `CompilationModelTests.GradlesCompileTasksAreEachACompilation`.
+says `Observed`. To settle it, keep the task's folders and patterns and place files by them as
+they come and go. The model has only the sets the task was seen to compile, so the
+host would have to send the rest (a new protocol). `CompilationModelTests.GradlesCompileTasksAreEachACompilation`.
 
 ## Previewers: started and written to on the window's thread (2026-12-22)
 
@@ -201,7 +201,9 @@ The test should wait for the tool's own token before it sends the edit; first se
 Each failed once in a full run in seven processes and passed alone three times; phase 10 of the workspace model, which was being tested, changes neither's code.
 
 - `EditorHostTests.PasteShortcutUsesWindowClipboard`: `The calling thread cannot access this object because a different thread owns it`, from `HeadlessUnitTestSession.EnsureIsolatedApplication`
-  of Avalonia's own test runner, in 1 ms and before the test's code. See whether its dispatcher is still another thread's as a session starts, and whether a newer Avalonia has it.
+  of Avalonia's own test runner, in 1 ms and before the test's code. Where it is a process's first window test, the cause is mended: a test with no window posted through `UiThread` before any window
+  had owned it, which made that test's thread the UI thread (`BackgroundWorkOfTests` holds it). Code that asks for `Dispatcher.UIThread` itself off the UI thread (`IdeErrors.Report`, `ProjectSession.OnUi`)
+  can still do so between two window tests: if the message comes back, send those through `UiThread`.
 - `JvmProfilingIntegrationTests.AnAttachedJvmOutlivesItsRecordingHoweverThatEnds`: `The program did not answer jcmd in time`. The time limit is a fixed one, too short for a loaded machine.
 
 ## Trust taken back in a folder without linked builds: the import's build tool may go on (2026-12-24)
@@ -210,7 +212,7 @@ Each failed once in a full run in seven processes and passed alone three times; 
 later, and Gradle's daemon goes on with the script it is in. No answer of it is taken, but the folder's code runs on after its trust was taken back. A host that serves linked builds
 cancels what it runs first, waits until the build tool has stopped (15 seconds at most) and then ends, with every process it started where that was not enough (`JvmProjectHost.StopAsync`).
 
-**To do:** the same without links. It was left as it was because phase 12 of the [workspace model plan](superpowers/plans/2026-12-21-workspace-model.md) changes nothing in a folder that has none;
+**To do:** the same without links. It was left as it was because linked builds were to change nothing in a folder that has none;
 have `EndServingAsync` always stop, and test it with `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` without the link.
 
 Three more of the same kind stay as they were without links, and are mended with them: a close ends the host while Gradle's script runs on for up to ten seconds; an evaluation whose shared host
@@ -251,6 +253,37 @@ cancelled model leaves its `.tmp` file for the next to write over. **To do:** th
 number, one that does not read keeps every other from being listed, two saves of one file share its `.new`, and the later of two windows writes over what the other saved. All were so before builds could be
 linked, and a folder without links keeps what it did; the runs of linked builds (`linked-gradle-runs.json`) are bounded and never written over where they do not read, and with links neither is the first file: a notice opens it, reads it again or sets it aside. The second file has no such notice.
 **To do:** the same for both.
+
+## JDK tables and `project.json`: a file that does not read is written over (2026-12-26)
+
+`jdks.json`, `project-jdks.json` and `.wayfarer/project.json` count as empty where they do not read. The next change (a JDK added or chosen, Maven profiles set) then writes over the file without a word, and what
+it held is lost. `project.json` of a newer `schema` is read as schema 2 and written back as that; the `schema` of the other two is not looked at. A field of a launch configuration that Wayfarer does not
+know is lost when the configuration is saved. Found by reading, not by a test; releases up to 0.6.3 do the same. **To do:** set such a file aside and say so, as `StateDocument` does.
+
+## A module kept from the last import may be missing after a restart (2026-12-26)
+
+A module whose build script is wrong keeps its last good model. It is left out of the saved model when, in the same import, an included build of the same name moved to another folder and the module uses
+that build, has a file in its old folder, or uses a module that does (`WorkspaceModelCache.Misplaced`). The folder opened again shows the module as failed, and its code has no model, until the script is
+right. Every other kept module is saved. **To do:** nothing unless it is met: the saved form names a build by its path, so keeping these needs a new form.
+`ProjectionRebuildTests.AModuleKeptWhileAnotherBuildMovesIsSaved` pins both.
+
+## Names and source sets: three small limits (2026-12-26)
+
+- **A Maven execution called `main` reads as the module's own main set** where a set is shown by its name: file hints, "in 2 source sets alike", Project Structure. What runs goes by the key.
+- **A renamed module in Java's import problems.** `JvmLanguageClient.NameOf` takes the name from the newest model. Until the Java server has taken that model, a problem of a module that was just renamed may carry
+  the wrong name. Found by reading.
+- **Two source sets named `main`, neither with the key `main`.** `JvmTarget.SetOf` cannot tell which is meant, so the module taken as a whole has no classpath: name the source set in the launch
+  configuration. No fixture has such a build.
+
+## Signposts: a test's time limit, and a row in the wrong place (2026-12-26)
+
+- `ShowUsagesAndSignpostsTests.MavenFixtureSignpostCountsAreBoundedAndFastOnceTheServerIsReady` can miss its 500 ms limit beside other test processes: 494 to 1,064 ms there, 220 ms alone. In the run of 494 ms, 334 ms
+  were the Java server's answer to `references`. Run it alone before a miss counts.
+- The same test once found a row above `main(String[])` and none above `Main`: twice of two at 525ac1df, after another test with real servers in the same process. It was not seen again in four forced pairs or
+  under load, and its cause is unknown. A window could show the wrong row too, until the next edit. An outline of the text before the edit would give exactly this. **To do:** when it is seen next, log each `documentSymbol` answer with the
+  document's version.
+- An outline that the navigation bar asks for and that does not come in time is reported as an error of the IDE (`OutlineAsync` in `EditorWindow.Breadcrumbs.cs` does not catch `TimeoutException`), as it was before
+  phase 16. **To do:** treat it as its other failures: the path keeps the file's own parts, and the next edit asks again.
 
 ## Compose previewer: its tests build on Linux x64 alone (2026-12-21)
 
@@ -660,9 +693,6 @@ The bridge that gives Java other languages' classes walks sources and outputs wi
 copies, as at 525ac1df; only its look at whether a compile is needed again has bounds. A reload of the opened folder's build while the Java server starts compiles nothing by itself, also as there: classes made
 outside meanwhile come with the next reload or save. **To do:** one budget for those walks, and a refresh as of a reload once the server stands.
 
-`ShowUsagesAndSignpostsTests.MavenFixtureSignpostCountsAreBoundedAndFastOnceTheServerIsReady` passes alone, but after another test with real servers in the same process it may find a row above `main(String[])`
-and not the one above `Main`: twice of two at 525ac1df, once of two after it. **To do:** find what the Java server answers for the class then; the window may show the wrong row too.
-
 The Build window may show "Build succeeded in" above a build's last lines, and those lines after the next build's start: `ProjectSession.OnUi`
 runs at once on the UI thread, before the lines queued for it. With links or without. **To do:** queue every line of a run the same way.
 
@@ -685,3 +715,39 @@ runs at once on the UI thread, before the lines queued for it. With links or wit
   checks use GitHub's API until the next release. Then confirm that a check reads the manifest without asking the API.
 - **What's New demonstrations.** Windows and Linux packages were rehearsed with simulated downloads. macOS packaging with
   a prepared manifest, and playback from GitHub's own downloads, are still to be checked. 0.6.3 stays without playback.
+
+## Workspace model: exceptions and release blockers (2026-12-26)
+
+One model of the build serves the editor, both language servers, launches and an agent's tools. The [plan](archive/plans/2026-12-21-workspace-model.md) has its history, the
+[measurements](validation/jvm-backends.md#measured-after-the-shared-workspace-model) its cost.
+
+### Exceptions: known and accepted
+
+- **Going back to 0.6.3 widens trust.** A linked build that was trusted by itself is in `trust.json`, and 0.6.3 does not know that it was meant alone: as it starts it trusts the whole Git repository around that folder.
+  Accepted because a published release cannot be mended. Who goes back should look at **Settings › Trusted Folders** there.
+- **Going back to 0.6.3 drops what it does not know.** It ignores `sourceSet` of a launch configuration, so a class of another source set is run as the module's, and refuses one of a linked build. Saving a configuration there drops `sourceSet`
+  and `owner`; saving or choosing a Gradle run drops `owner` from all of them. It does not show linked builds and leaves their files alone. It imports the project once, as it does not take the newer kept model. This was read in its code, not run.
+- **Damaged JDK tables, `project.json` and run configurations are written over.** Two entries above say when: [JDK tables](#jdk-tables-and-projectjson-a-file-that-does-not-read-is-written-over-2026-12-26) and
+  [run configurations](#kept-run-configurations-a-damaged-file-is-written-over-2026-12-24). Accepted because 0.6.3 does the same.
+- **Tests that fail beside others and pass alone.** Run one alone before its failure counts: `RelatedSymbolsTests.JdtLsAndKotlinLspGoAcrossJavaAndKotlinOnTheMavenFixture` (the Kotlin server answers too late),
+  `NewProjectTests.AllGeneratedStartersBuildRunTestsAndLaunchWithoutEditingBuildFiles` (a generated service is not ready in time, once at `1b9ae8d1` too) and `JavaModelTests.ChangesOutsideTheEditorReachTheServer` (once in ten
+  runs: Windows still held a library of the Java server 15 s after the server had ended; the next Wayfarer removes that folder), `KotlinModelLifecycleTests.WhereNothingIsWrittenTheServerKeepsWhatItHas` (9,000 libraries, 4 s alone,
+  not done within 30 s once) and `DiagnosticsDelayTests.TheEditedLinesWaitRunsOutAndNoneHoldsItLongerThanTheFile` (it looks within a wait of 100 ms). No full run of phase 16 was without one such failure, nor was the one before it.
+  **To do:** let the last two wait for the moment they mean, and run fewer processes at once.
+- **Reopening a Maven project may take longer to the first Java navigation**: 12 % in the median of twelve pairs, with no cause found in the code. The [measurements](validation/jvm-backends.md#measured-after-the-shared-workspace-model) say what was ruled out.
+- **The signpost test's 500 ms limit** is missed beside other test processes. [Run it alone](#signposts-a-tests-time-limit-and-a-row-in-the-wrong-place-2026-12-26) before a miss counts. The row in the wrong place has no known cause.
+- **A kept module may be missing after a restart** when its script is wrong and an included build that it uses moved in the same import. The [entry above](#a-module-kept-from-the-last-import-may-be-missing-after-a-restart-2026-12-26) has the case. Accepted because it is
+  rare and ends once the script is right.
+- **Projects that IntelliJ builds, and folders with no build, stay on the Kotlin server's own import.** Their files do not say all that the server would have to be told.
+- **Both language servers take a whole model** when something in it changed for them. Neither has a tested way to take a part.
+- **A folder with nothing linked keeps older faults** that are mended for linked builds only. They are named in the entries on trust and on folders without linked builds.
+- **Compatibility that stays in the code:** the launch configurations' `javaHome`, `project.json` schema 1, `sourceSet: "main"` for a module without source sets, and the clearing of what m2e and Buildship left. Saved files need them.
+  `ContextsThroughLinks`, `AffectedSets`, `HolderIn` and `Projects` have no caller but tests; they stay as the way to test the logic behind them.
+- **On Windows a program's grandchildren may be gone a moment after Stop or a close.** What a stopped program started is waited for, at most 2 s. A process whose own parent had ended before is ended with the terminal, but
+  not waited for, so it may keep the folder from being deleted for that moment. The same holds for what a program left running when it ended by itself.
+
+### Release blockers: to do or check before a release
+
+- **Linux and macOS.** The workspace model was tested on Windows alone, its pinned answers were made there, and no real language server ran with it elsewhere. Run the full suite and the real-server classes on both.
+- **Kotlin's guard of trust.** Nobody has shown by mutation that a test fails when the last look at trust, before the Kotlin server is given a model, is taken out. Take it out, see a test fail, or write that test.
+- **The Kotlin server 271.4960.0 ends on about 2027-01-09.** After that it does not start. Before a release, try the newest one with Wayfarer's model: `WAYFARER_LANGUAGE_ACCEPTANCE=1` and the Kotlin classes.

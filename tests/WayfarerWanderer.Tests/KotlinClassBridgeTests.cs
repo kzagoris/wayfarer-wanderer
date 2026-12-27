@@ -13,9 +13,11 @@ public sealed class KotlinClassBridgeTests
     private static readonly JvmToolchain NoJdk = new(null, null, null);
 
     private static JvmModule Module(string id, string root, params JvmSourceKind[] kinds) =>
-        new(id, id, root, [.. kinds.Select(kind => new JvmSourceRoot(
-            Path.Combine(root, "src", "main", kind == JvmSourceKind.MainKotlin ? "kotlin" : "java"), kind))],
-            new JvmClasspath([], [], []), NoJdk, NoJdk, NoJdk, [], []) { Key = TestKeys.Module(id) };
+        new(id, id, root, NoJdk, NoJdk, NoJdk, [], [])
+        {
+            Key = TestKeys.Module(id),
+            SourceSets = [HandModels.MainSet(id, [.. kinds.Select(kind => new JvmSourceRoot(Path.Combine(root, "src", "main", kind == JvmSourceKind.MainKotlin ? "kotlin" : "java"), kind))])],
+        };
 
     /// <summary>Gradle's Kotlin plugin names a Kotlin folder in each module it is applied to, and compiles a Kotlin file that
     /// lies among the Java ones: only modules with such a file are compiled, each by its own task.</summary>
@@ -87,7 +89,7 @@ public sealed class KotlinClassBridgeTests
         {
             JvmModuleKey key = new(Build(root), ":");
             JvmSourceSet set = new("x:main", "main", false, [], [], [], []) { Key = new(key, "main") };
-            return new(new JvmModule("x", "x", Path.GetFullPath(root), [], new JvmClasspath([], [], []), jdk, jdk, jdk, [], []) { Key = key, SourceSets = [set] }, set);
+            return new(new JvmModule("x", "x", Path.GetFullPath(root), jdk, jdk, jdk, [], []) { Key = key, SourceSets = [set] }, set);
         }
         LanguageClassBridge.Part one = Part("one"), two = Part("two");
         WorkspaceSnapshot snapshot = new(1, Path.GetFullPath("work"), JvmBuildSystem.Gradle, Path.GetFullPath("work/settings.gradle"), jdk, [one.Module, two.Module]);

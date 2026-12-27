@@ -165,6 +165,18 @@ public sealed class ProjectJdkTests : IDisposable
         Assert.Empty(ProjectJdk.MavenProfiles(root));
     }
 
+    /// <summary>The choices as 0.6.3 wrote them (its <c>ProjectJdkChoices.Choose</c>) are read, and one more leaves them.</summary>
+    [Fact]
+    public void TheChoicesOfTheLastReleaseAreReadAndKept()
+    {
+        string file = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "state")).FullName, "project-jdks.json"), other = Path.Combine(root, "other");
+        File.WriteAllText(file, $$"""{ "schema": 1, "choices": [ { "folder": {{JsonSerializer.Serialize(root)}}, "jdk": "mine" } ] }""");
+        ProjectJdkChoices choices = new(file);
+        Assert.Equal(("mine", null), (choices.Chosen(root), choices.Chosen(other)));
+        choices.Choose(other, "its");
+        Assert.Equal(("mine", "its"), (new ProjectJdkChoices(file).Chosen(root), new ProjectJdkChoices(file).Chosen(other)));
+    }
+
     [Fact]
     public void APerMachineChoiceWinsOverTheSharedRequirementAndStaysOutOfTheFile()
     {

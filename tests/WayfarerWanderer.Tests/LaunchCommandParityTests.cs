@@ -17,6 +17,7 @@ public sealed class LaunchCommandParityTests
 
     private readonly List<string> lines = [];
     private readonly Recorder runner = new();
+    private JdkEnvironment? jdks;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -67,7 +68,7 @@ public sealed class LaunchCommandParityTests
                     return new JvmSourceSet($"{id}:{name}", name, name == "test", [new(source, name == "test" ? JvmSourceKind.TestJava : JvmSourceKind.MainJava)], [output], others,
                         [new JvmClasspathEntry(output, null, $"{id}:{name}") { Target = new(TestKeys.Module(id), name) }, .. others]) { Key = new(TestKeys.Module(id), name) };
                 }
-                return new(id, Path.GetFileName(path), at, [], new JvmClasspath([], [], []), jdk, jdk, jdk, ["classes", "test", "run"],
+                return new(id, Path.GetFileName(path), at, jdk, jdk, jdk, ["classes", "test", "run"],
                     [.. sets.Where(name => name != "test").Select(name => new JvmMainClass($"example.{name}.Main", "") { SourceSet = name }), new JvmMainClass("example.Gone", "") { SourceSet = "gone" }])
                     { Key = TestKeys.Module(id), SourceSets = [.. sets.Select(Set)] };
             }
@@ -81,7 +82,7 @@ public sealed class LaunchCommandParityTests
             foreach (string task in new[] { "", "run" })
             {
                 JvmLaunchConfiguration typed = new() { Name = "Typed", Module = "app", MainClass = "typed.ByHand", BuildTask = task };
-                await SayAsync($"app typed by hand {task} run", snapshot, async () => Start((await new JvmLaunch(runner).PrepareAsync(snapshot, typed, cancellationToken: Cancel)).Start));
+                await SayAsync($"app typed by hand {task} run", snapshot, async () => Start((await new JvmLaunch(runner, environment: jdks).PrepareAsync(snapshot, typed, cancellationToken: Cancel)).Start));
             }
             await DumpAsync(snapshot, "hand-made-" + system);
         }
@@ -92,7 +93,21 @@ public sealed class LaunchCommandParityTests
         }
     }
 
+    /// <summary>The same lines of any model, whose launches go by <paramref name="jdks"/>.</summary>
+    internal static async Task<IReadOnlyList<string>> LinesOfAsync(WorkspaceSnapshot snapshot, JdkEnvironment jdks)
+    {
+        LaunchCommandParityTests made = new() { jdks = jdks };
+        await made.SayAllAsync(snapshot);
+        return made.lines;
+    }
+
     private async Task DumpAsync(WorkspaceSnapshot snapshot, string name)
+    {
+        await SayAllAsync(snapshot);
+        await File.WriteAllLinesAsync(Path.Combine(Directory.CreateDirectory(To!).FullName, name.Replace('/', '-') + ".txt"), lines, Cancel);
+    }
+
+    private async Task SayAllAsync(WorkspaceSnapshot snapshot)
     {
         string root = snapshot.Root;
         await SayAsync("project", snapshot, () => new JvmBuild(runner).RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: Cancel));
@@ -101,7 +116,6 @@ public sealed class LaunchCommandParityTests
             await SayAsync("bridge", snapshot, () => new JvmBuild(runner).RunAsync(snapshot, bridge, cancellationToken: Cancel));
         if (GeneratedSources.Of(snapshot) is { Count: > 0 } generated)
             await SayAsync("generate", snapshot, () => new JvmBuild(runner).RunAsync(snapshot, GeneratedSources.Request(snapshot, generated), cancellationToken: Cancel));
-        await File.WriteAllLinesAsync(Path.Combine(Directory.CreateDirectory(To!).FullName, name.Replace('/', '-') + ".txt"), lines, Cancel);
     }
 
     private async Task ModuleAsync(WorkspaceSnapshot snapshot, JvmModule module)
@@ -115,7 +129,7 @@ public sealed class LaunchCommandParityTests
             foreach ((string kind, JvmLaunchConfiguration asked) in new[] { ("plain", plain), ("full", full), ("task", plain with { BuildTask = snapshot.BuildSystem == JvmBuildSystem.Maven ? "exec:java" : "run", Arguments = ["a"] }) })
             {
                 string what = $"{of} {main.ClassName} {kind}";
-                await SayAsync(what + " run", snapshot, async () => Start((await new JvmLaunch(runner).PrepareAsync(snapshot, asked, cancellationToken: Cancel)).Start));
+                await SayAsync(what + " run", snapshot, async () => Start((await new JvmLaunch(runner, environment: jdks).PrepareAsync(snapshot, asked, cancellationToken: Cancel)).Start));
                 await SayAsync(what + " debug", snapshot, async () => Start(await DirectJvmLaunchAdapter.ResolvedCommandAsync(await JvmDebugSession.DebugTargetAsync(snapshot, asked, Cancel), asked, Cancel, new JvmBuild(runner))));
                 await SayAsync(what + " profile", snapshot, async () => Start((await JvmProfilingLaunch.PrepareAsync(snapshot, asked,
                     JvmProfilingRecording.New(Path.Combine(snapshot.Root, "state"), "x", JvmProfilingPreset.Default), build: new JvmBuild(runner), cancel: Cancel)).Start));

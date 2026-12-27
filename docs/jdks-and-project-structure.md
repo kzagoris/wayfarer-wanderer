@@ -90,7 +90,7 @@ from `gradle-daemon-jvm.properties`. Maven picks toolchains from `~/.m2/toolchai
 | Per-module JDKs | `JvmEnvironment` carries `required {name, feature, vendor, source}`. The host settles each module against the table in the shared order (`protocol/jdk-resolution.json`). An unmet requirement leaves `Home` null (`JvmToolchain.Missing`). | None. |
 | Missing-JDK banner | Names the first missing requirement and how many more. **Choose…** picks from the table or adds from disk; **Download…** opens the Download JDK dialog for the requirement. Either reimports. | None. |
 | JDKs for Gradle and Maven | Step 3: `BuildJdks` passes the table to the wrappers (`org.gradle.java.installations.paths` through the environment, `--global-toolchains`) and the host passes it to the Tooling API (`GradleJdks.java`). | None. |
-| JDKs for language servers | Each source set's project in JDT LS has the JDK its module compiles with, by its home (`JdtWorkspaceModel`). | None. |
+| JDKs for language servers | Each source set's project in JDT LS has the JDK that set is compiled with, else its module's, by its home (`JdtWorkspaceModel`). | None. |
 | Download | Step 4: `JdkCatalogue` (foojay) and `JdkDownloader` in `JdkDownloads.cs`, the Download JDK dialog, tooling-JVM recovery. The fixtures still turn Gradle's own foojay download off. | No vendor signature checks yet; no proxy or catalogue setting in Settings (§3.4). |
 | IntelliJ modules | Step 5: `IdeaEvaluator` reads every module `.idea/modules.xml` lists (or the folder's one `.iml`): scopes, `module` dependencies with exports, project, global and module libraries, jar directories, macros and path variables, repository libraries (downloaded with Maven Resolver) and Kotlin's bundled runtime. IntelliJ modules compile in dependency order. Step 6: `IdeaProjectWriter` writes libraries, order entries and the project JDK. | No module or module-dependency editing yet (add a module, add a module dependency). |
 | UI | New Project registers the chosen JDK and writes schema 2. The IntelliJ template writes the registry name as `project-jdk-name`. Step 6: **Project Structure** (File menu, the toolbar's icon beside Settings, Ctrl+Alt+Shift+S, ⌘; on macOS, and the missing-JDK banner) with Project, Modules, Libraries, JDKs and Problems pages. | Settings has no JDK page; the JDK list lives in Project Structure, as IntelliJ's SDKs page does. |
@@ -223,7 +223,7 @@ Built in step 3 (`BuildJdks.cs` in the app, `GradleJdks.java` in the host):
   JDK. The installation's file is found through the wrapper's `~/.m2/wrapper/dists` folder, else `MAVEN_HOME`. The
   file is `toolchains.xml` beside `jdks.json`.
 - **Language servers:** *As built (2026-12-16):* JDT LS imports no build of its own. Its projects are made from the
-  host's import (`JdtWorkspaceModel`), each with the JDK its module compiles with, so a toolchain the host settled needs
+  host's import (`JdtWorkspaceModel`), each with the JDK its source set is compiled with, so a toolchain the host settled needs
   no setting of JDT LS's, and Wayfarer doesn't write `~/.m2/toolchains.xml`. Until then Buildship and m2e were handed the
   table through `java.import.gradle.arguments` and `java.configuration.runtimes`.
 
@@ -316,9 +316,8 @@ opens the same in the other.
   atomic, keep unknown elements and attributes, and trigger the normal reimport through `buildInputs`.
 
 For **Maven and Gradle projects**, Wayfarer doesn't keep a library table. Project Structure shows the imported modules
-and dependencies read-only, with "Open build file". "Add dependency" inserts into `pom.xml` or the Gradle
-`dependencies {}` block as a later step (needs a coordinate search; foojay is JDKs only, so Maven Central's search API
-or a local index).
+and dependencies read-only, with **Open Build File**. An agent's `library_add` inserts a dependency into `pom.xml` or the
+Gradle `dependencies {}` block (`BuildDependencyEdits`). The dialog has no such button yet.
 
 ### 3.6 Project Structure dialog (UI)
 
@@ -362,8 +361,7 @@ same configuration, one line split on spaces outside double quotes. They go to `
 and Debug. A configuration with VM options is also launched directly, because a build tool's `run` task would drop
 them.
 
-The initial spec asks each launch configuration to keep its own project JDK. Today `JvmLaunch` and `JvmBuild` take
-the module's runtime toolchain from the snapshot. Rules:
+A launch whose configuration names no JDK runs on the module's runtime toolchain in the imported model (`JvmTarget`). Rules:
 
 - A launch configuration holds an optional JDK **name**, never a path, so a shared configuration travels like
   `project.json`. Absent means the module's runtime toolchain.
@@ -396,7 +394,7 @@ Each step stands alone and comes with tests, following the plan's rule.
 6. **Done** (`dbebf17`). Project Structure dialog; library writer for IntelliJ projects; JDK list with rename,
    remove and missing homes (§3.1); JDK sources roots.
 7. **Done.** Launch configuration JDKs (§3.7).
-8. Later: "Add dependency" for Maven and Gradle build files.
+8. Later: "Add dependency" in the dialog for Maven and Gradle build files. An agent's `library_add` does it already.
 
 ## 5. Decisions for the owner
 

@@ -289,6 +289,213 @@ public sealed class GitCompletenessTests : IDisposable
         }
     }
 
+    /// <summary>A stash opened while the list is read again stays open with its files, and the file asked for is chosen,
+    /// though the list's rows were made anew before its files came.</summary>
+    [AvaloniaFact]
+    public async Task AStashOpenedAsTheListIsReadAgainKeepsItsFilesAndTheOneChosen()
+    {
+        Write("Main.java", Lines("a", "B", "c"));
+        Write("New.java", "class New {}\n");
+        Git("stash", "push", "-q", "-u", "-m", "half done");
+        EditorWindow window = await OpenAsync();
+        using HeldGit held = new(root, $"{Git("rev-parse", "stash@{0}").Trim()}^1");
+        try
+        {
+            StashesView stashes = window.ShowStashes();
+            await Wait.UntilAsync(() => stashes.Rows.Count == 1);
+            StashNode before = stashes.Rows[0];
+            Task choosing = stashes.ChooseAsync(0, "Main.java");
+            await Wait.UntilAsync(() => held.Holds);
+            await stashes.LoadAsync();
+            Assert.NotSame(before, Assert.Single(stashes.Rows));
+            held.LetGo();
+            await choosing;
+            Assert.Equal([null, "Main.java", "New.java"], stashes.Rows.Select(r => r.File?.Name));
+            Assert.Equal("Main.java", Assert.IsType<StashNode>(stashes.List.SelectedItem).File?.Name);
+        }
+        finally
+        {
+            held.LetGo();
+            window.Close();
+        }
+    }
+
+    /// <summary>What is opened and closed while the stashes and an open one's files are read again is as the person left it
+    /// once they are.</summary>
+    [AvaloniaFact]
+    public async Task StashesOpenedAndClosedAsTheListIsReadAgainStaySo()
+    {
+        Write("Main.java", Lines("a", "B", "c"));
+        Git("stash", "push", "-q", "-m", "older");
+        Write("pom.xml", "<project></project>\n");
+        Git("stash", "push", "-q", "-m", "newer");
+        EditorWindow window = await OpenAsync();
+        HeldGit? held = null;
+        try
+        {
+            StashesView stashes = window.ShowStashes();
+            await Wait.UntilAsync(() => stashes.Rows.Count == 2);
+            await stashes.ChooseAsync(1, "Main.java");
+            Assert.Equal([null, null, "Main.java"], stashes.Rows.Select(r => r.File?.Name));
+            held = new HeldGit(root, $"{Git("rev-parse", "stash@{1}").Trim()}^1");
+            Task loading = stashes.LoadAsync();
+            await Wait.UntilAsync(() => held.Holds);
+            stashes.Toggle(stashes.Rows[1]);
+            await stashes.ChooseAsync(0, "pom.xml");
+            Assert.Equal([null, "pom.xml", null], stashes.Rows.Select(r => r.File?.Name));
+            StashNode before = stashes.Rows[0];
+            held.LetGo();
+            await loading;
+            await Wait.UntilAsync(() => !ReferenceEquals(before, stashes.Rows[0]));
+            Assert.Equal([null, "pom.xml", null], stashes.Rows.Select(r => r.File?.Name));
+            Assert.Equal("pom.xml", Assert.IsType<StashNode>(stashes.List.SelectedItem).File?.Name);
+        }
+        finally
+        {
+            held?.Dispose();
+            window.Close();
+        }
+    }
+
+    /// <summary>A stash opened and closed again by the person while an earlier opening of it still reads its files stays closed, and
+    /// chosen itself, whether the list was read again in between or not.</summary>
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task AStashClosedAfterAnEarlierOpeningOfItBeganStaysClosed(bool readAgain) => WhileAStashOpensAsync(async (stashes, opening, letGo) =>
+    {
+        if (readAgain)
+        {
+            StashNode before = stashes.Rows[1];
+            await stashes.LoadAsync();
+            Assert.NotSame(before, stashes.Rows[1]);
+        }
+        stashes.Toggle(stashes.Rows[1]);
+        await Wait.UntilAsync(() => stashes.Rows.Count == 3);
+        stashes.Toggle(stashes.Rows[1]);
+        Assert.Equal(2, stashes.Rows.Count);
+        letGo();
+        await opening;
+        Assert.Equal([null, null], stashes.Rows.Select(r => r.File?.Name));
+        Assert.False(stashes.Rows[1].IsExpanded);
+        Assert.Same(stashes.Rows[1], stashes.List.SelectedItem);
+
+        // Asked for anew, it opens.
+        await stashes.ChooseAsync(1, "Main.java");
+        Assert.Equal([null, null, "Main.java"], stashes.Rows.Select(r => r.File?.Name));
+        Assert.Equal("Main.java", Assert.IsType<StashNode>(stashes.List.SelectedItem).File?.Name);
+    });
+
+    /// <summary>Another stash chosen while one opens stays chosen; the one opening opens all the same.</summary>
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task AStashChosenWhileAnotherOpensStaysChosen(bool readAgain) => WhileAStashOpensAsync(async (stashes, opening, letGo) =>
+    {
+        stashes.List.SelectedItem = stashes.Rows[0];
+        if (readAgain)
+        {
+            await stashes.LoadAsync();
+        }
+        letGo();
+        await opening;
+        Assert.Equal([null, null, "Main.java"], stashes.Rows.Select(r => r.File?.Name));
+        Assert.Same(stashes.Rows[0], stashes.List.SelectedItem);
+    });
+
+    /// <summary>The same for a stash opened by its row, which is chosen as it is pressed.</summary>
+    [AvaloniaFact]
+    public Task AStashChosenWhileAnotherOpensByItsRowStaysChosen() => WhileAStashOpensAsync(async (stashes, _, letGo) =>
+    {
+        Assert.Same(stashes.Rows[1], stashes.List.SelectedItem);
+        stashes.List.SelectedItem = stashes.Rows[0];
+        letGo();
+        await Wait.UntilAsync(() => stashes.Rows.Count == 3);
+        Assert.Same(stashes.Rows[0], stashes.List.SelectedItem);
+    }, byRow: true);
+
+    /// <summary>A stash dropped while it opens is gone: its files come to no row, and the stash left is chosen and closed.</summary>
+    [AvaloniaFact]
+    public Task AStashDroppedWhileItOpensLeavesTheOthersAsTheyAre() => WhileAStashOpensAsync(async (stashes, opening, letGo) =>
+    {
+        Git("stash", "drop", "-q", "stash@{1}");
+        await stashes.LoadAsync();
+        await Wait.UntilAsync(() => stashes.Rows.Count == 1);
+        letGo();
+        await opening;
+        Assert.Equal("newer", Assert.Single(stashes.Rows).Said.Message);
+        Assert.False(stashes.Rows[0].IsExpanded);
+        Assert.Same(stashes.Rows[0], stashes.List.SelectedItem);
+    });
+
+    /// <summary>Two stashes, the older one's files on their way: asked for with one of them to choose, or by its row pressed.</summary>
+    private async Task WhileAStashOpensAsync(Func<StashesView, Task, Action, Task> then, bool byRow = false)
+    {
+        Write("Main.java", Lines("a", "B", "c"));
+        Git("stash", "push", "-q", "-m", "older");
+        Write("pom.xml", "<project></project>\n");
+        Git("stash", "push", "-q", "-m", "newer");
+        EditorWindow window = await OpenAsync();
+        using HeldGit held = new(root, $"{Git("rev-parse", "stash@{1}").Trim()}^1");
+        try
+        {
+            StashesView stashes = window.ShowStashes();
+            await Wait.UntilAsync(() => stashes.Rows.Count == 2);
+            Task opening = Task.CompletedTask;
+            if (byRow)
+            {
+                stashes.Toggle(stashes.Rows[1]);
+            }
+            else
+            {
+                opening = stashes.ChooseAsync(1, "Main.java");
+            }
+            await Wait.UntilAsync(() => held.Holds);
+            await then(stashes, opening, held.LetGo);
+        }
+        finally
+        {
+            held.LetGo();
+            window.Close();
+        }
+    }
+
+    /// <summary>Holds the first git started in a folder with a word in its command line, its answer unread until let go.</summary>
+    private sealed class HeldGit : IDisposable
+    {
+        private readonly string folder;
+        private readonly string word;
+        private readonly int window = Environment.CurrentManagedThreadId;
+        private readonly TaskCompletionSource go = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int holds;
+
+        public HeldGit(string folder, string word)
+        {
+            (this.folder, this.word) = (folder, word);
+            ChildProcesses.Started += OnStarted;
+        }
+
+        public bool Holds => Volatile.Read(ref holds) == 1;
+
+        public void LetGo() => go.TrySetResult();
+
+        public void Dispose()
+        {
+            ChildProcesses.Started -= OnStarted;
+            LetGo();
+        }
+
+        private void OnStarted(object? sender, ChildStart start)
+        {
+            // The window's own thread is never held: the test would wait for itself.
+            if (Environment.CurrentManagedThreadId != window && PathNames.Same(start.Folder, folder)
+                && start.Start?.ArgumentList.Contains(word) == true && Interlocked.Exchange(ref holds, 1) == 0)
+            {
+                go.Task.Wait(TimeSpan.FromSeconds(30));
+            }
+        }
+    }
+
     /// <summary>Interactively Rebase from Here plans the commit chosen and those after it, newest first; a squash folds a
     /// commit into the one under it, a drop leaves one out and a message typed rewords one, the preview saying so before
     /// anything runs; Start Rebasing makes that history.</summary>

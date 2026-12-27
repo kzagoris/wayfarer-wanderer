@@ -804,6 +804,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
     {
         await LetGoOfMarksAsync();
         TimeSpan within = linked.ClosesWithin ?? BuildStopLimit;
+        // Before any import is ended: what waited for one ends as cancelled, not as failed.
+        Interlocked.Increment(ref stops);
         // The reason first, so the import's ending says what ended it.
         await linked.LeaveAsync();
         await lifetime.CancelAsync();

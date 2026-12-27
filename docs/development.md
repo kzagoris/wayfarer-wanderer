@@ -338,6 +338,16 @@ file there and restores it. `ReloadMeasurementTests.cs` alone can be copied to a
 WAYFARER_MEASURE_RELOAD=<clones>/jadx WAYFARER_MEASURE_OUT=reload.jsonl dotnet test tests/WayfarerWanderer.Tests --filter FullyQualifiedName~ReloadMeasurementTests
 ```
 
+Two more measurements are skipped unless a variable asks for them:
+
+| Variable | What it measures |
+| --- | --- |
+| `WAYFARER_KOTLIN_MEASURE` | The Kotlin server on Wayfarer's model against its own import: `gradle`, `maven` or a project of yours. `WAYFARER_KOTLIN_MEASURE_TRIALS` says how many pairs (3), and `WAYFARER_KOTLIN_MEASURE_ALONE=1` leaves the server's own import out. |
+| `WAYFARER_MEASURE_TEARDOWN=1` | What a window keeps of builds that are linked and unlinked again and again. `WAYFARER_MEASURE_OUT` names the file for the counts. |
+
+[JVM backend validation](validation/jvm-backends.md#measured-after-the-shared-workspace-model) has the results and all the commands. Known limits and what is to be checked before a release are in
+[to do](todo.md#workspace-model-exceptions-and-release-blockers-2026-12-26).
+
 The `--acceptance <case-file> --results <directory>` application mode runs the
 normal host through Avalonia's headless Skia platform and writes a PNG plus
 structured observations. Trust remains disabled unless a case explicitly

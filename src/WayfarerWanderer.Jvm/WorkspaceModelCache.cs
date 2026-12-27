@@ -170,19 +170,16 @@ public static class WorkspaceModelCache
             .Select(home => new HostJvm(home, given.FirstOrDefault(jdk => PathNames.Same(jdk.Home, home))?.Version ?? JdkRelease.At(home)?.Version, null, null))];
 
     /// <summary>What is kept of a model some of whose modules are the one's before (<paramref name="last"/>): those as it has them,
-    /// each with its problem now.</summary>
+    /// each with its problem now. A module says which build it is of, and which another is of, by the build's path: where a path is another build's now, what
+    /// was kept of a module that says it, or of one that uses such a module, would be taken for that build's, and is left out.</summary>
     public static WorkspaceModelPayload Retaining(WorkspaceModelPayload payload, WorkspaceSnapshot accepted, WorkspaceModelPayload? last)
     {
         if (last is null || accepted.Retained.Count == 0 && !accepted.Modules.Any(module => module.Platforms is { IsRetained: true }))
         {
             return payload;
         }
-        // A module says which build another is of by the build's path, so one whose path is another build's now would be taken for it.
         Dictionary<string, string> builds = payload.Result.Builds.DistinctBy(build => build.Path).ToDictionary(build => build.Path, build => build.Root);
-        if (last.Result.Builds.Any(build => builds.TryGetValue(build.Path, out string? root) && !PathNames.Same(root, build.Root)))
-        {
-            return payload;
-        }
+        HashSet<HostBuildTarget> lost = Misplaced(last.Result, [.. last.Result.Builds.Where(build => builds.TryGetValue(build.Path, out string? root) && !PathNames.Same(root, build.Root))]);
         Dictionary<JvmModuleKey, HostBuildTarget> had = HostModel.ToSnapshot(last.Result, last.ToolingJvm).Modules.Select(module => module.Key).Zip(last.Result.Targets).ToDictionary();
         List<HostBuildTarget> targets = [];
         List<int> retained = [], platforms = [];
@@ -191,6 +188,11 @@ public static class WorkspaceModelCache
         {
             JvmModule module = accepted.Modules[at];
             HostBuildTarget? now = at < payload.Result.Targets.Count ? payload.Result.Targets[at] : null, before = had.GetValueOrDefault(module.Key);
+            if (before is not null && lost.Contains(before))
+            {
+                if (now is not null) targets.Add(now);
+                continue;
+            }
             // Of one read in another variant than before there are none of either import's.
             HostPlatforms? of = module.Platforms is not { } read ? null : read.IsRetained ? before?.Platforms : now?.Platforms;
             if (of is not null && module.Platforms!.IsRetained) platforms.Add(targets.Count);
@@ -205,6 +207,36 @@ public static class WorkspaceModelCache
             }
         }
         return payload with { Result = payload.Result with { Targets = targets }, Retained = retained, RetainedPlatforms = platforms };
+    }
+
+    /// <summary>The modules of an answer that cannot stand beside another where these builds' paths are other folders': those that say the path of one, wherever they do, or a
+    /// file in its folder, and those that use one of these modules. They are looked through as they are written, so that no place where a build may be said is left out.</summary>
+    private static HashSet<HostBuildTarget> Misplaced(HostWorkspaceResult last, IReadOnlyList<HostBuild> moved)
+    {
+        HashSet<HostBuildTarget> lost = new(ReferenceEqualityComparer.Instance);
+        if (moved.Count == 0) return lost;
+        HashSet<string> paths = [.. moved.Select(build => build.Path)];
+        HashSet<(string Build, string Module)> gone = [];
+        (HostBuildTarget Target, JsonElement Written)[] all = [.. last.Targets.Select(target => (target, JsonSerializer.SerializeToElement(target, HostProtocol.Json)))];
+        // Once more after each round that found one, for those that use it.
+        for (int before = -1; before != lost.Count;)
+        {
+            before = lost.Count;
+            foreach ((HostBuildTarget target, JsonElement written) in all)
+                if (!lost.Contains(target) && Says(written) && lost.Add(target)) gone.Add((target.Build, target.Path));
+        }
+        return lost;
+
+        bool Says(JsonElement at) => at.ValueKind switch
+        {
+            JsonValueKind.Object => Word(at, "build") is { } build && (paths.Contains(build) || Word(at, "module") is { } module && gone.Contains((build, module)))
+                || at.EnumerateObject().Any(one => Says(one.Value)),
+            JsonValueKind.Array => at.EnumerateArray().Any(Says),
+            JsonValueKind.String => at.GetString() is { Length: > 0 } text && !text.Contains('\0') && Path.GetFullPath(text, last.Root) is var full
+                && moved.Any(build => PathNames.Same(full, build.Root) || PathNames.IsUnder(full, build.Root)),
+            _ => false,
+        };
+        static string? Word(JsonElement of, string name) => of.TryGetProperty(name, out JsonElement word) && word.ValueKind == JsonValueKind.String ? word.GetString() : null;
     }
 
     /// <summary>An answer without the secrets it may have (<see cref="Secrets"/>), and whether a compiler's argument went: a model that

@@ -262,10 +262,6 @@ public sealed partial class McpProxy
                 // Comes back only where the process could not be taken over.
                 proxy.Follow(server, transport);
             }
-            else if (terminated.Task.IsCompleted)
-            {
-                SayWhyEnded();
-            }
             gone.Cancel();
             proxy.Leave();
             // The process ends as Main returns: the server, cut short by the agent's going, has SystemEnd.Limit to end first.
@@ -287,9 +283,6 @@ public sealed partial class McpProxy
     /// <summary>The file in a socket folder that says a process is an agent's relay, and the folder it works in, so an update
     /// of the app it runs from finds it, whether or not it joined a window.</summary>
     internal static string RelayFile(string sockets, int processId) => Path.Combine(sockets, string.Create(CultureInfo.InvariantCulture, $"{processId}.relay"));
-
-    /// <summary>The file in a socket folder in which an update says why it ends a relay, which the relay passes on to its agent.</summary>
-    internal static string EndingFile(string sockets, int processId) => Path.Combine(sockets, string.Create(CultureInfo.InvariantCulture, $"{processId}.ending"));
 
     private static string? Announce(string here)
     {
@@ -326,36 +319,6 @@ public sealed partial class McpProxy
             or System.ComponentModel.Win32Exception)
         {
             return null;
-        }
-    }
-
-    /// <summary>Tells a relay why it is about to be ended (<see cref="EndingFile"/>).</summary>
-    internal static void TellEnding(int processId, string why)
-    {
-        if (McpHost.FoundSocketFolder() is { } sockets)
-        {
-            AtomicFile.Write(EndingFile(sockets, processId), Encoding.UTF8.GetBytes(why));
-        }
-    }
-
-    private static void SayWhyEnded()
-    {
-        if (McpHost.FoundSocketFolder() is not { } sockets)
-        {
-            return;
-        }
-        string file = EndingFile(sockets, Environment.ProcessId);
-        try
-        {
-            string why = File.ReadAllText(file);
-            File.Delete(file);
-            IdeErrors.Write($"Agents: this relay ends: {why}");
-            using Stream error = IdeLog.GivenError();
-            error.Write(Encoding.UTF8.GetBytes($"wayfarer: {why}\n"));
-            error.Flush();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
         }
     }
 

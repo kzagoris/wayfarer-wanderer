@@ -1304,7 +1304,7 @@ public sealed class McpProfileTests
         public Task<WorkspaceCandidate> EvaluateAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
         {
             JvmToolchain toolchain = new(null, 21, null);
-            JvmModule app = new("app", "app", Path.Combine(workspaceRoot, "app"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
+            JvmModule app = new("app", "app", Path.Combine(workspaceRoot, "app"), toolchain, toolchain, toolchain,
                 [], [new JvmMainClass("example.App", "")]) { Key = TestKeys.Module("app") };
             return Task.FromResult(new WorkspaceCandidate(new(generation, workspaceRoot, JvmBuildSystem.Maven, "pom.xml", toolchain, [app])));
         }

@@ -1,0 +1,9 @@
+Forms.main: project of Forms:main in Forms at <root> test False
+Forms.main compiler: JDK <jdk> level 17 release True preview False parameters False encoding UTF-8 modular False
+Forms.main root[0]: <root>/src includes [] excludes []
+Forms.main entry: none
+Forms.main add-exports: none
+Forms.main add-reads: none
+Forms.main processor path: -
+Forms.main processor: -
+Forms.main processor option: -

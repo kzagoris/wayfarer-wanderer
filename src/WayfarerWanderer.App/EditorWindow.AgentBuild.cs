@@ -137,15 +137,25 @@ public sealed partial class EditorWindow
     /// <exception cref="ArgumentException">It is both.</exception>
     private static void CheckNoSet(ProjectSession session, string name, WorkSelection asked)
     {
-        if (name.LastIndexOf(':') is not (> 0 and var colon)) return;
+        (string Module, string Set)[] cuts = Cuts(name);
+        if (cuts.Length == 0) return;
         string[] having = [.. session.Linked.Builds.Where(build => build.Snapshot.Called(name).Count > 0).Select(build => $"{name} ({build.Called})")];
         if (having.Length == 0 && session.Linked.Selected(asked).Build is null) return;
-        SelectedBuild? labelled = session.Linked.Selected(WorkSelection.OfModule(null, name[..colon])).Build;
-        if (session.Linked.Builds.Any(build => HasSet(build, name[..colon])) || labelled is not null && HasSet(labelled, labelled.Name))
+        if (cuts.FirstOrDefault(cut => HasSet(session, cut.Module, cut.Set)) is { Module: { } module, Set: var set })
         {
-            throw new ArgumentException($"Which '{name}' is meant cannot be told: a module is called that, and a module '{name[..colon]}' has a source set '{name[(colon + 1)..]}'. Name the module as {string.Join(" or ", having.DefaultIfEmpty(name))}.");
+            throw new ArgumentException($"Which '{name}' is meant cannot be told: a module is called that, and a module '{module}' has a source set '{set}'. Name the module as {string.Join(" or ", having.DefaultIfEmpty(name))}.");
         }
-        bool HasSet(SelectedBuild build, string module) => build.Snapshot.Called(module).Any(one => one.SourceSets.Any(set => set.Key.Name == name[(colon + 1)..]));
+    }
+
+    /// <summary>What a name says where it is a module's and its source set's, the last colon first: both may have colons (<c>lib:core</c>, <c>execution:main</c>). None of a name longer than any is.</summary>
+    private static (string Module, string Set)[] Cuts(string name) => name.Length > 2000 ? []
+        : [.. Enumerable.Range(1, Math.Max(0, name.Length - 1)).Reverse().Where(at => name[at] == ':').Select(at => (name[..at], name[(at + 1)..]))];
+
+    /// <summary>Whether a build has a module of that name, or the one of that label is a module, with a source set of that key.</summary>
+    private static bool HasSet(ProjectSession session, string module, string set)
+    {
+        bool Has(SelectedBuild build, string name) => build.Snapshot.Called(name).Any(one => one.SourceSets.Any(its => its.Key.Name == set));
+        return session.Linked.Builds.Any(build => Has(build, module)) || session.Linked.Selected(WorkSelection.OfModule(null, module)).Build is { } labelled && Has(labelled, labelled.Name);
     }
 
     /// <summary>Where builds are linked, the module an agent names as workspace or tests_list does, alone or with its build (<c>core (server)</c>) and its source set (<c>core (server):test</c>).</summary>
@@ -155,13 +165,19 @@ public sealed partial class EditorWindow
         WorkSelection asked = WorkSelection.OfModule(null, name);
         string? set = null;
         CheckNoSet(session, name, asked);
-        if (session.Linked.Selected(asked).Build is null && session.Linked.Labels(asked, name).Count == 0 && name.LastIndexOf(':') is > 0 and var colon)
+        if (session.Linked.Selected(asked).Build is null && session.Linked.Labels(asked, name).Count == 0)
         {
-            WorkSelection whole = WorkSelection.OfModule(null, name[..colon]);
-            if (session.Linked.Labels(whole, string.Empty).Count > 0
-                || session.Linked.Selected(whole).Build is { } its && its.Snapshot.Called(its.Name).Any(module => module.SourceSets.Any(one => one.Key.Name == name[(colon + 1)..])))
+            // Those that several builds have the module of are told below that it is not known which.
+            bool IsOfSeveral((string Module, string Set) cut) => session.Linked.Labels(WorkSelection.OfModule(null, cut.Module), string.Empty).Count > 0;
+            (string Module, string Set)[] cuts = Cuts(name);
+            (string Module, string Set)[] having = [.. cuts.Where(cut => HasSet(session, cut.Module, cut.Set) && (IsOfSeveral(cut) || session.Linked.Selected(WorkSelection.OfModule(null, cut.Module)).Build is not null))];
+            if (having.Length > 1)
             {
-                (asked, set, name) = (whole, name[(colon + 1)..], name[..colon]);
+                throw new ArgumentException($"Which source set '{name}' is cannot be told: {having.Length} modules have it");
+            }
+            if (having.Concat(cuts.Where(IsOfSeveral)).FirstOrDefault() is { Module: { } module } its)
+            {
+                (asked, set, name) = (WorkSelection.OfModule(null, module), its.Set, module);
             }
         }
         SelectedBuild of;

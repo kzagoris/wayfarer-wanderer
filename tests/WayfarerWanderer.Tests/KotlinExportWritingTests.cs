@@ -27,7 +27,7 @@ public sealed class KotlinExportWritingTests
             JvmToolchain jdk = new(null, 21, null);
             JvmSourceSet main = new("app:main", "main", false, [], [], [.. Libraries.Select(name => new JvmClasspathEntry(Path.Combine(workspaceRoot, name + ".jar"), $"g:{name}:1", null))], []) { Key = TestKeys.Set("app:main") };
             JvmCompilation compile = new(new(TestKeys.Module("app"), "compileKotlin"), "kotlin", "jvm", false, [main.Key]) { Kotlin = new() { PluginVersion = "2.4.20", JvmTarget = "17" } };
-            JvmModule app = new("app", "app", workspaceRoot, [], new JvmClasspath([], [], []), jdk, jdk, jdk, [], []) { Key = TestKeys.Module("app"), SourceSets = [main], Compilations = [compile] };
+            JvmModule app = new("app", "app", workspaceRoot, jdk, jdk, jdk, [], []) { Key = TestKeys.Module("app"), SourceSets = [main], Compilations = [compile] };
             return Task.FromResult(new WorkspaceCandidate(As(new(generation, workspaceRoot, JvmBuildSystem.Gradle, Path.Combine(workspaceRoot, "settings.gradle"), jdk, [app]))));
         }
     }
@@ -43,9 +43,11 @@ public sealed class KotlinExportWritingTests
         }
     }
 
-    internal static async Task InAsync(Func<Project, Task> check)
+    /// <param name="check">The test.</param>
+    /// <param name="isAlone">Whether the project is all there is in the folder around it, where otherwise other tests of the run make and delete theirs.</param>
+    internal static async Task InAsync(Func<Project, Task> check, bool isAlone = false)
     {
-        string root = TestFolders.Create("wayfarer kotlin ü "), exports = TestFolders.Create("wayfarer-exports-");
+        string root = isAlone ? Directory.CreateDirectory(Path.Combine(TestFolders.Create("wayfarer-around-"), "wayfarer kotlin ü")).FullName : TestFolders.Create("wayfarer kotlin ü "), exports = TestFolders.Create("wayfarer-exports-");
         Models models = new();
         using WorkspaceImportSession session = new(models);
         WorkspaceTrust.Trust(root);
@@ -323,11 +325,11 @@ public sealed class KotlinExportWritingTests
     public Task NothingIsWrittenInTheProjectOrAroundIt() => InAsync(project =>
     {
         string around = Path.GetDirectoryName(project.Root)!, links = TestFolders.Create("wayfarer-link-"), link = Path.Combine(links, "to");
-        string[] before = Directory.GetFileSystemEntries(around);
+        Assert.Equal([project.Root], Directory.GetFileSystemEntries(around));
         foreach (string place in new[] { project.Root, Path.Combine(project.Root, "state"), Path.Combine(project.Root, "a", "b"), around, Path.GetPathRoot(project.Root)! })
             Assert.Equal(KotlinExportFolder.InProject, Assert.Throws<InvalidOperationException>(() => new KotlinWorkspaceExport(project.Root, place)).Message);
         Assert.Empty(Directory.GetFileSystemEntries(project.Root));
-        Assert.Equal(before, Directory.GetFileSystemEntries(around));
+        Assert.Equal([project.Root], Directory.GetFileSystemEntries(around));
         MakeLink(link, project.Root);
         Assert.Equal(KotlinExportFolder.InProject, Assert.Throws<InvalidOperationException>(() => new KotlinWorkspaceExport(project.Root, link)).Message);
         Assert.Equal(KotlinExportFolder.InProject, Assert.Throws<InvalidOperationException>(() => new KotlinWorkspaceExport(project.Root, Path.Combine(link, "state"))).Message);
@@ -339,8 +341,9 @@ public sealed class KotlinExportWritingTests
         MakeLink(elsewhere, project.Exports);
         Assert.Equal("The folder for the Kotlin server's workspaces is a link, which another may have made.", Assert.Throws<IOException>(() => new KotlinWorkspaceExport(project.Root, elsewhere)).Message);
         Assert.Empty(Directory.GetFileSystemEntries(project.Exports));
+        Assert.Equal([project.Root], Directory.GetFileSystemEntries(around));
         return Task.CompletedTask;
-    });
+    }, isAlone: true);
 
     internal static void MakeLink(string link, string to)
     {

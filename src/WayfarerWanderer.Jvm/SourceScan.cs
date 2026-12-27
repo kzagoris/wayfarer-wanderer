@@ -42,7 +42,7 @@ public static class SourceScan
     /// <param name="wanted">Which folders of which sets.</param>
     /// <param name="cancel">Stops the look.</param>
     /// <param name="coverage">Told where the look ends at its bound.</param>
-    public static IEnumerable<(string Path, JvmFileOwners Owners)> Files(WorkspaceSnapshot snapshot, Func<JvmModule, JvmSourceSet?, JvmSourceKind, bool>? wanted, CancellationToken cancel,
+    public static IEnumerable<(string Path, JvmFileOwners Owners)> Files(WorkspaceSnapshot snapshot, Func<JvmModule, JvmSourceSet, JvmSourceKind, bool>? wanted, CancellationToken cancel,
         SourceCoverage? coverage = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -50,11 +50,9 @@ public static class SourceScan
         Exclusions excluded = new(snapshot);
         string project = PathNames.Canonical(snapshot.Root);
         int found = 0, most = Bound.Value ?? MostFiles;
-        IEnumerable<string> roots = snapshot.Modules.SelectMany(module => module.SourceSets.Count > 0
-            ? module.SourceSets.SelectMany(set => JvmSetFolder.Of(module, set).Where(folder => folder is { Role: JvmFileRole.Sources or JvmFileRole.Generated or JvmFileRole.Processed, Kind: { } kind }
-                && wanted?.Invoke(module, set, kind) != false).Select(folder => folder.Path))
-            : module.SourceRoots.Where(root => root.Kind is not (JvmSourceKind.MainResources or JvmSourceKind.TestResources) && !string.IsNullOrWhiteSpace(root.Path)
-                && wanted?.Invoke(module, null, root.Kind) != false).Select(root => root.Path)).Distinct(PathNames.Comparer);
+        IEnumerable<string> roots = snapshot.Modules.SelectMany(module => module.SourceSets.SelectMany(set => JvmSetFolder.Of(module, set)
+            .Where(folder => folder is { Role: JvmFileRole.Sources or JvmFileRole.Generated or JvmFileRole.Processed, Kind: { } kind } && wanted?.Invoke(module, set, kind) != false)
+            .Select(folder => folder.Path))).Distinct(PathNames.Comparer);
         foreach (string root in roots)
         {
             cancel.ThrowIfCancellationRequested();
@@ -161,19 +159,16 @@ public static class SourceScan
         ArgumentNullException.ThrowIfNull(open);
         ArgumentNullException.ThrowIfNull(reads);
         List<JunitTestSource> found = [];
-        foreach ((string path, JvmFileOwners owners) in Files(snapshot, HoldsTests, cancel))
+        foreach ((string path, JvmFileOwners owners) in Files(snapshot, (_, set, _) => set.IsTest, cancel))
         {
             JvmFileOwner[] tested = [.. owners.All.Where(owner => owner.IsTest && Compiles(owners, owner))];
             if (tested.Length == 0 || !reads(path) || (open(path) ?? Read(path)) is not { } text) continue;
             bool kotlin = IsKotlin(path);
             foreach (JvmFileOwner owner in tested)
-                found.AddRange(JunitTestDiscovery.Scan(owner.Module.Id, path, text, kotlin).Select(test => test with { SourceSet = owner.Set?.Key.Name ?? string.Empty }));
+                found.AddRange(JunitTestDiscovery.Scan(owner.Module.Id, path, text, kotlin).Select(test => test with { SourceSet = owner.Set.Key.Name }));
         }
         return found;
     }
-
-    /// <summary>Whether a set's folders of a kind hold tests: every one of code in a set of tests; in a module made by hand without sets, those of tests.</summary>
-    public static bool HoldsTests(JvmModule module, JvmSourceSet? set, JvmSourceKind kind) => set?.IsTest ?? JvmFileOwners.IsTests(kind);
 
     /// <summary>Whether a set has the file as code: a compilation of it takes the file, or, where none is known of the file's language, a folder of that
     /// language holds it.</summary>
@@ -181,7 +176,7 @@ public static class SourceScan
     {
         if (owner.Compiled) return true;
         string? language = JvmLanguageSession.LanguageOf(owners.Path);
-        return !owner.Module.Compilations.Any(one => one.Language == language && owner.Set is { } set && one.Sets.Contains(set.Key))
+        return !owner.Module.Compilations.Any(one => one.Language == language && one.Sets.Contains(owner.Set.Key))
             && owners.RootOf((of, kind) => of == owner && (kind == JvmSourceKind.Generated || kind == (language == "kotlin" ? JvmSourceKind.TestKotlin : JvmSourceKind.TestJava))) is not null;
     }
 
@@ -203,12 +198,12 @@ public static class SourceScan
         }
         JvmModule? module = null;
         if (ran.Module is { Length: > 0 } named && (module = snapshot.Only(named)) is null) return null;
-        IEnumerable<string> Of(Func<JvmModule, JvmSourceSet?, JvmSourceKind, bool> wanted) =>
+        IEnumerable<string> Of(Func<JvmModule, JvmSourceSet, JvmSourceKind, bool> wanted) =>
             Files(snapshot, (one, of, kind) => (module is null || one.Key == module.Key) && wanted(one, of, kind), cancel).Select(file => file.Path);
         if (module is not null && JvmTarget.SetRan(module, ran.SourceSet) is { } its)
-            return module.SourceSets.Count > 0 ? JvmTarget.SetOf(module, its) is { } set ? In(Of((_, of, _) => of?.Key == set.Key)) : null : In(Of((_, _, _) => true));
+            return JvmTarget.SetOf(module, its) is { } set ? In(Of((_, of, _) => of.Key == set.Key)) : null;
         // The tests, then the rest: a test may be among the main sources.
-        return In(Of(HoldsTests)) ?? In(Of((one, of, kind) => !HoldsTests(one, of, kind)));
+        return In(Of((_, of, _) => of.IsTest)) ?? In(Of((_, of, _) => !of.IsTest));
 
         (string Path, int Line)? In(IEnumerable<string> files)
         {

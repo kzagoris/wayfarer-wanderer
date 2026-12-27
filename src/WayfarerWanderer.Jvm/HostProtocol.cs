@@ -68,8 +68,6 @@ public sealed record HostLibrary(string Name, IReadOnlyList<string> Classes, str
 
 public sealed record HostCancelParams(int Request);
 
-public sealed record HostTargetEvaluated(HostBuildTarget Target);
-
 /// <summary>A partial answer to an import, one of three: a build target evaluated, the step the evaluation is on (with a
 /// download's bytes), or a line the build tool printed.</summary>
 public sealed record HostImportPartial(HostBuildTarget? Target, HostImportStep? Step, string? Output);
@@ -677,8 +675,6 @@ public static class HostModel
             target.Id,
             target.DisplayName,
             target.BaseDirectory,
-            [],
-            new JvmClasspath([], [], []),
             import,
             Toolchain(target.JvmBuildTarget),
             Toolchain(target.RunEnvironment ?? target.JvmBuildTarget),

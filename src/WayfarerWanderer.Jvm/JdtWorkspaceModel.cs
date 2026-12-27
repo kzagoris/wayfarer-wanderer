@@ -508,7 +508,7 @@ internal static partial class JdtWorkspaceModels
     {
         Dictionary<string, Part> owners = new(PathNames.Comparer);
         Dictionary<string, List<Part>> sharing = new(PathNames.Comparer);
-        foreach (Part part in parts.OrderBy(part => part.Set.IsTest ? 2 : part.Set.Name == "main" ? 0 : 1)
+        foreach (Part part in parts.OrderBy(part => part.Set.IsTest ? 2 : part.Set.Key.Name == "main" ? 0 : 1)
             .ThenBy(part => $"{part.Set.Key.Module.Build.Root}\n{part.Set.Key.Module.Path}\n{part.Set.Key.Name}", StringComparer.Ordinal))
         {
             foreach (JdtRoot root in part.Roots)

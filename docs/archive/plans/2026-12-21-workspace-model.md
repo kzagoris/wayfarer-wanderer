@@ -1,6 +1,6 @@
 # One workspace model for code insight, build and run
 
-**Status:** Batches A to E (phases 0–11) and phases 12 to 15 (batch F) implemented on 2026-12-21 to 26. Phase 16 is next: see the [handoff](#handoff-from-phase-15-to-phase-16).
+**Status:** Implemented. Phases 0 to 16, 2026-12-21 to 27. What is left for a release is in [to do](../../todo.md#workspace-model-exceptions-and-release-blockers-2026-12-26).
 
 **Outcome** — For a file, Wayfarer can explain which compilations include it, which symbols each can see, which JDK and options apply, and which build supplied them. Editing a build updates those answers consistently across Java, Kotlin, Project Structure, run, tests, debug and MCP. Linking an unrelated project cannot put its classes on the file's classpath.
 
@@ -25,7 +25,7 @@ Default order is alphabetical. If the Kotlin server cannot represent a required 
 - Keep the existing JVM project host and actual build evaluation. Gradle reads evaluated task and variant data, Maven reads effective executions, properties and active profiles, IDEA reads project and module metadata. Each importer owns precedence and reports effective values. The shared model preserves that answer. No extra Gradle invocation per language.
 - Keep one immutable published view per revision. Evolve `WorkspaceSnapshot` and derive compatibility views from the same data. Start with typed records, read-only indexes and pure functions in `src/WayfarerWanderer.Jvm`. Avoid a second mutable graph, generic entity database, public plugin framework or new solution format.
 - Importers supply facts. Workspace queries resolve shared meaning. Adapters encode JDT, Kotlin or launch requirements. Source indexing and semantic analysis remain with the language engines. Keep build execution with the owning wrapper or existing IDEA compiler.
-- [Java import decisions](../../archive/plans/2026-12-16-one-java-importer.md), [build fidelity cases](../../archive/plans/2026-12-16-exact-build-model.md) and [Kotlin constraints](../../todo.md) remain in force. Reuse their fixtures and failure cases. Keep JDT stock import disabled even when the extension fails.
+- [Java import decisions](2026-12-16-one-java-importer.md), [build fidelity cases](2026-12-16-exact-build-model.md) and [Kotlin constraints](../../todo.md) remain in force. Reuse their fixtures and failure cases. Keep JDT stock import disabled even when the extension fails.
 
 ### Identity, ownership and state
 
@@ -329,9 +329,44 @@ A real change is slower by 69 and 331 ms, beside an import of 5.6 and 12.1 s. Th
 
 ### Phase 16 — Retire compatibility paths and validate release
 
-- [ ] Repeat the phase 7 call-site inventory. Remove duplicate storage, old import branches, test switches and migration-only code once all reads are accounted for. Retain documented compatibility at persisted and external interfaces. Ensure projections can be rebuilt from accepted inputs alone.
-- [ ] Repeat the phase 0 measurements, including peak memory and teardown after repeated link cycles. Update `docs/development.md`, `docs/jdks-and-project-structure.md`, `docs/validation/jvm-backends.md` and outstanding `docs/todo.md` entries. Record exceptions and release blockers explicitly.
+- [x] Repeat the phase 7 call-site inventory. Remove duplicate storage, old import branches, test switches and migration-only code once all reads are accounted for. Retain documented compatibility at persisted and external interfaces. Ensure projections can be rebuilt from accepted inputs alone.
+- [x] Repeat the phase 0 measurements, including peak memory and teardown after repeated link cycles. Update `docs/development.md`, `docs/jdks-and-project-structure.md`, `docs/validation/jvm-backends.md` and outstanding `docs/todo.md` entries. Record exceptions and release blockers explicitly.
 - **Exit** — Full suite and applicable external acceptance checks pass on the combined revision. Verify rollback with older caches and saved configurations on a disposable copy. Update status to Implemented and move this file to `docs/archive/plans/` in the last commit only after all cutovers and demos are complete.
+
+#### Phase 16 decisions (written before its code)
+
+**The inventory of phase 7, repeated** at `1b9ae8d1`. The main finding: no importer gives a module source roots or a classpath of its own. The host's answer and the cache go through the same place, which passes both empty, so every "no sets, then the module's own" branch served models that tests make by hand.
+
+| Old path, store, switch or migration | Who reads it | Persisted or external | Decision and reason |
+| --- | --- | --- | --- |
+| A module's own `SourceRoots` and `Classpath` beside those of its sets, and their entries in the comparison | Given by tests alone | No | **Remove** the store. Both stay as views of the sets. Tests get a real `main` set |
+| "No sets" branches in file ownership, source scan, class bridge, form and FXML previews, target outputs, Explorer, Run Tests, Project Structure | Models made by hand | No | **Remove**, in one change with the store |
+| Main's classpath by the first set *named* `main`, its outputs by the set's *key* | Launch, debug, test, previews | No | **Remove** the first. They differ where another Maven execution's set is called `main`: the classpath was then another set's. A failing test first |
+| `JvmClasspath` from three strings, `HasKotlin`'s second look at the roots, `HostTargetEvaluated` | Tests | The wire message stays | **Remove** |
+| `ResetKotlinBridge`, `RunningFor`, `DefaultKotlinBaseUri`, `AttachedConsoleLinks` | Nobody | No | **Remove** |
+| The Java projection of before phase 5 (`LegacyJdtProjection`) and the older ownership rules, both in tests | Two parity tests | No | **Remove**, once their answers for every fixture are pinned in files made at the base |
+| `sourceSet: "main"` accepted for a module that has no sets | Saved configurations | Yes | **Keep**: refusing it at once would change what a user sees. Its comment is corrected |
+| `sourceSet`, `owner` and `JavaHome` of a launch configuration, `project.json` schema 1, `"."` and `":"` for the root, modules found by the name a person uses | Launches, MCP, dialogs | Yes | **Keep**: documented compatibility |
+| Clearing what m2e, Buildship and earlier caches left | State folder | Yes | **Keep**: it cleans a user's disk |
+| A set's own compiler and JDK beside its compilation's; labels beside typed keys | Editor, Java projection, words | Protocol 6, cache 13 | **Keep**: the first is how a set of no known compilation would be compiled, the others are labels |
+| Branches for a session without links | Session, commands, MCP, servers | No | **Keep**: a standing decision, pinned by the `Unlinked*` tests |
+| The Kotlin server's own import (`Idea`, `NoBuild`) | IntelliJ's projects, folders with no build | No | **Keep**: not dead. No enabling flag is left |
+| Computed views (`Failed`, `MainClasses`, `Tasks`, a module as a whole in MCP, reports and Project Structure), reads over every module by class name | Many | MCP's fields are public | **Keep**: one store, computed |
+| Hooks by which tests hold a race; pins of older values; variables of the measurements and of a chosen host | Tests, tools | Some in the docs | **Keep**: none selects an old path |
+| Older host protocols, a stock Java import | None found | No | Nothing to remove |
+| A run of the current file found by the listed mains; names in Java's problems by folder; four entry points of tested logic (`ContextsThroughLinks`, `AffectedSets`, `HolderIn`, `Projects`); `JvmLaunch.Command` from a snapshot; `LaunchCommandParityTests` and the dumps that write a pin anew; `McpProxy.TellEnding` | As named | The last, a file beside the sockets | **Not sure**, so kept until proven unused |
+
+**What became of "not sure".** Removed, as proven unused: the run of the current file by the listed mains (a source folder behind a junction has its set all the same), `McpProxy.TellEnding` with its reader (no version ever wrote the file), and `JvmLaunch.Command`, whose callers were all tests and which is a test helper now. Kept: names in Java's problems by folder, as they can differ while a newer model is on its way; the four entry points and the dumps, as tests go through them.
+
+**Corrected while it was done.** A *failed* module was refused with `sourceSet: "main"` already; the branch that stays serves modules that were read and have no sets. The rule for the main set is one, `JvmTarget.SetOf`, for the view, the target, previews and `SourceSet(name)`. An execution's set called `main` is passed by its key from the gutter and by an agent. A test selection that names a set the module no longer has is refused. Retained modules come back from the cache though an unrelated included build moved.
+
+**Faults found on the way, mended with a test each**: a build whose import the close ended said "Build failed"; signposts that cancelled their own counts, kept an early empty outline, or never asked again after a timeout (now three tries); a stash opened as the list was read again lost its files; a windowless test could take the UI thread from the next one; a stopped program's folder was still held as the folder closed, as Windows tells of an end before it lets go; a stopped import of a written build said "Current" for a moment.
+
+**Rollback, shown on a disposable copy** with a built `1b9ae8d1`: a project with two links, five launches, three runs, a JDK choice and trust was written by each version and read, changed and saved by the other. 692 and 930 lines of what they say are the same, no import was needed, nothing was lost. Protocol 6 and cache 13 stay. Files as 0.6.3 wrote them open here (pinned); what 0.6.3 does with ours was read in its code and is in to do.
+
+**Rebuilt from accepted inputs alone.** Classpath queries, Kotlin's projection, launches and Project Structure need the snapshot, the disk and the JDK table. Java's needs, besides, the classes compiled of other languages, which are made by a build and not read. A snapshot from the cache differs from the live one by its `Generation`, by arguments withheld as secret, and by how retained modules are named.
+
+**Nothing asked.** No removal changes what a user sees, drops a format or a setting, or gives up a guarantee. The one classpath that changes was wrong.
 
 ## Execution guide
 
@@ -352,7 +387,7 @@ Use one implementer and one independent reviewer per phase. Keep small mechanica
 5. **Calibrate after A.** Record input/output tokens when available, elapsed time, retries, blocking defects and verification time per accepted phase. Compare like work. If repeated input dominates, narrow file context. If retries dominate, improve the fixture and strengthen the first pass. If builds dominate, reuse passing results on identical inputs. Never assume a fixed token saving or lower review quality to meet a budget.
 
 ```sh
-plan=docs/superpowers/plans/2026-12-21-workspace-model.md
+plan=docs/archive/plans/2026-12-21-workspace-model.md
 sed -n '/^### Phase 1 —/,/^### Phase 2 —/{ /^### Phase 2 —/!p; }' "$plan"
 sed -n '/^## Five Wayfarer Engineering Invariants/,/^## UI, Visuals/{ /^## UI, Visuals/!p; }' AGENTS.md
 ```
@@ -362,7 +397,7 @@ sed -n '/^## Five Wayfarer Engineering Invariants/,/^## UI, Visuals/{ /^## UI, V
 **Start a batch** — This is the request to the orchestrator. Change the batch and range for subsequent threads.
 
 ```text
-Use orchestrate-plan on docs/superpowers/plans/2026-12-21-workspace-model.md.
+Use orchestrate-plan on docs/archive/plans/2026-12-21-workspace-model.md.
 Execute batch A only, phases 0–2 sequentially. Read the contracts, A and the
 execution guide. Use the batch review priorities. Preserve the current
 Java and Kotlin production startup behavior. One implementation and one fresh
@@ -374,7 +409,7 @@ batch handoff and stop before B. Report any unverified acceptance requirement.
 **Send to an implementer or reviewer** — Prepend the five invariants verbatim from AGENTS.md to each expanded packet. Fill in the brackets. Use the same brief for review, including the original scope and any prior objections.
 
 ```text
-Plan docs/superpowers/plans/2026-12-21-workspace-model.md, phase [N, exact title].
+Plan docs/archive/plans/2026-12-21-workspace-model.md, phase [N, exact title].
 Base [SHA]. Goal [observable outcome]. Exclude [later phases and unrelated work].
 Relevant contract [short extract]. Entry files [paths]. Known failure [repro].
 Implement only this phase. Exercise [positive case] and [negative case].
@@ -441,8 +476,8 @@ If a gate fails, keep the prior production consumer active. Fix the smallest fai
 | C | Done | Phases 6–7, reviewed once each. Full suite passes but for one timing test that passes alone. See the handoff below. |
 | D | Done | Phases 8–9, reviewed once each. The export works on Gradle and Maven, nothing in production uses it. Full suite passes but for two tests that pass alone. See the handoff below. |
 | E | Done | Phases 10–11, reviewed once each. The Kotlin server is given Wayfarer's model on Gradle and Maven, multiplatform and Android among them, and evaluates no build. Projects IntelliJ builds itself stay on the server's own import. See the handoffs below. |
-| F | Done | Phases 12–15, reviewed once each, 15, 25, 15 and 13 blocking findings, all answered. Runs, debug, profile, tests, Gradle tasks, dependency edits, MCP and both language servers follow the owner of what was picked. Links are made, reloaded, cancelled, trusted and unlinked in Project Structure, the Build window and by commands. An import that changes nothing asks no server and draws nothing again. See the handoffs below. |
-| G | Pending | Requires completed consumer and link migrations. |
+| F | Done | Phases 12–14, reviewed once each, 15, 25 and 15 blocking findings, all answered. Runs, debug, profile, tests, Gradle tasks, dependency edits, MCP and both language servers follow the owner of what was picked. Links are made, reloaded, cancelled, trusted and unlinked in Project Structure, the Build window and by commands. See the handoffs below. |
+| G | Done | Phases 15–16, reviewed once each, 13 and 7 blocking findings, all answered. An import that changes nothing asks no server and draws nothing again. A module has one store of roots and classpaths, its sets, and every projection is rebuilt from a kept model and the disk alone. See the record below. |
 
 ### Handoff from batch A to batch B
 
@@ -805,3 +840,21 @@ Batch D had 58–81 calls and 20–29M reads an agent: here 72M in all over seve
 **Not verified** — Linux and macOS; Kotlin's guard of trust by mutation; `time.sh` past a missing trial.
 
 **Calibration** — 19 agents, two sessions, a usage limit between; steps 10–40 minutes; review 6; fixing 45 and 170; gate 90, second full 34, timing 15.
+
+### Record of phase 16
+
+**Base / commit** — on `1b9ae8d1`, "Keep one store of a module's roots and classpath". Host protocol 6 and cache 13 as before. Rollback: revert that commit alone; both versions read each other's files.
+
+**Works** — `JvmModule.SourceRoots` and `Classpath` are views of the sets. `ProjectionRebuildTests` makes every projection again from a kept model. `JvmPins` compares Java projections and file owners with files made at the base. `TeardownMeasurementTests` links and unlinks ten times.
+
+**Tests** — At the base: full 4,387 passed, 2 failed, 155 skipped; real servers 746, 2, 4. Three of the four were run again alone and passed; the signpost test was not. At the end no full run was without a red test. The last two, on the same product code: 4,455 passed, 1 failed, 157 skipped, and 4,454, 2, 157; three different tests, each of which passes alone, and none of them failed at the base. Real servers 752 passed, 2 failed, 4 skipped, the first two below; jadx and dubbo passed, their clones unchanged.
+
+**Measured** — three pairs of eight cases against the base, in [the validation](../../validation/jvm-backends.md#measured-after-the-shared-workspace-model) with phase 0's figures. Two medians are over 10 %, each inside the base's range: Java's first navigation on reopening Maven (7.9 against 7.1 s, +12 % over twelve pairs, no cause found in the code) and Kotlin's first warm declaration on Gradle (+18 % over nine). Handles, threads, hosts, watchers and folders are flat from the second cycle of linking and unlinking to the tenth.
+
+The whole gate ran twice, as the first one led to repairs in the product; no product code changed after the second, and the full suite ran once more on the tree of the commit.
+
+**Known failures under load** — each passes alone: the signpost test's 500 ms limit, `RelatedSymbolsTests.JdtLsAndKotlinLspGoAcrossJavaAndKotlinOnTheMavenFixture`, `NewProjectTests.AllGeneratedStarters…` (a generated service not ready in time) and, once in ten runs, `JavaModelTests.ChangesOutsideTheEditorReachTheServer` (Windows still held a library of the ended Java server), and in the last full run `KotlinModelLifecycleTests.WhereNothingIsWrittenTheServerKeepsWhatItHas` (a model of 9,000 libraries, 4 s alone, not made within 30) and `DiagnosticsDelayTests.TheEditedLinesWaitRunsOutAndNoneHoldsItLongerThanTheFile` (it looks within a wait of 100 ms); both 14 of 14 after it, eight of them beside 20 busy processes.
+
+**Not verified** — Linux and macOS; Kotlin's guard of trust by mutation; 0.6.3 itself run on newer files.
+
+**Calibration** — 15 agents, 4 to 79 minutes each, some 38M tokens read from the cache, contexts 106–193k on average and 282k at most. The review took 9 minutes, after a wait of three hours for its usage limit; measuring 85, 60 and 45; a full run 35, real servers 45, jadx and dubbo 13. A repair of the test rig broke a test that no focused run had: the gate found it.

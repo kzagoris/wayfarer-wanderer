@@ -1,0 +1,27 @@
+app.main: project of app:main in app at <root>/app test False
+app.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+app.main root[0]: <root>/app/src/main/java includes [] excludes []
+app.main entry[0]: <root>/tools/x/build/libs/x-all.jar sources -
+app.main add-exports: none
+app.main add-reads: none
+app.main processor path: -
+app.main processor: -
+app.main processor option: -
+tools.x.main: project of tools:x:main in tools:x at <root>/tools/x test False
+tools.x.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+tools.x.main root[0]: <root>/tools/x/src/main/java includes [] excludes []
+tools.x.main entry[0]: project tools.lib.main sources -
+tools.x.main add-exports: none
+tools.x.main add-reads: none
+tools.x.main processor path: -
+tools.x.main processor: -
+tools.x.main processor option: -
+tools.lib.main: project of tools:lib:main in tools:lib at <root>/tools-build/lib test False
+tools.lib.main compiler: JDK - level 17 release True preview False parameters False encoding - modular False
+tools.lib.main root[0]: <root>/tools-build/lib/src/main/java includes [] excludes []
+tools.lib.main entry: none
+tools.lib.main add-exports: none
+tools.lib.main add-reads: none
+tools.lib.main processor path: -
+tools.lib.main processor: -
+tools.lib.main processor option: -
