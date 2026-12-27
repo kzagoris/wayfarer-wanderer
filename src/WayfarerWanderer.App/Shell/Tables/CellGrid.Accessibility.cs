@@ -1,4 +1,4 @@
-// From Passenger 32c967849 src/Passenger.App/Tables/CellGrid.Accessibility.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 7a4897f9 src/Passenger.App/Tables/CellGrid.Accessibility.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using System.Text;
 using Avalonia;
@@ -225,13 +225,14 @@ public sealed partial class CellGrid
             List<int[]> cells = [];
             if (shown is not null)
             {
+                Func<int, int, string> read = shown.Cells();
                 for (int column = 0; column < shown.ColumnCount; column++)
                 {
                     if (column > 0)
                     {
                         text.Append('\t');
                     }
-                    string title = CellGrid.Shown(shown.Header(column));
+                    string title = CellGrid.Shown(read(-1, column));
                     Cut(text, shown.Sort is { } sort && sort.Column == column ? sort.Descending ? $"{title}, sorted descending" : $"{title}, sorted ascending" : title);
                 }
                 for (int row = first; row < end; row++)
@@ -247,7 +248,7 @@ public sealed partial class CellGrid
                             text.Append('\t');
                         }
                         at[column] = text.Length - start;
-                        Cut(text, CellGrid.Shown(CellGrid.Shown(shown, row, column)));
+                        Cut(text, CellGrid.Shown(shown.IsAbsent(row, column) ? string.Empty : read(row, column)));
                     }
                     cells.Add(at);
                 }
