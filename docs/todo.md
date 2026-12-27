@@ -213,6 +213,14 @@ where the test expects a finished model. The cause is unknown. A second import m
 notice of those changes could ask for one. **To do:** if it returns, have the test record `ImportStarted` and `ImportEnded` as `New()` does, and log what asked for the import, to see whether a second
 one ran and why.
 
+## Three tests that failed once under load (2026-12-27)
+
+Each failed once in a full run in seven processes, and their classes passed alone. The branch tested, two database fixes from Passenger, changes none of their code. The causes are unknown.
+
+- `ExplorerTests.SelectOpenedFileShowsHiddenProjectPaneHandlesFilterAndOutsideFiles` (line 280): a condition that should hold did not.
+- `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords`: the host was said to have stopped answering, without its last words ("wayfarer host test crash").
+- `JvmProfilingSessionTests.AJvmItsBuildToolLeftIsStillStoppedOnceItIsKnownToBeTheRecordings` (line 151): a value was null.
+
 ## Import progress may show the password of a repository's address (2026-12-24)
 
 `ImportReports.status` hands Gradle's own description of a step to the app as it is, and `ProjectHost` raises it as `Stepped`, which the status bar
