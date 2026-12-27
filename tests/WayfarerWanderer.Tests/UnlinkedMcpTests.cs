@@ -93,7 +93,8 @@ public sealed partial class UnlinkedMcpTests : IDisposable
             window.Show();
             await window.OpenWorkspaceAsync(root, Cancel);
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
-            tools = string.Join('\n', (await McpWindowTests.Until(agent.ListToolsAsync(cancellationToken: Cancel).AsTask())).Select(tool => System.Text.Json.JsonSerializer.Serialize(tool.ProtocolTool)).Order(StringComparer.Ordinal));
+            // The databases' tool came after the base: every other is as it was.
+            tools = string.Join('\n', (await McpWindowTests.Until(agent.ListToolsAsync(cancellationToken: Cancel).AsTask())).Where(tool => tool.Name != McpTools.Database).Select(tool => System.Text.Json.JsonSerializer.Serialize(tool.ProtocolTool)).Order(StringComparer.Ordinal));
             async Task Ask(string tool, Dictionary<string, object?> arguments)
             {
                 CallToolResult answer = await McpWindowTests.Until(agent.CallToolAsync(tool, arguments, cancellationToken: Cancel).AsTask(), TimeSpan.FromMinutes(1));

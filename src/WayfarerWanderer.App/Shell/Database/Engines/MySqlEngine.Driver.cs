@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/Engines/MySqlEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; dates of no such day read as they stand.
 using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -48,6 +48,13 @@ public sealed partial class MySqlEngine
     internal override PlanStep Plan(DatabaseRows rows, IReadOnlyList<string> notices) =>
         SqlPlans.FromMySql(Said(rows, 0, 0));
 
+    /// <summary>A date as its cell holds it: a date and time, or the text MySQL writes one of no such day by
+    /// (<c>0000-00-00</c>, <c>2024-00-00</c>), which .NET has no value for.</summary>
+    internal static object DateOf(MySqlDateTime date, bool alone) => date.IsValidDateTime ? date.GetDateTime()
+        : string.Create(CultureInfo.InvariantCulture, $"{date.Year:0000}-{date.Month:00}-{date.Day:00}")
+            + (alone ? string.Empty : string.Create(CultureInfo.InvariantCulture, $" {date.Hour:00}:{date.Minute:00}:{date.Second:00}"))
+            + (alone || date.Microsecond == 0 ? string.Empty : string.Create(CultureInfo.InvariantCulture, $".{date.Microsecond:000000}").TrimEnd('0'));
+
     /// <summary>A MySQL connection, its console's SET @a and SELECT @a the session's own variables, its parameters bound by
     /// name over them, its server given no file of this machine's whatever the string says (LOAD DATA LOCAL); its certificate
     /// verified here, against its authority's file, else the system's, and its server's own name, through a tunnel, whose
@@ -57,6 +64,8 @@ public sealed partial class MySqlEngine
     {
         (string? through, bool held) = (opening.Through, opening.Held);
         MySqlConnectionStringBuilder my = new(opening.Whole) { Pooling = false, AllowUserVariables = true, AllowLoadLocalInfile = false };
+        // A date of no such day is read as it stands (DateOf), where the string asks for no other reading.
+        my.AllowZeroDateTime = !my.ConvertZeroDateTime;
         X509Certificate2? client = null;
         if (my is { SslCert.Length: > 0, SslKey.Length: > 0, CertificatePassword.Length: > 0, CertificateFile.Length: 0 })
         {

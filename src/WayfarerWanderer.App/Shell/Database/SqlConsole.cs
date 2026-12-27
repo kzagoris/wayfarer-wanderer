@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/SqlConsole.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; connections of one name told apart.
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -170,6 +170,9 @@ public sealed class SqlConsoleView : DockPanel
     private SqlConsole? shown;
     private bool showing;
 
+    /// <summary>What each connection listed goes by, one named as another told apart from it (<see cref="DatabaseController.NamesApart"/>).</summary>
+    private Dictionary<Guid, string> names = [];
+
     /// <summary>The tabs past the result sets': the run's output and the connection's history.</summary>
     public const int OutputTab = 0;
 
@@ -200,7 +203,7 @@ public sealed class SqlConsoleView : DockPanel
         ReusedRows.Use(connections, () =>
         {
             TextBlock text = new();
-            return text.Showing<DatabaseSource>(row => text.Text = ContainerSecrets.InSaid(row.Name));
+            return text.Showing<DatabaseSource>(row => text.Text = ContainerSecrets.InSaid(names.GetValueOrDefault(row.Id) ?? row.Name));
         });
         connections.SelectionChanged += (_, _) =>
         {
@@ -420,6 +423,7 @@ public sealed class SqlConsoleView : DockPanel
         try
         {
             IReadOnlyList<DatabaseSource> listed = sources();
+            names = listed.Zip(DatabaseController.NamesApart(listed)).ToDictionary(n => n.First.Id, n => $"{n.Second} · {n.First.Engine.Title}");
             connections.ItemsSource = listed;
             DatabaseSource? source = listed.FirstOrDefault(s => s.Id == shown?.Connection);
             connections.SelectedItem = source;

@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseClient.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; a value a driver cannot read failing its statement, and MySQL's zero dates read.
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
@@ -481,8 +481,9 @@ internal static partial class DatabaseClient
                 }
                 told(new SqlResult(run, sets, affected, null, System.Diagnostics.Stopwatch.GetElapsedTime(began)));
             }
-            catch (DbException failed) when (!cancel.IsCancellationRequested)
+            catch (Exception failed) when (failed is DbException or InvalidCastException or NotSupportedException or OverflowException && !cancel.IsCancellationRequested)
             {
+                // A value its driver cannot read fails its statement, as its database's own refusal does.
                 told(new SqlResult(run, sets, -1, DatabaseController.Failure(failed, source), System.Diagnostics.Stopwatch.GetElapsedTime(began)));
                 return false;
             }
@@ -876,6 +877,7 @@ internal static partial class DatabaseClient
             SqlVector<float> single => DatabaseVector.Of(single.Memory.Span),
             SqlVector<Half> half => DatabaseVector.Of(half.Memory.Span),
             Stream stream => DatabaseComposite.BytesOf(stream),
+            MySqlDateTime date => MySqlEngine.DateOf(date, reader.GetDataTypeName(column) == "DATE"),
             // ClickHouse reads an Array(UInt8) as bytes, and a FixedString too.
             byte[] bytes when reader is not ClickHouse.Driver.ADO.Readers.ClickHouseDataReader || !reader.GetDataTypeName(column).StartsWith("Array(", StringComparison.Ordinal) => bytes,
             _ when Notation(reader) is { } notation && DatabaseComposite.Of(value, notation) is { } composite => composite,

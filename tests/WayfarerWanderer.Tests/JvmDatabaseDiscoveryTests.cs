@@ -1,4 +1,5 @@
 using System.Data.Common;
+using MySqlConnector;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell.Database;
 
@@ -116,7 +117,7 @@ public sealed class JvmDatabaseDiscoveryTests
             new("datasource", "jdbc:postgresql://localhost:5432/shop", "app", null),
             new("datasource", "jdbc:mysql://localhost:3306/orders", "orders", "made-up"),
             new("redis", "redis://localhost:6379", null, null),
-            new("datasource", "jdbc:sqlite:dev.db", null, null),
+            new("datasource (dev)", "jdbc:sqlite:dev.db", null, null),
         ], named);
     }
 
@@ -150,6 +151,61 @@ public sealed class JvmDatabaseDiscoveryTests
             new("default", "jdbc:mysql://localhost/shop", null, null),
             new("datasource", "jdbc:sqlite:flat.db", null, null),
         ], named);
+    }
+
+    /// <summary>A SQL Server's instance is written after a doubled backslash in a properties file and in YAML's double quotes,
+    /// after one alone elsewhere, and a password holds whatever its file's escapes write.</summary>
+    [Fact]
+    public void ABackslashIsReadAsItsFileWritesIt()
+    {
+        const string server = @"jdbc:sqlserver://db\SQLEXPRESS;databaseName=shop";
+        ConfiguredDatabases.Named[] wanted = [new("datasource", server, null, @"a\b""é")];
+        Assert.Equal(wanted, ConfiguredDatabases.Of(ConfiguredDatabases.Properties(
+            "spring.datasource.url=jdbc\\:sqlserver\\://db\\\\SQLEXPRESS;databaseName\\=shop\nspring.datasource.password=a\\\\b\"\\u00e9\n")));
+        Assert.Equal(wanted, ConfiguredDatabases.Of(ConfiguredDatabases.Yaml(
+            "spring:\n  datasource:\n    url: \"jdbc:sqlserver://db\\\\SQLEXPRESS;databaseName=shop\"  # the shop\n    password: \"a\\\\b\\\"\\u00e9\"\n")));
+        Assert.Equal(wanted, ConfiguredDatabases.Of(ConfiguredDatabases.Yaml(
+            "spring:\n  datasource:\n    url: 'jdbc:sqlserver://db\\SQLEXPRESS;databaseName=shop'\n    password: a\\b\"é\n")));
+        Assert.Equal("Data Source=db\\SQLEXPRESS;Initial Catalog=shop", JdbcUrls.Read(server)!.Value.Connection, ignoreCase: true);
+        // Two backslashes at a line's end are one written, and carry nothing on.
+        Assert.Equal([new("a", "b\\"), new("c", "it's")], ConfiguredDatabases.Properties("a=b\\\\\nc=it's\n")[0]);
+        Assert.Equal([new("a", "it's")], ConfiguredDatabases.Yaml("a: 'it''s' # so\n")[0]);
+    }
+
+    /// <summary>Each profile's database is named apart, as a mark (production) is kept by a connection's name.</summary>
+    [Fact]
+    public async Task EachProfilesDatabaseIsNamedByIt()
+    {
+        string folder = TestFolders.Create("wayfarer-databases-");
+        Write(folder, "src/main/resources/application.yml", """
+            spring.datasource.url: jdbc:postgresql://localhost/shop
+            ---
+            spring:
+              config.activate.on-profile: staging
+              datasource.url: jdbc:postgresql://staging/shop
+            ---
+            spring:
+              profiles: old
+              datasource.url: jdbc:postgresql://old/shop
+            """);
+        Write(folder, "src/main/resources/application-prod.properties", "spring.datasource.url=jdbc:postgresql://prod/shop\n");
+        Write(folder, "src/main/resources/application-quarkus.properties", "%test.quarkus.datasource.jdbc.url=jdbc:postgresql://test/shop\n");
+        IReadOnlyList<DatabaseSource> found = await DatabaseDiscovery.ReadAsync(folder, new Dictionary<string, DatabaseKind>(), TestContext.Current.CancellationToken);
+        Assert.Equal(["datasource", "datasource (old)", "datasource (prod)", "datasource (staging)", "datasource (test)"], found.Select(s => s.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(5, found.Select(s => s.FoundKey).Distinct().Count());
+    }
+
+    /// <summary>MySQL holds dates of no such day, which its driver reads only where asked to: each shows as MySQL writes it.</summary>
+    [Fact]
+    public void AMySqlDateOfNoSuchDayIsReadAsItsText()
+    {
+        Assert.Equal("0000-00-00 00:00:00", MySqlEngine.DateOf(new MySqlDateTime(0, 0, 0, 0, 0, 0, 0), alone: false));
+        Assert.Equal("0000-00-00", MySqlEngine.DateOf(new MySqlDateTime(0, 0, 0, 0, 0, 0, 0), alone: true));
+        Assert.Equal("2024-00-00 10:11:12.5", MySqlEngine.DateOf(new MySqlDateTime(2024, 0, 0, 10, 11, 12, 500000), alone: false));
+        Assert.Equal(new DateTime(2024, 1, 2, 10, 11, 12).AddTicks(1234560), MySqlEngine.DateOf(new MySqlDateTime(2024, 1, 2, 10, 11, 12, 123456), alone: false));
+        SqlOpening opening = new("Server=db", false, null, false, false);
+        using DbConnection connection = ((MySqlEngine)DatabaseKind.MySql.Engine).Connect(opening);
+        Assert.True(new MySqlConnectionStringBuilder(connection.ConnectionString).AllowZeroDateTime);
     }
 
     [Fact]

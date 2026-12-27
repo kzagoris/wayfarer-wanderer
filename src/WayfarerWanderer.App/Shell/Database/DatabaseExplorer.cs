@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseExplorer.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; a found connection's kind said before where it was found.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -532,9 +532,9 @@ public sealed class DatabaseExplorer : DockPanel
         List<DatabaseNode> wanted = [.. controller.Sources.Select(s => roots.FirstOrDefault(r => r.Source with { Mark = s.Mark } == s)
             ?? new DatabaseNode(DatabaseNodeKind.Connection, s.Name, 0, s)
             {
-                Said = s.IsFolderFiles ? s.Named : null, Database = s.Database, Detail = s.SignIn is not null ? $"{(s.FoundWhere ?? s.Engine.Title)} · {SignInServers.Of(s).Shown}"
-                    : s.Tunnel is { } tunnel ? $"{(s.FoundWhere ?? s.Engine.Title)} · through {tunnel.Host}"
-                    : s.FoundWhere ?? s.Engine.Title,
+                Said = s.IsFolderFiles ? s.Named : null, Database = s.Database, Detail = s.SignIn is not null ? $"{Kind(s)} · {SignInServers.Of(s).Shown}"
+                    : s.Tunnel is { } tunnel ? $"{Kind(s)} · through {tunnel.Host}"
+                    : Kind(s),
             })];
         foreach ((DatabaseNode root, DatabaseSource source) in wanted.Zip(controller.Sources))
         {
@@ -552,6 +552,9 @@ public sealed class DatabaseExplorer : DockPanel
         }
         GreyStop();
         SayEmpty();
+
+        // Its kind first, which a narrow window keeps: one settings file may name several databases.
+        static string Kind(DatabaseSource source) => source.FoundWhere is { } where ? $"{source.Engine.Title} · {where}" : source.Engine.Title;
     }
 
     /// <summary>What the tree says in place of rows: that the filter leaves none, else that there is no connection yet.</summary>

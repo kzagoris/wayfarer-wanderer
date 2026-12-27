@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseController.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; a console's run ended by any failure.
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
@@ -549,7 +549,8 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
 
     /// <summary>A console's work against its connection (<paramref name="run"/>: what it came to), under a <see cref="Working"/>
     /// of its own (<paramref name="id"/>) beside the explorer's reads, which Stop and the window's end stop; a failure
-    /// <paramref name="fails"/> takes said in its place, written to the IDE's errors after <paramref name="failed"/>. What it
+    /// said in its place, written to the IDE's errors after <paramref name="failed"/>, whole where it is none
+    /// <paramref name="fails"/> foresees. What it
     /// came to is told to the console (<paramref name="ended"/>) and the status bar; false where one runs there already.</summary>
     private async Task<bool> InConsoleAsync(SqlConsole console, DatabaseSource source, string id, string stage, string failed, Func<Exception, bool> fails,
         Func<CancellationToken, Task<(bool Succeeded, string Said)>> run, Action<string> ended)
@@ -575,10 +576,11 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
             said = "Stopped.";
             working.Tell(false, said);
         }
-        catch (Exception error) when (fails(error))
+        catch (Exception error)
         {
+            // Whatever failed, the console's run ends: one left running takes no Stop, no Commit and no Roll Back, and holds the window open.
             said = Failure(error, source);
-            IdeErrors.Write($"{failed}: {said}");
+            IdeErrors.Write(fails(error) ? $"{failed}: {said}" : ContainerSecrets.InSaid($"{failed}: {error}", known: [source.ConnectionString]));
             working.Tell(false, said);
         }
         ended(said);

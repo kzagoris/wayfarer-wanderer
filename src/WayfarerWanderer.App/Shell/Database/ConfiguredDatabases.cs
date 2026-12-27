@@ -15,8 +15,9 @@ public static partial class ConfiguredDatabases
     /// <summary>The deepest a placeholder's value is read into other placeholders.</summary>
     private const int Deepest = 8;
 
-    /// <summary>A database a settings file names: the name it goes by there, and its URL as written once its placeholders are
-    /// read, JDBC's or the database's own, with the user and password beside it.</summary>
+    /// <summary>A database a settings file names: the name it goes by there, with the profile it is for
+    /// (<c>datasource (dev)</c>), as each profile's is named alike and a connection's mark is kept by its name; and its URL as
+    /// written once its placeholders are read, JDBC's or the database's own, with the user and password beside it.</summary>
     public sealed record Named(string Name, string Url, string? User, string? Password);
 
     /// <summary>Whether a file, by its name, is an application's settings: <c>application.properties</c>,
@@ -43,11 +44,12 @@ public static partial class ConfiguredDatabases
         {
             return [];
         }
-        return Of(PathNames.HasExtension(path, [".properties"]) ? Properties(text) : Yaml(text));
+        return Of(PathNames.HasExtension(path, [".properties"]) ? Properties(text) : Yaml(text), SettingsName().Match(Path.GetFileName(path)).Groups["profile"].Value);
     }
 
-    /// <summary>The databases settings name, each document of them read alone, its placeholders from every document.</summary>
-    internal static IReadOnlyList<Named> Of(IReadOnlyList<IReadOnlyList<KeyValuePair<string, string>>> documents)
+    /// <summary>The databases settings name, each document of them read alone, its placeholders from every document; a
+    /// document that names no <paramref name="profile"/> of its own is for the file's.</summary>
+    internal static IReadOnlyList<Named> Of(IReadOnlyList<IReadOnlyList<KeyValuePair<string, string>>> documents, string profile = "")
     {
         Dictionary<string, string> all = new(StringComparer.OrdinalIgnoreCase);
         foreach ((string key, string value) in documents.SelectMany(d => d))
@@ -62,6 +64,7 @@ public static partial class ConfiguredDatabases
             {
                 own[key] = value;
             }
+            string active = own.GetValueOrDefault("spring.config.activate.on-profile") ?? own.GetValueOrDefault("spring.profiles") ?? profile;
             foreach ((string key, string value) in document)
             {
                 string last = key[(key.LastIndexOf('.') + 1)..];
@@ -72,7 +75,10 @@ public static partial class ConfiguredDatabases
                 string under = key.Contains('.') ? key[..key.LastIndexOf('.')] : string.Empty;
                 // Quarkus writes the URL a step deeper (quarkus.datasource.jdbc.url) than the user beside it.
                 string beside = under.EndsWith(".jdbc", StringComparison.OrdinalIgnoreCase) ? under[..^".jdbc".Length] : under;
-                Named found = new(NameOf(beside), url, Beside(beside, "username", "user"), Beside(beside, "password"));
+                // Quarkus writes a profile before its key (%dev.quarkus.datasource.jdbc.url).
+                string of = beside.StartsWith('%') ? beside[1..Math.Max(1, beside.IndexOf('.', StringComparison.Ordinal))] : active;
+                string called = of.Trim('[', ']', ' ', '"', '\'') is { Length: > 0 } given ? $"{NameOf(beside)} ({given})" : NameOf(beside);
+                Named found = new(called, url, Beside(beside, "username", "user"), Beside(beside, "password"));
                 if (!named.Contains(found))
                 {
                     named.Add(found);
@@ -161,19 +167,52 @@ public static partial class ConfiguredDatabases
             {
                 continue;
             }
-            if (written.EndsWith('\\') && !written.EndsWith("\\\\", StringComparison.Ordinal))
+            // An odd backslash at its end carries a line on to the next; an even one is a backslash written.
+            if ((written.Length - written.TrimEnd('\\').Length) % 2 == 1)
             {
                 held = written[..^1];
                 continue;
             }
-            int between = written.AsSpan().IndexOfAny('=', ':');
-            if (between > 0)
+            int between = 0;
+            while (between < written.Length && written[between] is not ('=' or ':'))
             {
-                // A colon or an equals sign written after a backslash is the value's own.
-                documents[^1].Add(new(Key(written[..between]), written[(between + 1)..].Trim().Replace("\\:", ":", StringComparison.Ordinal).Replace("\\=", "=", StringComparison.Ordinal)));
+                between += written[between] == '\\' ? 2 : 1;
+            }
+            if (between > 0 && between < written.Length)
+            {
+                documents[^1].Add(new(Unescaped(Key(written[..between])), Unescaped(written[(between + 1)..].Trim())));
             }
         }
         return documents;
+    }
+
+    /// <summary>A text with its backslashes read as a properties file and YAML's double quotes both read them: a tab, a line's
+    /// end or a character by its number, else the character after it as it stands (<c>db\\SQLEXPRESS</c> is db\SQLEXPRESS).</summary>
+    private static string Unescaped(string written)
+    {
+        if (!written.Contains('\\', StringComparison.Ordinal))
+        {
+            return written;
+        }
+        System.Text.StringBuilder read = new(written.Length);
+        for (int at = 0; at < written.Length; at++)
+        {
+            if (written[at] != '\\' || at + 1 == written.Length)
+            {
+                read.Append(written[at]);
+                continue;
+            }
+            char after = written[++at];
+            if (after == 'u' && at + 4 < written.Length
+                && ushort.TryParse(written.AsSpan(at + 1, 4), System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out ushort number))
+            {
+                read.Append((char)number);
+                at += 4;
+                continue;
+            }
+            read.Append(after switch { 't' => '\t', 'n' => '\n', 'r' => '\r', 'f' => '\f', _ => after });
+        }
+        return read.ToString();
     }
 
     /// <summary>A YAML file's plain values by their keys from the top (<c>spring.datasource.url</c>), its lists and blocks of
@@ -217,20 +256,27 @@ public static partial class ConfiguredDatabases
 
     private static string Key(string key) => key.Trim();
 
-    /// <summary>A YAML value as its text: out of its quotes, or up to the comment after it.</summary>
+    /// <summary>A YAML value as its text: out of its quotes, a double quote's backslashes and a single quote's doubled quotes
+    /// read, or up to the comment after it.</summary>
     private static string Scalar(string value)
     {
         string written = value.Trim();
         if (written.Length > 1 && written[0] is '"' or '\'')
         {
-            int end = written.IndexOf(written[0], 1);
-            return end > 0 ? written[1..end] : written[1..];
+            bool escapes = written[0] == '"';
+            int end = 1;
+            while (end < written.Length && (written[end] != written[0] || !escapes && end + 1 < written.Length && written[end + 1] == '\''))
+            {
+                end += written[end] == (escapes ? '\\' : '\'') ? 2 : 1;
+            }
+            string held = written[1..Math.Min(end, written.Length)];
+            return escapes ? Unescaped(held) : held.Replace("''", "'", StringComparison.Ordinal);
         }
         int comment = written.StartsWith('#') ? 0 : written.IndexOf(" #", StringComparison.Ordinal);
         return (comment < 0 ? written : written[..comment]).TrimEnd();
     }
 
-    [GeneratedRegex(@"^(application|bootstrap)([-.][^/\\]+)?\.(properties|ya?ml)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(application|bootstrap)([-.](?<profile>[^/\\]+))?\.(properties|ya?ml)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SettingsName();
 
     [GeneratedRegex("""^(?<key>"[^"]*"|'[^']*'|[^\s:#][^:#]*?)\s*:(?:\s+(?<value>.*))?$""", RegexOptions.CultureInvariant)]

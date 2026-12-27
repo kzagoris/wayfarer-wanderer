@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseTableTab.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; a page's number taken by Enter, and the changes waiting said under the grid.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -771,12 +771,14 @@ public sealed class DatabaseTableTab : IDatabaseTab
             cells.TableChanged += (_, _) => FollowChoice();
             body = new PaneSplit(place, tree, "3*,1,2*");
         }
-        // A filter in force said where the changes waiting are, its × clearing it.
+        // A filter in force said over the grid, its × clearing it; the changes waiting under it, as they come while a person
+        // writes in its rows, which a line over them would move from under the pointer.
         FilterChip chip = new("Clear Table Data Filter") { Name = "DatabaseTabFilter", Margin = new Thickness(0, 0, Gaps.Small, 0), [DockPanel.DockProperty] = Dock.Left };
         chip.Cleared += (_, _) => request(AppActions.DatabaseTableClearFilter);
-        DockPanel said = new() { Margin = summary.Margin, Children = { chip, summary } };
-        summary.Margin = default;
+        DockPanel said = new() { Margin = summary.Margin, LastChildFill = false, Children = { chip } };
         DockPanel page = TablePage.Of(body, TablePage.Bar(bar), header, marked, said);
+        DockPanel.SetDock(summary, Dock.Bottom);
+        page.Children.Insert(0, summary);
         page.Children.Insert(0, filterPopup);
         EventHandler following = (_, _) => Paint();
         page.AttachedToVisualTree += (_, _) =>
@@ -873,7 +875,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
             });
             MutedText.Say(summary, Summary);
             chip.Words = FilterSaid;
-            said.IsVisible = chip.IsVisible || summary.IsVisible;
+            said.IsVisible = chip.IsVisible;
             // Submit and Revert stay on the bar while changes wait, going last of all while none does.
             if (ShrinkingRow.GetGoesWhole(submit) != edits.IsEmpty)
             {
@@ -926,11 +928,9 @@ public sealed class DatabaseTableTab : IDatabaseTab
             TextAlignment = Avalonia.Media.TextAlignment.Center,
             [Avalonia.Automation.AutomationProperties.NameProperty] = "Go to page", [ToolTip.TipProperty] = "Go to page",
         });
-        // The page shown and the most there are, set here alone, so a value the person gave is told from them.
-        bool showing = false;
+        // The page shown and the most there are.
         void ShowPage(bool anew = false)
         {
-            showing = true;
             number.Maximum = total is null ? long.MaxValue / pageSize : Math.Max(1, PageCount);
             if (anew)
             {
@@ -940,15 +940,9 @@ public sealed class DatabaseTableTab : IDatabaseTab
             {
                 number.Value = PageNumber;
             }
-            showing = false;
         }
-        number.ValueChanged += (_, e) =>
-        {
-            if (!showing && e.NewValue is { } asked && asked != PageNumber)
-            {
-                GoToPage(decimal.ToInt64(decimal.Truncate(asked)));
-            }
-        };
+        // Enter alone goes there: the box's value follows each digit typed, and reading a page takes the keys from it.
+        number.LostFocus += (_, _) => ShowPage(anew: true);
         number.GotFocus += (_, e) => (e.Source as TextBox)?.SelectAll();
         number.KeyDown += (_, e) =>
         {
@@ -958,6 +952,10 @@ public sealed class DatabaseTableTab : IDatabaseTab
                 if (number.Value is not { } asked || asked == PageNumber)
                 {
                     ShowPage(anew: true);
+                }
+                else
+                {
+                    GoToPage(decimal.ToInt64(decimal.Truncate(asked)));
                 }
                 e.Handled = true;
             }

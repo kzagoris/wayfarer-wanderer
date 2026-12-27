@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -155,6 +156,117 @@ public sealed class DatabaseWindowTests : IDisposable
             Press(window, AppActions.DatabaseRun);
             await Wait.UntilAsync(() => console.Results.Count == 1 && !console.Running, "the statement run by its keys", () => console.Said);
             Assert.Equal("select 42;", window.Editor.Document.Snapshot.ToString());
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
+    /// <summary>A page is gone to once its whole number is typed, never at its first digit.</summary>
+    [AvaloniaFact]
+    public async Task APagesWholeNumberIsTypedBeforeItIsRead()
+    {
+        Sql("WITH RECURSIVE n(i) AS (SELECT 4 UNION ALL SELECT i + 1 FROM n WHERE i < 1250) INSERT INTO orders SELECT i, 1, i FROM n;");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            DatabaseTableTab tab = await TableAsync(window, "orders");
+            NumericUpDown page = window.GetVisualDescendants().OfType<NumericUpDown>().Single(b => b.Name == "DatabasePageNumber" && b.IsEffectivelyVisible);
+            TextBox typed = page.GetVisualDescendants().OfType<TextBox>().Single();
+            Assert.True(typed.Focus());
+            typed.SelectAll();
+            foreach (string digit in (string[])["1", "2"])
+            {
+                Avalonia.Headless.HeadlessWindowExtensions.KeyTextInput(window, digit);
+                Dispatcher.UIThread.RunJobs();
+                Assert.False(tab.Reading);
+                Assert.Equal(0, tab.Rows!.Offset);
+            }
+            Avalonia.Headless.HeadlessWindowExtensions.KeyPress(window, Avalonia.Input.Key.Enter, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
+            await Wait.UntilAsync(() => !tab.Reading && tab.Rows!.Offset == 1100, "the twelfth page", () => $"{tab.Said} at {tab.Rows!.Offset}");
+            Assert.Equal(12, page.Value);
+
+            // A number left untaken gives way to the page shown.
+            Assert.True(typed.Focus());
+            typed.SelectAll();
+            Avalonia.Headless.HeadlessWindowExtensions.KeyTextInput(window, "3");
+            window.GetVisualDescendants().OfType<CellGrid>().Single(g => g.IsEffectivelyVisible).Focus();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal((12, 1100), (page.Value, tab.Rows!.Offset));
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
+    /// <summary>The line that says changes wait comes under the grid, so the rows stay where the pointer has them.</summary>
+    [AvaloniaFact]
+    public async Task AChangeWaitingMovesNoRow()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            DatabaseTableTab tab = await TableAsync(window, "customers");
+            CellGrid grid = window.GetVisualDescendants().OfType<CellGrid>().Single(g => g.IsEffectivelyVisible);
+            Avalonia.Point? before = Avalonia.VisualExtensions.TranslatePoint(grid, default, window);
+            grid.Choose((0, 0), (0, 0));
+            tab.DeleteRows();
+            window.UpdateLayout();
+            Assert.True(window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "DatabaseTabSummary").IsEffectivelyVisible);
+            Assert.Equal(before, Avalonia.VisualExtensions.TranslatePoint(grid, default, window));
+            tab.Discard();
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
+    /// <summary>Whatever a run fails with ends it: a console left running took no Stop, no Commit and no Roll Back, and held
+    /// its window open.</summary>
+    [AvaloniaFact]
+    public async Task ARunThatFailsAsNoneForesawStillEnds()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            SqlConsole console = new(Path.Combine(root, "failing.sql"));
+            DatabaseController controller = new(window.Actions.Registry.Work, _ => { }, _ => { })
+            {
+                ByAgent = () => console.Running ? throw new NotSupportedException("a value no driver reads") : false,
+            };
+            DatabaseSource source = new("shop", DatabaseKind.Sqlite, root) { ConnectionString = $"Data Source={Path.Combine(root, "shop.db")};Pooling=False" };
+            await controller.RunAsync(console, source, ["select 1"]);
+            Assert.False(console.Running);
+            Assert.Contains("a value no driver reads", console.Said, StringComparison.Ordinal);
+            controller.Stop();
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
+    /// <summary>Connections of one name are told apart where a console chooses among them.</summary>
+    [AvaloniaFact]
+    public async Task AConsolesConnectionsOfOneNameAreToldApart()
+    {
+        string other = Path.Combine(root, "stock", "src", "main", "resources");
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "application.yml"), "spring:\n  datasource:\n    url: jdbc:mysql://127.0.0.1:1/stock\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.ToolDock.Show(ToolWindowIds.Database);
+            await Wait.UntilAsync(() => window.Database is { Discovered: true, Busy: false } && window.DatabaseExplorer.Rows.Count > 1, "both connections", () => window.Database.Said);
+            await ConsoleAsync(window, window.DatabaseExplorer.Rows.Single(r => r.Source.Kind == DatabaseKind.MySql));
+            window.UpdateLayout();
+            ComboBox chosen = window.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == "ConsoleConnection" && b.IsEffectivelyVisible);
+            string shown = Assert.Single(chosen.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text?.StartsWith("datasource", StringComparison.Ordinal) == true).Text!;
+            Assert.Contains("stock/src/main/resources/application.yml", shown, StringComparison.Ordinal);
+            Assert.EndsWith(DatabaseKind.MySql.Engine.Title, shown, StringComparison.Ordinal);
         }
         finally
         {
