@@ -357,8 +357,13 @@ DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
 - **DuckDB's engine ships in the app**, 37 MB on Windows x64 to 117 MB on macOS before compression. Passenger downloads it on
   first use, which needs an asset of the engine for each system in the release.
 - **SQL keywords' case** in Reformat Code is upper; Passenger has a setting for it.
-- **Servers are not tested.** The tests run SQLite and a stand-in Netezza. Passenger's own suite against real servers in
-  containers (`DatabaseServersTests`) and its cloud sign-in stand-ins were not brought over.
+- **Servers are tested only by hand.** The tests run SQLite, a stand-in Netezza and a stand-in PostgreSQL connection.
+  `DatabaseServerTests` runs against a real PostgreSQL server and SSH servers where variables name them
+  ([how](development.md#database-servers)), else is skipped. Passenger's own suite for the other servers
+  (`DatabaseServersTests`) and its cloud sign-in stand-ins were not brought over.
+- **Compare Schemas on PostgreSQL** says in a comment, and does not script, what it can't make: types and domains, materialized
+  views, rules, row security, partitioning, inheritance, aggregates, collations and a computed or serial column changed in place.
+- **An SSH server that asks more than a password** (a one-time code) can't be signed in to: nothing is sent and the message says what it asked.
 - **A table's Edit menu:** Copy, Undo and Redo work by their keys in a table; the Edit menu's items still act on the editor.
 
 ## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)

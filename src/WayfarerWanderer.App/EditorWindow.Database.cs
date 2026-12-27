@@ -103,7 +103,7 @@ public sealed partial class EditorWindow
             () => databaseExplorer?.Chosen is not { Table: not null } chosen ? Refusals.NoDatabaseTable : WhyNotOpened(chosen.Source),
             // What a table holds, by the kind of its database: a Redis key's value, a collection's documents.
             titled: _ => databaseExplorer?.Chosen is { Table: not null } chosen ? chosen.Source.Engine.OpensTableAs ?? "Open Table Data" : "Open Table Data");
-        Add(AppActions.DatabaseRefresh, "Refresh Database Connections", controller.RefreshAsync, () => Session is null ? Refusals.NoFolder : null);
+        Add(AppActions.DatabaseRefresh, "Refresh Database Connections", RefreshDatabasesAsync, () => Session is null ? Refusals.NoFolder : null);
         Add(AppActions.DatabaseConnect, "Open Database Connection", OpenChosenConnectionAsync,
             () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : WhyNotOpened(chosen));
         Add(AppActions.DatabaseConsole, "Open Query Console", () => OpenSqlConsoleAsync(), WhyNotConsole);
@@ -927,6 +927,20 @@ public sealed partial class EditorWindow
         OpenDatabaseTab(tab.Document);
     }
 
+    /// <summary>Finds the folder's connections again, then reads again what those opened hold: a table made since is listed.</summary>
+    private async Task RefreshDatabasesAsync()
+    {
+        if (database is not { } controller)
+        {
+            return;
+        }
+        await controller.RefreshAsync();
+        if (databaseExplorer is { } explorer && database == controller)
+        {
+            await explorer.ReadAgainAsync();
+        }
+    }
+
     /// <summary>Compares the chosen schema with one the person picks of the same kind of database, and writes the script that
     /// makes that one as the chosen one is into its connection's console, chosen and never run.</summary>
     private async Task CompareSchemasAsync()
@@ -945,7 +959,7 @@ public sealed partial class EditorWindow
         }
         string from = schema.Length > 0 && schema != within ? $"{within}.{schema} of {source.Name}" : $"{within} of {source.Name}";
         string to = answer.Schema.Length > 0 && answer.Schema != answer.Database ? $"{answer.Database}.{answer.Schema} of {answer.Target.Name}" : $"{answer.Database} of {answer.Target.Name}";
-        await IntoConsoleAsync(answer.Target, answer.Database, SchemaCompare.Script(source.Kind, differences, from, to));
+        await IntoConsoleAsync(answer.Target, answer.Database, SchemaCompare.Script(source.Kind, differences, from, to, answer.Schema));
     }
 
     /// <summary>Opens the chosen connection's last console, or a fresh one, kept with the folder's state.</summary>

@@ -111,7 +111,7 @@ internal static class DatabaseDdl
         return target.Kind switch
         {
             DatabaseObjectKind.Table => $"DROP TABLE {name}",
-            DatabaseObjectKind.View => $"DROP VIEW {name}",
+            DatabaseObjectKind.View => $"DROP {(target.Detail == DatabaseObject.Materialized ? "MATERIALIZED VIEW" : "VIEW")} {name}",
             DatabaseObjectKind.Routine => $"DROP {(target.Detail.Contains("procedure", StringComparison.OrdinalIgnoreCase) ? "PROCEDURE" : "FUNCTION")} {name}",
             DatabaseObjectKind.Trigger => ((SqlEngine)kind.Engine).TriggerDropped(name, own, table),
             DatabaseObjectKind.Index => ((SqlEngine)kind.Engine).IndexDropped(name, own, table),
@@ -121,7 +121,8 @@ internal static class DatabaseDdl
 
     /// <summary>The words a definition's CREATE takes to replace what stands (CREATE OR REPLACE, SQL Server's CREATE OR
     /// ALTER); null where the database has none for the object, which is dropped and made again.</summary>
-    private static string? Replacing(DatabaseKind kind, DatabaseObjectRef target) => ((SqlEngine)kind.Engine).Replacing(target.Kind);
+    private static string? Replacing(DatabaseKind kind, DatabaseObjectRef target) => target.Detail == DatabaseObject.Materialized ? null
+        : ((SqlEngine)kind.Engine).Replacing(target.Kind);
 
     /// <summary>A definition with <paramref name="words"/> after its first CREATE, where none stands there already; null
     /// where it has no CREATE.</summary>

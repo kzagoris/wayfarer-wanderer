@@ -299,6 +299,17 @@ What the tests share is in `Rig/`:
 - **The JDK.** Without `JAVA_HOME`, a run sets it to the newest JDK installed that the bundled Gradle runs on (Java 26
   for Gradle 9.7.1), so a newer system JDK fails no Gradle import. A `JAVA_HOME` you give is kept.
 
+### Database servers
+
+`DatabaseServerTests` is skipped unless these name throwaway servers. The PostgreSQL user must be able to make schemas and roles.
+
+- `WAYFARER_TEST_POSTGRES`: a connection string, reached directly.
+- `WAYFARER_TEST_SSH`: `Host=…;User=…;Password=…;Port=…;Asking=…;Refusing=…;Server=…;ServerPort=…`. `Port` takes a password, `Asking`
+  asks for it as a question (keyboard-interactive only), `Refusing` forbids forwarding, and `Server` and `ServerPort` are where the
+  first reaches PostgreSQL.
+
+Set `WAYFARER_SSH_HOME` to an empty folder too, so no test reads your own keys or known hosts.
+
 ## Editor themes and publish check
 
 Run `python3 tools/test.py full`. The two Skia renders are written to `artifacts/test-results`

@@ -1076,6 +1076,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     {
         if (session is not null)
         {
+            catalogs.Clear();
             await FindAsync(session, quiet: false, cancel);
         }
         return true;

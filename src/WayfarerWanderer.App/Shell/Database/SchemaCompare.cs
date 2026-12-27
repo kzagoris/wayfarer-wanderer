@@ -6,15 +6,30 @@ using Passenger.Core;
 namespace WayfarerWanderer.App.Shell.Database;
 
 /// <summary>A column as a schema declares it: its type as its server writes it, whether it takes NULL, and its default.</summary>
-public sealed record ColumnShape(string Name, string Type, bool Nullable, string? Default = null);
+public sealed record ColumnShape(string Name, string Type, bool Nullable, string? Default = null)
+{
+    /// <summary>How PostgreSQL makes its values where it does: SERIAL, STORED or VIRTUAL (computed as <see cref="Default"/> says)
+    /// or its whole identity clause; empty for a plain column.</summary>
+    public string Generation { get; init; } = string.Empty;
+}
+
+/// <summary>A table's UNIQUE, CHECK or EXCLUDE constraint, its definition as its server writes it.</summary>
+public sealed record ConstraintShape(string Name, string Definition);
+
+/// <summary>What a schema holds that the script can't make (a type, a materialized view, a table's partitioning), named and
+/// defined, so a comparison says it differs rather than nothing.</summary>
+public sealed record UnscriptedShape(string What, string Definition);
 
 /// <summary>A foreign key: its columns and the table and columns they refer to, that table in the key's own schema, or in
 /// <see cref="ToSchema"/> where it names another.</summary>
 public sealed record ForeignKeyShape(string Name, IReadOnlyList<string> Columns, string Table, IReadOnlyList<string> To, string ToSchema = "")
 {
+    /// <summary>What it says past the columns it refers to, as its server writes it ( ON DELETE CASCADE), empty where nothing.</summary>
+    public string Rules { get; init; } = string.Empty;
+
     /// <summary>What it is, whatever its name: two databases name the same key apart. A table of its own schema is read as
     /// each schema's own, one of another schema as that schema's.</summary>
-    public string Meaning => $"({string.Join(",", Columns)})→{(ToSchema.Length > 0 ? ToSchema + "." : string.Empty)}{Table}({string.Join(",", To)})";
+    public string Meaning => $"({string.Join(",", Columns)})→{(ToSchema.Length > 0 ? ToSchema + "." : string.Empty)}{Table}({string.Join(",", To)}){Rules}";
 }
 
 /// <summary>An index no constraint makes: its name, whether it is unique, its columns, and what it says beyond them as its
@@ -30,6 +45,7 @@ public sealed record TableShape(string Name, IReadOnlyList<ColumnShape> Columns,
     IReadOnlyList<ForeignKeyShape> ForeignKeys, IReadOnlyList<IndexShape> Indexes)
 {
     public string? PrimaryKeyName { get; init; }
+    public IReadOnlyList<ConstraintShape> Constraints { get; init; } = [];
     public IReadOnlyDictionary<string, string> DefaultNames { get; init; } = new Dictionary<string, string>();
 }
 
@@ -44,6 +60,9 @@ public sealed record TriggerShape(string Name, string Table, string Definition);
 /// statement that makes it as its server gives it back.</summary>
 public sealed record RoutineShape(string Name, string Kind, string Definition)
 {
+    /// <summary>The schema it was read from, where its body may name it; no part of what it is.</summary>
+    public string Source { get; init; } = string.Empty;
+
     /// <summary>Its name alone, without PostgreSQL's arguments.</summary>
     public string Called => Name.Split('(')[0];
 }
@@ -58,6 +77,7 @@ public sealed record SchemaShape(DatabaseKind Kind, string Schema, IReadOnlyList
     public IReadOnlyList<TriggerShape> Triggers { get; init; } = [];
     public IReadOnlyList<RoutineShape> Routines { get; init; } = [];
     public IReadOnlyList<SequenceShape> Sequences { get; init; } = [];
+    public IReadOnlyList<UnscriptedShape> Unscripted { get; init; } = [];
 }
 
 /// <summary>One way two schemas differ, and the statements that make the target as the source is (a comment where its
@@ -71,7 +91,7 @@ public sealed record SchemaDifference(string What, string Said, IReadOnlyList<st
 /// primary key that changes too, added again after), then sequences, tables made (SQLite's with their foreign keys),
 /// columns added, changed and dropped, primary keys, indexes made, foreign keys added, routines, views and triggers, and
 /// what only the target holds dropped last, a table another refers to after it. A change a database cannot make in place
-/// (SQLite's column types, keys and foreign keys) is a comment saying so.</summary>
+/// (SQLite's column types, keys and foreign keys) is a comment saying so, as is what differs and no statement here makes.</summary>
 public static class SchemaCompare
 {
     public static IReadOnlyList<SchemaDifference> Differences(SchemaShape source, SchemaShape target)
@@ -79,7 +99,9 @@ public static class SchemaCompare
         DatabaseKind kind = target.Kind;
         string Name(string table) => (target.Schema.Length > 0 ? SqlText.QuotedName(kind, target.Schema) + "." : string.Empty) + SqlText.QuotedName(kind, table);
         string Q(string name) => SqlText.QuotedName(kind, name);
+        List<SchemaDifference> unscripted = [];
         List<SchemaDifference> dropKeys = [];
+        List<SchemaDifference> addConstraints = [];
         List<SchemaDifference> dropIndexes = [];
         List<SchemaDifference> sequences = [];
         List<SchemaDifference> made = [];
@@ -92,6 +114,19 @@ public static class SchemaCompare
         List<SchemaDifference> dropped = [];
         Dictionary<string, TableShape> theirs = target.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
         Dictionary<string, TableShape> ours = source.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        foreach (UnscriptedShape item in source.Unscripted)
+        {
+            UnscriptedShape? there = target.Unscripted.FirstOrDefault(u => u.What == item.What);
+            if (there != item)
+            {
+                unscripted.Add(new SchemaDifference(item.What, there is null ? "only in the source" : "otherwise in the target",
+                    [Remark("Not scripted: make it by hand as the source has it, before the statements that need it.\n" + item.Definition)]));
+            }
+        }
+        foreach (UnscriptedShape item in target.Unscripted.Where(u => !source.Unscripted.Any(o => o.What == u.What)))
+        {
+            unscripted.Add(new SchemaDifference(item.What, "only in the target", [Remark("Not scripted: drop it by hand if the target should not have it.")]));
+        }
         foreach (TableShape table in source.Tables)
         {
             if (!theirs.TryGetValue(table.Name, out TableShape? there))
@@ -138,6 +173,17 @@ public static class SchemaCompare
                     addKeys.Add(new SchemaDifference($"foreign key {key.Name} of {holder.Name}", $"made again once the primary key of {table.Name} changed",
                         [AddKey(kind, Name(holder.Name), key, Referred(key))]));
                 }
+            }
+            // A constraint goes before the columns it holds change, and comes once they have.
+            foreach (ConstraintShape constraint in there.Constraints.Where(c => !table.Constraints.Contains(c)))
+            {
+                dropIndexes.Add(new SchemaDifference($"constraint {constraint.Name} of {table.Name}", table.Constraints.Any(o => o.Name == constraint.Name) ? "otherwise in the target" : "only in the target",
+                    [$"ALTER TABLE {Name(table.Name)} DROP CONSTRAINT {Q(constraint.Name)}"]));
+            }
+            foreach (ConstraintShape constraint in table.Constraints.Where(c => !there.Constraints.Contains(c)))
+            {
+                addConstraints.Add(new SchemaDifference($"constraint {constraint.Name} of {table.Name}", "only in the source",
+                    [$"ALTER TABLE {Name(table.Name)} ADD CONSTRAINT {Q(constraint.Name)} {constraint.Definition}"]));
             }
             foreach (ForeignKeyShape key in there.ForeignKeys.Where(k => !table.ForeignKeys.Any(o => o.Meaning == k.Meaning)))
             {
@@ -214,7 +260,7 @@ public static class SchemaCompare
         {
             triggers.Add(new SchemaDifference($"trigger {trigger.Name} of {trigger.Table}", "only in the target", [DropTrigger(kind, Name(trigger.Name), Name(trigger.Table))]));
         }
-        return [.. dropKeys, .. dropIndexes, .. sequences, .. made, .. columns, .. indexes, .. addKeys, .. routines, .. views, .. triggers, .. dropped];
+        return [.. unscripted, .. dropKeys, .. dropIndexes, .. sequences, .. made, .. columns, .. indexes, .. addConstraints, .. addKeys, .. routines, .. views, .. triggers, .. dropped];
 
         // The table a key refers to, in the target's schema where it is the key's own, else in the schema it names.
         string Referred(ForeignKeyShape key) => key.ToSchema.Length > 0 ? $"{Q(key.ToSchema)}.{Q(key.Table)}" : Name(key.Table);
@@ -236,12 +282,13 @@ public static class SchemaCompare
     }
 
     /// <summary>The script that makes the target as the source is: a header naming both, each difference's statements under
-    /// a comment saying it, each statement ending in a semicolon, and on SQL Server in a batch of its own, as a view's must be.</summary>
-    public static string Script(DatabaseKind kind, IReadOnlyList<SchemaDifference> differences, string from, string to)
+    /// a comment saying it, each statement ending in a semicolon, <paramref name="schema"/> the target's where the server is told
+    /// it first, and on SQL Server in a batch of its own, as a view's must be.</summary>
+    public static string Script(DatabaseKind kind, IReadOnlyList<SchemaDifference> differences, string from, string to, string schema = "")
     {
         StringBuilder script = new();
         script.Append("-- Makes ").Append(to).Append(" as ").Append(from).Append(" is: ").Append(Plural.Of(differences.Count, "difference"))
-            .Append(". Read it through before running it.\n");
+            .Append(". Read it through before running it.\n").Append(kind.Engine.ScriptOpening(schema));
         foreach (SchemaDifference difference in differences)
         {
             script.Append("\n-- ").Append(difference.What).Append(": ").Append(difference.Said).Append('\n');
@@ -250,8 +297,11 @@ public static class SchemaCompare
                 script.Append(statement).Append(statement.StartsWith("--", StringComparison.Ordinal) ? "\n" : kind.Engine.TransactSql ? ";\nGO\n" : ";\n");
             }
         }
-        return script.ToString();
+        return script.Append(kind.Engine.ScriptClosing(schema)).ToString();
     }
+
+    /// <summary>Text as a script's comment, each of its lines one.</summary>
+    internal static string Remark(string text) => "-- " + text.Trim().ReplaceLineEndings("\n-- ");
 
     private static bool Same(IndexShape one, IndexShape other) =>
         one.Name == other.Name && one.Unique == other.Unique && one.Columns.SequenceEqual(other.Columns) && one.Definition == other.Definition;
@@ -269,15 +319,33 @@ public static class SchemaCompare
         }
         if (was.Default != now.Default)
         {
-            said.Add($"defaults to {now.Default ?? "nothing"} in the source");
+            said.Add(now.Generation is "STORED" or "VIRTUAL" ? $"computed as {now.Default} in the source" : $"defaults to {now.Default ?? "nothing"} in the source");
         }
+        if (was.Generation != now.Generation)
+        {
+            said.Add($"{Made(was)} here, {Made(now)} in the source");
+        }
+
+        static string Made(ColumnShape column) => column.Generation switch
+        {
+            "" => "a plain column", "SERIAL" => "serial", "STORED" or "VIRTUAL" => $"generated ({column.Generation})", _ => column.Generation,
+        };
         return string.Join("; ", said);
     }
 
-    internal static string Declared(DatabaseKind kind, ColumnShape column) =>
-        $"{SqlText.QuotedName(kind, column.Name)} {column.Type}{(column.Default is { } value ? " DEFAULT " + value : string.Empty)}{(column.Nullable ? string.Empty : " NOT NULL")}";
+    internal static string Declared(DatabaseKind kind, ColumnShape column)
+    {
+        (string type, string value) = column.Generation switch
+        {
+            "" => (column.Type, column.Default is { } given ? " DEFAULT " + given : string.Empty),
+            "SERIAL" => (column.Type switch { "bigint" => "bigserial", "smallint" => "smallserial", _ => "serial" }, string.Empty),
+            "STORED" or "VIRTUAL" => (column.Type, $" GENERATED ALWAYS AS ({column.Default}) {column.Generation}"),
+            string identity => (column.Type, " " + identity),
+        };
+        return $"{SqlText.QuotedName(kind, column.Name)} {type}{value}{(column.Nullable ? string.Empty : " NOT NULL")}";
+    }
 
-    /// <summary>A table made as the source has it: its columns and primary key, and SQLite's its foreign keys too.</summary>
+    /// <summary>A table made as the source has it: its columns, primary key and constraints, and SQLite's its foreign keys too.</summary>
     private static string Create(DatabaseKind kind, string name, TableShape table, Func<ForeignKeyShape, string> referred)
     {
         List<string> parts = [.. table.Columns.Select(c => "  " + Declared(kind, c))];
@@ -285,6 +353,7 @@ public static class SchemaCompare
         {
             parts.Add($"  PRIMARY KEY ({string.Join(", ", table.PrimaryKey.Select(c => SqlText.QuotedName(kind, c)))})");
         }
+        parts.AddRange(table.Constraints.Select(c => $"  CONSTRAINT {SqlText.QuotedName(kind, c.Name)} {c.Definition}"));
         if (kind.Engine.MakesKeysWithTable)
         {
             parts.AddRange(table.ForeignKeys.Select(key => $"  {KeyClause(kind, key, referred(key))}"));
@@ -293,7 +362,7 @@ public static class SchemaCompare
     }
 
     internal static string KeyClause(DatabaseKind kind, ForeignKeyShape key, string to) =>
-        $"FOREIGN KEY ({string.Join(", ", key.Columns.Select(c => SqlText.QuotedName(kind, c)))}) REFERENCES {to} ({string.Join(", ", key.To.Select(c => SqlText.QuotedName(kind, c)))})";
+        $"FOREIGN KEY ({string.Join(", ", key.Columns.Select(c => SqlText.QuotedName(kind, c)))}) REFERENCES {to} ({string.Join(", ", key.To.Select(c => SqlText.QuotedName(kind, c)))}){key.Rules}";
 
     /// <summary>A primary key made as the source's: dropped by its name and added again in one statement where the database
     /// takes both, SQLite's a comment, as it changes no key in place.</summary>

@@ -85,7 +85,7 @@ public sealed class DatabaseNode(DatabaseNodeKind kind, string title, int depth,
     public DatabaseObjectRef? Target => Kind switch
     {
         DatabaseNodeKind.Table => new DatabaseObjectRef(DatabaseObjectKind.Table, Schema, Object),
-        DatabaseNodeKind.View => new DatabaseObjectRef(DatabaseObjectKind.View, Schema, Object),
+        DatabaseNodeKind.View => new DatabaseObjectRef(DatabaseObjectKind.View, Schema, Object, Detail: Detail),
         DatabaseNodeKind.Routine => new DatabaseObjectRef(DatabaseObjectKind.Routine, Schema, Object, Detail: Detail),
         DatabaseNodeKind.Trigger => new DatabaseObjectRef(DatabaseObjectKind.Trigger, Schema, Member, Object),
         DatabaseNodeKind.Index => new DatabaseObjectRef(DatabaseObjectKind.Index, Schema, Member, Object),
@@ -280,8 +280,48 @@ public sealed class DatabaseExplorer : DockPanel
     /// closed, forgotten and opened again with the rows under it that were open; one not read yet is left to be read as it opens.</summary>
     public async Task ReadAgainAsync(DatabaseSource source, string database)
     {
-        DatabaseNode? found = Find(roots);
-        if (found is not { Children: not null })
+        if (Find(roots) is { } found)
+        {
+            await ReadAgainAsync(found);
+        }
+
+        DatabaseNode? Find(IEnumerable<DatabaseNode> nodes)
+        {
+            foreach (DatabaseNode node in nodes)
+            {
+                if (node.Source.Id == source.Id && (node.Kind == DatabaseNodeKind.Database && node.Database == database
+                    || node.Kind == DatabaseNodeKind.Connection && node.Source.Engine.IsFile))
+                {
+                    return node;
+                }
+                if (Find(node.Children ?? []) is { } under)
+                {
+                    return under;
+                }
+            }
+            return null;
+        }
+    }
+
+    /// <summary>Reads again what every connection opened before holds, its open rows open again and the chosen one chosen; one not
+    /// opened yet stays so, and one closed since is read as it opens again.</summary>
+    public async Task ReadAgainAsync()
+    {
+        string? chosen = Chosen is { } node ? Key(node) : null;
+        Guid? of = Chosen?.Source.Id;
+        foreach (DatabaseNode root in roots.Where(r => r.Children is not null).ToList())
+        {
+            await ReadAgainAsync(root);
+        }
+        if (chosen is not null && rows.FirstOrDefault(r => r.Source.Id == of && Key(r) == chosen) is { } again)
+        {
+            list.SelectedItem = again;
+        }
+    }
+
+    private async Task ReadAgainAsync(DatabaseNode found)
+    {
+        if (found.Children is null)
         {
             return;
         }
@@ -301,23 +341,6 @@ public sealed class DatabaseExplorer : DockPanel
         await ToggleAsync(found);
         await OpenAgainAsync(found.Children ?? []);
 
-        DatabaseNode? Find(IEnumerable<DatabaseNode> nodes)
-        {
-            foreach (DatabaseNode node in nodes)
-            {
-                if (node.Source.Id == source.Id && (node.Kind == DatabaseNodeKind.Database && node.Database == database
-                    || node.Kind == DatabaseNodeKind.Connection && node.Source.Engine.IsFile))
-                {
-                    return node;
-                }
-                if (Find(node.Children ?? []) is { } under)
-                {
-                    return under;
-                }
-            }
-            return null;
-        }
-
         void Opened(IEnumerable<DatabaseNode> nodes)
         {
             foreach (DatabaseNode node in nodes.Where(n => n.IsExpanded))
@@ -335,9 +358,10 @@ public sealed class DatabaseExplorer : DockPanel
                 await OpenAgainAsync(node.Children ?? []);
             }
         }
-
-        static string Key(DatabaseNode node) => $"{node.Kind}|{node.Schema}|{node.Object}|{node.Title}";
     }
+
+    /// <summary>What a row is among its connection's, whichever read made it.</summary>
+    private static string Key(DatabaseNode node) => $"{node.Kind}|{node.Database}|{node.Schema}|{node.Object}|{node.Title}";
 
     private async Task<List<DatabaseNode>?> ReadUnderAsync(DatabaseNode node)
     {

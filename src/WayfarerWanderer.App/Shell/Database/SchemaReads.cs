@@ -19,6 +19,7 @@ internal static class SchemaReads
         DatabaseKind kind = source.Kind;
         SqlEngine engine = source.Sql;
         ShapeReads sql = engine.Shapes ?? throw new RefusedException(Refusals.NoSchemaReads(engine.Title));
+        await engine.ShapesOpenAsync(connection, schema, cancel);
         DatabaseRows columnRows = await DatabaseClient.ReadAsync(connection, sql.Columns, named, cancel, limit: 100_000);
         List<object?[]> keyRows = await engine.ShapeKeysAsync(connection, sql.Keys, named, cancel);
         DatabaseRows indexRows = await DatabaseClient.ReadAsync(connection, await engine.ShapeIndexesAsync(connection, sql.Indexes, cancel), named, cancel, limit: 100_000);
@@ -30,14 +31,21 @@ internal static class SchemaReads
         List<TableShape> tables = [];
         foreach (IGrouping<string, object?[]> table in columnRows.Rows.GroupBy(r => Text(r[0])).Where(t => !Partition(t.Key)))
         {
-            List<ColumnShape> columns = [.. table.Select(r => new ColumnShape(Text(r[1]), vectors.GetValueOrDefault((table.Key, Text(r[1])), Text(r[2])), Truth(r[3]), Default(engine, r[4])))];
+            List<ColumnShape> columns = [.. table.Select(r => new ColumnShape(Text(r[1]), vectors.GetValueOrDefault((table.Key, Text(r[1])), Text(r[2])), Truth(r[3]), Default(engine, r[4]))
+            {
+                Generation = r.Length > 6 ? Text(r[6]) : string.Empty,
+            })];
             IEnumerable<object?[]> keys = keyRows.Where(k => Text(k[0]) == table.Key);
             tables.Add(new TableShape(table.Key, columns,
                 keys.Where(k => Text(k[2]) == "p").Select(k => Listed(k[3])).FirstOrDefault() ?? [],
                 [.. keys.Where(k => Text(k[2]) == "f").Select(k => new ForeignKeyShape(Text(k[1]), Listed(k[3]), Text(k[4]), Listed(k[5]),
-                    k.Length > 6 && Text(k[6]) is { Length: > 0 } other && other != schema ? other : string.Empty))],
+                    k.Length > 6 && Text(k[6]) is { Length: > 0 } other && other != schema ? other : string.Empty)
+                {
+                    Rules = k.Length > 7 ? Text(k[7]) : string.Empty,
+                })],
                 [.. indexRows.Rows.Where(i => Text(i[0]) == table.Key).Select(i => new IndexShape(Text(i[1]), Truth(i[2]), Listed(i[3]), i.Length > 4 ? Text(i[4]) : string.Empty))])
             {
+                Constraints = [.. keys.Where(k => Text(k[2]) is "u" or "c" or "x").Select(k => new ConstraintShape(Text(k[1]), Text(k[7])))],
                 PrimaryKeyName = keys.Where(k => Text(k[2]) == "p").Select(k => Text(k[1])).FirstOrDefault(),
                 DefaultNames = table.Where(r => r.Length > 5 && r[5] is not (null or DBNull)).ToDictionary(r => Text(r[1]), r => Text(r[5])),
             });
@@ -46,8 +54,9 @@ internal static class SchemaReads
         return new SchemaShape(kind, engine.NamesSchemas ? schema : string.Empty, tables, views)
         {
             Triggers = [.. (await ReadAsync(connection, sql.Triggers, named, cancel)).Where(r => !Partition(Text(r[1]))).Select(r => new TriggerShape(Text(r[0]), Text(r[1]), Text(r[2])))],
-            Routines = await engine.ShapeRoutinesAsync(connection, schema, named, cancel),
+            Routines = [.. (await engine.ShapeRoutinesAsync(connection, schema, named, cancel)).Select(r => r with { Source = schema })],
             Sequences = await engine.ShapeSequencesAsync(connection, schema, named, cancel),
+            Unscripted = sql.Unscripted is { } others ? [.. (await ReadAsync(connection, others, named, cancel)).Select(r => new UnscriptedShape(Text(r[0]), Text(r[1])))] : [],
         };
     }
 

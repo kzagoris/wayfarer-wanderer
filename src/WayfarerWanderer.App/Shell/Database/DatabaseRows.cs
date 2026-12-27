@@ -189,6 +189,9 @@ public enum DatabaseObjectKind
 /// partition's its bound.</summary>
 public sealed record DatabaseObject(string Schema, string Name, DatabaseObjectKind Kind, string Detail = "")
 {
+    /// <summary>The detail of a view whose rows are kept, which is dropped as one.</summary>
+    public const string Materialized = "materialized";
+
     /// <summary>Its detail in each reader's language where Wayfarer words it (a Redis key's time to live), which its row
     /// shows; null where <see cref="Detail"/> is the database's own.</summary>
     public string? DetailSaid { get; init; }

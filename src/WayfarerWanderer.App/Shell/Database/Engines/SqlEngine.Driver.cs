@@ -8,8 +8,8 @@ namespace WayfarerWanderer.App.Shell.Database;
 
 /// <summary>An engine's catalog's reads of a schema's shape, for Compare Schemas (<see cref="SchemaReads"/>): every table's
 /// columns, its keys (empty where they are read otherwise), the indexes no constraint makes, and the views, triggers,
-/// routines and sequences (null for none).</summary>
-internal sealed record ShapeReads(string Columns, string Keys, string Indexes, string Views, string Triggers, string? Routines = null, string? Sequences = null);
+/// routines and sequences (null for none), and what else it holds that Compare Schemas can't make (null where that is not read).</summary>
+internal sealed record ShapeReads(string Columns, string Keys, string Indexes, string Views, string Triggers, string? Routines = null, string? Sequences = null, string? Unscripted = null);
 
 /// <summary>A connection's string and settings as an engine's driver is given them to open it: its string whole, whether
 /// it is read-only, the server's own name where a tunnel leads there, whether a cloud's sign-in holds it to SSL, and whether
@@ -100,6 +100,14 @@ public abstract partial class SqlEngine
     /// <summary>For a schema read through information_schema (<see cref="DatabaseClient.InformationSchemaAsync"/>): the
     /// view its columns are read from.</summary>
     internal virtual string ColumnsView => "INFORMATION_SCHEMA.COLUMNS";
+
+    /// <summary>The read of a table's keys, a row for each column of each: the constraint's type, the column and its name.</summary>
+    internal virtual string ConstraintsQuery => "SELECT tc.CONSTRAINT_TYPE, kcu.COLUMN_NAME, tc.CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc "
+        + "JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu ON tc.CONSTRAINT_NAME=kcu.CONSTRAINT_NAME AND tc.TABLE_SCHEMA=kcu.TABLE_SCHEMA AND tc.TABLE_NAME=kcu.TABLE_NAME "
+        + "WHERE tc.TABLE_SCHEMA=@schema AND tc.TABLE_NAME=@table ORDER BY tc.CONSTRAINT_NAME,kcu.ORDINAL_POSITION";
+
+    /// <summary>What is told to a connection before a schema's shape is read on it.</summary>
+    internal virtual Task ShapesOpenAsync(DbConnection connection, string schema, CancellationToken cancel) => Task.CompletedTask;
 
     /// <summary>For a schema read through information_schema: a column's type as its server's own definition writes it, in
     /// a read of the columns' view; its data_type where the server writes it so.</summary>

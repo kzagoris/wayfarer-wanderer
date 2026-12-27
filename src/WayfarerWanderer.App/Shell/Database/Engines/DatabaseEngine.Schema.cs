@@ -59,6 +59,11 @@ public abstract partial class DatabaseEngine
     public virtual IReadOnlyList<string> TriggerMade(string name, string table, string definition, bool exists) =>
         [definition.StartsWith("CREATE TRIGGER", StringComparison.OrdinalIgnoreCase) ? "CREATE OR REPLACE TRIGGER" + definition["CREATE TRIGGER".Length..] : definition];
 
+    /// <summary>What a script that changes <paramref name="schema"/> says before its statements, and after them.</summary>
+    public virtual string ScriptOpening(string schema) => string.Empty;
+
+    public virtual string ScriptClosing(string schema) => string.Empty;
+
     /// <summary>A trigger dropped from its table.</summary>
     public virtual string TriggerDropped(string name, string table) => $"DROP TRIGGER {name}";
 }

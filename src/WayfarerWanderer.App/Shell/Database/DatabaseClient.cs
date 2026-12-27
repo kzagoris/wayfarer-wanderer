@@ -194,10 +194,7 @@ internal static partial class DatabaseClient
         // SQL Server resolves even system names under the database collation, where i and I can differ.
         DatabaseRows info = await ReadAsync(connection, $"SELECT COLUMN_NAME, {engine.ColumnType}, IS_NULLABLE, {engine.GeneratedColumn} FROM {engine.ColumnsView} "
             + "WHERE TABLE_SCHEMA=@schema AND TABLE_NAME=@table ORDER BY ORDINAL_POSITION", parameters, cancel);
-        DatabaseRows constraints = await ReadAsync(connection,
-            "SELECT tc.CONSTRAINT_TYPE, kcu.COLUMN_NAME, tc.CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc "
-            + "JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu ON tc.CONSTRAINT_NAME=kcu.CONSTRAINT_NAME AND tc.TABLE_SCHEMA=kcu.TABLE_SCHEMA AND tc.TABLE_NAME=kcu.TABLE_NAME "
-            + "WHERE tc.TABLE_SCHEMA=@schema AND tc.TABLE_NAME=@table ORDER BY tc.CONSTRAINT_NAME,kcu.ORDINAL_POSITION", parameters, cancel);
+        DatabaseRows constraints = await ReadAsync(connection, engine.ConstraintsQuery, parameters, cancel);
         // A key of several columns is one key, its columns in the key's order.
         keys.AddRange(constraints.Rows.GroupBy(r => (Name: Convert.ToString(r[2], CultureInfo.InvariantCulture), Type: Convert.ToString(r[0], CultureInfo.InvariantCulture)))
             .Select(g => $"{g.Key.Name} · {g.Key.Type} · {string.Join(", ", g.Select(r => Convert.ToString(r[1], CultureInfo.InvariantCulture)))}"));
@@ -360,7 +357,8 @@ internal static partial class DatabaseClient
         foreach (object?[] row in (await ReadAsync(connection, sql.Tables, named, cancel)).Rows)
         {
             string type = Convert.ToString(row[2], CultureInfo.InvariantCulture) ?? string.Empty;
-            objects.Add(new DatabaseObject((string)row[0]!, (string)row[1]!, type.Contains("VIEW", StringComparison.OrdinalIgnoreCase) ? DatabaseObjectKind.View : DatabaseObjectKind.Table));
+            objects.Add(new DatabaseObject((string)row[0]!, (string)row[1]!, type.Contains("VIEW", StringComparison.OrdinalIgnoreCase) ? DatabaseObjectKind.View : DatabaseObjectKind.Table,
+                type == "MATERIALIZED VIEW" ? DatabaseObject.Materialized : string.Empty));
         }
         if (sql.Routines is { } routinesSql)
         {
@@ -438,9 +436,9 @@ internal static partial class DatabaseClient
         for (int at = 0; at < runs.Count; at++)
         {
             string run = runs[at];
-            bool ran = false;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             List<DatabaseRows> sets = [];
+            bool ran = false;
             try
             {
                 if (held is not null)
@@ -458,17 +456,17 @@ internal static partial class DatabaseClient
                 }
                 await using DbCommand command = connection.CreateCommand();
                 command.CommandText = InFolder(source, values is null ? run : Bind(command, run, parameters[at], values, source.Kind));
-                PostgresValues.AskText(command);
                 command.Transaction = transaction;
                 command.CommandTimeout = 0;
+                PostgresValues.AskText(command);
                 await using DbBatch? single = alone && connection is NpgsqlConnection ? connection.CreateBatch() : null;
                 if (single is not null)
                 {
                     DbBatchCommand only = single.CreateBatchCommand();
                     only.CommandText = command.CommandText;
-                    PostgresValues.AskText(single);
                     single.BatchCommands.Add(only);
                     single.Timeout = 0;
+                    PostgresValues.AskText(single);
                 }
                 using CancellationTokenRegistration interrupt = Interrupt(connection, cancel);
                 int affected;
@@ -503,23 +501,23 @@ internal static partial class DatabaseClient
                 }
                 finally
                 {
-                ran = true;
                     await LetGoAsync(reader, cut);
                 }
+                ran = true;
                 told(new SqlResult(run, sets, affected, null, System.Diagnostics.Stopwatch.GetElapsedTime(began)));
             }
             catch (Exception failed) when (failed is DbException or InvalidCastException or NotSupportedException or OverflowException && !cancel.IsCancellationRequested)
             {
                 // A value its driver cannot read fails its statement, as its database's own refusal does.
                 told(new SqlResult(run, sets, -1, DatabaseController.Failure(failed, source), System.Diagnostics.Stopwatch.GetElapsedTime(began)));
+                return false;
+            }
             finally
             {
                 if (held is not null)
                 {
                     await held.SettleAsync(run, ran);
                 }
-            }
-                return false;
             }
         }
         return true;
@@ -598,9 +596,9 @@ internal static partial class DatabaseClient
         List<string> notices = [];
         await source.Sql.PlanningAsync(connection, notices, cancel);
         string asked = source.Sql.PlanAsked(statement);
-        PostgresValues.AskText(command);
         await using DbCommand command = connection.CreateCommand();
         command.CommandTimeout = 60;
+        PostgresValues.AskText(command);
         command.CommandText = InFolder(source, values is null ? asked : Bind(command, asked, SqlParameters.Of([asked], source.Kind)[0], values, source.Kind));
         DatabaseRows rows;
         await using (DbDataReader reader = await command.ExecuteReaderAsync(cancel))
@@ -694,9 +692,9 @@ internal static partial class DatabaseClient
         {
             string locked = source.Sql.Locked(table, Where(keys));
             await using DbCommand command = Command(locked);
-            PostgresValues.AskText(command);
             Keyed(command, key);
             Place(command);
+            PostgresValues.AskText(command);
             DatabaseRows now;
             await using (DbDataReader reader = await command.ExecuteReaderAsync(cancel))
             {
@@ -732,11 +730,11 @@ internal static partial class DatabaseClient
         }
 
         // A value of the column as read on the page, whose type a new row's text is converted to.
+        object? Like(int column) => page.Rows.Select(r => r[column]).FirstOrDefault(v => v is not null);
+
         // The text written, a moment's in PostgreSQL with the offset it was meant in, as the server's time zone is another.
         string? Sent(int column, string? text) => text is not null && source.Engine.SpeaksPostgres && column < page.Types.Length && PostgresValues.IsMoment(page.Types[column])
             ? PostgresValues.Moment(text, zone ?? TimeZoneInfo.Local) : text;
-
-        object? Like(int column) => page.Rows.Select(r => r[column]).FirstOrDefault(v => v is not null);
 
         void Written(DbCommand command, string name, object? like, string? text)
         {
@@ -770,9 +768,9 @@ internal static partial class DatabaseClient
         int seconds = 30)
     {
         await using DbCommand command = connection.CreateCommand();
-        PostgresValues.AskText(command);
         command.CommandText = sql;
         command.CommandTimeout = seconds;
+        PostgresValues.AskText(command);
         foreach ((string name, object? value) in parameters)
         {
             Add(command, name, value);
@@ -901,11 +899,11 @@ internal static partial class DatabaseClient
         if (reader is SqlDataReader sql && SqlServerClrTypes.Of(reader.GetDataTypeName(column)) is { } kind)
         {
             byte[] bytes = sql.GetSqlBytes(column).Value;
+            return SqlServerClrTypes.Text(kind, bytes) ?? (object)bytes;
+        }
         if (reader is NpgsqlDataReader && reader.GetFieldType(column) == typeof(string))
         {
             return PostgresValues.Read(reader.GetDataTypeName(column), reader.GetString(column));
-        }
-            return SqlServerClrTypes.Text(kind, bytes) ?? (object)bytes;
         }
         object value;
         try

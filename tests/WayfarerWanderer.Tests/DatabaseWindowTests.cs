@@ -336,6 +336,26 @@ public sealed class DatabaseWindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task RefreshListsATableMadeSinceAndLeavesTheTreeOpen()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            await TableAsync(window, "customers");
+            Sql("CREATE TABLE added (id INTEGER PRIMARY KEY); DROP TABLE orders;");
+            Assert.DoesNotContain(window.DatabaseExplorer.Rows, r => r.Table?.Name == "added");
+            Assert.True(window.RunFromMenu(AppActions.DatabaseRefresh));
+            await Wait.UntilAsync(() => window.DatabaseExplorer.Rows.Any(r => r.Table?.Name == "added"), "the table made since", () => window.Database.Said);
+            await Wait.UntilAsync(() => window.DatabaseExplorer.Chosen?.Table?.Name == "customers", "the chosen row, chosen again", () => window.DatabaseExplorer.Chosen?.Title ?? "none");
+            Assert.DoesNotContain(window.DatabaseExplorer.Rows, r => r.Table?.Name == "orders");
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ASchemasDiagramDrawsItsTablesAndKeys()
     {
         EditorWindow window = await OpenAsync();
