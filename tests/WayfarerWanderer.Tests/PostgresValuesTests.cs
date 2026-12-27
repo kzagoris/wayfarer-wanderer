@@ -1,4 +1,5 @@
 using System.Numerics;
+using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Database;
 using WayfarerWanderer.App.Shell.Tables;
 
@@ -53,6 +54,31 @@ public sealed class PostgresValuesTests
         Assert.Equal(expected, read);
         // A key found by a value is found by what reads back as that value.
         Assert.Equal(expected, PostgresValues.Read(type, PostgresValues.Write(read) is var written && type.StartsWith("money", StringComparison.Ordinal) && read is decimal ? text : Server(type, written)));
+    }
+
+    [Fact]
+    public void AValueReadsTheSameACellAtATimeAndInOnePass()
+    {
+        string secret = $"orchard{Guid.NewGuid():N}";
+        ContainerSecrets.Mark(secret);
+        (string Type, string Text)[] values =
+        [
+            .. ((IEnumerable<ITheoryDataRow>)Values()).Select(r => r.GetData()).Select(d => ((string)d[0]!, (string)d[1]!)),
+            ("integer[]", "{1,NULL,3}"),
+            ("text[]", $"{{{secret},plain}}"),
+            ("public.mood", secret),
+        ];
+        DatabaseRows rows = new(["value"], [.. values.Select(v => new object?[] { PostgresValues.Read(v.Type, v.Text) }), [null]]);
+        foreach (Table table in (Table[])[rows, new PendingTable(rows, new PendingEdits(), true)])
+        {
+            Func<int, int, string> cells = table.Cells();
+            for (int row = 0; row < rows.RowCount; row++)
+            {
+                Assert.Equal(table.Cell(row, 0), cells(row, 0));
+                Assert.DoesNotContain(secret, cells(row, 0), StringComparison.Ordinal);
+            }
+        }
+        Assert.Contains("{1,NULL,3}", Enumerable.Range(0, rows.RowCount).Select(r => rows.Cell(r, 0)));
     }
 
     /// <summary>What a server writes of the text it was sent, where it differs.</summary>
