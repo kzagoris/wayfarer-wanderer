@@ -1,4 +1,4 @@
-// From Passenger 32c967849 src/Passenger.App/Pickers.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 7a4897f9 src/Passenger.App/Pickers.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using Avalonia;
 using Avalonia.Controls;
@@ -55,22 +55,43 @@ public static class Pickers
         await FilesAsync(over, title, start, types) is [{ } one] ? one : null;
 
     /// <summary>Where a file is to be written, named <paramref name="name"/> at first, of the one kind <paramref name="type"/>,
-    /// its extension <paramref name="extension"/> (no dot) where the person types none; null where they chose nowhere.</summary>
+    /// its extension <paramref name="extension"/> (no dot) where the person types none; null where they chose nowhere. A file
+    /// that is there is one they agreed to replace.</summary>
     public static async Task<string?> SaveAsync(Visual over, string title, string name, string extension, FilePickerFileType type, string? start = null)
     {
         if (TopLevel.GetTopLevel(over)?.StorageProvider is not { } storage)
         {
             return null;
         }
-        IStorageFile? picked = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        return await SaveAsync(storage, new FilePickerSaveOptions
         {
             Title = title,
             SuggestedFileName = name,
             DefaultExtension = extension,
             FileTypeChoices = [type],
             SuggestedStartLocation = await StartAsync(storage, start),
-        });
-        return picked?.TryGetLocalPath();
+            ShowOverwritePrompt = true,
+        }, OperatingSystem.IsLinux(), file => TopLevel.GetTopLevel(over) is Window owner
+            ? new ConfirmDialog("Files Already Exist", $"{Path.GetFileName(file)} with the same name already exists in '{Path.GetFileName(Path.GetDirectoryName(file))}'. Replace?",
+                "Replace", lasting: false).ShowDialog<bool>(owner)
+            : Task.FromResult(false));
+    }
+
+    /// <summary>Asks until a name is chosen that is no file's yet or whose file the person agrees to replace: the panel asks about the
+    /// name as it was typed, <paramref name="replaces"/> about one its extension was added to since.</summary>
+    public static async Task<string?> SaveAsync(IStorageProvider storage, FilePickerSaveOptions options, bool addsLate, Func<string, Task<bool>> replaces)
+    {
+        while ((await SavePanel.AskAsync(storage, options, addsLate)).Path is { } typed)
+        {
+            string named = Path.HasExtension(typed) || options.DefaultExtension is not { Length: > 0 } extension ? typed : $"{typed.TrimEnd('.')}.{extension}";
+            if (named == typed || !await BackgroundWork.Run(() => File.Exists(named)) || await replaces(named))
+            {
+                return named;
+            }
+            options.SuggestedFileName = Path.GetFileName(named);
+            options.SuggestedStartLocation = await StartAsync(storage, Path.GetDirectoryName(named));
+        }
+        return null;
     }
 
     private static async Task<IStorageFolder?> StartAsync(IStorageProvider storage, string? start) =>
