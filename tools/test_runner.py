@@ -142,10 +142,13 @@ class RunnerTests(unittest.TestCase):
             left_out.add("QuickTests")
             with self.assertRaisesRegex(SystemExit, "QuickTests"):
                 self.invoke("full", "--parallel", "2")
-            left_out.clear()
             failing.add("SlowTests")
-            with self.assertRaises(SystemExit):
-                self.invoke("full", "--parallel", "2")
+            out = StringIO()
+            with self.assertRaises(SystemExit), redirect_stdout(out), patch.object(sys, "argv", ["test.py", "full", "--parallel", "2"]):
+                self.runner["main"]()
+            self.assertIn("FAILED N.SlowTests.Case", out.getvalue())
+            self.assertIn("NOT RUN: QuickTests", out.getvalue())
+            left_out.clear()
             self.assertFalse((self.results / "full.pass").exists())
             with self.runner["exclusive"](Path(".git/wayfarer-full.lock")), self.assertRaisesRegex(SystemExit, "Cannot acquire"):
                 self.invoke("full", "--parallel")

@@ -112,7 +112,7 @@ def class_name(result):
     return result.get("testName", "").split("(")[0].rpartition(".")[0].rpartition(".")[2]
 
 
-def run_parallel(command, groups, seconds, times):
+def run_parallel(command, groups, seconds, times, expected):
     """Run each group in a process of its own, print its failures and keep how long each class took."""
     def run(part):
         at, group = part
@@ -138,6 +138,8 @@ def run_parallel(command, groups, seconds, times):
             if case.get("outcome") not in {"Passed", "NotExecuted"}:
                 message = " ".join((case.findtext(".//{*}Message") or "").split())
                 print(f"  FAILED {case.get('testName')[:200]}\n    {message[:400]}")
+    if lost := expected - took.keys():
+        print("NOT RUN:", ", ".join(sorted(lost)))
     times.write_text(json.dumps(seconds | took))
     return next((code for code in codes if code), 0), reports
 
@@ -271,7 +273,7 @@ def main():
             groups = split(picked, seconds, args.parallel)
         started = time.monotonic()
         if args.parallel:
-            code, reports = run_parallel(command, groups, seconds, times)
+            code, reports = run_parallel(command, groups, seconds, times, picked)
         else:
             code, reports = subprocess.run(command + ["--results-directory", str(RESULTS),
                                                       "--logger", f"trx;LogFileName={trx.name}"]).returncode, [trx]

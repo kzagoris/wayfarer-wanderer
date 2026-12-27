@@ -206,6 +206,13 @@ Each failed once in a full run in seven processes and passed alone three times; 
   can still do so between two window tests: if the message comes back, send those through `UiThread`.
 - `JvmProfilingIntegrationTests.AnAttachedJvmOutlivesItsRecordingHoweverThatEnds`: `The program did not answer jcmd in time`. The time limit is a fixed one, too short for a loaded machine.
 
+## `UnlinkedSessionTests.Hosted` failed once under load (2026-12-27)
+
+It failed once in a full run in seven processes, and its class passed alone (26 tests). Right after `OpenAsync` answered generation 1, the session stood at "model 1 stale importing not whole"
+where the test expects a finished model. The cause is unknown. A second import may have begun by then: the test deletes `pom.xml` and writes `plain.iml` just before it opens the folder, and a late
+notice of those changes could ask for one. **To do:** if it returns, have the test record `ImportStarted` and `ImportEnded` as `New()` does, and log what asked for the import, to see whether a second
+one ran and why.
+
 ## Import progress may show the password of a repository's address (2026-12-24)
 
 `ImportReports.status` hands Gradle's own description of a step to the app as it is, and `ProjectHost` raises it as `Stepped`, which the status bar
