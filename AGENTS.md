@@ -6,6 +6,7 @@ Canonical repository instructions for all coding agents (Claude, Codex, Gemini, 
 
 - **Isolated worktrees for parallel work:** Independent or parallel sessions run in their own Git worktree (the T3 project default is `worktree`). Fast-forward merge cleanly back to `main` and remove the worktree when done. Push only when asked.
 - **Never run two writing sessions concurrently in the same checkout.** Parallel sessions on a shared directory must be read-only (research, planning, auditing).
+- **Worktree names:** leave "passenger" out of the folder name; `AgentConnectTests` fails on it (see `docs/todo.md`).
 - **File hygiene:** Edit files with Read + Edit/Write tools. The repo uses LF line endings (`.gitattributes`), and comments/strings carry non-ASCII (`×`, `…`, `—`).
 - **Commit messages:** Imperative subject line, followed by a **blank line** before any body or bullet list.
 
@@ -30,7 +31,18 @@ python3 tools/build-jvm-host.py --test
 
 - **Choose one check per step.** Use `affected` while editing. Inspect the selection and add missed classes with repeated `--class`. Use `fast` plus touched JVM/window classes at intermediate phase boundaries. Every mode includes `NoPassengerInUiTests`.
 - **Integrate once.** Parallel contributors run focused checks. The integrator runs `full` once on the combined build before pushing or finishing a multi-phase batch. A passing full run covers fast on the same inputs. Avoid concurrent full runs across worktrees. Honor explicit requests for separate runs or a specific finish state.
+- **One suite per computer.** Before a `full` run, or your own parallel processes, check that no other `WayfarerWanderer.Tests.exe` is running. `test.py` locks out only other `test.py full` runs. Parallel suites slow each other and cause false failures.
+- **Judge a failure under load once.** Rerun only the failed classes, alone. If they pass, look for them in `docs/todo.md` and add them if missing. Don't repeat the full suite for them.
 - **Zero-tolerance red-test rule:** If a test is red on `main`, fix it immediately (or `[Skip]` with a tracked `docs/todo.md` entry) before starting new features. Do not leave chronic failures for future sessions to re-diagnose.
+
+## Context & Token Budget
+
+Every call reads the whole context again, so a long session costs far more than two short ones.
+
+- **Read narrowly.** Find with `grep -n`, then read ranges of up to about 200 lines. Don't `cat` whole source files or read again what hasn't changed. Read only the sections you need of `docs/todo.md` and plans.
+- **Keep output short.** Send build, test and server output to a file. Print counts, failures and the first differing lines.
+- **Split large work.** Do a port or feature in separate sessions: code that compiles, then wiring and tests, then review and full suite. End each with a commit and a handoff of at most 300 words: done, left, files, traps.
+- **Don't wait in a large session.** Its cache expires after about an hour, and the next message pays for the whole context again. Start a new session for a follow-up that comes later.
 
 ## Vendored Passenger Copy
 
@@ -54,7 +66,7 @@ Front-load these into every implementation prompt and adversarial review:
 ## UI, Visuals & Skills
 
 - **Seeing a UI change** (headless picture, feature demo video, or running window): [`.claude/skills/run-wayfarer/SKILL.md`](.claude/skills/run-wayfarer/SKILL.md).
-- **Feature completion video (new features only):** When a thread or session finishes a **new user-facing feature**, record a short demo video (`.mp4`) showing the feature working end-to-end and embed it directly in your final reply (`![<Feature> demo](/abs/path/to/demo.mp4)`). Follow [`.claude/skills/run-wayfarer/SKILL.md`](.claude/skills/run-wayfarer/SKILL.md) (headless Avalonia frames + `python3 tools/demo-video.py`, or real-window capture only if headless cannot drive the flow). Keep videos under `artifacts/demo/` (gitignored) and delete any throwaway capture test before committing. Skip for bug fixes, refactors, pure backend/CLI/doc changes, or incomplete intermediate phases of a multi-phase plan.
+- **Feature completion video (new features only):** When a session finishes a **new user-facing feature**, record a short `.mp4` of it working end-to-end, as the `run-wayfarer` skill describes, and embed it in the final reply (`![<Feature> demo](/abs/path/to/demo.mp4)`). Keep it under `artifacts/demo/` and delete the capture test before committing. Skip for fixes, refactors, backend/CLI/doc changes and intermediate phases.
 - **Visual UI choices** go to the user as side-by-side mockup PNGs (e.g., HTML rendered via headless browser) so layouts can be compared visually before choosing. Non-visual technical options go directly in text.
 - **Multi-phase orchestration:** Use [`.claude/skills/orchestrate-plan/SKILL.md`](.claude/skills/orchestrate-plan/SKILL.md) (risk-based model routing, max 2–3 review hops, cap 2–3 phases per thread, **mandatory `task_cancel` before swapping or taking over any stalled/rate-limited delegate**).
 - **Finish state:** Respect the requested finish state (`commit` vs `commit+push`, `fast tests` vs `full suite`). Default when unspecified: commit cleanly on the current branch/worktree, do not push.

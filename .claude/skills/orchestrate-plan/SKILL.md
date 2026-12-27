@@ -53,6 +53,8 @@ Delegate the phase to the risk-appropriate implementer. **Every implementation p
   5. **Product & test constraints:** no `"Passenger"` in UI (`NoPassengerInUiTests`); no `Task.Delay`, `Thread.Sleep`, or `Directory.CreateTempSubdirectory` in tests (`BannedSymbols.txt` — use `Wait.UntilAsync`, `Wait.ForAsync`, `TestFolders.Create`); register every user-facing action in `ActionRegistry` + `MainMenuPlaces` with a concrete `WhyNot`.
 - Required verification before returning:
   - `python3 tools/test.py affected` builds with zero warnings and includes `NoPassengerInUiTests`. Inspect the selection and add missing classes with `--class`. Parallel implementers leave full verification to the integrator unless explicitly requested.
+- **Budget:** at 22 tool calls decide what still fits; by 32 reach a compiling state, write a handoff of at most 300 words (done, left, files, traps) and return. A fresh agent continues. Agents cannot see their context: three earlier ones peaked at 353k–398k tokens.
+- **Short checks only:** a subagent runs checks expected to take under 4 minutes, because its cache lasts 5. The orchestrator runs real-server classes, acceptance and the full suite.
 - Instruction: **leave changes uncommitted** so the reviewer inspects a clean `git diff`.
 
 ### Hop 2 — Single Adversarial Review
@@ -65,6 +67,7 @@ Launch a **new** `delegate_task` reviewer with:
 ### Hop 3 — Fix & Gate
 - **0 blocking findings:** proceed directly to the phase gate and commit.
 - **1–5 blocking findings (localized bugs/missing checks):** **the orchestrator fixes them directly** (do not spin up another fix child). Only run a focused re-review if a fix changes architecture, trust/security boundaries, or data-loss invariants.
+- **More than about 8 findings:** split them between fix delegates, one after the other.
 - **>5 blocking findings or architectural rework:** run one strong-model fix delegate with the numbered findings list, followed by one focused re-review limited to the changed files.
 
 ## Phase Gate, Commit & Plan Archival
