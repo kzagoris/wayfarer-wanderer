@@ -1,10 +1,13 @@
 // From Passenger 32c967849 src/Passenger.App/Database/SshTunnels.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using Passenger.Core;
 using Renci.SshNet;
 using Renci.SshNet.Common;
+using Renci.SshNet.Messages.Connection;
 
 namespace WayfarerWanderer.App.Shell.Database;
 
@@ -153,7 +156,7 @@ public static class SshFiles
 /// first needs it and kept until the last window holding the connection lets it go (<see cref="HeldConnections"/>). Each host is trusted by the key the person trusted for
 /// it or the key ssh's known hosts know, and is signed in to with the agent's keys, key files and, on the tunnel's own
 /// host, its password. A tunnel that cannot open is an <see cref="IOException"/> saying why, as a connection's own failure is.</summary>
-public static class SshTunnels
+public static partial class SshTunnels
 {
     private sealed record Key(Guid Connection, SshTunnel Tunnel, string Host, int Port);
 
@@ -162,6 +165,9 @@ public static class SshTunnels
     {
         /// <summary>The ProxyCommand the first host is reached through, where it is.</summary>
         public ProxyBridge? Proxy { get; set; }
+
+        /// <summary>The last way through one of its hosts that host refused to open, and when.</summary>
+        public ForwardRefusal? Refused { get; set; }
 
         public bool Live => Clients.All(c => c.IsConnected) && Ports.All(p => p.IsStarted);
 
@@ -295,9 +301,21 @@ public static class SshTunnels
         }
     }
 
-    /// <summary>One tunnel opened at a time, so two reads of a connection at once share one.</summary>
-    private static readonly SemaphoreSlim Opening = new(1, 1);
+    /// <summary>A host's answer to a forward it does not open: RFC 4254's reason and its own words.</summary>
+    internal sealed record ForwardRefusal(uint Reason, string Said, long At);
+
+    /// <summary>Those opening one tunnel: one at a time, so two reads of a connection at once share it, while a host that does
+    /// not answer holds up no other. Its connection let go meanwhile, whoever opens it stops and keeps nothing.</summary>
+    private sealed class Opening
+    {
+        public SemaphoreSlim Turn { get; } = new(1, 1);
+        public CancellationTokenSource LetGo { get; } = new();
+        public int Users { get; set; }
+    }
+
+    /// <summary>The tunnels kept, and those being opened; both read and written under a lock of the first.</summary>
     private static readonly Dictionary<Key, Forward> Open = [];
+    private static readonly Dictionary<Key, Opening> Openings = [];
 
     private static int opened;
 
@@ -317,31 +335,75 @@ public static class SshTunnels
     internal static async Task<int> PortAsync(DatabaseSource source, SshTunnel tunnel, string host, int port, CancellationToken cancel)
     {
         Key key = new(source.Id, tunnel, host, port);
-        await Opening.WaitAsync(cancel);
+        Opening opening;
+        lock (Open)
+        {
+            if (!Openings.TryGetValue(key, out opening!))
+            {
+                Openings[key] = opening = new Opening();
+            }
+            opening.Users++;
+        }
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(cancel, opening.LetGo.Token);
         try
         {
-            Forward? kept;
-            lock (Open)
+            await opening.Turn.WaitAsync(stop.Token);
+            try
             {
-                if (Open.TryGetValue(key, out kept) && kept.Live)
+                Forward? kept;
+                lock (Open)
                 {
-                    return (int)kept.Bound;
+                    if (Open.TryGetValue(key, out kept) && kept.Live)
+                    {
+                        return (int)kept.Bound;
+                    }
+                    Open.Remove(key);
                 }
-                Open.Remove(key);
+                kept?.Close();
+                string? secret = source.TunnelSecret ?? SystemCredentials.Read(DatabaseController.CredentialService, source.TunnelAccount);
+                Forward route = await RouteAsync(tunnel, secret, (host, port), stop.Token);
+                bool late;
+                lock (Open)
+                {
+                    late = stop.IsCancellationRequested;
+                    if (!late)
+                    {
+                        Open[key] = route;
+                    }
+                }
+                if (late)
+                {
+                    route.Close();
+                    stop.Token.ThrowIfCancellationRequested();
+                }
+                Interlocked.Increment(ref opened);
+                return (int)route.Bound;
             }
-            kept?.Close();
-            string? secret = source.TunnelSecret ?? SystemCredentials.Read(DatabaseController.CredentialService, source.TunnelAccount);
-            Forward route = await RouteAsync(tunnel, secret, (host, port), cancel);
-            lock (Open)
+            finally
             {
-                Open[key] = route;
+                opening.Turn.Release();
             }
-            Interlocked.Increment(ref opened);
-            return (int)route.Bound;
         }
         finally
         {
-            Opening.Release();
+            lock (Open)
+            {
+                if (--opening.Users == 0 && Openings.GetValueOrDefault(key) == opening)
+                {
+                    Openings.Remove(key);
+                }
+            }
+        }
+    }
+
+    /// <summary>Why a tunnel's host opened no way to the server since <paramref name="since"/> (a <see cref="System.Diagnostics.Stopwatch"/>'s
+    /// time), which a connection through it hears only as closed; null where it refused none.</summary>
+    internal static string? WhyRefused(DatabaseSource source, SshTunnel tunnel, string host, int port, long since)
+    {
+        lock (Open)
+        {
+            return Open.GetValueOrDefault(new Key(source.Id, tunnel, host, port))?.Refused is { } refused && refused.At >= since
+                ? Refusals.SshForwardRefused(tunnel.Host, $"{host}:{port}", refused.Reason, refused.Said) : null;
         }
     }
 
@@ -349,14 +411,21 @@ public static class SshTunnels
     internal static void Close(IReadOnlyCollection<Guid> connections)
     {
         List<Forward> closing = [];
+        List<Opening> stopping = [];
         lock (Open)
         {
+            foreach (Key key in Openings.Keys.Where(k => connections.Contains(k.Connection)).ToList())
+            {
+                stopping.Add(Openings[key]);
+                Openings.Remove(key);
+            }
             foreach (Key key in Open.Keys.Where(k => connections.Contains(k.Connection)).ToList())
             {
                 closing.Add(Open[key]);
                 Open.Remove(key);
             }
         }
+        stopping.ForEach(o => o.LetGo.Cancel());
         if (closing.Count > 0)
         {
             // A client's close says goodbye over the network, off the window's thread.
@@ -434,11 +503,16 @@ public static class SshTunnels
                     {
                         throw refused;
                     }
+                    if (i > 0 && route.Refused is { } closed)
+                    {
+                        throw new DatabaseClientException(Refusals.SshForwardRefused(hops[i - 1].HostName, $"{hop.HostName}:{hop.Port}", closed.Reason, closed.Said), failed);
+                    }
                     string why = i == 0 && route.Proxy is { } proxy && await proxy.SaidAsync() is { Length: > 0 } said
                         ? $"{ContainerSecrets.InSaid(failed.Message)} ProxyCommand said: {ContainerSecrets.InSaid(said)}" : ContainerSecrets.InSaid(failed.Message);
                     throw new DatabaseClientException(Refusals.SshUnreachable(hop.HostName, why), failed);
                 }
                 route.Clients.Add(client);
+                HearRefusals(client, route);
                 (string Host, int Port)? next = last ? server : (hops[i + 1].HostName, hops[i + 1].Port);
                 if (next is { } onward)
                 {
@@ -465,6 +539,82 @@ public static class SshTunnels
         }
     }
 
+    /// <summary>Has a route keep each forward its host refuses to open, whose reason SSH.NET reads and tells no one: its session's
+    /// event is reached by name, and where a version has none a refusal is said as the closed connection it looks like.</summary>
+    private static void HearRefusals(SshClient client, Forward route)
+    {
+        const BindingFlags Inner = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        if (typeof(BaseClient).GetProperty("Session", Inner)?.GetValue(client) is not Session session
+            || typeof(Session).GetEvent("ChannelOpenFailureReceived", Inner)?.GetAddMethod(true) is not { } add)
+        {
+            IdeLog.Write(IdeLog.Ide, "SSH: this version of its client does not say why a forward is refused");
+            return;
+        }
+        EventHandler<MessageEventArgs<ChannelOpenFailureMessage>> hear = (_, refused) =>
+            route.Refused = new ForwardRefusal(refused.Message.ReasonCode, Shown(refused.Message.Description), System.Diagnostics.Stopwatch.GetTimestamp());
+        add.Invoke(session, [hear]);
+    }
+
+    /// <summary>A server's own words as a message shows them: on one line, cut, with no secret.</summary>
+    private static string Shown(string? said) =>
+        ContainerSecrets.InSaid(TextCuts.To(string.Concat((said ?? string.Empty).Select(c => char.IsControl(c) ? ' ' : c)).Trim(), 200));
+
+    /// <summary>Whether a sign-in's prompt asks for the password: hidden as it is typed, and worded as one. A code, a token or a
+    /// new password is none, so the saved password never answers it.</summary>
+    internal static bool AsksPassword(string prompt, bool echoed) =>
+        !echoed && PasswordWords().IsMatch(prompt) && !OtherWords().IsMatch(prompt);
+
+    [GeneratedRegex(@"\bpassword\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PasswordWords();
+
+    [GeneratedRegex(@"one[- ]?time|\botp\b|\btotp\b|code|token|verif|factor|\bpin\b|duo|\bnew\b|retype|re-enter|again|expired|chang", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OtherWords();
+
+    /// <summary>A sign-in by the server's questions, its password's answered once with <paramref name="secret"/> and any other
+    /// ending the sign-in, saying what was asked.</summary>
+    private static KeyboardInteractiveAuthenticationMethod Asked(string user, string secret)
+    {
+        KeyboardInteractiveAuthenticationMethod asked = new(user);
+        bool answered = false;
+        asked.AuthenticationPrompt += (_, questions) =>
+        {
+            foreach (AuthenticationPrompt question in questions.Prompts)
+            {
+                if (answered || !AsksPassword(question.Request, question.IsEchoed))
+                {
+                    throw new InvalidOperationException(answered && AsksPassword(question.Request, question.IsEchoed)
+                        ? Refusals.SshPasswordRefused : Refusals.SshAsksOther(Shown(question.Request)));
+                }
+                answered = true;
+                question.Response = secret;
+            }
+        };
+        return asked;
+    }
+
+    /// <summary>Why a key file isn't read: encrypted with no passphrase given or another one, else as its reader says.</summary>
+    private static string WhyUnread(string file, Exception failed, bool given)
+    {
+        bool encrypted = failed is SshPassPhraseNullOrEmptyException || SshFiles.Read(file)?.Contains("BEGIN ENCRYPTED PRIVATE KEY", StringComparison.Ordinal) == true;
+        if (!encrypted && given)
+        {
+            // Another passphrase fails as each cipher does: with none, an encrypted key says it is one.
+            try
+            {
+                using PrivateKeyFile plain = new(file);
+            }
+            catch (SshPassPhraseNullOrEmptyException)
+            {
+                encrypted = true;
+            }
+            catch (Exception again) when (again is not OperationCanceledException)
+            {
+                IdeLog.Write(IdeLog.Ide, $"SSH: {file} is no key to read: {again.Message}");
+            }
+        }
+        return !encrypted ? Failures.Of(failed) : given ? Refusals.SshPassphraseWrong : Refusals.SshPassphraseNeeded;
+    }
+
     /// <summary>Why a host's key is refused, or null where the person trusted it or ssh's known hosts know it.</summary>
     private static SshHostKeyException? Judged(SshHost hop, HostKeyEventArgs key, IReadOnlyList<TrustedHostKey> trusted)
     {
@@ -484,10 +634,11 @@ public static class SshTunnels
 
     /// <summary>How a host is signed in to: the agent's keys (unless IdentitiesOnly), the tunnel's key file and the
     /// configuration's (or ssh's usual ones), the secret as each encrypted key's passphrase, and on the tunnel's own host
-    /// alone the secret as its password, so no host it jumps through is given it.</summary>
+    /// alone the secret as its password (to a server that asks for it as a question too), so no host it jumps through is given it.</summary>
     private static async Task<AuthenticationMethod[]> SignInAsync(SshHost hop, string? keyFile, string? secret, bool own, CancellationToken cancel)
     {
         List<IPrivateKeySource> keys = [];
+        List<string> unread = [];
         if (!hop.IdentitiesOnly && SshAgent.For(hop, SshFiles.PersonsHome) is { } agent)
         {
             await agent.ReadAsync(cancel);
@@ -507,13 +658,16 @@ public static class SshTunnels
             {
                 keys.Add(new PrivateKeyFile(file, secret is { Length: > 0 } ? secret : null));
             }
-            catch (Exception unread) when (unread is SshException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            // A key's reader fails as whichever cipher it met does (BouncyCastle's own exceptions among them).
+            catch (Exception failed) when (failed is not OperationCanceledException)
             {
+                string why = $"{Path.GetFileName(file)}: {WhyUnread(file, failed, secret is { Length: > 0 })}";
                 if (named)
                 {
-                    throw new DatabaseClientException(Refusals.SshUnreachable(hop.HostName, $"{Path.GetFileName(file)}: {Failures.Of(unread)}"), unread);
+                    throw new DatabaseClientException(Refusals.SshUnreachable(hop.HostName, why), failed);
                 }
-                IdeLog.Write(IdeLog.Ide, $"SSH: {file} passed over for {hop.HostName}: {unread.Message}");
+                unread.Add(why);
+                IdeLog.Write(IdeLog.Ide, $"SSH: {file} passed over for {hop.HostName}: {failed.Message}");
             }
         }
         List<AuthenticationMethod> methods = [];
@@ -524,7 +678,8 @@ public static class SshTunnels
         if (own && secret is { Length: > 0 })
         {
             methods.Add(new PasswordAuthenticationMethod(hop.User, secret));
+            methods.Add(Asked(hop.User, secret));
         }
-        return methods.Count > 0 ? [.. methods] : throw new DatabaseClientException(Refusals.SshUnreachable(hop.HostName, "there is no agent, key file or password to sign in with"));
+        return methods.Count > 0 ? [.. methods] : throw new DatabaseClientException(Refusals.SshUnreachable(hop.HostName, string.Join("; ", ["there is no agent, key file or password to sign in with", .. unread])));
     }
 }

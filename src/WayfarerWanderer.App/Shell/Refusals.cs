@@ -481,6 +481,31 @@ public static class Refusals
     public const string NoSqlFile = "Open a SQL file or console first";
 
     /// <summary>Query History, Explain Plan or a console's own action with no console of a connection shown.</summary>
+    /// <summary>A tunnel's host that would open no way to the database's server, by RFC 4254's reason.</summary>
+    public static string SshForwardRefused(string host, string server, uint reason, string said)
+    {
+        string detail = said.Length > 0 ? $" ({said})" : string.Empty;
+        return reason switch
+        {
+            1 => $"The SSH server {host} does not allow a tunnel to {server}{detail}: its administrator decides that (AllowTcpForwarding, PermitOpen)",
+            2 => $"The SSH server {host} could not reach {server}{detail}: check the database's host and port as that server sees them, and that the database is running",
+            _ => $"The SSH server {host} opened no tunnel to {server}{detail}",
+        };
+    }
+
+    /// <summary>An encrypted key file with no passphrase given.</summary>
+    public const string SshPassphraseNeeded = "the key is encrypted: enter its passphrase";
+
+    /// <summary>An encrypted key file its passphrase does not open.</summary>
+    public const string SshPassphraseWrong = "the passphrase does not open this key";
+
+    /// <summary>A server that asks for its password again once it was answered.</summary>
+    public const string SshPasswordRefused = "the server did not take the password";
+
+    /// <summary>A server whose sign-in asks for something other than the password (a one-time code).</summary>
+    public static string SshAsksOther(string prompt) =>
+        $"the server asks \"{prompt}\", which is not a password prompt, so nothing was sent: only a password or a key can sign in here";
+
     public const string NoSqlConsole = "Open a query console of a connection first";
 
     /// <summary>Stop Statement with none running in the file shown.</summary>

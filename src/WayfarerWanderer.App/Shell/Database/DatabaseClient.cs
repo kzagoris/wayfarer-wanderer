@@ -62,11 +62,14 @@ internal static partial class DatabaseClient
             whole = await CloudSignIns.SignedInAsync(source, whole, signIn, cancel);
         }
         string? through = null;
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        Func<string?>? refused = null;
         if (source.Tunnel is { } tunnel && engine.Tunnels)
         {
             (string host, int port) = engine.Endpoint(whole);
             whole = engine.AtLoopback(whole, await SshTunnels.PortAsync(source, tunnel, host, port, cancel), host);
             through = host;
+            refused = () => SshTunnels.WhyRefused(source, tunnel, host, port, began);
         }
         SqlOpening opening = new(whole, source.Mark == DatabaseMark.ReadOnly, through, held, transacted);
         DbConnection connection = engine.Connect(opening);
@@ -82,6 +85,12 @@ internal static partial class DatabaseClient
                 await connection.DisposeAsync();
                 connection = apart;
                 await connection.OpenAsync(cancel);
+            }
+            catch (Exception failed) when (failed is DbException or IOException or System.Net.Sockets.SocketException or TimeoutException or InvalidOperationException
+                && refused?.Invoke() is { } closed)
+            {
+                // The driver hears only that its connection to the tunnel closed: what the SSH server answered says why.
+                throw new DatabaseClientException(closed, failed);
             }
             catch (DbException failed) when (held && DatabaseSsl.WhyNotSent(failed, through ?? engine.Endpoint(whole).Host) is { } why)
             {
@@ -432,6 +441,19 @@ internal static partial class DatabaseClient
             List<DatabaseRows> sets = [];
             try
             {
+                if (held is not null)
+                {
+                    if (await held.EndsAsync(run, cancel) is { } ended)
+                    {
+                        told(new SqlResult(run, [], -1, ended.Length == 0 ? null : ended, System.Diagnostics.Stopwatch.GetElapsedTime(began)));
+                        if (ended.Length > 0)
+                        {
+                            return false;
+                        }
+                        continue;
+                    }
+                    transaction = await held.HeldAsync(cancel);
+                }
                 await using DbCommand command = connection.CreateCommand();
                 command.CommandText = InFolder(source, values is null ? run : Bind(command, run, parameters[at], values, source.Kind));
                 command.Transaction = transaction;
