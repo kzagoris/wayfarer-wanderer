@@ -1,5 +1,5 @@
-// From Passenger 7a4897f9 tests/Passenger.Tests/PickersTests.cs, MIT (notices/Passenger/LICENSE): run on Windows too, and a
-// panel that adds the extension itself.
+// From Passenger 7a4897f9 tests/Passenger.Tests/PickersTests.cs, MIT (notices/Passenger/LICENSE): run on Windows too, with a
+// panel that adds the extension itself, and UiRulesTests' rule for the panels that save.
 using System.Reflection;
 using Avalonia.Platform.Storage;
 using Passenger.Core;
@@ -126,5 +126,16 @@ public sealed class PickersTests
             FilePickerSaveOptions asked = ((LinuxPanel)panel).Asked.Single();
             Assert.Same(asked.FileTypeChoices![1], asked.SuggestedFileType);
         }
+    }
+
+    /// <summary>A save panel asked by hand on Linux replaces a file without a word, so each is asked through Pickers.SaveAsync.</summary>
+    [Fact]
+    public void Every_file_saved_where_the_person_picks_is_asked_through_Pickers()
+    {
+        string source = Repo.At("src/WayfarerWanderer.App");
+        string[] byHand = [.. Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
+            .Where(file => Path.GetFileName(file) is not ("Pickers.cs" or "SavePanel.cs") && File.ReadAllText(file).Contains("SaveFilePicker", StringComparison.Ordinal))
+            .Select(file => Path.GetRelativePath(source, file))];
+        Assert.True(byHand.Length == 0, $"ask through Pickers.SaveAsync: {string.Join(", ", byHand)}");
     }
 }

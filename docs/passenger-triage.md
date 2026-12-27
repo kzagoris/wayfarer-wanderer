@@ -21,7 +21,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
-- **A save on Linux asks before it replaces a file (`bc3618caf`, #3709, v0.5.10, 2026-12-27)** — `SavePanel` gets the name as it was typed, and `Pickers.SaveAsync` adds the extension and asks about the file of that very name. DB Deck’s export is its only caller. Windows’ and macOS’ panels ask for themselves, as before. `PickersTests` run on Windows too. Left out: the `UiRulesTests` change, as Wayfarer has no such rule.
+- **A save on Linux asks before it replaces a file (`bc3618caf`, #3709, v0.5.10, 2026-12-27)** — `SavePanel` gets the name as it was typed, and `Pickers.SaveAsync` adds the extension and asks about the file of that very name. DB Deck’s export and Export Breakpoints ask through it, and `PickersTests` fails a save panel asked anywhere else. Windows’ and macOS’ panels ask for themselves, as before. `PickersTests` run on Windows too. Left out: the `UiRulesTests` change, as Wayfarer has no such rule.
 
 - **Wide query results show at once (`612dfc7f5`, #3732, v0.5.10, 2026-12-27)** — A pass over many cells (`Table.Cells`: fitting columns, a frame, a sort, Filter Rows, a copy, a screen reader’s text) and an agent’s query answer read the known secrets once, not once a cell. What is masked stays the same (`CellMaskingTests`). Left out: `TableSearch`, part of the table viewer.
 

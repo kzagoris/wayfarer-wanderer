@@ -197,10 +197,8 @@ public sealed partial class EditorWindow
         {
             if (export)
             {
-                var file = await StorageProvider.SaveFilePickerAsync(new() { Title = "Export Breakpoints", SuggestedFileName = "breakpoints.json" });
-                if (file == null) return;
-                await using var stream = await file.OpenWriteAsync();
-                if (stream.CanSeek) stream.SetLength(0);
+                if (await Pickers.SaveAsync(this, "Export Breakpoints", "breakpoints.json", "json", Pickers.Type("JSON", ["*.json"])) is not { } path) return;
+                await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true);
                 await JsonSerializer.SerializeAsync(stream, model.Capture(), StateFile.Options);
             }
             else
