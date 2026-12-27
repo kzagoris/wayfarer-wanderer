@@ -84,8 +84,9 @@ Before committing each phase:
 At the end of the thread's batch (after the final phase):
 1. Run the **full test suite**:
    ```sh
-   python3 tools/test.py full
+   python3 tools/test.py full --parallel
    ```
+   If a few tests fail, run `python3 tools/test.py failed` before editing anything, and don't repeat the full run for them.
 2. If the entire plan is now complete, update the plan's `**Status:**` to `Implemented`, move it from `docs/superpowers/plans/` to `docs/archive/plans/`, and include that move in the final commit.
 3. If the completed batch or plan finishes a **new user-facing feature** (not bug fixes, refactors, pure backend work, or an incomplete intermediate batch), record a short feature demo video following [`.claude/skills/run-wayfarer/SKILL.md`](../run-wayfarer/SKILL.md) (`artifacts/demo/<slug>.mp4`, gitignored — delete any temporary capture test before committing) and embed it in the final reply (`![<Feature> demo](/abs/path/to/artifacts/demo/<slug>.mp4)`).
 4. Push only if the user's Finish State requested `push`.

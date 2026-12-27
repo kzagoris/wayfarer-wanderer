@@ -18,7 +18,9 @@ Full reference (publish checks, acceptance matrix, test rig internals): [`docs/d
 # Use the runner from a trusted checkout. Each mode restores locked packages and builds Debug.
 python3 tools/test.py affected
 python3 tools/test.py fast --class EditorWindowTests
-python3 tools/test.py full
+python3 tools/test.py only --class FindBarTests   # just these; add --parallel for many
+python3 tools/test.py full --parallel
+python3 tools/test.py failed   # after a red full run: only the classes that failed
 
 # For a standalone build only
 dotnet restore WayfarerWanderer.slnx --locked-mode --configfile vendor/passenger/nuget.config
@@ -31,8 +33,9 @@ python3 tools/build-jvm-host.py --test
 
 - **Choose one check per step.** Use `affected` while editing. Inspect the selection and add missed classes with repeated `--class`. Use `fast` plus touched JVM/window classes at intermediate phase boundaries. Every mode includes `NoPassengerInUiTests`.
 - **Integrate once.** Parallel contributors run focused checks. The integrator runs `full` once on the combined build before pushing or finishing a multi-phase batch. A passing full run covers fast on the same inputs. Avoid concurrent full runs across worktrees. Honor explicit requests for separate runs or a specific finish state.
-- **One suite per computer.** Before a `full` run, or your own parallel processes, check that no other `WayfarerWanderer.Tests.exe` is running. `python3 tools/test.py full --parallel` is the faster way to run the full suite. Don't copy a private runner: the lock covers only `test.py full`. Parallel suites slow each other and cause false failures.
-- **Judge a failure under load once.** Rerun only the failed classes, alone. If they pass, look for them in `docs/todo.md` and add them if missing. Don't repeat the full suite for them.
+- **One suite per computer.** Run every test through `tools/test.py`. Its heavy runs (`full`, `fast`, `--parallel`, or over five minutes of tests) take turns across worktrees and wait up to 90 minutes for the lock and for free memory, so start them in the background. Never bypass it with a private runner or parallel `dotnet test` processes: suites side by side slow each other and cause false failures.
+- **At most two sessions that write code at a time** on one computer. Six at once left it with under 4 GB of memory. Queue the rest.
+- **Never repeat a full run for a few failures.** Run `python3 tools/test.py failed` before you edit anything, `docs/todo.md` included: if the classes pass on unchanged code, the full run counts as passed. Then look for them in `docs/todo.md` and add them if missing. After a fix, run `failed` and `affected`, and `full` once at the end.
 - **Zero-tolerance red-test rule:** If a test is red on `main`, fix it immediately (or `[Skip]` with a tracked `docs/todo.md` entry) before starting new features. Do not leave chronic failures for future sessions to re-diagnose.
 
 ## Context & Token Budget

@@ -221,11 +221,18 @@ JDK for the build. The runner needs Python 3.10+ and Git.
 | Checking an intermediate phase | `python3 tools/test.py fast --class EditorWindowTests` |
 | Checking the integrated batch or preparing to push | `python3 tools/test.py full` |
 | The same, in several processes | `python3 tools/test.py full --parallel` |
+| After a full run with failures | `python3 tools/test.py failed` |
+| Running chosen classes | `python3 tools/test.py only --class FindBarTests` |
 
 `affected` compares the working tree to the merge base with local `main` (override with `--base REF`).
 It includes branch commits, staged edits, unstaged edits and untracked files. It selects edited test classes
-and looks for direct references to changed C# file names in test sources. It adds the fast suite for
-unmapped changes, deletions or an empty selection. This heuristic can miss indirect dependencies.
+and those that name the type a changed C# file is called after, or else a type or member declared in it. For one part
+of a type that over 20 classes name, such as `EditorWindow.Tabs.cs`, it takes only the classes that name a member declared
+there, those called after the part and `EditorWindowTests`. Names that over 10 classes use are left out of that match. A fixture
+selects the classes that name its folder, and a file in `jvm/` those in `JVM_FOLDERS` in `tools/test.py`. Translations (`.xlf`),
+documents and scripts that no test names select nothing. It adds the fast suite for other
+unmapped changes, deletions or an empty selection, and names the files. This heuristic can miss indirect dependencies,
+which the full run at the end is for.
 Inspect the filter with `--dry-run` and repeat `--class ClassName` for missing coverage.
 Every run requires a pass from `NoPassengerInUiTests` and each explicitly named class.
 Inferred classes must appear in the results. The runner flags any that were entirely skipped.
@@ -235,7 +242,15 @@ tests because the serialized `JvmTrustCollection` also carries the JVM category.
 mark tests that start real builds or language servers with `[Trait("Category", "JVM")]`.
 
 Parallel contributors run focused checks. The integrator runs `full` once after combining their changes.
-The runner refuses simultaneous full runs across linked worktrees and simultaneous runs in one checkout.
+The runner refuses simultaneous runs in one checkout. Heavy runs take turns across linked worktrees: `full`, `fast`, any
+`--parallel` run, and one whose classes took over 300 seconds before. Such a run waits up to 90 minutes for the lock, then as
+long for free memory: 8 GB with `--parallel`, else 4. `--wait MINUTES` and `--min-free GB` change those, and `--wait 0` refuses at once.
+
+`failed` runs only the classes that failed or did not run in this checkout's last full run. Where the source, build and tools
+are still those of that run and all pass, the full run counts as passed, and it prints which tests needed the second try. After an
+edit it says that a full run is still needed. It has nothing to run after a run that was cut short (a hang or a crash).
+
+`only` runs just the classes given with `--class`. With `--parallel [N]` it splits them as `full` does.
 `full --parallel [N]` holds the same lock. It splits the suite over N processes (5 unless given), with the classes that
 import with Gradle in one more and `JavaModelTests` in another. Add a new class that imports with Gradle to `GRADLE` in
 `tools/test.py`. It balances by the times of earlier runs, kept in `.git/wayfarer-test-seconds.json`, prints each failure,
