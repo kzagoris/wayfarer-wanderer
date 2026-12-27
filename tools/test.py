@@ -1,7 +1,9 @@
 """Run Wayfarer's focused, fast or full Debug checks. See docs/development.md."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -16,6 +18,18 @@ PROJECT = Path("tests/WayfarerWanderer.Tests")
 RESULTS = Path("artifacts/test-results")
 OUTPUT = Path("artifacts/bin/WayfarerWanderer.Tests/debug")
 GUARD = "NoPassengerInUiTests"
+# These import with Gradle and share its daemon, so a parallel run keeps them in one process. Add new ones here.
+GRADLE = set("""
+BuildJdksTests CompilationModelTests CompilerSettingsTests FileOwnerParityTests GeneratedSourcesTests
+GradleTaskConfigurationTests JavaProjectionParityTests JvmDebugTests JvmMeasurementTests JvmProcessOwnershipTests
+JvmProfilingIntegrationTests JvmRuntimeFoundationTests KotlinClassBridgeTests KotlinCutoverServerTests
+KotlinImportTests KotlinModelMeasurementTests KotlinVariantImportTests KotlinVariantTests KotlinWorkspaceModelTests
+LanguageServerModelTests LaunchCommandParityTests LinkedBuildTests LinkedBuildsWindowTests LinkedRunTests
+McpLaunchTests MissingJdkBannerTests NewProjectTests ProjectionRebuildTests RealRepositoryChangeTests
+RealRepositoryTests ReloadMeasurementTests SetlessModuleTests TestRunAndDebugTests TestWindowUiTests
+WorkspaceChangeImportTests WorkspaceImportTests WorkspaceKeysTests WorkspaceQueryTests
+""".split())
+ALONE = {"JavaModelTests"}  # long, and needs no Gradle daemon
 
 
 def git(*args):
@@ -82,6 +96,52 @@ def test_filter(names, fast):
     return "|".join(terms)
 
 
+def split(classes, seconds, count):
+    """One filter for each process. The last takes every test not in another, so none is dropped."""
+    load, bins = [0.0] * count, [[] for _ in range(count)]
+    for name in sorted(set(classes) - GRADLE - ALONE, key=lambda n: (-seconds.get(n, 5), n)):
+        at = load.index(min(load))
+        bins[at].append(name)
+        load[at] += seconds.get(name, 5)
+    groups = [g for g in (GRADLE & set(classes), ALONE & set(classes), *bins[:-1]) if g]
+    rest = "&".join(f"FullyQualifiedName!~.{name}." for name in sorted(set().union(*groups)))
+    return [test_filter(g, False) for g in groups] + [rest]
+
+
+def class_name(result):
+    return result.get("testName", "").split("(")[0].rpartition(".")[0].rpartition(".")[2]
+
+
+def run_parallel(command, groups, seconds, times):
+    """Run each group in a process of its own, print its failures and keep how long each class took."""
+    def run(part):
+        at, group = part
+        with (RESULTS / f"full-part{at}.log").open("wb") as log:
+            return subprocess.run(command + ["--filter", group, "--results-directory", str(RESULTS),
+                                             "--logger", f"trx;LogFileName=full-part{at}.trx"],
+                                  stdout=log, stderr=subprocess.STDOUT).returncode
+
+    with ThreadPoolExecutor(len(groups)) as pool:
+        codes = list(pool.map(run, enumerate(groups)))
+    reports, took = [], {}
+    for at, code in enumerate(codes):
+        trx = RESULTS / f"full-part{at}.trx"
+        print(f"part {at}: exit {code}. Log in {trx.with_suffix('.log')}")
+        if not trx.is_file():
+            code = codes[at] = code or 1
+            continue
+        reports.append(trx)
+        for case in ET.parse(trx).iterfind(".//{*}UnitTestResult"):
+            hours, minutes, secs = (case.get("duration") or "0:0:0").split(":")
+            name = class_name(case)
+            took[name] = took.get(name, 0) + int(hours) * 3600 + int(minutes) * 60 + float(secs)
+            if case.get("outcome") not in {"Passed", "NotExecuted"}:
+                message = " ".join((case.findtext(".//{*}Message") or "").split())
+                print(f"  FAILED {case.get('testName')[:200]}\n    {message[:400]}")
+    times.write_text(json.dumps(seconds | took))
+    return next((code for code in codes if code), 0), reports
+
+
 @contextmanager
 def exclusive(path):
     # The OS releases this lock even when a runner exits abnormally.
@@ -127,26 +187,27 @@ def fingerprint(build=False):
     return digest.hexdigest()
 
 
-def verify(trx, required, inferred=()):
-    if trx.stat().st_size > 64 * 1024 * 1024:
-        raise SystemExit(f"TRX exceeds 64 MiB. Inspect {trx}.")
-    root = ET.parse(trx)
-    summary = root.find(".//{*}ResultSummary")
-    cases = root.findall(".//{*}UnitTestResult")
-    def class_name(result):
-        return result.get("testName", "").split("(")[0].rpartition(".")[0].rpartition(".")[2]
-
+def verify(reports, required, inferred=()):
+    cases, outputs, completed = [], [], True
+    for trx in reports:
+        if trx.stat().st_size > 64 * 1024 * 1024:
+            raise SystemExit(f"TRX exceeds 64 MiB. Inspect {trx}.")
+        root = ET.parse(trx)
+        summary = root.find(".//{*}ResultSummary")
+        completed &= summary is not None and summary.get("outcome") == "Completed"
+        cases.extend(root.findall(".//{*}UnitTestResult"))
+        outputs.extend(root.findall(".//{*}StdOut"))
     passed = {class_name(r) for r in cases if r.get("outcome") == "Passed"}
     missing = required - passed
     missing.update(set(inferred) - {class_name(r) for r in cases})
-    if not passed or missing or summary is None or summary.get("outcome") != "Completed" or any(
+    if not passed or missing or not completed or any(
             r.get("outcome") not in {"Passed", "NotExecuted"} for r in cases):
-        raise SystemExit(f"Invalid test result {trx}. Missing required results: {missing}")
+        raise SystemExit(f"Invalid test result {', '.join(map(str, reports))}. Missing required results: {missing}")
     for name in sorted(set(inferred) - passed):
         print(f"All cases skipped in {name}")
     for result in sorted(cases, key=lambda r: r.get("duration", ""), reverse=True)[:5]:
         print(result.get("duration"), result.get("testName")[:140])
-    starts = [int(ms) for output in root.findall(".//{*}StdOut")
+    starts = [int(ms) for output in outputs
               for ms in re.findall(r"JDT LS startup (\d+) ms", output.text or "")]
     if starts:
         print(f"Java model fixture: {len(starts)} JDT LS starts, {sum(starts)/1000:.1f}s total")
@@ -159,7 +220,11 @@ def main():
     parser.add_argument("--class", dest="names", action="append", default=[], help="include a test class")
     parser.add_argument("--force", action="store_true", help="run fast even after a matching full pass")
     parser.add_argument("--dry-run", action="store_true", help="print selection without building or testing")
+    parser.add_argument("--parallel", type=int, nargs="?", const=5, metavar="N",
+                        help="split a full run over N processes, with the Gradle and Java model tests in two more")
     args = parser.parse_args()
+    if args.parallel is not None and (args.mode != "full" or args.parallel < 1):
+        parser.error("--parallel takes a positive number and goes with full")
     os.chdir(ROOT)
     full = args.mode == "full"
     fast = args.mode == "fast"
@@ -177,11 +242,12 @@ def main():
         return
 
     RESULTS.mkdir(parents=True, exist_ok=True)
-    shared = Path(git("rev-parse", "--git-common-dir").strip()) / "wayfarer-full.lock"
+    common = Path(git("rev-parse", "--git-common-dir").strip())
+    shared, times = common / "wayfarer-full.lock", common / "wayfarer-test-seconds.json"
     with exclusive(RESULTS / "runner.lock"), exclusive(shared) if full else nullcontext():
         stamp = RESULTS / "full.pass"
         reuse = (args.mode == "fast" and not args.force and not names
-                 and stamp.is_file() and (RESULTS / "full.trx").is_file()
+                 and stamp.is_file() and any(RESULTS.glob("full*.trx"))
                  and 0 <= time.time() - stamp.stat().st_mtime < 3600)
         if not reuse:
             stamp.unlink(missing_ok=True)
@@ -196,13 +262,23 @@ def main():
             return
         stamp.unlink(missing_ok=True)
         trx = RESULTS / f"{args.mode}.trx"
-        trx.unlink(missing_ok=True)
+        for old in [trx, *(RESULTS.glob("full-part*.trx") if full else ())]:
+            old.unlink(missing_ok=True)
+        if args.parallel:
+            # Files named after a class that they hold; a part of a class in a file of its own is found by the last group.
+            picked = {name for name, body in test_sources() if re.search(rf"\bclass {name}\b", body)}
+            seconds = json.loads(times.read_text()) if times.is_file() else {}
+            groups = split(picked, seconds, args.parallel)
         started = time.monotonic()
-        result = subprocess.run(command + ["--results-directory", str(RESULTS), "--logger", f"trx;LogFileName={trx.name}"])
-        print(f"{args.mode} elapsed {time.monotonic()-started:.1f}s. Results in {trx}")
-        if result.returncode:
-            raise SystemExit(result.returncode)
-        verify(trx, names | {GUARD}, picked)
+        if args.parallel:
+            code, reports = run_parallel(command, groups, seconds, times)
+        else:
+            code, reports = subprocess.run(command + ["--results-directory", str(RESULTS),
+                                                      "--logger", f"trx;LogFileName={trx.name}"]).returncode, [trx]
+        print(f"{args.mode} elapsed {time.monotonic()-started:.1f}s. Results in {', '.join(map(str, reports))}")
+        if code:
+            raise SystemExit(code)
+        verify(reports, names | {GUARD}, picked)
         if full and fingerprint() + fingerprint(build=True) == key:
             stamp.write_text(key)
 

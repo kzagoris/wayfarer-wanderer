@@ -31,7 +31,7 @@ python3 tools/build-jvm-host.py --test
 
 - **Choose one check per step.** Use `affected` while editing. Inspect the selection and add missed classes with repeated `--class`. Use `fast` plus touched JVM/window classes at intermediate phase boundaries. Every mode includes `NoPassengerInUiTests`.
 - **Integrate once.** Parallel contributors run focused checks. The integrator runs `full` once on the combined build before pushing or finishing a multi-phase batch. A passing full run covers fast on the same inputs. Avoid concurrent full runs across worktrees. Honor explicit requests for separate runs or a specific finish state.
-- **One suite per computer.** Before a `full` run, or your own parallel processes, check that no other `WayfarerWanderer.Tests.exe` is running. `test.py` locks out only other `test.py full` runs. Parallel suites slow each other and cause false failures.
+- **One suite per computer.** Before a `full` run, or your own parallel processes, check that no other `WayfarerWanderer.Tests.exe` is running. `python3 tools/test.py full --parallel` is the faster way to run the full suite. Don't copy a private runner: the lock covers only `test.py full`. Parallel suites slow each other and cause false failures.
 - **Judge a failure under load once.** Rerun only the failed classes, alone. If they pass, look for them in `docs/todo.md` and add them if missing. Don't repeat the full suite for them.
 - **Zero-tolerance red-test rule:** If a test is red on `main`, fix it immediately (or `[Skip]` with a tracked `docs/todo.md` entry) before starting new features. Do not leave chronic failures for future sessions to re-diagnose.
 

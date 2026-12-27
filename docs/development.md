@@ -220,6 +220,7 @@ JDK for the build. The runner needs Python 3.10+ and Git.
 | Editing a feature | `python3 tools/test.py affected` |
 | Checking an intermediate phase | `python3 tools/test.py fast --class EditorWindowTests` |
 | Checking the integrated batch or preparing to push | `python3 tools/test.py full` |
+| The same, in several processes | `python3 tools/test.py full --parallel` |
 
 `affected` compares the working tree to the merge base with local `main` (override with `--base REF`).
 It includes branch commits, staged edits, unstaged edits and untracked files. It selects edited test classes
@@ -235,12 +236,16 @@ mark tests that start real builds or language servers with `[Trait("Category", "
 
 Parallel contributors run focused checks. The integrator runs `full` once after combining their changes.
 The runner refuses simultaneous full runs across linked worktrees and simultaneous runs in one checkout.
+`full --parallel [N]` holds the same lock. It splits the suite over N processes (5 unless given), with the classes that
+import with Gradle in one more and `JavaModelTests` in another. Add a new class that imports with Gradle to `GRADLE` in
+`tools/test.py`. It balances by the times of earlier runs, kept in `.git/wayfarer-test-seconds.json`, prints each failure,
+and fails if a test class did not run. Use it instead of a private copy of a parallel runner.
 Direct `dotnet test` commands bypass those locks. A full run always executes. For one hour a plain
 `fast` can reuse a successful full result in the same checkout when the source files, test output and
 selected tool environment still match. Use `fast --force` for an independent run or after changes to
 external tools, caches or services. A failed test run invalidates reuse.
 
-The latest results for each mode live in `artifacts/test-results/<mode>.trx`. The runner prints elapsed
+The latest results for each mode live in `artifacts/test-results/<mode>.trx`, a parallel run's in `full-part<N>.trx` and `.log`. The runner prints elapsed
 time and the five longest cases. Durations overlap where xUnit runs cases concurrently. Run
 `python3 tools/test_runner.py` to check the runner itself in disposable Git repositories.
 

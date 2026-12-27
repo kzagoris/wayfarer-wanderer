@@ -111,6 +111,47 @@ class RunnerTests(unittest.TestCase):
             with patch.dict(os.environ, WAYFARER_TEST_TIME_SCALE="9"):
                 self.assertNotIn("Covered", self.invoke("fast"))
 
+    def test_parallel_full_run_splits_once_shares_the_lock_and_names_what_did_not_run(self):
+        for name in ("NoPassengerInUi", "NewProject", "JavaModel", "Slow", "Quick"):
+            (self.project / f"{name}Tests.cs").write_text(f"class {name}Tests {{ [Fact] }}")
+        (self.project / "ViewsTests.cs").unlink()
+        (self.project / "HelperTests.cs").unlink()
+        commands, left_out, failing = [], set(), set()
+
+        def dotnet(command, **kwargs):
+            if command[1] != "test":
+                return subprocess.CompletedProcess(command, 0)
+            commands.append(command)
+            given = command[command.index("--filter") + 1]
+            names = {p.stem for p in self.project.glob("*Tests.cs")}
+            ran = {n for n in names if f"!~.{n}." not in given} if "!~" in given else {n for n in names if f"~.{n}." in given}
+            cases = "".join(f'<UnitTestResult testName="N.{n}.Case" duration="00:00:0{9 if n == "SlowTests" else 1}.0" '
+                            f'outcome="{"Failed" if n in failing else "Passed"}"/>' for n in sorted(ran - left_out))
+            (self.results / command[-1].split("=")[1]).write_text(
+                f'<TestRun><ResultSummary outcome="Completed"/>{cases}</TestRun>')
+            return subprocess.CompletedProcess(command, int(bool(ran & failing)))
+
+        with patch.object(subprocess, "run", dotnet), patch.dict(self.runner["main"].__globals__, git=lambda *a: (
+                ".git" if a[0] == "rev-parse" else "")):
+            self.invoke("full", "--parallel", "2")
+            filters = [c[c.index("--filter") + 1] for c in commands]
+            self.assertEqual(4, len(filters))
+            self.assertEqual(1, sum("~.NewProjectTests." in f and "!~" not in f for f in filters))
+            self.assertIn("Covered", self.invoke("fast"))
+            self.assertIn('"SlowTests": 9.0', Path(".git/wayfarer-test-seconds.json").read_text())
+            left_out.add("QuickTests")
+            with self.assertRaisesRegex(SystemExit, "QuickTests"):
+                self.invoke("full", "--parallel", "2")
+            left_out.clear()
+            failing.add("SlowTests")
+            with self.assertRaises(SystemExit):
+                self.invoke("full", "--parallel", "2")
+            self.assertFalse((self.results / "full.pass").exists())
+            with self.runner["exclusive"](Path(".git/wayfarer-full.lock")), self.assertRaisesRegex(SystemExit, "Cannot acquire"):
+                self.invoke("full", "--parallel")
+        with self.assertRaises(SystemExit), patch.object(sys, "stderr", StringIO()):
+            self.invoke("fast", "--parallel")
+
     def test_change_during_build_cannot_certify_stale_binary(self):
         def build(command, **kwargs):
             if command[1] == "build":
