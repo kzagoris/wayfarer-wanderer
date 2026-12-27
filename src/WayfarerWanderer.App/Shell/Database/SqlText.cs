@@ -554,15 +554,29 @@ public static class SqlText
         bool Rest(params string[] words) => tokens.Skip(1).All(t => words.Contains(t.Word));
         return tokens[0].Word switch
         {
-            "COMMIT" when Rest("WORK", "TRAN", "TRANSACTION") => SqlTransaction.Commit,
-            "END" when kind.Engine.EndCommits && Rest("WORK", "TRANSACTION") => SqlTransaction.Commit,
-            "ROLLBACK" when Rest("WORK", "TRAN", "TRANSACTION") => SqlTransaction.Rollback,
-            "ABORT" when kind.Engine.AbortRollsBack && Rest("WORK", "TRANSACTION") => SqlTransaction.Rollback,
+            // A chained end begins the next transaction, which a console in manual commit does with the next statement anyway.
+            "COMMIT" when Rest("WORK", "TRAN", "TRANSACTION", "AND", "NO", "CHAIN") => SqlTransaction.Commit,
+            "END" when kind.Engine.EndCommits && Rest("WORK", "TRANSACTION", "AND", "NO", "CHAIN") => SqlTransaction.Commit,
+            "ROLLBACK" when Rest("WORK", "TRAN", "TRANSACTION", "AND", "NO", "CHAIN") => SqlTransaction.Rollback,
+            "ABORT" when kind.Engine.AbortRollsBack && Rest("WORK", "TRANSACTION", "AND", "NO", "CHAIN") => SqlTransaction.Rollback,
             "START" when next == "TRANSACTION" => SqlTransaction.Begin,
             "BEGIN" when !kind.Engine.TransactSql || next is "TRAN" or "TRANSACTION" => SqlTransaction.Begin,
             _ => null,
         };
     }
+
+    /// <summary>Whether a run may commit the transaction it stands in without saying so, where its database commits with a change
+    /// of schema: every one but a plain read or change of rows, or a savepoint, as LOCK TABLES and a routine called may too.</summary>
+    public static bool MayCommit(string run, DatabaseKind kind) => kind.Engine.SchemaChangesCommit && EffectOf(run, kind) != SqlEffect.Reads
+        && Tokens(run, kind) is not [{ Quoted: false, Word: "INSERT" or "UPDATE" or "DELETE" or "REPLACE" or "SAVEPOINT" or "RELEASE" }, ..];
+
+    /// <summary>Whether a COMMIT stands among the statements of a SQL Server batch, which its server runs in one go.</summary>
+    public static bool HoldsCommit(string run, DatabaseKind kind) => kind.Engine.TransactSql && Tokens(run, kind).Any(t => t is { Quoted: false, Word: "COMMIT" });
+
+    /// <summary>Whether a run prepares PostgreSQL's transaction for a COMMIT PREPARED elsewhere, which leaves none open. It is no
+    /// <see cref="TransactionOf"/>, as a console sends it as written: a COMMIT in its place would write for good.</summary>
+    public static bool Prepares(string run, DatabaseKind kind) => kind.Engine.SpeaksPostgres
+        && Tokens(run, kind) is [{ Quoted: false, Word: "PREPARE" }, { Quoted: false, Word: "TRANSACTION" }, ..];
 
     /// <summary>Whether a run's quotes, comments and numbers are surely read here as its server reads them, so that none hides a
     /// statement: each quote and comment closed, no comment in another or ended by a lone '\r', nothing run by some versions only,

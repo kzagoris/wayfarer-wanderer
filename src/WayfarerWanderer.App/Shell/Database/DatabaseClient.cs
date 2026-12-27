@@ -422,9 +422,10 @@ internal static partial class DatabaseClient
 
     /// <summary>Runs each of <paramref name="runs"/> in turn on a connection held open, in its <paramref name="transaction"/>
     /// where it has one, as <see cref="RunAsync"/> does; false where one failed. Where a run goes <paramref name="alone"/>, its
-    /// text is sent as one statement, which no driver parts and whose server refuses a second in it.</summary>
+    /// text is sent as one statement, which no driver parts and whose server refuses a second in it; where a console
+    /// <paramref name="held"/> the connection, each runs in the transaction open then.</summary>
     internal static async Task<bool> RunOnAsync(DatabaseSource source, DbConnection connection, DbTransaction? transaction, IReadOnlyList<string> runs, int limit,
-        Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values = null, bool alone = false)
+        Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values = null, bool alone = false, SqlSession? held = null)
     {
         // A read-only connection's text was read as reading in MySQL's usual mode, which its session must then be in.
         if (source is { Engine: SqlEngine { HasSqlModes: true }, Mark: DatabaseMark.ReadOnly } && runs.FirstOrDefault(run => !SqlText.ReadSurely(run, source.Kind)) is { } unsure
@@ -437,6 +438,7 @@ internal static partial class DatabaseClient
         for (int at = 0; at < runs.Count; at++)
         {
             string run = runs[at];
+            bool ran = false;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             List<DatabaseRows> sets = [];
             try
@@ -456,6 +458,7 @@ internal static partial class DatabaseClient
                 }
                 await using DbCommand command = connection.CreateCommand();
                 command.CommandText = InFolder(source, values is null ? run : Bind(command, run, parameters[at], values, source.Kind));
+                PostgresValues.AskText(command);
                 command.Transaction = transaction;
                 command.CommandTimeout = 0;
                 await using DbBatch? single = alone && connection is NpgsqlConnection ? connection.CreateBatch() : null;
@@ -463,6 +466,7 @@ internal static partial class DatabaseClient
                 {
                     DbBatchCommand only = single.CreateBatchCommand();
                     only.CommandText = command.CommandText;
+                    PostgresValues.AskText(single);
                     single.BatchCommands.Add(only);
                     single.Timeout = 0;
                 }
@@ -499,6 +503,7 @@ internal static partial class DatabaseClient
                 }
                 finally
                 {
+                ran = true;
                     await LetGoAsync(reader, cut);
                 }
                 told(new SqlResult(run, sets, affected, null, System.Diagnostics.Stopwatch.GetElapsedTime(began)));
@@ -507,6 +512,13 @@ internal static partial class DatabaseClient
             {
                 // A value its driver cannot read fails its statement, as its database's own refusal does.
                 told(new SqlResult(run, sets, -1, DatabaseController.Failure(failed, source), System.Diagnostics.Stopwatch.GetElapsedTime(began)));
+            finally
+            {
+                if (held is not null)
+                {
+                    await held.SettleAsync(run, ran);
+                }
+            }
                 return false;
             }
         }
@@ -586,6 +598,7 @@ internal static partial class DatabaseClient
         List<string> notices = [];
         await source.Sql.PlanningAsync(connection, notices, cancel);
         string asked = source.Sql.PlanAsked(statement);
+        PostgresValues.AskText(command);
         await using DbCommand command = connection.CreateCommand();
         command.CommandTimeout = 60;
         command.CommandText = InFolder(source, values is null ? asked : Bind(command, asked, SqlParameters.Of([asked], source.Kind)[0], values, source.Kind));
@@ -604,8 +617,9 @@ internal static partial class DatabaseClient
     /// <summary>Writes a table's changes in one transaction: each row deleted or changed found by its primary key, locked,
     /// and refused where it no longer holds what was read (deleted or changed elsewhere since), then each row added; nothing
     /// is written unless all of it is. The text written in a cell is read by the server as it reads a value of its column's
-    /// type, or converted to the type its column was read as.</summary>
-    internal static async Task SubmitAsync(DatabaseSource source, DatabaseSchema schema, DatabaseRows page, PendingEdits edits, CancellationToken cancel)
+    /// type, or converted to the type its column was read as; a moment of no offset is one of <paramref name="zone"/>'s, the
+    /// machine's own unless given.</summary>
+    internal static async Task SubmitAsync(DatabaseSource source, DatabaseSchema schema, DatabaseRows page, PendingEdits edits, CancellationToken cancel, TimeZoneInfo? zone = null)
     {
         if (source.Engine.Store is { Submit: { } submit })
         {
@@ -630,12 +644,12 @@ internal static partial class DatabaseClient
         foreach ((RowKey key, ChangedRow changed) in edits.Changed)
         {
             await HeldAsync(key, changed.Read);
-            (string Column, object? Read, string? Text)[] set = [.. changed.Written.OrderBy(w => w.Key).Select(w => (columns[w.Key], changed.Read[w.Key], w.Value))];
+            (string Column, object? Read, string? Text)[] set = [.. changed.Written.OrderBy(w => w.Key).Select(w => (columns[w.Key], changed.Read[w.Key], Sent(w.Key, w.Value)))];
             await WriteAsync($"UPDATE {table} SET {string.Join(", ", set.Select((c, i) => string.Create(CultureInfo.InvariantCulture, $"{Quote(source.Kind, c.Column)}=@v{i}")))} WHERE {Where(keys)}", key, set);
         }
         foreach (AddedRow added in edits.Added)
         {
-            (string Column, object? Read, string? Text)[] given = [.. added.Written.OrderBy(w => w.Key).Select(w => (columns[w.Key], Like(w.Key), w.Value))];
+            (string Column, object? Read, string? Text)[] given = [.. added.Written.OrderBy(w => w.Key).Select(w => (columns[w.Key], Like(w.Key), Sent(w.Key, w.Value)))];
             await using DbCommand command = Command(given.Length == 0
                 ? source.Sql.InsertDefaults(table)
                 : $"INSERT INTO {table} ({string.Join(", ", given.Select(g => Quote(source.Kind, g.Column)))}) VALUES ({string.Join(", ", given.Select((_, i) => string.Create(CultureInfo.InvariantCulture, $"@v{i}")))})");
@@ -663,7 +677,15 @@ internal static partial class DatabaseClient
         {
             for (int i = 0; i < key.Values.Length; i++)
             {
-                Add(command, string.Create(CultureInfo.InvariantCulture, $"@k{i}"), key.Values[i]);
+                string name = string.Create(CultureInfo.InvariantCulture, $"@k{i}");
+                if (command is NpgsqlCommand)
+                {
+                    command.Parameters.Add(PostgresValues.Literal(name, key.Values[i]));
+                }
+                else
+                {
+                    Add(command, name, key.Values[i]);
+                }
             }
         }
 
@@ -672,6 +694,7 @@ internal static partial class DatabaseClient
         {
             string locked = source.Sql.Locked(table, Where(keys));
             await using DbCommand command = Command(locked);
+            PostgresValues.AskText(command);
             Keyed(command, key);
             Place(command);
             DatabaseRows now;
@@ -709,6 +732,10 @@ internal static partial class DatabaseClient
         }
 
         // A value of the column as read on the page, whose type a new row's text is converted to.
+        // The text written, a moment's in PostgreSQL with the offset it was meant in, as the server's time zone is another.
+        string? Sent(int column, string? text) => text is not null && source.Engine.SpeaksPostgres && column < page.Types.Length && PostgresValues.IsMoment(page.Types[column])
+            ? PostgresValues.Moment(text, zone ?? TimeZoneInfo.Local) : text;
+
         object? Like(int column) => page.Rows.Select(r => r[column]).FirstOrDefault(v => v is not null);
 
         void Written(DbCommand command, string name, object? like, string? text)
@@ -743,6 +770,7 @@ internal static partial class DatabaseClient
         int seconds = 30)
     {
         await using DbCommand command = connection.CreateCommand();
+        PostgresValues.AskText(command);
         command.CommandText = sql;
         command.CommandTimeout = seconds;
         foreach ((string name, object? value) in parameters)
@@ -873,6 +901,10 @@ internal static partial class DatabaseClient
         if (reader is SqlDataReader sql && SqlServerClrTypes.Of(reader.GetDataTypeName(column)) is { } kind)
         {
             byte[] bytes = sql.GetSqlBytes(column).Value;
+        if (reader is NpgsqlDataReader && reader.GetFieldType(column) == typeof(string))
+        {
+            return PostgresValues.Read(reader.GetDataTypeName(column), reader.GetString(column));
+        }
             return SqlServerClrTypes.Text(kind, bytes) ?? (object)bytes;
         }
         object value;

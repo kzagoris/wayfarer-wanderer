@@ -39,6 +39,26 @@ public abstract partial class NpgsqlEngine
         return connection;
     }
 
+    /// <summary>A server before PostgreSQL 12 rounds the text of its floating-point numbers unless told otherwise, and results
+    /// are read as their text (<see cref="PostgresValues"/>).</summary>
+    internal override async Task OpenedAsync(DbConnection connection, SqlOpening opening, CancellationToken cancel)
+    {
+        if (connection is not NpgsqlConnection { PostgreSqlVersion.Major: < 12 and int major })
+        {
+            return;
+        }
+        try
+        {
+            await using DbCommand command = connection.CreateCommand();
+            command.CommandText = major >= 9 ? "SET extra_float_digits=3" : "SET extra_float_digits=2";
+            await command.ExecuteNonQueryAsync(cancel);
+        }
+        catch (PostgresException refused)
+        {
+            IdeLog.Write(IdeLog.Ide, $"Database: the server keeps how it rounds numbers: {refused.MessageText}");
+        }
+    }
+
     /// <summary>A connection by Npgsql's builder, a read-only one's held read-only where the server can hold it so.</summary>
     protected abstract NpgsqlConnection Connect(NpgsqlConnectionStringBuilder connection, bool readOnly);
 

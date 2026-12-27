@@ -332,6 +332,7 @@ public static class RowImport
             await using DbCommand command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = $"SELECT {columns} FROM {table} WHERE 1=0";
+            PostgresValues.AskText(command);
             await using DbDataReader reader = await command.ExecuteReaderAsync(cancel);
             string[] names = DatabaseClient.Types(reader);
             return [.. Enumerable.Range(0, reader.FieldCount).Select(i => (reader.GetFieldType(i), names[i]))];

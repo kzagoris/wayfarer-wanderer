@@ -69,6 +69,10 @@ public abstract partial class DatabaseEngine
     /// <summary>Whether a CREATE TABLE commits the transaction it stands in.</summary>
     public virtual bool SchemaChangesCommit => false;
 
+    /// <summary>The query that answers NULL once no transaction is open, for a database whose changes of schema commit and which
+    /// has no savepoints to tell it by; null where it has.</summary>
+    public virtual string? OpenTransactionQuery => null;
+
     /// <summary>The .NET type an imported value is given as for a column read as <paramref name="type"/>, named <paramref name="name"/>.</summary>
     public virtual Type ImportedAs(Type type, string name) => type;
 

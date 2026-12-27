@@ -42,6 +42,23 @@ internal static class DatabaseText
     public static string RolledBack(long statements, long rows) =>
         $"Rolled back: {Plural.Of(statements, "statement")}, {Plural.Of(rows, "row")} changed.";
 
+    /// <summary>A console's run in manual commit, then how many of its statements are in no transaction any more and what
+    /// ended it: the run's own COMMIT or ROLLBACK, a change of schema, PostgreSQL's PREPARE TRANSACTION, the database undoing
+    /// them all as a statement failed, or something not known.</summary>
+    public static string EndedInRun(string said, string by, long statements, string database)
+    {
+        string held = Plural.Of(statements, "statement");
+        return $"{said} · " + by switch
+        {
+            "commit" => $"{held} committed by the script",
+            "rollback" => $"{held} rolled back by the script",
+            "schema" => $"{held} committed: {database} commits with a change of schema, which can't be taken back",
+            "prepare" => $"{held} prepared, waiting for COMMIT PREPARED",
+            "undone" => $"{database} rolled back {held}",
+            _ => $"the transaction of {held} ended by itself",
+        };
+    }
+
     /// <summary>A connection's password kept only until Wayfarer ends, as the system's credential store refused it.</summary>
     public static string SecretsRefused(string connection) =>
         $"{connection}'s secrets are kept for this session alone: the system's credential store refused them, so give them again after Wayfarer restarts";

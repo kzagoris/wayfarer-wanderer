@@ -122,6 +122,7 @@ public sealed class RowExport
         {
             await using DbCommand command = connection.CreateCommand();
             command.CommandTimeout = 0;
+            PostgresValues.AskText(command);
             command.CommandText = source.Values is { } asked ? DatabaseClient.Bind(command, source.Sql, SqlParameters.Of([source.Sql], kind)[0], asked, kind) : source.Sql;
             foreach ((string name, object? value) in source.Parameters)
             {

@@ -255,7 +255,7 @@ public static class SqlPlans
             }
             open.Add(made.Count - 1);
         }
-        return made.Count == 0 ? new PlanStep("query plan", [], null, null, []) : Step(0);
+        return made.Count == 0 ? new PlanStep(Whole, [], null, null, []) : Step(0);
 
         PlanStep Step(int at) => new(made[at].Operation, PlanPart.Of(new PlanPart(PlanPartKind.Written, string.Join("; ", made[at].Detail))), made[at].Cost,
             made[at].Rows, [.. made[at].Steps.Select(Step)]);
@@ -264,7 +264,7 @@ public static class SqlPlans
     /// <summary>SQLite's plan: its rows' details, each under the row its parent names.</summary>
     public static PlanStep FromSqlite(IReadOnlyList<(long Id, long Parent, string Detail)> rows)
     {
-        return new PlanStep("query plan", [], null, null, Under(0));
+        return new PlanStep(Whole, [], null, null, Under(0));
 
         List<PlanStep> Under(long parent) => [.. rows.Where(r => r.Parent == parent && r.Id != parent).Select(r => new PlanStep(r.Detail, [], null, null, Under(r.Id)))];
     }
@@ -275,7 +275,7 @@ public static class SqlPlans
     {
         using JsonDocument read = JsonDocument.Parse(json);
         JsonElement[] roots = read.RootElement.ValueKind == JsonValueKind.Array ? [.. read.RootElement.EnumerateArray()] : [read.RootElement];
-        return roots.Length == 1 ? DuckDb(roots[0]) : new PlanStep("query plan", [], null, null, [.. roots.Select(DuckDb)]);
+        return roots.Length == 1 ? DuckDb(roots[0]) : new PlanStep(Whole, [], null, null, [.. roots.Select(DuckDb)]);
 
         static PlanStep DuckDb(JsonElement step)
         {
@@ -307,7 +307,7 @@ public static class SqlPlans
                     Text(operation, "operation"), detail, Number(operation, "rows"), parents));
             }
         }
-        return new PlanStep("query plan", [], null, null, Under(null));
+        return new PlanStep(Whole, [], null, null, Under(null));
 
         List<PlanStep> Under(long? parent) => [.. operations.Where(o => parent is { } p ? o.Parents.Contains(p) : o.Parents.Length == 0)
             .Select(o => new PlanStep(o.Operation, PlanPart.Of(new PlanPart(PlanPartKind.Written, o.Detail)), null, o.Rows, Under(o.Id)))];
@@ -315,6 +315,12 @@ public static class SqlPlans
 
     /// <summary>The step that costs the most alone, where the plan says costs; null where it says none.</summary>
     public static PlanStep? Costliest(PlanStep plan) => Each(plan).Where(s => s.Own is not null).MaxBy(s => s.Own);
+
+    /// <summary>The root a plan is given where its database names none: a plan of several steps under it, no step itself.</summary>
+    private const string Whole = "query plan";
+
+    /// <summary>How many steps the database itself takes: a root made to hold them, or MySQL's block of a whole query, is none.</summary>
+    public static int Count(PlanStep plan) => Each(plan).Count() - (plan.Operation is Whole or "query block" ? 1 : 0);
 
     /// <summary>Every step of a plan, each before those under it.</summary>
     public static IEnumerable<PlanStep> Each(PlanStep plan) => [plan, .. plan.Steps.SelectMany(Each)];

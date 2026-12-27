@@ -268,6 +268,29 @@ public static class Refusals
     public static string NotTrueOrFalse(string text) =>
         $"'{text}' is neither true nor false";
 
+    /// <summary>A commit asked of a transaction a statement had failed, which PostgreSQL rolls back instead.</summary>
+    public static string TransactionRolledBack(string database, long statements) =>
+        $"Not committed: a statement had failed, so {database} rolled the transaction back"
+        + (statements == 0 ? "" : $", {Plural.Of(statements, "statement")} before it included");
+
+    /// <summary>A commit asked once the connection was lost.</summary>
+    public const string CommitNotSent = "Not committed: the connection was lost before the commit was sent, so the database rolls the transaction back";
+
+    /// <summary>A connection lost, or its wait ended, between a commit and its answer.</summary>
+    public const string CommitUnknown = "The connection was lost while committing, so it is not known whether the changes were saved: check the data before running them again";
+
+    /// <summary>A date and time written with no offset in a form that could be read in more than one way.</summary>
+    public static string MomentNotRead(string text) =>
+        $"'{text}' was not saved: write the date and time as 2026-03-29 14:30, or with its offset as 2026-03-29 14:30+02:00";
+
+    /// <summary>A time the clocks pass over as they go forward.</summary>
+    public static string MomentSkipped(string text, string zone) =>
+        $"'{text}' was not saved: the clocks skip this time in {zone}. Write another time, or add its offset";
+
+    /// <summary>A time the clocks show twice as they go back.</summary>
+    public static string MomentTwice(string text, string zone, IReadOnlyList<string> offsets) =>
+        $"'{text}' was not saved: the clocks show this time twice in {zone}. Add the offset you mean: {string.Join(" or ", offsets)}";
+
     /// <summary>A connection through an SSH tunnel with no bastion, or no user on it, named.</summary>
     public const string NoSshHost = "Name the SSH host and its user";
 
@@ -458,29 +481,6 @@ public static class Refusals
     public static string SshHostKeyUnknown(string host) =>
         $"{host}'s SSH host key is not trusted yet: edit the connection to see and trust it";
 
-    /// <summary>A connection's SSH tunnel that could not be opened.</summary>
-    public static string SshUnreachable(string host, string why) =>
-        $"The SSH tunnel through {host} could not be opened: {why}";
-
-    /// <summary>Copy as SQL Inserts of cells that are no database's (a CSV file's), whose table and SQL none says.</summary>
-    public const string NoInsertTable = "Only a database's rows are copied as SQL inserts";
-
-    /// <summary>Stop Database Operation with none running.</summary>
-    public const string NoDatabaseOperation = "No database operation is running";
-
-    /// <summary>A database action with none of the explorer's connections chosen.</summary>
-    public const string NoDatabaseConnection = "Choose a database connection first";
-
-    /// <summary>Open Table Data with no table or view chosen in DB Deck, the databases' tool window.</summary>
-    public const string NoDatabaseTable = "Choose a table or view first";
-
-    /// <summary>Copy Schema Diagram as Mermaid asked where no schema's diagram is the editor shown.</summary>
-    public const string NoSchemaDiagram = "No schema's diagram is shown: Show Schema Diagram draws one";
-
-    /// <summary>Run Statement with no SQL file shown.</summary>
-    public const string NoSqlFile = "Open a SQL file or console first";
-
-    /// <summary>Query History, Explain Plan or a console's own action with no console of a connection shown.</summary>
     /// <summary>A tunnel's host that would open no way to the database's server, by RFC 4254's reason.</summary>
     public static string SshForwardRefused(string host, string server, uint reason, string said)
     {
@@ -506,6 +506,29 @@ public static class Refusals
     public static string SshAsksOther(string prompt) =>
         $"the server asks \"{prompt}\", which is not a password prompt, so nothing was sent: only a password or a key can sign in here";
 
+    /// <summary>A connection's SSH tunnel that could not be opened.</summary>
+    public static string SshUnreachable(string host, string why) =>
+        $"The SSH tunnel through {host} could not be opened: {why}";
+
+    /// <summary>Copy as SQL Inserts of cells that are no database's (a CSV file's), whose table and SQL none says.</summary>
+    public const string NoInsertTable = "Only a database's rows are copied as SQL inserts";
+
+    /// <summary>Stop Database Operation with none running.</summary>
+    public const string NoDatabaseOperation = "No database operation is running";
+
+    /// <summary>A database action with none of the explorer's connections chosen.</summary>
+    public const string NoDatabaseConnection = "Choose a database connection first";
+
+    /// <summary>Open Table Data with no table or view chosen in DB Deck, the databases' tool window.</summary>
+    public const string NoDatabaseTable = "Choose a table or view first";
+
+    /// <summary>Copy Schema Diagram as Mermaid asked where no schema's diagram is the editor shown.</summary>
+    public const string NoSchemaDiagram = "No schema's diagram is shown: Show Schema Diagram draws one";
+
+    /// <summary>Run Statement with no SQL file shown.</summary>
+    public const string NoSqlFile = "Open a SQL file or console first";
+
+    /// <summary>Query History, Explain Plan or a console's own action with no console of a connection shown.</summary>
     public const string NoSqlConsole = "Open a query console of a connection first";
 
     /// <summary>Stop Statement with none running in the file shown.</summary>

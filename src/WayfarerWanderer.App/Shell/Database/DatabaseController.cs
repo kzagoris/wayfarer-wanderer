@@ -498,7 +498,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
                 if (console.Manual)
                 {
                     // A session held reached its connection as it was: once its transaction ends, one edited since is opened anew.
-                    if (console.Session is { } held && (held.Source.Id != source.Id || !held.InTransaction && !held.Source.OpensAs(source)))
+                    if (console.Session is { } held && (held.Broken && !held.InTransaction || held.Source.Id != source.Id || !held.InTransaction && !held.Source.OpensAs(source)))
                     {
                         LetGo(console);
                     }
@@ -510,10 +510,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
                     await BackgroundWork.Run(() => DatabaseClient.RunAsync(source, runs, SqlConsole.RowLimit, told, stop, values), stop);
                 }
                 string said = SqlConsole.Summary(results, System.Diagnostics.Stopwatch.GetElapsedTime(began));
-                if (console.Session is { InTransaction: true } open)
-                {
-                    said = $"{said} · transaction open: {Plural.Of(open.Statements, "statement")}, {Plural.Of(open.Changed, "row")} changed";
-                }
+                said = console.Session?.Said(said) ?? said;
                 return (results is not [.., { Error: not null }], said);
             },
             said =>
@@ -541,7 +538,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
             {
                 plan = await BackgroundWork.Run(() => DatabaseClient.ExplainAsync(source, statement, values, stop), stop);
                 PlanStep? costliest = SqlPlans.Costliest(plan);
-                int steps = SqlPlans.Each(plan).Count() - 1;
+                int steps = SqlPlans.Count(plan);
                 return (true, costliest is null ? $"Plan of {Plural.Of(steps, "step")}, its costs not given" : $"Plan of {Plural.Of(steps, "step")}, the costliest {costliest.Operation}");
             },
             said => console.Explained(statement, plan, said));
@@ -811,7 +808,8 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     }
 
     /// <summary>Commits a console's open transaction, or rolls it back, under a <see cref="Working"/> of its own: true once it
-    /// ended as asked (or none was open), false where it failed (its connection let go, the failure said) or could not begin.</summary>
+    /// ended as asked (or none was open), false where it was rolled back in a commit's place, failed (its connection let go, the
+    /// failure said) or could not begin.</summary>
     public async Task<bool> EndTransactionAsync(SqlConsole console, bool commit)
     {
         UiThread.Check();
@@ -832,10 +830,10 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
         {
             int statements = session.Statements;
             int changed = session.Changed;
-            await BackgroundWork.Run(() => session.EndAsync(commit, lifetime.Token), lifetime.Token);
-            said = (commit ? (Func<long, long, string>)DatabaseText.Committed : DatabaseText.RolledBack)(statements, changed);
-            working.Tell(true, said);
-            ended = true;
+            ended = await BackgroundWork.Run(() => session.EndAsync(commit, lifetime.Token), lifetime.Token);
+            said = !ended ? Refusals.TransactionRolledBack(session.Source.Engine.Title, statements)
+                : (commit ? (Func<long, long, string>)DatabaseText.Committed : DatabaseText.RolledBack)(statements, changed);
+            working.Tell(ended, said);
         }
         catch (Exception error) when (error is DbException or InvalidOperationException or IOException or OperationCanceledException or TimeoutException
             or System.Net.Sockets.SocketException)
