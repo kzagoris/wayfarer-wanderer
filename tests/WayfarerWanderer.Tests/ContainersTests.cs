@@ -17,7 +17,6 @@ using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Containers;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm;
-using ContainerSecrets = WayfarerWanderer.App.Shell.Containers.ContainerSecrets;
 
 namespace WayfarerWanderer.Tests;
 
@@ -471,6 +470,60 @@ public sealed class ContainersTests : IDisposable
         Assert.DoesNotContain("abcdef123456", logged, StringComparison.Ordinal);
     }
 
+    [AvaloniaFact]
+    public async Task StatsSayWhichStoppedContainerIsNotRunning()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            // The first chosen, with no stream before it; then another, with none between them.
+            ContainersView view = await ShowAsync(window);
+            Assert.True(view.Choose(r => r.Label == "db"));
+            view.ShowTab(ContainersView.StatsTab);
+            Settle(window);
+            Assert.Equal("shop-db-1 is not running", view.Stats.Said);
+            Assert.True(view.Choose(r => r.Label == "solo"));
+            view.ShowTab(ContainersView.StatsTab);
+            Settle(window);
+            Assert.Equal("solo is not running", view.Stats.Said);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Theory]
+    [InlineData("running", "unhealthy")]
+    [InlineData("paused", "unhealthy")]
+    [InlineData("exited", null)]
+    [InlineData("created", null)]
+    [InlineData("dead", null)]
+    public void AContainerThatEndedHasNoHealth(string state, string? health)
+    {
+        using JsonDocument listed = JsonDocument.Parse($$"""{"ID":"eeeeeeeeeeee","Names":"job","Image":"alpine","State":"{{state}}","Status":"","HealthStatus":"unhealthy"}""");
+        Assert.Equal(health, ContainerInfo.Read(listed.RootElement).Health);
+        using JsonDocument inspected = JsonDocument.Parse($$"""{"Id":"eeeeeeeeeeee","State":{"Health":{"Status":"unhealthy","FailingStreak":3},"Status":"{{state}}"} }""");
+        Assert.Equal(health, ContainerDetails.Read(inspected.RootElement).Health);
+    }
+
+    [Fact]
+    public void AMessageNamesTheCliThatRan()
+    {
+        Assert.Equal("docker stop web", docker.Engine.Words(["stop", "web"]));
+        Assert.Equal("wslc exec web \"ls /\"", new ContainerEngine(Path.Combine(root, "wslc.exe")).Words(["exec", "web", "ls /"]));
+    }
+
+    [Fact]
+    public void APasswordTypedForADatabaseIsMaskedInWhatContainersSay()
+    {
+        string typed = $"orchard{Guid.NewGuid():N}";
+        ContainerSecrets.Mark(typed);
+        Assert.DoesNotContain(typed, ContainerSecrets.InOutput($"login as app with {typed} refused"), StringComparison.Ordinal);
+        Assert.DoesNotContain(typed, ContainerSecrets.EndOf($"trying {typed}\n", 1000).Shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(typed, ContainerSecrets.CommandLine(docker.Engine.Command(["exec", "solo", "psql", typed])), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ASecretIsMaskedWhateverStandsBeforeIt()
     {
@@ -502,10 +555,14 @@ public sealed class ContainersTests : IDisposable
         // Read whole, a line like either took hours: the masks' time grows with the square of its length.
         foreach (string hostile in (string[])["a" + new string(' ', 1_000_000) + ":-", string.Concat(Enumerable.Repeat("a-", 500_000)) + "="])
         {
-            Assert.InRange(ContainerSecrets.InSaid(hostile).Length, 1, 10_000);
+            Assert.InRange(ContainerSecrets.InOutput(hostile).Length, 1, 10_000);
             Assert.InRange(ContainerSecrets.InValue(hostile).Length, 1, 10_000);
             Assert.InRange(ContainerSecrets.EndOf(hostile, 30_000).Shown.Length, 1, 10_000);
         }
+
+        // What a person edits or copies, such as a table's cell, is never cut.
+        string cell = new('x', 100_000);
+        Assert.Equal(cell, ContainerSecrets.InSaid(cell));
 
         // A secret the cut goes through is not shown in part, wherever it begins.
         string secret = string.Concat(Enumerable.Repeat("hunter22 ", 400));
@@ -514,7 +571,7 @@ public sealed class ContainersTests : IDisposable
             string at = new('.', before), after = new('.', 9000);
             Assert.All([$"{{\"at\":\"{at}\",\"password\":\"{secret}\",\"after\":\"{after}\"}}", $"{{'at':'{at}','password':'{secret}','after':'{after}'}}",
                 $"at={at} PASSWORD='{secret}' after={after}", $"at={at} PASSWORD=\"{secret}\" after={after}", $"run {at} --password '{secret}' {after}"],
-                line => Assert.DoesNotContain("hunter", ContainerSecrets.InSaid(line), StringComparison.Ordinal));
+                line => Assert.DoesNotContain("hunter", ContainerSecrets.InOutput(line), StringComparison.Ordinal));
         }
 
         // The end of a long log is kept, from the start of a line, its secrets masked, and what is left out is counted.

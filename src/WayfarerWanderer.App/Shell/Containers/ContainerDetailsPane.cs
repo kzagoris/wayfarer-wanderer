@@ -118,7 +118,7 @@ public sealed record ContainerDetails
             Image = JsonMembers.Scalar(config, "Image") ?? string.Empty,
             State = status,
             Started = status is ContainerStates.Running or ContainerStates.Paused or ContainerStates.Restarting ? Time(JsonMembers.Scalar(state, "StartedAt")) : null,
-            Health = JsonMembers.Scalar(health, "Status") is { Length: > 0 } now && now != "none" ? now : null,
+            Health = JsonMembers.Scalar(health, "Status") is { Length: > 0 } now && now != "none" && ContainerStates.HasHealth(status) ? now : null,
             FailingStreak = int.TryParse(JsonMembers.Scalar(health, "FailingStreak"), CultureInfo.InvariantCulture, out int streak) ? streak : 0,
             // ["CMD", words…] runs the words, ["CMD-SHELL", line] the line in the image's shell, ["NONE"] none.
             HealthCheck = test is ["CMD-SHELL", var line] ? line : test is ["CMD", .. var words] ? string.Join(' ', words) : null,

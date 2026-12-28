@@ -498,7 +498,7 @@ public sealed class ContainersView : DockPanel
                     return ContainerFailure.Why(failed);
                 }
             });
-            string said = problem is null ? $"{ContainerEngine.Words(words)}: done" : $"{ContainerEngine.Words(words)} failed: {problem}";
+            string said = problem is null ? $"{engine.Words(words)}: done" : $"{engine.Words(words)} failed: {problem}";
             parts.Say(said);
             working.Tell(problem is null, said);
             if (shown)

@@ -97,7 +97,8 @@ public sealed class ContainerStatsPane : DockPanel
         UiThread.Check();
         string[] running = row is null ? [] : [.. row.Containers.Where(c => c.IsRunning).Select(c => c.Id)];
         string? next = running.Length == 0 ? null : string.Join(',', running);
-        if (next == key && (next is null || forking || streaming is { } stream && DotnetProcesses.Runs(stream)))
+        // One that streams already goes on; with nothing to stream, what is said is still this row's to say.
+        if (next is not null && next == key && (forking || streaming is { } stream && DotnetProcesses.Runs(stream)))
         {
             return;
         }
@@ -194,7 +195,7 @@ public sealed class ContainerStatsPane : DockPanel
                 }
                 // What it said last, unless something it left holds its errors open.
                 string? said = await Task.WhenAny(errors, Task.Delay(TimeSpan.FromSeconds(2))) == errors ? last : null;
-                string why = said is null ? $"docker stats ended with {ExitCodes.Words(process.ExitCode).Shown}" : $"docker stats ended: {ContainerSecrets.InSaid(said)}";
+                string why = said is null ? $"{engine().Program} stats ended with {ExitCodes.Words(process.ExitCode).Shown}" : $"{engine().Program} stats ended: {ContainerSecrets.InOutput(said)}";
                 UiThread.Post(() => Ended(process, why));
             }
             catch (Exception ended) when (ended is IOException or ObjectDisposedException or InvalidOperationException)

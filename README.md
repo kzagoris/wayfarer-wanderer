@@ -358,9 +358,7 @@ The files next to a JVM project's code open coloured: Flyway and Liquibase `.sql
 Containerfiles. **Comment with Line Comment** and **Comment with Block Comment** use each language's own marks, and Markdown's
 fenced blocks in these languages are coloured as well. No language server reads these files, so they do not
 fold and have no navigation. SQL files get completion and **Reformat Code** from DB Deck, and error marks once they run
-against an open connection. The others are coloured only.
-fenced blocks in these languages are coloured as well. No language server reads these files, so there is no completion or
-navigation in them, and they do not fold. Dockerfiles are checked by your container engine, as described below.
+against an open connection. Dockerfiles are checked by your container engine, as described below. The others are coloured only.
 
 ### Containers
 
@@ -454,8 +452,6 @@ the window.
   `find_symbol`, `outline`, `symbol_info`, `diagnostics`), refactoring (`rename`, `refactor`, `format`,
   `code_actions`), Maven/Gradle builds, JUnit runs, JDWP debugging (launching via `debug_start` or attaching to
   an existing JVM via `debug_attach`), Compose Hot Reload, Maven Central search and dependency edits, read-only database queries, JDK and
-  Project Structure management, Git, terminal commands, and UI inspection (`app_*`) for Wayfarer's own windows
-  an existing JVM via `debug_attach`), Compose Hot Reload, Maven Central search and dependency edits, JDK and
   Project Structure management, Git, terminal commands, containers (`containers`, `container_exec`, `container_action`), and UI inspection (`app_*`) for Wayfarer's own windows
   (`app: "ide"`) and launched Java 17+ Swing or JavaFX applications (`app: "run"` for direct and default Gradle
   runs without a custom build task, and `app: "debug"` for debugger launches started by Wayfarer; external JDWP

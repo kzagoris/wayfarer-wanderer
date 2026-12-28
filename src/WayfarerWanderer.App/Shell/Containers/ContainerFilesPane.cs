@@ -256,7 +256,7 @@ public sealed class ContainerFilesPane : DockPanel
                     // The archive's end, which docker cp waits to write before it ends.
                     await archive.CopyToAsync(Stream.Null, limit.Token);
                     await process.WaitForExitAsync(limit.Token);
-                    return process.ExitCode != 0 ? Said(await errors) : written is null ? null : $"{path} is not a file";
+                    return process.ExitCode != 0 ? Said(docker, await errors) : written is null ? null : $"{path} is not a file";
                 }
                 // Refused at its header: nothing more of it is read.
                 ChildProcesses.Kill(process);
@@ -272,11 +272,11 @@ public sealed class ContainerFilesPane : DockPanel
             {
                 ChildProcesses.Kill(process);
                 // A copy that ended inside the archive says why in its errors.
-                return !DotnetProcesses.Runs(process) && process.ExitCode != 0 ? Said(await errors) : $"{path} could not be copied out of the container: {ContainerFailure.Why(failed)}";
+                return !DotnetProcesses.Runs(process) && process.ExitCode != 0 ? Said(docker, await errors) : $"{path} could not be copied out of the container: {ContainerFailure.Why(failed)}";
             }
         }
 
-        static string Said(string errors) => errors.Trim() is { Length: > 0 } said ? ContainerSecrets.InSaid(said) : "docker cp failed";
+        static string Said(ContainerEngine docker, string errors) => errors.Trim() is { Length: > 0 } said ? ContainerSecrets.InOutput(said) : $"{docker.Program} cp failed";
     }
 
     /// <summary>What <see cref="ReadAsync"/> answers for an archive with no entry, told apart by reference.</summary>

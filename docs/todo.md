@@ -221,11 +221,12 @@ Each failed once in a full run in seven processes, and their classes passed alon
 - `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords`: the host was said to have stopped answering, without its last words ("wayfarer host test crash").
 - `JvmProfilingSessionTests.AJvmItsBuildToolLeftIsStillStoppedOnceItIsKnownToBeTheRecordings` (line 151): a value was null.
 
-## Two linked-build tests that failed once under load (2026-12-28)
+## Three linked-build tests that failed once under load (2026-12-28)
 
 Each waited out its 30 seconds once in a full run in seven processes, and their classes passed alone. The branch tested, DB Deck's PostgreSQL and SSH fixes, changes none of their code. The causes are unknown.
 
 - `LinkedWindowTests.ACommandIsOfTheRowThenTheFileThenTheRunConfiguration`: "server to be read again".
+- `LinkedWindowTests.ABuildFileIsLookedAtAgainJustBeforeItIsWritten(retargeted)`: in the Containers window's merge check, which changes none of its code either.
 - `LinkedWorkspaceTests.WhatIsLateOfALossOfTrustSaysNothingOfTheNextImport(late: "word")`: "what".
 
 ## Tests that failed once in the measured full runs of the test purge (2026-12-28)
@@ -387,15 +388,12 @@ DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
 - **The explorer opens one connection at a time.** While one is slow to answer (a silent SSH server takes 30 seconds), opening another is refused until it ends or Stop is pressed. Consoles and tables already open keep working.
 - **A table's Edit menu:** Copy, Undo and Redo work by their keys in a table; the Edit menu's items still act on the editor.
 
-## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)
-
-HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more. SQL is also completed,
-marked and laid out, by DB Deck.
 ## Containers window: what the port left out (2026-12-24)
 
-- **Checked against a real engine only by listing.** The tests use a stand-in `docker` (`Rig/StandInDocker.cs`). WSL Containers'
-  `wslc` answered `info`, `ps` and `images` on a computer with no containers. Docker Desktop, Docker Engine and Podman have
-  not been tried, nor has a real log, stats stream or Compose run.
+- **Not every engine is checked.** The tests use a stand-in `docker` (`Rig/StandInDocker.cs`). On 2026-12-28 the window's
+  listing, Compose, logs, stats, files, details, shell and actions were run by hand against Docker Engine 29.10.2 in WSL, and
+  all but Compose, pause and shell against WSL Containers' `wslc`. Docker Desktop, Podman, pulling an image and confirming a
+  prune have not been tried.
 - **Dev Containers.** Opening a folder inside the container its `devcontainer.json` describes is only a proposal upstream
   (issue 589), so there was nothing to port. It needs the JDK, Gradle or Maven, the language servers, the debugger and the
   terminal to run in the container, with paths mapped both ways. `Shell/Containers/ContainerEngine.cs` would be its base.
@@ -405,8 +403,8 @@ marked and laid out, by DB Deck.
 
 ## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)
 
-SQL, HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more, but for
-the container engine's checks of Dockerfiles.
+HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more, but for the
+container engine's checks of Dockerfiles. SQL is also completed, marked and laid out, by DB Deck.
 
 - **No folds.** No server reads them, and `FoldScan.Xml` does not fit HTML (void elements, `<script>` and `<style>` bodies).
   HTML would want a tag scan like upstream's; CSS, JS and TS a brace scan that skips strings, comments, regexps and templates.

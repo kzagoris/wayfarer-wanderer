@@ -97,7 +97,7 @@ internal static partial class ComposeCheck
     private static string Error(ChildResult result, string folder) =>
         result.Error.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .LastOrDefault(l => !l.StartsWith("time=", StringComparison.Ordinal) && !ContainerEngine.ProviderFailed(l)) is { } last
-            ? ContainerSecrets.InSaid(last, folder) : ContainerEngine.Said(result, folder);
+            ? ContainerSecrets.InOutput(last, folder) : ContainerEngine.Said(result, folder);
 
     /// <summary>The file a message names (its schema's check, its parse), "-" for the text typed, and the message after it.</summary>
     private static (string? File, string Message) Named(string said)

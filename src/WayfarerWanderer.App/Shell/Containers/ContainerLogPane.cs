@@ -141,7 +141,7 @@ public sealed class ContainerLogPane : DockPanel
         {
             return;
         }
-        stream = new Following(this, ContainerEngine.Words(words));
+        stream = new Following(this, engine().Words(words));
         IdeErrors.Observe(stream.RunAsync(engine(), words));
     }
 

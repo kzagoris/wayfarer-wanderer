@@ -397,7 +397,7 @@ public sealed class ContainerEngine
     /// <paramref name="folder"/> it ran in among the rest) before its lines are joined, a secret of several lines among them.</summary>
     public static string Said(ChildResult result, string? folder = null)
     {
-        Func<string, string> masking = ContainerSecrets.Masking(folder);
+        Func<string, string> masking = ContainerSecrets.MaskingOutput(folder);
         // A secret of several lines is found by its value's own line ends, whatever line ends the CLI wrote.
         return (result with { Output = masking(result.Output.Replace("\r", string.Empty, StringComparison.Ordinal)),
             Error = masking(WithoutWslPlea(result.Error.Replace("\r", string.Empty, StringComparison.Ordinal))) }).Said;
@@ -869,10 +869,22 @@ public sealed class ContainerEngine
         }
     }
 
-    /// <summary>A command's words as the log and an error give them.</summary>
-    public static string Words(IEnumerable<string> arguments)
+    /// <summary>The CLI as messages name it: <c>wslc</c> where that is what runs, else <c>docker</c>. Looks for none.</summary>
+    public string Program
     {
-        StringBuilder words = new("docker");
+        get
+        {
+            lock (gate)
+            {
+                return IsWslc(given ?? found) ? Wslc : "docker";
+            }
+        }
+    }
+
+    /// <summary>A command's words as the log and an error give them.</summary>
+    public string Words(IEnumerable<string> arguments)
+    {
+        StringBuilder words = new(Program);
         foreach (string word in arguments)
         {
             words.Append(' ').Append(word.Contains(' ', StringComparison.Ordinal) ? $"\"{word}\"" : word);

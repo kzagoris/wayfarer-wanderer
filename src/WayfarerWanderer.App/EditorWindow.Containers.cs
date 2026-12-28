@@ -15,7 +15,6 @@ using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
-using ContainerSecrets = WayfarerWanderer.App.Shell.Containers.ContainerSecrets;
 
 namespace WayfarerWanderer.App;
 

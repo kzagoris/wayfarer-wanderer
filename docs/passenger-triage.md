@@ -104,8 +104,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Upstream’s website, glossaries, `CLAUDE.md`, flake notes, version pins and test-only commits** — nothing to port.
 
 ### Reviewed in `d346150f2..32c967849` (2026-12-23)
-- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity and Containers changes** — excluded .NET features and subsystems.
-- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity, DB Deck and Containers changes** — excluded .NET features and subsystems (the Containers window has since been ported).
+- **New Item and New Project over `dotnet new`, NuGet window, test frameworks, Roslyn load and restore, MAUI, Aspire, Godot, Unity, DB Deck and Containers changes** — excluded .NET features and subsystems (DB Deck and the Containers window have since been ported).
 - **Graph pictures (`9918914f9` and what follows, #3361) and value charts (`1d7a5c438`)** — mostly draw the declined Dependency Map, schema, Aspire and Containers views.
 - **Interface words following a language change (`981804dcb`, `5b5a9e37f`, `15d564bd0`, `03048e882`) and the German and Russian translations** — Wayfarer uses English literals.
 - **`passenger FOLDER --run`, `--wait-for` screenshots, `site-shots`, the website, `CLAUDE.md`, `FLAKES.md`, version pins and test-only commits** — nothing to port.
@@ -115,8 +114,6 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 
 | Subsystem | Upstream path | Reason deferred |
 |---|---|---|
-| Containers | `Containers/` (~12k lines) | Large standalone Docker/Podman subsystem |
-| DB Deck | `Database/` (~19k lines) | Uses .NET drivers; would need a dedicated JDBC/JVM design |
 | Containers: running programs in them | `ContainerRun`, `ContainerTools` (~4k lines) | The window is ported (Section 1). Runs and debugging are .NET-specific and need a JVM design |
 | Dev Containers | none | Only a proposal upstream (issue 589, open, no code on `main`, `0.6.0` or any pull request on 2026-12-24). Would be new work |
 | HTTP Requests | `Endpoints/` (~5.8k lines) | Endpoint discovery is ASP.NET-specific; Spring would be new |

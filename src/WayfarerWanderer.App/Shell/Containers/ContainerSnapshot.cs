@@ -106,8 +106,14 @@ public sealed record ContainerInfo(string Id, string Name, string Image, string 
             : status.Contains("(healthy)", StringComparison.Ordinal) ? "healthy"
             : status.Contains("(unhealthy)", StringComparison.Ordinal) ? "unhealthy"
             : status.Contains("(health: starting)", StringComparison.Ordinal) || status.Contains("(starting)", StringComparison.Ordinal) ? "starting" : null;
+        string state = (JsonMembers.Scalar(row, "State") ?? string.Empty).ToLowerInvariant();
+        if (!ContainerStates.HasHealth(state))
+        {
+            // The engine keeps the last check's answer after a container has stopped, when it says nothing of it.
+            health = null;
+        }
         return new ContainerInfo(IdOf(row) ?? string.Empty, First(row, "Names")?.TrimStart('/') ?? string.Empty,
-            JsonMembers.Scalar(row, "Image") ?? string.Empty, (JsonMembers.Scalar(row, "State") ?? string.Empty).ToLowerInvariant(), status, health,
+            JsonMembers.Scalar(row, "Image") ?? string.Empty, state, status, health,
             ContainerPort.Read(row), ReadLabels(row));
     }
 

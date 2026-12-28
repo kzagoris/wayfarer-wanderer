@@ -7,7 +7,6 @@ using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Containers;
 using WayfarerWanderer.App.Shell.ToolWindows;
-using ContainerSecrets = WayfarerWanderer.App.Shell.Containers.ContainerSecrets;
 
 namespace WayfarerWanderer.App.Mcp;
 
@@ -61,7 +60,7 @@ public sealed partial class WayfarerTools
             : engine.RunAsync(words, cancel: cancel), cancel);
         if (!result.Succeeded)
         {
-            throw new InvalidOperationException($"{ContainerEngine.Words(words)} failed: {ContainerEngine.Said(result)}");
+            throw new InvalidOperationException($"{engine.Words(words)} failed: {ContainerEngine.Said(result)}");
         }
         // A container's log is its output and its errors, which docker logs gives back on each of its own.
         return LastOf(row.Container is null ? result.Output : string.Join('\n', new[] { result.Output.TrimEnd('\n'), result.Error.TrimEnd('\n') }.Where(s => s.Length > 0)));
@@ -77,7 +76,7 @@ public sealed partial class WayfarerTools
             throw new ArgumentException($"{container} is a Compose project or service, not a container: name one of its containers");
         }
         ContainerEngine engine = window.Engine;
-        AgentCall.Say($"Running in {one.Name}: {ContainerSecrets.InSaid(command)}");
+        AgentCall.Say($"Running in {one.Name}: {ContainerSecrets.InOutput(command)}");
         ChildResult result = await RanAsync(() => engine.RunAsync(["exec", one.Id, "sh", "-c", command], TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600)), cancel), cancel);
         return new ContainerExecuted(result.ExitCode, LastOf(result.Output), result.Error.Length > 0 ? LastOf(result.Error) : null);
     });

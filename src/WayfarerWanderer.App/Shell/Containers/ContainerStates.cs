@@ -28,6 +28,11 @@ public static class ContainerStates
     /// <summary>Podman's, for a state it could not read.</summary>
     public const string Unknown = "unknown";
 
+    /// <summary>Whether a container in a state has a health of its own: one not started or ended has none, though the engine
+    /// keeps the last check's answer.</summary>
+    public static bool HasHealth(string? state) =>
+        (state ?? string.Empty).ToLowerInvariant() is not (Created or Initialized or Stopping or Stopped or Exited or Dead or Removing);
+
     /// <summary>A state as a person reads it: each state Docker and Podman name in words, Unknown where the engine gives none,
     /// and one a later engine adds as it gives it.</summary>
     public static string Said(string? state) => (state ?? string.Empty).ToLowerInvariant() switch
