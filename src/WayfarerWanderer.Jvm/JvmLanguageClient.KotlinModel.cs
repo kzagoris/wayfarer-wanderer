@@ -86,7 +86,7 @@ public sealed partial class JvmLanguageClient
     }
 
     /// <summary>The options of <c>initialize</c> and of <c>intellij/reloadWorkspace</c> that name the file: the server imports nothing itself.</summary>
-    internal object ModelOptions() => configuration.Init(bundles, models!.Folder);
+    internal object ModelOptions(string? indexFolder = null) => configuration.Init(bundles, models!.Folder, indexFolder);
 
     /// <summary>Whether it answers by Wayfarer's model; else it reads the project itself.</summary>
     public bool HasGivenModel => models is not null;

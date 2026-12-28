@@ -124,7 +124,10 @@ public sealed partial class KotlinCutoverTests
         if (system == JvmBuildSystem.Idea)
         {
             await Wait.UntilAsync(() => on.Stand.Options(0).Length == 2, "the reload", cancel: Cancel);
-            Assert.Equal(["""{"bundles":[]}""", """{"bundles":[]}"""], on.Stand.Options(0));
+            // The index is named as it starts; a reload keeps it.
+            string[] options = on.Stand.Options(0);
+            Assert.Equal(["bundles", "indexDir"], System.Text.Json.JsonDocument.Parse(options[0]).RootElement.EnumerateObject().Select(one => one.Name));
+            Assert.Equal("""{"bundles":[]}""", options[1]);
             Assert.Null(on.Window.LanguageSession.KotlinState);
             await Wait.UntilAsync(() => on.State == "Kotlin", "the server to be ready", now: () => on.State ?? "", cancel: Cancel);
             Assert.Contains("It reads this project itself: Wayfarer does not have all that IntelliJ's own build tells the Kotlin compiler.", on.Window.LanguageTip, StringComparison.Ordinal);
@@ -134,7 +137,10 @@ public sealed partial class KotlinCutoverTests
             await on.HasAsync("better", "the newer model");
             string[] told = on.Stand.Options(0);
             string uri = new Uri(KotlinStandIn.FolderIn(told[0])!).AbsoluteUri;
-            Assert.Equal([$$"""{"bundles":[],"projects":[{"type":"json","path":"{{uri}}"}]}""", $$"""{"bundles":[],"projects":[{"type":"json","path":"{{uri}}"}]}"""], told);
+            string model = $$"""{"bundles":[],"projects":[{"type":"json","path":"{{uri}}"}]""";
+            Assert.Equal(2, told.Length);
+            Assert.StartsWith(model + ",\"indexDir\":", told[0], StringComparison.Ordinal);
+            Assert.Equal(model + "}", told[1]);
             Assert.DoesNotContain("itself", on.Window.LanguageTip, StringComparison.Ordinal);
         }
         Assert.Equal(1, on.Stand.Count);

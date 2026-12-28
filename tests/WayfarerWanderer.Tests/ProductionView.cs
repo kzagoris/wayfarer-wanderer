@@ -116,6 +116,9 @@ internal static partial class ProductionView
             {
                 told = told["params"]!;
                 told["processId"] = 0;
+                // Its index is in the state it was started with, here one of its own.
+                Assert.EndsWith("index", told["initializationOptions"]!["indexDir"]!.GetValue<string>(), StringComparison.Ordinal);
+                told["initializationOptions"]!["indexDir"] = "index";
                 told["workspaceFolders"]![0]!["name"] = "project";
             }
             lines.Add($"server kotlin {(starts ? "start" : "reload")}: {told.ToJsonString().Replace(folder, "<model>", StringComparison.Ordinal)}");

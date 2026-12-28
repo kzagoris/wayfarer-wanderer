@@ -362,11 +362,22 @@ It needs that measurement, and then the same limit.
 A program's start gives its console the keys, and they stay there when it ends. The console then takes Ctrl+Shift+A as the terminal does, so Find Action does not open until the
 editor, or another place, has the keys. `EditorWindow.TerminalTakes` lets through only actions marked `FromTerminal`, and Find Action is not one. It was so before linked builds.
 
-## Kotlin server: its index cache grows (2026-12-17)
+## Two tests that failed once under load (2026-12-28)
 
-kotlin-lsp keeps its indexes in `~/.cache/JetBrains/IntelliJServer/workspaces` whatever `--system-path` says: 22 GB for 67 folders
-on one machine, and nothing of Wayfarer's removes them. `initializationOptions.indexDir` would put them in Wayfarer's own state,
-where those of folders gone or long unused can be cleared.
+Each failed once in a full run in parallel processes, and their classes passed in two smaller runs after. The change tested, where the Kotlin
+server keeps its index, touches neither's code.
+
+- `JdkRegistryTests.AShimsHomeIsThatOfTheJdkItStarts`: a shim that starts the JDK gave no home (null).
+- `UnlinkedSessionTests.Superseded`: "changed 1" was told before "ended 3 Succeeded", not after.
+
+## Kotlin server: indexes left by older versions (2026-12-28)
+
+kotlin-lsp's index of a project is now kept in the project's own state and cleared once unused (`KotlinServerIndexes`). Two things stay:
+
+- Indexes from before are still in `%LOCALAPPDATA%\JetBrains\IntelliJServer\workspaces` (`~/.cache/JetBrains/IntelliJServer/workspaces` on
+  Linux): 485 GB in 1,382 folders on one machine, most of them probably from test runs. Other editors' kotlin-lsp keeps its own there too, so Wayfarer does not
+  delete them. With no Kotlin server running they can be deleted by hand.
+- Within one index the server makes a folder for each version of its format (`rocks/v678`). Whether it removes the older ones was not looked at.
 
 ## DB Deck: what the port left out (2026-12-24)
 

@@ -30,10 +30,11 @@ internal sealed class KotlinModelServer : IAsyncDisposable
     /// <summary>What was published of a file with a model in force, with that model, the version of the text, and whether it is shown as it is: else the client asks what is so.</summary>
     private sealed record Shown(string Path, int Version, long Revision, bool IsSure, KotlinProblem[] Problems);
 
-    private KotlinModelServer(Process process, string root, string? folder)
+    private KotlinModelServer(Process process, string root, string? folder, string state)
     {
         (this.process, id) = (process, process.Id);
-        options = folder is null ? new { bundles = Array.Empty<string>() } : new { bundles = Array.Empty<string>(), projects = new[] { new { type = "json", path = new Uri(folder).AbsoluteUri } } };
+        string indexDir = KotlinServerIndexes.Folder(state);
+        options = folder is null ? new { bundles = Array.Empty<string>(), indexDir } : new { bundles = Array.Empty<string>(), projects = new[] { new { type = "json", path = new Uri(folder).AbsoluteUri } }, indexDir };
         ProcessLanguageTransport transport = new(process, "Kotlin language server");
         Client = JvmLanguageClient.Attach(transport, "kotlin", root, ready: false);
         Model = new(folder ?? root, cancel => Client.RequestAsync("intellij/reloadWorkspace", new { initializationOptions = options }, cancel), TimeSpan.FromMinutes(1));
@@ -78,7 +79,7 @@ internal sealed class KotlinModelServer : IAsyncDisposable
         Process process = await ChildProcesses.StartAsync(start);
         ChildProcesses.HoldFamily(process);
         KotlinModelServer server;
-        try { server = new(process, root, folder); }
+        try { server = new(process, root, folder, state); }
         catch
         {
             ChildProcesses.Kill(process);

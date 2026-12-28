@@ -31,6 +31,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private (string? Url, string? Profile) sentFormatter;
     private string lastError = "";
     private bool expiredBuild;
+
+    /// <summary>The clearing of other projects' Kotlin indexes that began with this server; it ends with it.</summary>
+    private Task clearing = Task.CompletedTask;
     private int nextId;
     private int ended;
 
@@ -173,7 +176,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             // Before it is told anything: what it says of the model from its first word on is heard.
             if (kotlin?.Models is { } models && await client.FollowModelAsync(models, kotlin.Install.Version, cancel, kotlin.Install.Settling, kotlin.Install.FirstLook).ConfigureAwait(false) is { } why) throw new KotlinAnswerNotCurrentException(why);
             if (kotlin is not null) WorkspaceTrust.Check(root);
-            object initializationOptions = client.HasGivenModel ? client.ModelOptions() : client.configuration.Init(bundles);
+            // A reload keeps the index the server was started with: it is named here alone.
+            string? index = language == "kotlin" ? KotlinServerIndexes.Folder(state) : null;
+            if (index is not null && !ownsState) KotlinServerIndexes.Note(state, root);
+            object initializationOptions = client.HasGivenModel ? client.ModelOptions(index) : client.configuration.Init(bundles, indexFolder: index);
             JsonElement initialized = await client.RequestAsync("initialize", InitializeParameters(root, client.folders, initializationOptions), cancel).ConfigureAwait(false);
             JsonElement capabilities = initialized.ValueKind == JsonValueKind.Object && initialized.TryGetProperty("capabilities", out JsonElement caps) ? caps : default;
             JsonElement hints = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("inlayHintProvider", out JsonElement provider) ? provider : default;
@@ -211,6 +217,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 && hints.TryGetProperty("resolveProvider", out JsonElement resolves) && resolves.ValueKind == JsonValueKind.True;
             await client.NotifyAsync("initialized", new { }, cancel).ConfigureAwait(false);
             if (language == "java") await client.StartModelAsync(cancel).ConfigureAwait(false);
+            if (index is not null && !ownsState && KotlinServerIndexes.AllOf(cacheRoot) is { } all)
+            {
+                CancellationToken closed = client.lifetime.Token;
+                client.clearing = Task.Run(() => KotlinServerIndexes.ClearUnused(all, DateTime.UtcNow, closed), CancellationToken.None);
+            }
             return client;
         }
         catch (Exception error)
@@ -1140,6 +1151,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         await transport.WaitForExitAsync().ConfigureAwait(false);
         await transport.DisposeAsync().ConfigureAwait(false);
         stateLock?.Dispose();
+        await clearing.ConfigureAwait(false);
         lifetime.Dispose();
         if (ownsState && state is not null)
         {
