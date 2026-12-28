@@ -167,11 +167,15 @@ public sealed partial class ProjectSession : IAsyncDisposable
             return;
         }
         // In the queue even on the UI thread: that the import ended was posted there, and what awaited it may come before what was posted.
-        Dispatcher.UIThread.Post(() =>
+        // There it is waited for, so that the model has been told of once this is done.
+        if (Dispatcher.UIThread.CheckAccess()) await Dispatcher.UIThread.InvokeAsync(Tell, DispatcherPriority.Default);
+        else Dispatcher.UIThread.Post(Tell);
+
+        void Tell()
         {
             // That there is none was told as it was found.
             if (!lifetime.IsCancellationRequested && IsTrusted && snapshot is not null && ReferenceEquals(snapshot, Snapshot)) SnapshotChanged?.Invoke();
-        });
+        }
     }
 
     /// <summary>The build that a selection is of, with the model that is worked from: once that build's import has ended, so the two never run side by side, and once the
