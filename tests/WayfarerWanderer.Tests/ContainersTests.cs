@@ -447,6 +447,14 @@ public sealed class ContainersTests : IDisposable
         WorkspaceTrust.Trust(project);
         Assert.Equal(["compose", "-p", "shop", "-f", file, "--project-directory", project], Of(file).Arguments);
         Assert.Null(Of(file).WhyNoFiles);
+        // A label's path is taken for where it leads: out of the trusted folder by "..", or back into it.
+        string outside = Path.Combine(root, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "compose.yaml"), "services: {}\n");
+        string escaping = Path.Combine(project, "..", "outside");
+        Assert.Contains("not trusted", Of(Path.Combine(escaping, "compose.yaml")).WhyNoFiles!, StringComparison.Ordinal);
+        Assert.Equal(["compose", "-p", "shop"], Of(Path.Combine(escaping, "compose.yaml")).Arguments);
+        Assert.Equal(["compose", "-p", "shop", "-f", file], new ComposeProject("shop", [Path.Combine(escaping, "..", "shop", "compose.yaml")], escaping, []).Arguments);
         // Part of a project is another project, and a share is not looked for.
         Assert.Equal(["compose", "-p", "shop"], Of(file, Path.Combine(project, "gone.yaml")).Arguments);
         foreach (string share in (string[])[@"\\share.example\x\compose.yaml", "//share.example/x/compose.yaml", @"\\?\UNC\share.example\x\compose.yaml",
@@ -654,6 +662,14 @@ public sealed class ContainersTests : IDisposable
         Assert.Equal("                     \nFROM a\n", DockerfileCheck.BuiltIn("# syntax=evil.io/f:1 \nFROM a\n"));
         Assert.Equal("# check=skip=all\nFROM a", DockerfileCheck.BuiltIn("# check=skip=all\nFROM a"));
         Assert.Null(DockerfileCheck.BuiltIn("{\"syntax\":\"evil\"}"));
+        // JSON once the directive before it is blanked, and white space only BuildKit might pass over.
+        Assert.Null(DockerfileCheck.BuiltIn("# syntax=x\n{\"syntax\":\"evil\"}"));
+        Assert.Null(DockerfileCheck.BuiltIn("#!/bin/sh\n// syntax=x\r\n{\"syntax\":\"evil\"}"));
+        foreach (char space in "\r\f\v\u0085\u00a0\u2003\u3000")
+        {
+            Assert.DoesNotContain("evil", DockerfileCheck.BuiltIn($"#{space}syntax=evil\nFROM a"), StringComparison.Ordinal);
+            Assert.DoesNotContain("evil", DockerfileCheck.BuiltIn($"//{space}syntax=evil\nFROM a"), StringComparison.Ordinal);
+        }
         Assert.Empty(DockerfileCheck.Read("""{"buildError":{"message":"failed to do request: dial tcp: no such host"}}""", "Dockerfile", compose));
 
         Assert.True(ComposeFiles.IsCompose("docker-compose.prod.yml"));

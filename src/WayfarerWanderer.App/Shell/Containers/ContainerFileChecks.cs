@@ -268,10 +268,6 @@ internal static class DockerfileCheck
             int shebang = text.IndexOf('\n', start);
             start = shebang < 0 ? text.Length : shebang + 1;
         }
-        if (text.AsSpan(start).TrimStart(" \t\r\n").StartsWith("{", StringComparison.Ordinal))
-        {
-            return null;
-        }
         char[]? blanked = null;
         // Directives are the lines from the top that are each one; what either of BuildKit's two forms finds is among them.
         for (int line = start; line < text.Length;)
@@ -290,15 +286,17 @@ internal static class DockerfileCheck
             }
             line = stop + 1;
         }
-        return blanked is null ? text : new string(blanked);
+        string given = blanked is null ? text : new string(blanked);
+        // Asked of what is given, not of what was written: a directive blanked may have stood before the JSON.
+        return given.AsSpan(start).TrimStart(" \t\r\n").StartsWith("{", StringComparison.Ordinal) ? null : given;
     }
 
     /// <summary>The name of the parser directive a line is (<c># name=value</c>, or <c>// name=value</c>), else null; read
     /// more loosely than BuildKit's own pattern, so whatever it takes for one is one here.</summary>
     private static string? Directive(ReadOnlySpan<char> line)
     {
-        ReadOnlySpan<char> spaces = " \t\f\v";
-        line = line.TrimStart(spaces);
+        // Any white space, as BuildKit passes over it: a lone carriage return or a no-break space too.
+        line = line.TrimStart();
         if (line.StartsWith("//", StringComparison.Ordinal))
         {
             line = line[2..];
@@ -311,13 +309,13 @@ internal static class DockerfileCheck
         {
             return null;
         }
-        line = line.TrimStart(spaces);
+        line = line.TrimStart();
         int name = 0;
         while (name < line.Length && (char.IsAsciiLetter(line[name]) || (name > 0 && char.IsAsciiDigit(line[name]))))
         {
             name++;
         }
-        ReadOnlySpan<char> rest = line[name..].TrimStart(spaces);
+        ReadOnlySpan<char> rest = line[name..].TrimStart();
         return name > 0 && rest.StartsWith("=", StringComparison.Ordinal) && rest.Length > 1 ? line[..name].ToString() : null;
     }
 

@@ -181,7 +181,7 @@ public sealed record ComposeProject(string Name, IReadOnlyList<string> ConfigFil
     /// <summary>Whether Compose may read the project's files: all are on this computer, in folders the person trusts. They
     /// are named by labels, which an image can carry too, and what a compose file includes is fetched and what it provides
     /// is run as Compose reads it.</summary>
-    public bool MayReadFiles => ConfigFiles.Count > 0 && ConfigFiles.All(file => IsHere(file) && File.Exists(file) && WorkspaceTrust.Trusts(file));
+    public bool MayReadFiles => ConfigFiles.Count > 0 && ConfigFiles.All(file => IsHere(file) && File.Exists(file) && IsTrusted(file));
 
     /// <summary>Why what needs the project's files cannot run, or null where it can.</summary>
     public string? WhyNoFiles => MayReadFiles ? null
@@ -195,6 +195,10 @@ public sealed record ComposeProject(string Name, IReadOnlyList<string> ConfigFil
         ? path is [var drive, ':', '\\' or '/', ..] && char.IsAsciiLetter(drive)
         : Path.IsPathFullyQualified(path);
 
+    /// <summary>Whether a path a label names is trusted where it really is: a <c>..</c> in it, or a link along it, may lead
+    /// out of the trusted folder it begins with.</summary>
+    private static bool IsTrusted(string path) => WorkspaceTrust.Trusts(PathNames.Canonical(Path.GetFullPath(path)));
+
     /// <summary>The words that make <c>docker compose</c> act on this project: its name, which is enough for what it has made
     /// already, and its files and folder where it may read them (<see cref="MayReadFiles"/>).</summary>
     public IReadOnlyList<string> Arguments
@@ -204,10 +208,10 @@ public sealed record ComposeProject(string Name, IReadOnlyList<string> ConfigFil
             List<string> words = ["compose", "-p", Name];
             if (MayReadFiles)
             {
-                words.AddRange(ConfigFiles.SelectMany(file => (string[])["-f", file]));
-                if (WorkingDir is { } folder && IsHere(folder) && Directory.Exists(folder) && WorkspaceTrust.Trusts(folder))
+                words.AddRange(ConfigFiles.SelectMany(file => (string[])["-f", Path.GetFullPath(file)]));
+                if (WorkingDir is { } folder && IsHere(folder) && Directory.Exists(folder) && IsTrusted(folder))
                 {
-                    words.AddRange(["--project-directory", folder]);
+                    words.AddRange(["--project-directory", Path.GetFullPath(folder)]);
                 }
             }
             return words;
