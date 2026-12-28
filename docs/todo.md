@@ -221,6 +221,13 @@ Each failed once in a full run in seven processes, and their classes passed alon
 - `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords`: the host was said to have stopped answering, without its last words ("wayfarer host test crash").
 - `JvmProfilingSessionTests.AJvmItsBuildToolLeftIsStillStoppedOnceItIsKnownToBeTheRecordings` (line 151): a value was null.
 
+## Two linked-build tests that failed once under load (2026-12-28)
+
+Each waited out its 30 seconds once in a full run in seven processes, and their classes passed alone. The branch tested, DB Deck's PostgreSQL and SSH fixes, changes none of their code. The causes are unknown.
+
+- `LinkedWindowTests.ACommandIsOfTheRowThenTheFileThenTheRunConfiguration`: "server to be read again".
+- `LinkedWorkspaceTests.WhatIsLateOfALossOfTrustSaysNothingOfTheNextImport(late: "word")`: "what".
+
 ## Import progress may show the password of a repository's address (2026-12-24)
 
 `ImportReports.status` hands Gradle's own description of a step to the app as it is, and `ProjectHost` raises it as `Stepped`, which the status bar
