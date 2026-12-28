@@ -196,7 +196,7 @@ public sealed partial class WorkspaceChangeTests
             LinkedImports made = Imports(builds, "held");
             made.Own.IsEqual = Equal(made.Own);
             made.Own.Ending = one => ending?.Invoke(one);
-            made.Made = session =>
+            made.Made += session =>
             {
                 session.IsEqual = Equal(session);
                 session.Ending = one => ending?.Invoke(one);
@@ -269,8 +269,23 @@ public sealed partial class WorkspaceChangeTests
 
         private Owner By(string folder) => owners.Single(owner => PathNames.Same(owner.Folder, folder));
 
-        private LinkedImports Imports(IWorkspaceImporter importer, string name) =>
-            new(root, () => importer, Path.Combine(Directory.CreateDirectory(Path.Combine(state, name)).FullName, WorkspaceModelCache.FileName), Never);
+        private LinkedImports Imports(IWorkspaceImporter importer, string name)
+        {
+            LinkedImports made = new(root, () => importer, Path.Combine(Directory.CreateDirectory(Path.Combine(state, name)).FullName, WorkspaceModelCache.FileName), Never);
+            Follow(made.Own);
+            made.Made = Follow;
+            return made;
+
+            // Heard after the imports themselves: what they show of an end stands by then.
+            void Follow(WorkspaceImportSession session)
+            {
+                session.Started += _ => under.AddOrUpdate(made, 1, (_, now) => now + 1);
+                session.Ended += _ => under.AddOrUpdate(made, 0, (_, now) => now - 1);
+            }
+        }
+
+        /// <summary>How many imports are under way, of each window's.</summary>
+        private readonly ConcurrentDictionary<LinkedImports, int> under = [];
 
         public async Task OpenAsync(bool several)
         {
@@ -298,6 +313,8 @@ public sealed partial class WorkspaceChangeTests
         {
             await Wait.UntilAsync(() => links.Prepend(owners[0]).All(owner => Slice(of, owner)?.Health.State is not (null or SliceState.Untrusted)));
             await of.SettleAsync(Cancel).WaitAsync(Soon, Cancel);
+            // That waits for none that has a model kept from before.
+            await Wait.UntilAsync(() => under.GetValueOrDefault(of) == 0);
         }
 
         private static async Task EndAsync(Task import)

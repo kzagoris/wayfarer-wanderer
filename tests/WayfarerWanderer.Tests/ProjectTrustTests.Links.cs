@@ -122,7 +122,14 @@ public sealed partial class ProjectTrustTests
 
             LinkedImports imports = Imports(root, state, steered);
             using ManualResetEventSlim write = new(moment is not "merging");
-            int sessions = 0, taken = 0;
+            // Taken as soon as one is about to, took once it did: what is done next is done to a folder whose trust is gone.
+            int sessions = 0, taken = 0, took = 0;
+            void TakeOnce()
+            {
+                if (Interlocked.Exchange(ref taken, 1) != 0) return;
+                Take();
+                Volatile.Write(ref took, 1);
+            }
             imports.Made = session =>
             {
                 Interlocked.Increment(ref sessions);
@@ -130,14 +137,14 @@ public sealed partial class ProjectTrustTests
                 session.Replacing = model =>
                 {
                     if (!PathNames.Same(model.Root, a)) return;
-                    if (moment == "writing" && Interlocked.Exchange(ref taken, 1) == 0) Take();
+                    if (moment == "writing") TakeOnce();
                     write.Wait(Soon);
                 };
             };
             imports.Merging = place =>
             {
-                if (moment != "merging" || imports.Links.Count < 2 || place != 2 || Interlocked.Exchange(ref taken, 1) != 0) return;
-                Take();
+                if (moment != "merging" || imports.Links.Count < 2 || place != 2 || Volatile.Read(ref taken) != 0) return;
+                TakeOnce();
                 write.Set();
             };
             imports.Changed += changes.Enqueue;
@@ -177,7 +184,7 @@ public sealed partial class ProjectTrustTests
                         Assert.True(late.Stopped.IsCancellationRequested);
                     }
                     late.Answer(LinkedWorkspaceTests.Answer(late, "late"));
-                    if (moment is "merging" or "writing") await Wait.UntilAsync(() => Volatile.Read(ref taken) == 1);
+                    if (moment is "merging" or "writing") await Wait.UntilAsync(() => Volatile.Read(ref took) == 1);
                     break;
             }
 

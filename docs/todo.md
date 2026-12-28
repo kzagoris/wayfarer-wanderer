@@ -192,7 +192,7 @@ to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no 
 
 ## Tests that failed once under load: what is still open (2026-12-28)
 
-The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Two causes are not certain:
+The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
 - `EditorHostTests.PasteShortcutUsesWindowClipboard`: `The calling thread cannot access this object because a different thread owns it`, from `HeadlessUnitTestSession.EnsureIsolatedApplication`
   of Avalonia's own test runner, in 1 ms and before the test's code. Where it is a process's first window test, the cause is mended: a test with no window posted through `UiThread` before any window
@@ -200,6 +200,8 @@ The others recorded here were mended on 2026-12-28, in the product or in the tes
   can still do so between two window tests: if the message comes back, send those through `UiThread`.
 - `LinkedWindowTests.ABuildFileIsLookedAtAgainJustBeforeItIsWritten(retargeted)` failed once in a full run, and what it said was not kept. It moves a folder that the window has open, which Windows
   refuses while a file in it is being read: look for that first if it returns.
+- `LinkedJavaServerTests.NoCompileStartsOfALinkThatWent(unlinked)` failed once in a full run: the opened folder's own build was not compiled either. 250 repeats under load passed, and so did the
+  unlinking put before that compile. The test now checks the errors reported first: if it fails again, its message says why.
 
 ## A test that fails in a folder with "passenger" in its path (2026-12-24)
 

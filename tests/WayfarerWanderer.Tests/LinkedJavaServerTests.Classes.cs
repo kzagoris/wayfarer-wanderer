@@ -231,8 +231,9 @@ public sealed partial class LinkedJavaServerTests
         await server.Client.ReloadModelAsync(Models, Cancel);
         Refresh(session, server.Client);
         await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
-        Assert.Equal(goes ? ["."] : [".", "server"], Compiles);
+        // First, as it says why where one is missing.
         Assert.Empty(reported);
+        Assert.Equal(goes ? ["."] : [".", "server"], Compiles);
     }
 
     /// <summary>Two windows of one folder: neither takes the other's classes of a link away, by a newer compile or as the link goes from it.</summary>
