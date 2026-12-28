@@ -198,7 +198,8 @@ public sealed partial class EditorWindow
         languageClients.TryGetValue("java", out var java);
         bool freshJava = restartJava || reloadJava && java is not null
             && (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || NeedsRestartFor(java, snapshot));
-        foreach (var (language, client) in languageClients)
+        // Reloading can replace the Kotlin client before the loop advances.
+        foreach (var (language, client) in languageClients.ToArray())
             if (!client.HasExited && (language != "java" || reloadJava && !freshJava))
                 UnawaitedWork.Observe(language == "kotlin" ? ReloadKotlinAsync(client, snapshot, token) : ReloadJavaAsync(client, snapshot, token));
         if (freshJava)
