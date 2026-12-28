@@ -144,7 +144,7 @@ public sealed partial class LinkedJavaServerTests
             Assert.True(java.BundleProblem is null, java.BundleProblem);
             await using JvmLanguageSession session = new(root, "", Cache, (_, _) => Task.FromResult(java), language => language == "java" ? java : null, _ => null);
             Refresh(session, java);
-            await session.KotlinRefresh.WaitAsync(TimeSpan.FromMinutes(5), Cancel);
+            await session.KotlinRefresh.WaitAsync(TimeSpan.FromMinutes(5) * TestRun.TimeScale, Cancel);
             Assert.Empty(reported);
             const string Own = "service/src/main/java/example/Uses.java", Linked = "server/" + Own;
             // Both files have errors before the classes are there too: every name of Kotlin's is unknown then.
@@ -161,7 +161,7 @@ public sealed partial class LinkedJavaServerTests
             Assert.Null(await imports.UnlinkAsync(imports.Links.Single(), Cancel));
             await java.ReloadModelAsync(imports.Snapshot!, Cancel);
             Refresh(session, java);
-            await session.KotlinRefresh.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
+            await session.KotlinRefresh.WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, Cancel);
             await WrongAreAsync(java, Own);
             Assert.Contains("linked()", Said(java, Own), StringComparison.Ordinal);
             Assert.Equal((own, made), (Assert.Single(Classes("kotlin-classes")), File.GetCreationTimeUtc(own)));

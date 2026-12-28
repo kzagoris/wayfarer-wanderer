@@ -49,9 +49,13 @@ public sealed class JdkRegistryTests : IDisposable
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return file;
         }
-        Assert.Equal(real.Home, JdkScanner.HomeOf(Shim("java", $"\"{real.Java}\" %*", $"exec \"{real.Java}\" \"$@\"")), Passenger.Core.PathNames.Comparer);
+        string shim = Shim("java", $"\"{real.Java}\" %*", $"exec \"{real.Java}\" \"$@\"");
+        // One that did not answer in time gave no answer to keep: given longer, it is asked again. Beside other test processes a JVM may take more than the usual limit to start.
+        Assert.Null(JdkScanner.HomeOf(shim, TimeSpan.Zero));
+        Assert.Equal(real.Home, JdkScanner.HomeOf(shim, TimeSpan.FromMinutes(2)), Passenger.Core.PathNames.Comparer);
+        Assert.Equal(real.Home, JdkScanner.HomeOf(shim, TimeSpan.Zero), Passenger.Core.PathNames.Comparer);
         // One with no version chosen says so and starts nothing.
-        Assert.Null(JdkScanner.HomeOf(Shim("none", "exit /b 1", "exit 1")));
+        Assert.Null(JdkScanner.HomeOf(Shim("none", "exit /b 1", "exit 1"), TimeSpan.FromMinutes(2)));
     }
 
     [Fact]

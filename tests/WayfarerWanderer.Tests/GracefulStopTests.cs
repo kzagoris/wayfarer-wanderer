@@ -54,7 +54,7 @@ public sealed class GracefulStopTests
             await Until(window, () => session.RunningStop is { } next && next != first && Console().Contains("READY", StringComparison.Ordinal), "the program to run again");
 
             // An agent's stop waits for the end and says how it came.
-            Assert.Equal("Stopped. The program shut down as asked, with exit code 130", await window.StopForAgentAsync(Cancel).WaitAsync(TimeSpan.FromMinutes(1), Cancel));
+            Assert.Equal("Stopped. The program shut down as asked, with exit code 130", await window.StopForAgentAsync(Cancel).WaitAsync(TimeSpan.FromMinutes(1) * TestRun.TimeScale, Cancel));
             Assert.False(session.IsRunning);
             Assert.Contains("HOOK RAN", Console(), StringComparison.Ordinal);
             Assert.Contains(ProgramStop.Stopping, Console().ReplaceLineEndings(""), StringComparison.Ordinal);
@@ -114,7 +114,7 @@ public sealed class GracefulStopTests
             await Until(window, () => window.DebugTool.Console.Text.Contains("READY", StringComparison.Ordinal)
                 && session.RunningStop is not null && session.IsPaused == atABreakpoint, "the program to be debugged");
             Assert.True(window.Actions.TryExecute(EditorActions.Stop));
-            await debugging.WaitAsync(TimeSpan.FromMinutes(1), Cancel);
+            await debugging.WaitAsync(TimeSpan.FromMinutes(1) * TestRun.TimeScale, Cancel);
             Assert.Contains("HOOK RAN", window.DebugTool.Console.Text, StringComparison.Ordinal);
             Assert.Equal(130, session.LastDebugExitCode);
             Assert.False(session.IsRunning);

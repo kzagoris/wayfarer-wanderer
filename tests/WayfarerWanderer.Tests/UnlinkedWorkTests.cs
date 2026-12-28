@@ -148,7 +148,7 @@ public sealed partial class UnlinkedWorkTests : IAsyncDisposable
         string end = "done";
         try
         {
-            await asked.WaitAsync(TimeSpan.FromSeconds(60), Cancel);
+            await asked.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, Cancel);
             if (asked is Task<ProcessResult> process) end = $"exit code {process.Result.ExitCode}";
         }
         catch (Exception error) when (error is not TimeoutException) { end = $"{error.GetType().Name}: {error.Message}"; }

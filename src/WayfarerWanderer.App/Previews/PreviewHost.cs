@@ -118,7 +118,8 @@ public class PreviewHost<TRequest> : IDisposable
     /// <summary>Starts the previewer that waited for its files to be looked at, and sends it what is to be drawn. Why it cannot is told as of one that stopped.</summary>
     private async Task StartOnceLookedAsync(PreviewTarget target, Task<WorkspaceDisk> before, CancellationTokenSource look)
     {
-        await ((Task)before).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        // Later even where they were looked at by now: whoever asks has not put the request in the queue yet.
+        await ((Task)before).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);
         // Let go of meanwhile.
         if (looking != look || waiting is not { } queue) return;
         waiting = null;

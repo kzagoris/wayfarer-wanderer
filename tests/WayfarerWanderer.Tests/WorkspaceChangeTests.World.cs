@@ -150,7 +150,7 @@ public sealed partial class WorkspaceChangeTests
     /// <summary>An opened folder with the links a and b, or none, and what is known of each step done there.</summary>
     private sealed class World : IAsyncDisposable
     {
-        private static readonly TimeSpan Soon = TimeSpan.FromSeconds(20);
+        private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30) * TestRun.TimeScale;
         /// <summary>No watcher asks for an import of itself: each step says which it wants.</summary>
         private static readonly TimeSpan Never = TimeSpan.FromHours(1);
 

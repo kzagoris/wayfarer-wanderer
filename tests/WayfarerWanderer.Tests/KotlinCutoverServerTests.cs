@@ -127,7 +127,7 @@ public sealed partial class KotlinCutoverServerTests
         /// <summary>Starts a server, in the place of the one there was: it knows no text yet, and what became of its model is not waited for.</summary>
         public async Task LaunchAsync(CancellationToken? cancel = null)
         {
-            Client = await kotlin.StartAsync(project.State, cancel ?? Cancel).WaitAsync(TimeSpan.FromMinutes(3), Cancel);
+            Client = await kotlin.StartAsync(project.State, cancel ?? Cancel).WaitAsync(TimeSpan.FromMinutes(3) * TestRun.TimeScale, Cancel);
             process = Client.ServerProcessId!.Value;
             texts.Clear();
         }

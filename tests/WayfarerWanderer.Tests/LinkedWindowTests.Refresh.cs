@@ -252,7 +252,7 @@ public sealed partial class LinkedWindowTests
         finally { start.TrySetCanceled(Cancel); }
 
         // The window's thread waits, so that the retry hears that it gave way only once the newer import is over.
-        void ReadAgain() => Assert.Same(model, Task.Run(() => Session.Imports.RefreshAsync(root, Cancel), Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel).GetAwaiter().GetResult());
+        void ReadAgain() => Assert.Same(model, Task.Run(() => Session.Imports.RefreshAsync(root, Cancel), Cancel).WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel).GetAwaiter().GetResult());
     });
 
     /// <summary>The opened folder's own reload cancelled during a refresh is said, and the linked builds are read all the same.</summary>

@@ -790,7 +790,7 @@ public sealed class LinkedBuildTests : IAsyncLifetime
             JvmProjectHost other;
             try
             {
-                other = await ProjectHosts.ForAsync(In("b"), Cancel).WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+                other = await ProjectHosts.ForAsync(In("b"), Cancel).WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, Cancel);
             }
             catch
             {
@@ -799,7 +799,7 @@ public sealed class LinkedBuildTests : IAsyncLifetime
                 throw;
             }
             Assert.NotEqual(host.ProcessId, other.ProcessId);
-            await ending.WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+            await ending.WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, Cancel);
             Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(9));
             await Wait.UntilAsync(() => host.HasExited);
             foreach (Task asked in new[] { hung, writing }) Assert.True((await Assert.ThrowsAsync<ProjectHostFailed>(() => asked.WaitAsync(Long, Cancel))).TrustEnded);

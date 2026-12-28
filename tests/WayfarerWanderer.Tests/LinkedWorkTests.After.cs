@@ -33,7 +33,7 @@ public sealed partial class LinkedWorkTests
             Assert.True(Lives(pid) && !asked.IsCompleted);
             await Session.CancelAsync();
         }
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
         await Wait.UntilAsync(() => !Lives(pid));
         Assert.Equal(goesOn ? 0 : 1, Told(runWindow!.Console, "What ran of it was stopped."));
     }
@@ -65,7 +65,7 @@ public sealed partial class LinkedWorkTests
             Assert.True(Lives(pid) && !asked.IsCompleted);
             await Session.CancelAsync();
         }
-        await Task.WhenAny(asked).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await Task.WhenAny(asked).WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         await Wait.UntilAsync(() => !Lives(pid));
         Assert.False(Session.IsDebugging || Session.IsRunning);
         Assert.Equal(goesOn ? 0 : 1, Said("What ran of it was stopped."));
@@ -102,14 +102,14 @@ public sealed partial class LinkedWorkTests
                 Assert.False(asked.IsCompleted);
                 await Session.CancelAsync();
             }
-            await asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+            await asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
             Assert.False(Session.IsDebugging);
             Assert.Equal(staysAttached ? 0 : 1, Told(debugWindow.Console, "The debugger was detached, and the program goes on."));
             Assert.Equal(0, Told(debugWindow.Console, "was stopped"));
             File.WriteAllText(Path.Combine(state, "go"), "");
             // Let go of, a JVM says that it listens for the next debugger, at another port.
             string said;
-            do said = (await program.StandardOutput.ReadLineAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(20), Cancel))!.Trim();
+            do said = (await program.StandardOutput.ReadLineAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel))!.Trim();
             while (said.StartsWith("Listening for transport", StringComparison.Ordinal));
             Assert.Equal("printed after it", said);
             Assert.True(Lives(pid));
@@ -159,7 +159,7 @@ public sealed partial class LinkedWorkTests
             Assert.False(ended || asked.IsCompleted);
             await Session.CancelAsync();
         }
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
         Assert.True(ended);
         Assert.Null(Session.HotReloading);
         Assert.Equal(goesOn ? 0 : 1, Said("What ran of it was stopped."));

@@ -50,12 +50,12 @@ public sealed class ProjectHostTests
             TaskCompletionSource waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Task? outlasting = null;
             Task<JsonElement> request = host.RequestAsync("test.wait", null, _ => waiting.TrySetResult(), cancelling.Token, over => outlasting = over);
-            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, cancel);
             await cancelling.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
             // The wait ended with the cancel; the host says a moment later that the work has.
             Assert.NotNull(outlasting);
-            await outlasting.WaitAsync(TimeSpan.FromSeconds(30), cancel);
+            await outlasting.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, cancel);
         }
         Assert.Equal(1, (await host.RequestAsync("test.partials", new { count = 1 }, cancel: cancel)).GetInt32());
         Assert.False(host.HasExited);
@@ -68,7 +68,8 @@ public sealed class ProjectHostTests
     [Fact]
     public async Task ACrashMidRequestFailsItWithTheHostsLastWords()
     {
-        await using JvmProjectHost host = await StartAsync();
+        // Not taken for hung while it crashes, which takes a busy machine longer than a few of the short pings.
+        await using JvmProjectHost host = await JvmProjectHost.StartAsync(JdkEnvironment.Current.FindTooling(), Testing with { MissedPings = 600 }, TestContext.Current.CancellationToken);
         ProjectHostFailed failed = await Assert.ThrowsAsync<ProjectHostFailed>(
             () => host.RequestAsync("test.crash", null, cancel: TestContext.Current.CancellationToken));
         Assert.True(failed.HostEnded);
@@ -83,10 +84,10 @@ public sealed class ProjectHostTests
         await using JvmProjectHost host = await StartAsync();
         Stopwatch waited = Stopwatch.StartNew();
         ProjectHostFailed failed = await Assert.ThrowsAsync<ProjectHostFailed>(
-            () => host.RequestAsync("test.hang", null, cancel: TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+            () => host.RequestAsync("test.hang", null, cancel: TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, TestContext.Current.CancellationToken));
         Assert.True(failed.HostEnded);
         Assert.Contains("stopped answering", failed.Reason, StringComparison.Ordinal);
-        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10), $"took {waited.Elapsed}");
+        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10) * TestRun.TimeScale, $"took {waited.Elapsed}");
         await Wait.UntilAsync(() => host.HasExited);
     }
 

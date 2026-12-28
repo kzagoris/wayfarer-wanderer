@@ -337,7 +337,7 @@ public sealed class McpBuildTests
                 ["configuration"] = "example.Main",
                 ["waitSeconds"] = 0,
             }, cancellationToken: Cancel).AsTask();
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
 
             await window.OpenWorkspaceAsync(second, Cancel);
             string file = Path.Combine(second, "Keep.java");

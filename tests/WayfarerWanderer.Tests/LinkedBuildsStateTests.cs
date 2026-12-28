@@ -17,7 +17,7 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class LinkedBuildsStateTests : IAsyncLifetime
 {
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30) * TestRun.TimeScale;
     private static readonly DateTimeOffset Noon = new(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
 
     private readonly string root = PathNames.Canonical(TestFolders.Create("linked-state-")), state = TestFolders.Create("linked-state-kept-");
@@ -610,6 +610,32 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         Assert.Null(await first.WaitAsync(Soon, Cancel));
         Assert.Null(await all.WaitAsync(Soon, Cancel));
         Assert.Equal(2, own);
+    }
+
+    /// <summary>A build whose row offers to reload it is reloaded, though its last reload is not done yet with what follows the import.</summary>
+    [AvaloniaFact]
+    public async Task AReloadThatTheRowOffersIsNotRefusedForTheLast()
+    {
+        ProjectSession session = await SessionAsync();
+        TaskCompletionSource rest = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using LinkedBuildsState shown = new(session, () => default, _ => { }, clock)
+        {
+            ReloadOwn = async () =>
+            {
+                await session.ImportOwnAsync();
+                await rest.Task;
+            },
+        };
+        string id = shown.Builds.Single(one => one.Row.IsOwn).Row.Id;
+        Task<string?> first = shown.ReloadAsync(id);
+        await AnswerAsync(root);
+        await Wait.UntilAsync(() => shown.Builds.Single(one => one.Row.IsOwn).Row.WhyNotReload is null);
+        Task<string?> second = shown.ReloadAsync(id);
+        Assert.False(first.IsCompleted || second.IsCompleted);
+        rest.SetResult();
+        await AnswerAsync(root).WaitAsync(Soon, Cancel);
+        Assert.Null(await first.WaitAsync(Soon, Cancel));
+        Assert.Null(await second.WaitAsync(Soon, Cancel));
     }
 
     /// <summary>A window has one for the folder it has open, and lets go of it with that.</summary>

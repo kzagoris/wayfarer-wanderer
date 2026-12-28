@@ -137,7 +137,7 @@ public sealed partial class LinkedKotlinServerTests
         await LinkAsync("server");
         await LinkAsync("tools");
         kotlin = new(root, imports.Own, null, new(Parent: Exports), imports);
-        client = await kotlin.StartAsync(state, Cancel).WaitAsync(TimeSpan.FromMinutes(3), Cancel);
+        client = await kotlin.StartAsync(state, Cancel).WaitAsync(TimeSpan.FromMinutes(3) * TestRun.TimeScale, Cancel);
         int process = client.ServerProcessId!.Value;
         string[] files = [.. new[] { "", "server/" }.SelectMany(build => new[] { "Uses", "Plugin", "Target", "Language" }.Select(name => $"{build}core/src/p/{name}.kt")), "tools/core/src/p/Uses.kt", "app/src/a/Refs.kt", "other/src/a/Refs.kt"];
         foreach (string file in files)

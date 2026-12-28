@@ -78,7 +78,7 @@ public sealed partial class LinkedJavaServerTests
         await using JvmLanguageSession session = Classes(server.Client);
         await server.Client.ReloadModelAsync(Models, Cancel);
         Refresh(session, server.Client);
-        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         string told = Assert.Single(reported, error => error.Contains("it failed in server", StringComparison.Ordinal));
         Assert.DoesNotContain("hunter2sentinel", told, StringComparison.Ordinal);
         Assert.Contains("repo.example", told, StringComparison.Ordinal);
@@ -98,7 +98,7 @@ public sealed partial class LinkedJavaServerTests
         await server.Client.ReloadModelAsync(Models, Cancel);
         Assert.Null(ClassesOf(server, "core.main"));
         Refresh(session, server.Client);
-        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Empty(reported);
         Assert.Equal([".", "server"], Compiles);
         string own = ClassesOf(server, "core.main")!, linked = ClassesOf(server, "core.main@server") ?? "";
@@ -174,9 +174,9 @@ public sealed partial class LinkedJavaServerTests
                 await Wait.UntilAsync(() => imports!.JavaModels is null || imports.JavaModels.Snapshots.Count == 1);
             }
             Refresh(session, server.Client);
-            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
             let.TrySetResult();
-            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
             if (imports!.JavaModels is { } left) await server.Client.ReloadModelAsync(left, Cancel);
             else await server.Client.ReloadModelAsync(imports.Snapshot!, Cancel);
             Refresh(session, server.Client);
@@ -230,7 +230,7 @@ public sealed partial class LinkedJavaServerTests
         await using JvmLanguageSession session = Classes(server.Client);
         await server.Client.ReloadModelAsync(Models, Cancel);
         Refresh(session, server.Client);
-        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal(goes ? ["."] : [".", "server"], Compiles);
         Assert.Empty(reported);
     }
@@ -248,14 +248,14 @@ public sealed partial class LinkedJavaServerTests
         await first.Client.ReloadModelAsync(Models, Cancel);
         await second.Client.ReloadModelAsync(Models, Cancel);
         Refresh(one, first.Client);
-        await one.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await one.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         string its = ClassesOf(first, "core.main@server")!;
         Assert.Equal("server", Whose(its));
         Refresh(other, second.Client, forceLinks: true);
-        await other.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await other.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal(("server", "server"), (Whose(ClassesOf(second, "core.main@server")), Whose(its)));
         other.RefreshLanguageClasses(imports!.Snapshot, second.Client, false, Cancel);
-        await other.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await other.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal("server", Whose(its));
         Assert.Empty(reported);
     }
@@ -320,7 +320,7 @@ public sealed partial class LinkedJavaServerTests
             Assert.Equal(third, Started()[3]);
             Assert.Equal(2, most);
             foreach (string folder in links) Let(folder);
-            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
             Assert.Equal(third == "c" ? ["c", "d"] : ["d"], Started()[3..]);
             Assert.Equal(2, most);
             Assert.Empty(reported);

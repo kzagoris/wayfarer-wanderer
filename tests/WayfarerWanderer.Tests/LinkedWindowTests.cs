@@ -222,7 +222,7 @@ public sealed partial class LinkedWindowTests : IDisposable
         TaskCompletionSource closed = new();
         window.Closed += (_, _) => closed.TrySetResult();
         window.Close();
-        await closed.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, CancellationToken.None);
     }
 
     private string Main(string folder) => In(folder, "core", "src", "main", "java", "example", "Main.java");
@@ -342,7 +342,7 @@ public sealed partial class LinkedWindowTests : IDisposable
         Assert.Equal(2, Ran("server").Length);
         Assert.False(again.IsCompleted);
         await Session.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => again.WaitAsync(TimeSpan.FromSeconds(60), Cancel));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => again.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, Cancel));
     });
 
     /// <summary>Debug and Profile of a link are offered as Run is, from the toolbar and the gutter, and a profiled method is looked for in the build that was profiled.</summary>

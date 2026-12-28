@@ -319,10 +319,10 @@ public sealed class Passenger053PortTests : IDisposable
         await controller.RefreshAsync();
         long reads = controller.StatusReads;
         Assert.True(reads > 0);
-        await controller.FolderChangedAsync(gitMoved: false, [Path.Combine(root, "logs", "app.log")]).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await controller.FolderChangedAsync(gitMoved: false, [Path.Combine(root, "logs", "app.log")]).WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, TestContext.Current.CancellationToken);
         Assert.Equal(reads, controller.StatusReads);
         File.WriteAllText(tracked, "package demo;\n\nclass A { int x; }\n");
-        await controller.FolderChangedAsync(gitMoved: false, [tracked]).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        await controller.FolderChangedAsync(gitMoved: false, [tracked]).WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, TestContext.Current.CancellationToken);
         Assert.True(controller.StatusReads > reads);
     }
 

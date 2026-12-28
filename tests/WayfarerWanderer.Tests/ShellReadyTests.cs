@@ -57,10 +57,10 @@ public sealed class ShellReadyTests
         await Wait.ForAsync(TimeSpan.FromMilliseconds(300), "a look that did not wait would have ended");
         Assert.False(look.IsCompleted);
         landing.Land();
-        await look.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await look.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
 
         using Landing window = new(isUiThread: true);
-        await Task.Run(() => JdkScanner.Preferred().ToArray(), Cancel).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await Task.Run(() => JdkScanner.Preferred().ToArray(), Cancel).WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
     }
 
     /// <summary>A launcher in no JDK's folder is not asked its home before the shell's environment stands: what it would say
@@ -86,7 +86,7 @@ public sealed class ShellReadyTests
             Assert.Null(JdkScanner.HomeOf(shim));
             Assert.False(File.Exists(asked));
             landing.Land();
-            Assert.Equal(jdk, JdkScanner.HomeOf(shim));
+            Assert.Equal(jdk, JdkScanner.HomeOf(shim, TimeSpan.FromMinutes(2)));
         }
         finally
         {

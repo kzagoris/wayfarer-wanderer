@@ -62,7 +62,7 @@ public sealed partial class LinkedWorkTests
             return let.Task;
         };
         Task<ProcessResult> asked = Session.BuildAsync(".", cancellationToken: Cancel, owner: Owner("desktop"));
-        await held.Task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         try
         {
             if (what == "wrapper")
@@ -87,7 +87,7 @@ public sealed partial class LinkedWorkTests
         {
             let.SetResult();
         }
-        ProcessResult result = await asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        ProcessResult result = await asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         Assert.Equal((starts ? 0 : 1, starts ? 1 : 0), (result.ExitCode, runs.Starts.Count));
         if (!starts) Assert.Contains(what == "wrapper" ? "leads to another file now" : "with another JDK now", Assert.Single(result.Output).Line, StringComparison.Ordinal);
     }
@@ -112,7 +112,7 @@ public sealed partial class LinkedWorkTests
             return new ProcessResult(0, [], TimeSpan.Zero);
         };
         Task<IReadOnlyList<string>> found = Session.DiscoverGradleTasksAsync(Cancel, Owner("desktop"));
-        CancellationToken token = await asks.Task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        CancellationToken token = await asks.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         Assert.True(SelectionOwners.Same(shows, Session.WorkedOn));
         await HappensAsync(what, "desktop");
         if (what == "nothing")
@@ -124,7 +124,7 @@ public sealed partial class LinkedWorkTests
         }
         try
         {
-            Exception? ended = await Record.ExceptionAsync(() => found.WaitAsync(TimeSpan.FromSeconds(10), Cancel));
+            Exception? ended = await Record.ExceptionAsync(() => found.WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, Cancel));
             Assert.IsType(what == "unlinked" ? typeof(TargetChangedException) : typeof(UntrustedFolderException), ended);
         }
         finally
@@ -218,7 +218,7 @@ public sealed partial class LinkedWorkTests
             Assert.False(closing.IsCompleted);
             while (!asked.IsCompleted) { held.GoOn(); await Task.Yield(); }
         }
-        await closing.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await closing.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal(ends, asked.IsCompleted);
         await Wait.UntilAsync(() => Said("did not stop in time") == (ends ? 0 : 1), "the close to say what did not end");
         held.GoOn();
@@ -276,7 +276,7 @@ public sealed partial class LinkedWorkTests
             return new ProcessResult(0, [], TimeSpan.Zero);
         };
         Task asked = AskAsync(Kind.Task, Owner("desktop"));
-        await runsNow.Task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await runsNow.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         bool? wasFree = null;
         buildWindow.Output.CollectionChanged += (_, _) =>
         {
@@ -286,7 +286,7 @@ public sealed partial class LinkedWorkTests
             wasFree = other.Join(TimeSpan.FromSeconds(5));
         };
         await HappensAsync("link", "desktop");
-        await Assert.ThrowsAnyAsync<Exception>(() => asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        await Assert.ThrowsAnyAsync<Exception>(() => asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
         await Wait.UntilAsync(() => wasFree is not null);
         Assert.True(wasFree);
         Assert.Equal(1, Said("What ran of it was stopped."));

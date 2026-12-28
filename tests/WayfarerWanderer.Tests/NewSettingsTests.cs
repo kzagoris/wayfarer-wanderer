@@ -521,7 +521,7 @@ public sealed class NewSettingsTests
             TaskCompletionSource saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
             window.EditorTabs.Active!.Saved += (_, _) => saved.TrySetResult();
             Assert.Null(window.Actions.Registry.Run(AppActions.Save));
-            await saved.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            await saved.Task.WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, TestContext.Current.CancellationToken);
             Assert.Equal("class Main {}\n", File.ReadAllText(path));
 
             // An .editorconfig saying none wins over the setting.
@@ -805,7 +805,7 @@ public sealed class NewSettingsTests
             TaskCompletionSource saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
             window.EditorTabs.Active!.Saved += (_, _) => saved.TrySetResult();
             Assert.Null(window.Actions.Registry.Run(AppActions.Save));
-            await saved.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            await saved.Task.WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, TestContext.Current.CancellationToken);
 
             // The save reformatted through the fallback without saying so: what it said was of the save alone.
             Assert.DoesNotContain("IntelliJ IDEA's style is used", window.StatusText ?? string.Empty);

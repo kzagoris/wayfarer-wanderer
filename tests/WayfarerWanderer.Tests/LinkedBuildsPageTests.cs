@@ -18,7 +18,7 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class LinkedBuildsPageTests : IAsyncLifetime
 {
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30) * TestRun.TimeScale;
 
     private readonly string root = PathNames.Canonical(TestFolders.Create("linked-page-")), state = TestFolders.Create("linked-page-kept-");
     private readonly Steered steered = new();

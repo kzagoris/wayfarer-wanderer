@@ -293,7 +293,9 @@ What the tests share is in `Rig/`:
   file that the IDE writes with `Wait.TextOf`: on Windows `File.ReadAllText` fails while the file is written, and can get
   in the way of the save. On a slow machine
   set `WAYFARER_TEST_TIME_SCALE=2.5` to lengthen every limit; where tests are expected to fail, `0.2` has each say so in a
-  fifth of the time.
+  fifth of the time. `--parallel` sets 2.5 unless you set another. A limit given to `WaitAsync` is multiplied by
+  `TestRun.TimeScale`, and one of the product's own (how long a JVM may take to answer) is set longer by the test,
+  unless the test is of what happens past it.
 - **After each test.** Its windows close and their background work lands before the next begins
   (`TestsLeaveNothingBehind`), or it fails. Work of tests with no window, which run beside it, is not waited for. A window
   test also fails where the IDE caught an error, unless

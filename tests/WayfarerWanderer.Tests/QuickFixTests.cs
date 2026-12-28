@@ -282,7 +282,7 @@ public sealed class QuickFixTests
             };
             string uri = new Uri(java).AbsoluteUri;
             await server.NotifyAsync("textDocument/didOpen", new { textDocument = new { uri, languageId = "java", version = 1, text = Broken } }, cancel);
-            JvmDiagnostic diagnostic = await found.Task.WaitAsync(TimeSpan.FromMinutes(3), cancel);
+            JvmDiagnostic diagnostic = await found.Task.WaitAsync(TimeSpan.FromMinutes(3) * TestRun.TimeScale, cancel);
 
             // Asked as the window asks: over the problem, with it as the server published it.
             object range = new

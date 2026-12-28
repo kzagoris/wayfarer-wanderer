@@ -638,7 +638,7 @@ public sealed class JvmDebugSteppingTests
             Assert.True(target.Start());
             target.BeginOutputReadLine();
             target.BeginErrorReadLine();
-            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, cancel);
 
             await using var debug = new JvmDebugSession();
             var stops = Channel.CreateUnbounded<JvmDebugPause>();
@@ -654,7 +654,7 @@ public sealed class JvmDebugSteppingTests
             await debug.DetachAsync();
             Assert.True(debug.HasEnded);
 
-            await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromSeconds(45), cancel);
+            await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromSeconds(45) * TestRun.TimeScale, cancel);
             Assert.Equal(0, target.ExitCode);
             Assert.True(File.Exists(marker), errors.ToString());
         }

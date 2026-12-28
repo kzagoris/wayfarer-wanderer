@@ -111,12 +111,12 @@ public sealed partial class RepeatedWorkTests
         window.LanguageSession = session;
         string[] Copied() => [.. Directory.EnumerateFiles(Path.Combine(state, "classes"), "Both.class", SearchOption.AllDirectories).Select(File.ReadAllText)];
         session.RefreshLanguageClasses(window.Session!.Linked.JavaModels!, server.Client, false, false, Cancel);
-        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal((1, "Lkotlin/Metadata;"), (runs.Starts.Count, Assert.Single(Copied())));
 
         await ReadAgainAsync(window, true);
         await Wait.ForAsync(TimeSpan.FromMilliseconds(300), "for a compile that nobody asked for", Cancel);
-        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Single(runs.Starts);
 
         File.WriteAllText(both, "Lkotlin/Metadata; of outside");
@@ -178,7 +178,7 @@ public sealed partial class RepeatedWorkTests
             TaskCompletionSource closed = new();
             window.Closed += (_, _) => closed.TrySetResult();
             window.Close();
-            await closed.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, CancellationToken.None);
             // The window let their clients go.
             foreach (LinkedJavaServerTests.Server server in servers) server.Forget();
         }

@@ -594,7 +594,7 @@ public sealed class Passenger054PortTests
             await Wait.UntilAsync(() => entered.Task.IsCompleted, "supertypes asked");
             window.Editor.GoTo(new TextPosition(2, 6));
             gate.SetResult();
-            Assert.Null(await showing.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
+            Assert.Null(await showing.WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, TestContext.Current.CancellationToken));
             Assert.False(window.ToolDock.IsShown(ToolWindowIds.Hierarchy));
         }
         finally
@@ -795,11 +795,11 @@ public sealed class Passenger054PortTests
             Task<bool> removing = window.RemoveWorktreeAsync(sideInfo);
             await Wait.UntilAsync(() => window.WorktreeQuestion is not null, "removal question");
             window.WorktreeQuestion!.Close(true);
-            await held.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            await held.WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, TestContext.Current.CancellationToken);
 
             other = await OpenRepoWindowAsync(side, state);
             until.SetResult();
-            await removing.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            await removing.WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, TestContext.Current.CancellationToken);
             Assert.True(Directory.Exists(side));
             Assert.Contains("A window shows", window.StatusText, StringComparison.Ordinal);
         }

@@ -434,7 +434,7 @@ public sealed class McpRefactorTests
             };
             Task<(IReadOnlyList<SearchMatch>, IReadOnlyList<string>, IReadOnlyList<string>, IReadOnlyList<(string Path, string Why)>)> replacing =
                 window.ReplaceInFilesDetailedAsync(query, "NEW", found.Matches, Cancel);
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
             await window.OpenWorkspaceAsync(second, Cancel);
             release.TrySetResult();
 
@@ -486,7 +486,7 @@ public sealed class McpRefactorTests
                 ["text"] = "OLD_TOKEN",
                 ["replacement"] = "NEW_TOKEN",
             });
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
             // Batch 0 modified exactly 2 files in memory behind the active tab before Batch 1 was prepared.
             Assert.Equal(2, files.Count(p => window.FindOpenDocument(p)?.Snapshot.ToString().Contains("NEW_TOKEN", StringComparison.Ordinal) == true));
             await window.OpenWorkspaceAsync(second, Cancel);

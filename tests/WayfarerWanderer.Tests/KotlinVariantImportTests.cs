@@ -271,7 +271,7 @@ public sealed class KotlinVariantImportTests
             {
                 watcher.Changed += () => changed.TrySetResult();
                 Ask("\"freeDebug\"");
-                await changed.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
+                await changed.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, cancel);
             }
             Assert.False(Kept().Current);
             // The library cannot be configured as it is asked for: what is kept of the one before is not this variant's.

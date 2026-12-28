@@ -349,13 +349,13 @@ public sealed partial class LinkedJavaServerTests
             await GiveAsync(server);
             if (imports!.JavaModels is { } all) session.RefreshLanguageClasses(all, server.Client, of == ".", false, Cancel, error => reported.Add(error.Message), isReload: of == ".");
             else session.RefreshLanguageClasses(imports.Snapshot, server.Client, true, Cancel, error => reported.Add(error.Message), isReload: true);
-            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
             Assert.Empty(reported);
             return (Compiles.Length - compiled, server.Times - given);
         }
         await GiveAsync(server);
         Refresh(session, server.Client);
-        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal(hasLink ? [".", "server"] : ["."], Compiles);
         Assert.Equal((0, 0), await AgainAsync());
 
@@ -477,13 +477,13 @@ public sealed partial class LinkedJavaServerTests
             await GiveAsync(server);
             if (imports!.JavaModels is { } all) session.RefreshLanguageClasses(all, server.Client, of == ".", false, Cancel, error => reported.Add(error.Message), isReload: of == ".");
             else session.RefreshLanguageClasses(imports.Snapshot, server.Client, true, Cancel, error => reported.Add(error.Message), isReload: true);
-            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
             Assert.Empty(reported);
             return Compiles.Length - compiled;
         }
         await GiveAsync(server);
         Refresh(session, server.Client);
-        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await session.KotlinRefresh.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal(of == "." ? 1 : 2, Compiles.Length);
         if (what != "jar while it compiles") Assert.Equal(0, await AgainAsync());
 

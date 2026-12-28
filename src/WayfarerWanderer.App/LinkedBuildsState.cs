@@ -312,7 +312,16 @@ internal sealed class LinkedBuildsState : IDisposable
     public Task<string?> UnlinkAsync(string id) => DoAsync("unlink", id, row => row.WhyNotUnlink, build => session.Linked.UnlinkAsync(build));
 
     /// <summary>Imports one build again. Done once that has ended; how it did is in its row.</summary>
-    public Task<string?> ReloadAsync(string id) => DoAsync("reload", id, row => row.WhyNotReload, ImportedAsync);
+    public async Task<string?> ReloadAsync(string id)
+    {
+        // Its import may have ended, and its row offer the next, a moment before the last reload is done: what the row offers is not refused.
+        if (working.TryGetValue($"reload {id}", out TaskCompletionSource? last))
+        {
+            Publish();
+            if (items.FirstOrDefault(item => item.Row.Id == id) is { Row.WhyNotReload: null }) await last.Task;
+        }
+        return await DoAsync("reload", id, row => row.WhyNotReload, ImportedAsync);
+    }
 
     /// <summary>Imports every build again that can be.</summary>
     /// <param name="linksOnly">Whether the opened folder's own build is left as it is.</param>

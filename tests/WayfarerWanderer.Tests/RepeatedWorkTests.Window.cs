@@ -96,7 +96,7 @@ public sealed partial class RepeatedWorkTests
             TaskCompletionSource closed = new();
             window.Closed += (_, _) => closed.TrySetResult();
             window.Close();
-            await closed.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, CancellationToken.None);
             JdkEnvironment.Current.Registry.Remove(name);
             TestFolders.Delete(jdk);
         }

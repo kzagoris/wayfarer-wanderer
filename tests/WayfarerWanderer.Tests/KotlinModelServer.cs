@@ -93,7 +93,7 @@ internal sealed class KotlinModelServer : IAsyncDisposable
             {
                 processId = Environment.ProcessId, rootUri = new Uri(root).AbsoluteUri, rootPath = root, workspaceFolders = new[] { new { uri = new Uri(root).AbsoluteUri, name = "project" } }, initializationOptions = server.options,
                 capabilities = new { workspace = new { configuration = true, workspaceFolders = true }, textDocument = new { publishDiagnostics = new { versionSupport = true }, completion = new { completionItem = new { snippetSupport = true } } } },
-            }, cancel).WaitAsync(TimeSpan.FromMinutes(1), cancel);
+            }, cancel).WaitAsync(TimeSpan.FromMinutes(1) * TestRun.TimeScale, cancel);
             await server.Client.NotifyAsync("initialized", new { }, cancel);
             return server;
         }
@@ -191,7 +191,7 @@ internal sealed class KotlinModelServer : IAsyncDisposable
     public async Task<(KotlinApplied How, TimeSpan Took)> ApplyAsync(long revision, CancellationToken cancel)
     {
         Stopwatch took = Stopwatch.StartNew();
-        return (await Model.ApplyAsync(revision, cancel).WaitAsync(TimeSpan.FromMinutes(2), cancel), took.Elapsed);
+        return (await Model.ApplyAsync(revision, cancel).WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, cancel), took.Elapsed);
     }
 
     /// <summary>Asks as <see cref="ApplyAsync"/> does and gives up at once: the server says so, and may read the file all the same.</summary>
@@ -252,7 +252,7 @@ internal sealed class KotlinModelServer : IAsyncDisposable
     }
 
     public async Task<string[]> CompletesAsync(string path, int line, int column, CancellationToken cancel) => [.. JvmMeasurementTests.Labels(await Client.RequestAsync("textDocument/completion",
-        new { textDocument = new { uri = new Uri(path).AbsoluteUri }, position = new { line = line - 1, character = column } }, cancel).WaitAsync(TimeSpan.FromSeconds(60), cancel))];
+        new { textDocument = new { uri = new Uri(path).AbsoluteUri }, position = new { line = line - 1, character = column } }, cancel).WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, cancel))];
 
     /// <summary>Where the word <paramref name="word"/> of a line is declared, as the server gives it.</summary>
     public Task<string> DeclaredAsync(string path, int line, string word, CancellationToken cancel) => PlacesAsync("definition", path, line, word, cancel);
@@ -267,7 +267,7 @@ internal sealed class KotlinModelServer : IAsyncDisposable
     {
         string text = File.ReadAllLines(path)[line - 1];
         JsonElement answer = await Client.RequestAsync("textDocument/" + what, new { textDocument = new { uri = new Uri(path).AbsoluteUri }, position = new { line = line - 1, character = text.LastIndexOf(word, StringComparison.Ordinal) + 1 }, context = new { includeDeclaration = false } }, cancel)
-            .WaitAsync(TimeSpan.FromSeconds(60), cancel);
+            .WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, cancel);
         return Uri.UnescapeDataString(answer.GetRawText()).Replace('\\', '/');
     }
 

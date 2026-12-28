@@ -31,7 +31,7 @@ public sealed class JvmDebugAdapterTests
 
             string marker = Path.Combine(folder, "second");
             using Process second = StartTarget(program, port, marker);
-            await second.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromSeconds(30), cancel);
+            await second.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, cancel);
             Assert.NotEqual(0, second.ExitCode);
             Assert.False(File.Exists(marker));
             first.Kill();
@@ -84,7 +84,7 @@ public sealed class JvmDebugAdapterTests
             (await dap.RequestAsync<JsonElement>("listen", new { }, cancel)).GetProperty("port").GetInt32();
 
         public Task AttachAsync(CancellationToken cancel) =>
-            dap.RequestAsync("attach", new { sourcePaths = Array.Empty<string>() }, cancel).WaitAsync(TimeSpan.FromSeconds(60), cancel);
+            dap.RequestAsync("attach", new { sourcePaths = Array.Empty<string>() }, cancel).WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, cancel);
 
         public async ValueTask DisposeAsync()
         {

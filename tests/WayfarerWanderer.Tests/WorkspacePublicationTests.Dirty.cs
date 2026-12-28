@@ -119,7 +119,15 @@ public sealed partial class WorkspacePublicationTests
         });
         CachedWorkspaceModel kept = WorkspaceModelCache.Read(Cache, root, _ => importer.Settings)!;
         Assert.Equal((!isWritten, "older"), (kept.Current, kept.Snapshot.Tasks.Single()));
-        await ImportAsync(session, asked => Answer(asked, "newer"));
+        // The write is said once the files are quiet, so another import may take the place of this one, or this one of it: each is answered.
+        Task<WorkspaceSnapshot?> import = session.RefreshAsync(root, Cancel);
+        await Wait.UntilAsync(() =>
+        {
+            while (importer.TryNext() is { } asked) asked.Answer(Answer(asked, "newer"));
+            return import.IsCompleted && !session.IsImporting && session.State.Current!.Tasks.Single() == "newer";
+        });
+        await import;
+        await session.WhenWrittenAsync();
         kept = WorkspaceModelCache.Read(Cache, root, _ => importer.Settings)!;
         Assert.Equal((true, "newer"), (kept.Current, kept.Snapshot.Tasks.Single()));
     }
@@ -292,7 +300,7 @@ public sealed partial class WorkspacePublicationTests
             Asked asked = await importer.NextAsync();
             asked.Answer(Answer(asked, "newer"));
         }
-        Assert.Equal(isRead, await late.WaitAsync(TimeSpan.FromSeconds(30), Cancel) is null);
+        Assert.Equal(isRead, await late.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel) is null);
         Assert.Equal((2, false), ((int)session.LastBegun, importer.IsAsked));
         Assert.Equal(["newer"], session.State.Current!.Tasks);
     }
@@ -333,7 +341,7 @@ public sealed partial class WorkspacePublicationTests
             Asked again = await importer.NextAsync();
             again.Answer(Answer(again, "newer"));
         }
-        Assert.Equal(isWell && !isOpenedAnew, await next.WaitAsync(TimeSpan.FromSeconds(30), Cancel) is null);
+        Assert.Equal(isWell && !isOpenedAnew, await next.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel) is null);
         Assert.Equal((false, false, "newer"), (importer.IsAsked, session.State.IsStale, session.State.Current!.Tasks.Single()));
     }
 

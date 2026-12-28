@@ -405,10 +405,12 @@ public partial class ExplorerView : UserControl
     }
 
     /// <summary>Runs the filter now rather than after its pause, and waits for its answer: for tests.</summary>
-    public Task FilterNowAsync()
+    public async Task FilterNowAsync()
     {
         filtering.Stop();
-        return MatchAsync();
+        // The folder's files may be looked at again meanwhile, and that ask takes the place of this one.
+        do await MatchAsync();
+        while (answered != asked);
     }
 
     /// <summary>The filter matched again among the folder's files as they now are, while it has text.</summary>

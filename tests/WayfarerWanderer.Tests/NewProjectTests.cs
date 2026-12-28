@@ -226,7 +226,7 @@ public sealed class NewProjectTests
             {
                 try
                 {
-                    int actualPort = await port.Task.WaitAsync(TimeSpan.FromSeconds(60), cancel);
+                    int actualPort = await port.Task.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, cancel);
                     using HttpClient client = new();
                     string response = await client.GetStringAsync($"http://127.0.0.1:{actualPort}/", cancel);
                     Assert.Equal("Hello from Wanderer Starter!", response);

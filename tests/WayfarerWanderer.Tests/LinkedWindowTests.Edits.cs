@@ -104,7 +104,7 @@ public sealed partial class LinkedWindowTests
         TaskCompletionSource<ProjectStructureDialog> asked = new();
         Window.ShowStructure = dialog => { asked.TrySetResult(dialog); return Task.FromResult(true); };
         Assert.Null(TakeOnRow("server/core", AppActions.OpenModuleSettings));
-        ProjectStructureDialog shownOf = await asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        ProjectStructureDialog shownOf = await asked.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal((ProjectStructureDialog.ModulesPage, "core"), (shownOf.Page, shownOf.SelectedModule));
         await Wait.UntilAsync(() => ReadsOf("server") == before.Server + 1, "server to be read again");
         Assert.Equal((before.Own, before.Desktop), (ReadsOf("."), ReadsOf("desktop")));
@@ -330,7 +330,7 @@ public sealed partial class LinkedWindowTests
             return dialog.Changed;
         };
         Assert.Null(TakeOnRow("server/core", AppActions.OpenModuleSettings));
-        string? whyNot = await edited.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        string? whyNot = await edited.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         if (happens == "nothing")
         {
             Assert.Null(whyNot);

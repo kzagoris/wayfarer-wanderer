@@ -214,7 +214,7 @@ public sealed class ReformatTests
             Assert.Null(window.Actions.Registry.Run(AppActions.Save));
             string latest = Messy + "// edited while waiting";
             window.Editor.Document.SetText(latest, window.Editor.Selections);
-            await saved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await saved.Task.WaitAsync(TimeSpan.FromSeconds(5) * TestRun.TimeScale);
             Assert.Contains("3 seconds", window.StatusText);
             Assert.Equal(latest, File.ReadAllText(path));
 

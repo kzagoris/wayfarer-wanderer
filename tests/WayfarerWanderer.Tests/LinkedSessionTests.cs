@@ -280,6 +280,7 @@ public sealed class LinkedSessionTests : IAsyncLifetime
     [InlineData("refresh problems")]
     [InlineData("input")]
     [InlineData("link")]
+    [InlineData("link after input")]
     public async Task WhateverFindsTheBuildGoneTheModelItHadGoesWithIt(string how)
     {
         Pom(root);
@@ -292,7 +293,7 @@ public sealed class LinkedSessionTests : IAsyncLifetime
             importer.Answer(await importer.NextAsync(root));
             await Wait.ForTaskAsync(opening, TimeSpan.FromSeconds(20));
             ProjectSession session = window.Session!;
-            if (how != "link")
+            if (!how.StartsWith("link", StringComparison.Ordinal))
             {
                 Assert.Null((await session.Linked.LinkAsync(Linked, null, Cancel)).Refusal);
                 importer.Answer(await importer.NextAsync(Linked));
@@ -314,9 +315,11 @@ public sealed class LinkedSessionTests : IAsyncLifetime
                 case "refresh problems":
                     await Wait.ForTaskAsync(window.RefreshProblemsAsync(), TimeSpan.FromSeconds(20));
                     break;
-                case "link":
+                case "link" or "link after input":
+                    // The file's loss may be heard of before the link is there: the folder is imported then, until the link says that it has no build to import.
+                    if (how != "link") await Wait.UntilAsync(() => importer.Waiting > 0, "the folder to be imported");
                     Assert.Null((await session.Linked.LinkAsync(Linked, null, Cancel)).Refusal);
-                    importer.Answer(await importer.NextAsync(Linked));
+                    importer.Answer(await importer.NextAsync(Linked, passing: root));
                     break;
             }
             await Wait.UntilAsync(() => session.WhyNoBuild is not null && servers.IsCancellationRequested);
@@ -363,10 +366,18 @@ public sealed class LinkedSessionTests : IAsyncLifetime
             return asking.Answer.Task;
         }
 
-        public async Task<Asked> NextAsync(string folder)
+        /// <param name="folder">The folder that has to be asked for next.</param>
+        /// <param name="passing">One that may be asked for before it, and is let go of unanswered once it is cancelled.</param>
+        public async Task<Asked> NextAsync(string folder, string? passing = null)
         {
             Asked? next = null;
             await Wait.UntilAsync(() => asked.TryDequeue(out next));
+            while (passing is not null && PathNames.Same(LinkAdmission.Folder(passing), LinkAdmission.Folder(next!.Root)))
+            {
+                Asked passed = next;
+                passed.Stopped.Register(() => passed.Answer.TrySetCanceled(passed.Stopped));
+                await Wait.UntilAsync(() => asked.TryDequeue(out next));
+            }
             Assert.True(PathNames.Same(LinkAdmission.Folder(folder), LinkAdmission.Folder(next!.Root)), $"{next.Root} was asked for, not {folder}");
             return next;
         }

@@ -1365,7 +1365,7 @@ public sealed class WorkspaceImportTests
             {
                 await File.AppendAllTextAsync(pom, $"<!-- {i} -->", TestContext.Current.CancellationToken);
             }
-            await changed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            await changed.Task.WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, TestContext.Current.CancellationToken);
             await Wait.ForAsync(TimeSpan.FromMilliseconds(400), "a change wrongly raised again would have come");
             Assert.Equal(1, Volatile.Read(ref changes));
         }
@@ -1397,7 +1397,7 @@ public sealed class WorkspaceImportTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
             importer.Release.TrySetResult();
             await import;
-            await idle.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await idle.WaitAsync(TimeSpan.FromSeconds(5) * TestRun.TimeScale, TestContext.Current.CancellationToken);
             Assert.False(session.IsImporting);
         }
         finally
@@ -1487,7 +1487,7 @@ public sealed class WorkspaceImportTests
             await Wait.UntilAsync(() => held.Beats > 2, limit: TimeSpan.FromMinutes(3));
             Assert.Null((await imports.LinkAsync(b, null, cancel)).Refusal);
             System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-            Assert.Null(await imports.UnlinkAsync(imports.Links[0], cancel).WaitAsync(TimeSpan.FromSeconds(5), cancel));
+            Assert.Null(await imports.UnlinkAsync(imports.Links[0], cancel).WaitAsync(TimeSpan.FromSeconds(5) * TestRun.TimeScale, cancel));
             TimeSpan told = clock.Elapsed;
             if (!isKilled)
             {
@@ -1564,7 +1564,7 @@ public sealed class WorkspaceImportTests
             await Wait.UntilAsync(() => first.HasExited);
             if (linked)
             {
-                Assert.NotEmpty((await opening.WaitAsync(TimeSpan.FromMinutes(2), cancel))!.Modules);
+                Assert.NotEmpty((await opening.WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, cancel))!.Modules);
             }
             else
             {

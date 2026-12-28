@@ -711,7 +711,7 @@ public class ConsoleLinksTests
         links.Changed += (_, _) => changed.TrySetResult();
         const string line = "\tat example.Main.main(Main.java:4)";
         Assert.Empty(links.In(line.AsSpan()));
-        await changed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, TestContext.Current.CancellationToken);
         IReadOnlyList<FoundLink> found = await UntilAsync(links, line);
         FileLink file = Assert.IsType<FileLink>(Assert.Single(found).Target);
         Assert.Equal(MainJava, file.Path);

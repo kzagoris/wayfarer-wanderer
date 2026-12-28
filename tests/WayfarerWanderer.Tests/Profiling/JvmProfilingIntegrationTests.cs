@@ -44,7 +44,8 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
 
     private string State => Path.Combine(root, "state");
 
-    private JcmdClient Jcmd => JcmdClient.Locate([home]);
+    // Beside other test processes jcmd itself may take longer to start than a person would wait for it.
+    private JcmdClient Jcmd => new(JcmdClient.Locate([home]).Executable) { ListLimit = Limit, CommandLimit = Limit };
 
     public void Dispose()
     {

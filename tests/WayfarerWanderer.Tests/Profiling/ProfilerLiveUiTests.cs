@@ -286,6 +286,8 @@ public sealed class ProfilerLiveUiTests
             await window.OpenWorkspaceAsync(folder, Cancel);
             ProjectSession session = window.Session!;
             session.ProfilerState = state;
+            // Beside other test processes the last recording may take longer than a person would wait for it.
+            session.ProfilerLimits = new() { Finalizing = limit };
             window.OpenSource(Path.Combine(folder, app));
             RunMark mark = Assert.Single(window.RunMarks.Marks, mark => mark.Kind == RunMarkKind.Main);
 

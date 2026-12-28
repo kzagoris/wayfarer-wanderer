@@ -36,7 +36,7 @@ public sealed partial class LinkedWorkTests
             _ => Session.ProfileTestsAsync(tests, cancellationToken: Cancel),
         };
         string thrown = "";
-        try { await asked.WaitAsync(TimeSpan.FromSeconds(30), Cancel); }
+        try { await asked.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel); }
         catch (Exception error) when (error is not TimeoutException) { thrown = error.Message; }
         Assert.False(Session.IsRunning);
         Assert.False(Session.IsDebugging);
@@ -156,7 +156,7 @@ public sealed partial class LinkedWorkTests
             return new ProcessResult(0, [], TimeSpan.Zero);
         };
         Task<string> asked = SaidOfAsync(work, Owner("server"), maven: true);
-        await Task.WhenAny(about.Task, asked).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await Task.WhenAny(about.Task, asked).WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         Assert.False(asked.IsCompleted, asked.IsCompletedSuccessfully ? await asked : "");
         Assert.Equal(test ? 0 : 1, runs.Starts.Count);
         Assert.Equal(0, adapter.Started);
@@ -248,7 +248,7 @@ public sealed partial class LinkedWorkTests
             return ends.Task;
         };
         Task<ProcessResult> running = Session.RunAsync(MainOf(build.Owner), Cancel);
-        await about.Task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await about.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         Session.TrackProgram("example.Main", new Here(), direct: true);
         Assert.Empty(tools);
         JvmProfilingSession attached = active ? await Session.AttachProfilerToActiveAsync(cancellationToken: Cancel)

@@ -10,7 +10,7 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class LinkedListTests : IAsyncLifetime
 {
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30) * TestRun.TimeScale;
 
     private readonly string root = TestFolders.Create("linked-list-"), state = TestFolders.Create("linked-list-state-");
     private readonly List<Window> windows = [];

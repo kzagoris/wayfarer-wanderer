@@ -190,70 +190,16 @@ the next option's colon, for a variable of its own; Surefire then says `unbalanc
 to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no quoting on any of the ways there. Until then
 `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays` skips its Maven case on Windows.
 
-## An agent's cancelled refactoring: its test races with the cancellation (2026-12-22)
+## Tests that failed once under load: what is still open (2026-12-28)
 
-`McpPhase4Tests.RefactorDescribesAndAppliesActionsBehindTabAsOneUndo` failed once in a full run in seven processes ("BROKEN Calc") and passes alone. It cancels the call at the
-agent's end and at once has the language server send its edit, and nothing waits until Wayfarer was told of the cancellation, so under load the edit may come first and is applied.
-The test should wait for the tool's own token before it sends the edit; first see whether an edit that comes just before a cancellation is one that Wayfarer should take back.
-
-## Two tests that failed once under load (2026-12-23)
-
-Each failed once in a full run in seven processes and passed alone three times; phase 10 of the workspace model, which was being tested, changes neither's code.
+The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Two causes are not certain:
 
 - `EditorHostTests.PasteShortcutUsesWindowClipboard`: `The calling thread cannot access this object because a different thread owns it`, from `HeadlessUnitTestSession.EnsureIsolatedApplication`
   of Avalonia's own test runner, in 1 ms and before the test's code. Where it is a process's first window test, the cause is mended: a test with no window posted through `UiThread` before any window
   had owned it, which made that test's thread the UI thread (`BackgroundWorkOfTests` holds it). Code that asks for `Dispatcher.UIThread` itself off the UI thread (`IdeErrors.Report`, `ProjectSession.OnUi`)
   can still do so between two window tests: if the message comes back, send those through `UiThread`.
-- `JvmProfilingIntegrationTests.AnAttachedJvmOutlivesItsRecordingHoweverThatEnds`: `The program did not answer jcmd in time`. The time limit is a fixed one, too short for a loaded machine.
-
-## `UnlinkedSessionTests.Hosted` failed once under load (2026-12-27)
-
-It failed once in a full run in seven processes, and its class passed alone (26 tests). Right after `OpenAsync` answered generation 1, the session stood at "model 1 stale importing not whole"
-where the test expects a finished model. The cause is unknown. A second import may have begun by then: the test deletes `pom.xml` and writes `plain.iml` just before it opens the folder, and a late
-notice of those changes could ask for one. **To do:** if it returns, have the test record `ImportStarted` and `ImportEnded` as `New()` does, and log what asked for the import, to see whether a second
-one ran and why.
-
-## Three tests that failed once under load (2026-12-27)
-
-Each failed once in a full run in seven processes, and their classes passed alone. The branch tested, two database fixes from Passenger, changes none of their code. The causes are unknown.
-
-- `ExplorerTests.SelectOpenedFileShowsHiddenProjectPaneHandlesFilterAndOutsideFiles` (line 280): a condition that should hold did not.
-- `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords`: the host was said to have stopped answering, without its last words ("wayfarer host test crash").
-- `JvmProfilingSessionTests.AJvmItsBuildToolLeftIsStillStoppedOnceItIsKnownToBeTheRecordings` (line 151): a value was null.
-
-## Four linked-build tests that failed once under load (2026-12-28)
-
-The first and last waited out their 30 seconds. Each failed once in a full run in seven processes, and their classes passed alone. The branches tested, DB Deck's PostgreSQL and SSH fixes and the Containers window, change none of their code. The causes are unknown.
-
-- `LinkedWindowTests.ACommandIsOfTheRowThenTheFileThenTheRunConfiguration`: "server to be read again".
-- `LinkedWindowTests.ABuildFileIsLookedAtAgainJustBeforeItIsWritten(retargeted)`: in the Containers window's merge check.
-- `LinkedWindowTests.AFormIsOfItsOwnBuild`: in the Containers window's full run, and not for waiting: `PreviewHost.Send` (line 113) met
-  a previewer that was gone (`live!`, a `NullReferenceException`) as a form's preview was drawn. The class passed alone.
-- `LinkedWorkspaceTests.WhatIsLateOfALossOfTrustSaysNothingOfTheNextImport(late: "word")`: "what".
-
-## Tests that failed once in the measured full runs of the test purge (2026-12-28)
-
-Each failed once at most in five full runs before the purge and six after it. Where no cause is given, it is unknown. The two recorded on 2026-12-27, `ProjectHostTests` and
-`JvmProfilingSessionTests`, failed once more, both in one run.
-
-- `GitUiTests.StageInADiffTakesOnly…`: "+new1" was not staged within 30 s.
-- `ProjectTrustTests.ALinkWhoseTrustIsTakenBackNeverLands`: no import was asked for within 10 s.
-- `LinkedSessionTests.WhateverFindsTheBuildGoneTheModelItHadGoesWithIt("link")`: the folder itself was asked for before its link. Perhaps the watcher told of the deleted `pom.xml` first.
-- `ProfilerLiveUiTests.TheGuttersProfile…` (line 335, in a trial of three Gradle processes): no recording, as `StopProgramAsync` gives up after `JvmProfilingLimits.Finalizing` (15 s). The window has no
-  way for a test to give it a longer limit. **To do:** add one.
-- `WorkspacePublicationTests.AModelOlderThanItsStampsIsKeptAsOld(isWritten: true)` never ended, and its process was stopped after ten minutes with 348 tests not run. It writes `pom.xml` during an import,
-  which may begin the import anew. The wait is now limited to 30 s. **To do:** let the test answer a second import.
-
-## Import progress may show the password of a repository's address (2026-12-24)
-
-`ImportReports.status` hands Gradle's own description of a step to the app as it is, and `ProjectHost` raises it as `Stepped`, which the status bar
-shows: `Download http://someone:hunter2@127.0.0.1:59403/ke…`. Lines the build prints go through `Redaction` first, and a step of `download` names the
-file alone; this one text goes through neither.
-
-- **Seen** in `KotlinVariantImportTests.OfflineAMultiplatformModuleSaysWhatItLacks`, once in a full run in parallel processes; it passed alone after.
-  Given such a description directly, `status` hands on the password every time. What hides it as a rule is that a description is dropped while a download
-  is known to be under way, or less than 200 ms after the last step.
-- **To do:** `Redaction.of` in `status`, as for printed lines, and a test of it in `ImportReportsTest` that does not wait for Gradle's timing.
+- `LinkedWindowTests.ABuildFileIsLookedAtAgainJustBeforeItIsWritten(retargeted)` failed once in a full run, and what it said was not kept. It moves a folder that the window has open, which Windows
+  refuses while a file in it is being read: look for that first if it returns.
 
 ## A test that fails in a folder with "passenger" in its path (2026-12-24)
 
@@ -361,14 +307,6 @@ It needs that measurement, and then the same limit.
 
 A program's start gives its console the keys, and they stay there when it ends. The console then takes Ctrl+Shift+A as the terminal does, so Find Action does not open until the
 editor, or another place, has the keys. `EditorWindow.TerminalTakes` lets through only actions marked `FromTerminal`, and Find Action is not one. It was so before linked builds.
-
-## Two tests that failed once under load (2026-12-28)
-
-Each failed once in a full run in parallel processes, and their classes passed in two smaller runs after. The change tested, where the Kotlin
-server keeps its index, touches neither's code.
-
-- `JdkRegistryTests.AShimsHomeIsThatOfTheJdkItStarts`: a shim that starts the JDK gave no home (null).
-- `UnlinkedSessionTests.Superseded`: "changed 1" was told before "ended 3 Succeeded", not after.
 
 ## Kotlin server: indexes left by older versions (2026-12-28)
 

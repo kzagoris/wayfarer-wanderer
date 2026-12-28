@@ -30,7 +30,7 @@ public sealed partial class KotlinCutoverTests
         await File.WriteAllTextAsync(Path.Combine(on.Root, "settings.gradle"), "", Cancel);
         // Nothing may have been heard of the file yet: then it is an error with the reason.
         Exception? early = null;
-        if (!on.Window.Session!.IsImporting) early = await Record.ExceptionAsync(() => on.AskAsync().WaitAsync(TimeSpan.FromSeconds(1), Cancel));
+        if (!on.Window.Session!.IsImporting) early = await Record.ExceptionAsync(() => on.AskAsync().WaitAsync(TimeSpan.FromSeconds(1) * TestRun.TimeScale, Cancel));
         Assert.True(early is null or TimeoutException || early is KotlinAnswerNotCurrentException && early.Message.Contains("a Gradle or Maven build in the project now", StringComparison.Ordinal), $"{early}");
         await Wait.UntilAsync(() => on.Window.Session!.IsImporting, "the import of the new build", cancel: Cancel);
         Task<JvmLanguageClient> asked = on.AskAsync();
@@ -54,7 +54,7 @@ public sealed partial class KotlinCutoverTests
         await using (await session.StartKotlinAsync(null, Cancel)) Assert.Equal((1, "own"), (stand.Count, stand.Has));
         await File.WriteAllTextAsync(Path.Combine(project.Root, "pom.xml"), "", Cancel);
         Task<JvmLanguageClient> next = session.StartKotlinAsync(null, Cancel);
-        Exception? none = await Record.ExceptionAsync(() => next.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        Exception? none = await Record.ExceptionAsync(() => next.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
         Assert.True(none is KotlinAnswerNotCurrentException, $"{none}");
         Assert.Equal(1, stand.Count);
     });
@@ -186,7 +186,7 @@ public sealed partial class KotlinCutoverTests
         if (isGivenUp)
         {
             await giveUp.CancelAsync();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => told.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => told.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
         }
         if (language == "java")
         {
@@ -196,7 +196,7 @@ public sealed partial class KotlinCutoverTests
             await Assert.ThrowsAsync<IOException>(() => told);
             return;
         }
-        if (!isGivenUp) Assert.Contains("read nothing for too long", (await Assert.ThrowsAsync<IOException>(() => told.WaitAsync(TimeSpan.FromSeconds(20), Cancel))).Message, StringComparison.Ordinal);
+        if (!isGivenUp) Assert.Contains("read nothing for too long", (await Assert.ThrowsAsync<IOException>(() => told.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel))).Message, StringComparison.Ordinal);
         await Wait.UntilAsync(() => server.HasExited, "the server to be stopped", cancel: Cancel);
     }
 
@@ -206,7 +206,7 @@ public sealed partial class KotlinCutoverTests
     {
         Deaf server = new() { Reads = false };
         JvmLanguageClient client = JvmLanguageClient.Attach(server, "kotlin", TestFolders.Create("wayfarer-deaf-"));
-        await client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         Assert.True(server.HasExited);
     }
 
@@ -321,8 +321,8 @@ public sealed partial class KotlinCutoverTests
         Assert.Equal((false, false, 0), (problems.IsCompleted, implementation.IsCompleted, on.Stand.Asked("textDocument/diagnostic")));
         isOver = true;
         if (isSaid) on.Stand.HasLooked();
-        Assert.Equal("wrong", Assert.Single((await problems.WaitAsync(TimeSpan.FromSeconds(20), Cancel))!).Message);
-        Assert.Equal(1, (await implementation.WaitAsync(TimeSpan.FromSeconds(20), Cancel)).GetArrayLength());
+        Assert.Equal("wrong", Assert.Single((await problems.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel))!).Message);
+        Assert.Equal(1, (await implementation.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel)).GetArrayLength());
     }
 
     // ---- how often a server is asked --------------------------------------------------------------------
@@ -360,7 +360,7 @@ public sealed partial class KotlinCutoverTests
         System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         Task<JsonElement[]> none = Task.WhenAll(Enumerable.Range(0, Many).Select(_ => NoneAsync()));
         Assert.Single(await client.DefinitionLocationsAsync(on.Source, 0, 5, Cancel));
-        await none.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await none.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         Assert.Equal(1, on.Stand.Asked("textDocument/definition") - found);
         Assert.InRange(Asked() - before, Many, 2 * Many + 2);
         Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(2.5));

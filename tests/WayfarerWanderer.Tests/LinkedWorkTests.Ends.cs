@@ -90,7 +90,7 @@ public sealed partial class LinkedWorkTests
             return new ProcessResult(0, [], TimeSpan.Zero);
         };
         Task asked = AskAsync(kind, Owner(folder));
-        await runsNow.Task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await runsNow.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         // What happens to another link is none of its business.
         if (what is "unlinked" or "link") await HappensAsync(what, other);
         await HappensAsync(what, folder);
@@ -101,7 +101,7 @@ public sealed partial class LinkedWorkTests
             let.SetResult();
         }
         Exception? ended = null;
-        try { await asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel); }
+        try { await asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel); }
         catch (Exception error) when (error is OperationCanceledException or UntrustedFolderException) { ended = error; }
         Assert.Equal(kind == Kind.Program && goesOn ? 2 : 1, runs.Starts.Count);
         Assert.False(Session.IsRunning);
@@ -144,8 +144,8 @@ public sealed partial class LinkedWorkTests
             await HappensAsync(what, "server");
         };
         Task<ProcessResult> asked = Session.RunAsync(MainOf(Owner("server")), Cancel);
-        if (starts) Assert.Equal(0, (await asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel)).ExitCode);
-        else await Assert.ThrowsAsync<UntrustedFolderException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        if (starts) Assert.Equal(0, (await asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel)).ExitCode);
+        else await Assert.ThrowsAsync<UntrustedFolderException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
         Assert.Equal((1, starts ? 2 : 1), (programs, runs.Starts.Count));
     }
 
@@ -268,7 +268,7 @@ public sealed partial class LinkedWorkTests
         if (told > 0) Assert.Equal(1, Told(runWindow.Console, again!));
         else Assert.Null(again);
         await Session.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
         Assert.False(Lives(pid));
         if (what != "reload fails") return;
         Assert.Equal(0, (await Session.BuildAsync("core", cancellationToken: Cancel, owner: Owner("server"))).ExitCode);
@@ -287,7 +287,7 @@ public sealed partial class LinkedWorkTests
         await HappensAsync(what, whose);
         if (stops)
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel));
             await Wait.UntilAsync(() => !Lives(pid) && !Lives(child));
             Assert.Equal(1, Told(runWindow!.Console, "What ran of it was stopped."));
             return;

@@ -519,7 +519,7 @@ public class EditorWindowTests
             ended.TrySetResult(passed);
         };
         session.BuildEnded += handler;
-        return ended.Task.WaitAsync(TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken);
+        return ended.Task.WaitAsync(TimeSpan.FromMinutes(1) * TestRun.TimeScale, TestContext.Current.CancellationToken);
     }
 
     private static Task SnapshotChangedAsync(ProjectSession session)
@@ -532,7 +532,7 @@ public class EditorWindowTests
             changed.TrySetResult();
         };
         session.SnapshotChanged += handler;
-        return changed.Task.WaitAsync(TimeSpan.FromMinutes(2), TestContext.Current.CancellationToken);
+        return changed.Task.WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, TestContext.Current.CancellationToken);
     }
 
     private static void CopyTree(string source, string destination)

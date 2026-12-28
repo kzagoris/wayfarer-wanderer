@@ -105,7 +105,8 @@ public sealed class GitUiTests : IDisposable
 
             view.Right.Selections = SelectionSet.Single(view.Right.Document.Snapshot.GetOffset(new TextPosition(1, 0)));
             Assert.Null(window.Actions.Registry.Run(A.Stage, new ActionContext(window.Editor, view.Right)));
-            await Wait.UntilAsync(() => Git("diff", "--cached").Contains("+B"));
+            // Said once the staging is over, before which another is refused. Git is asked only then: asked again and again it holds up the window's thread.
+            await Wait.UntilAsync(() => window.StatusText?.StartsWith("Staged change 1") == true, now: () => window.StatusText ?? "");
             string staged = Git("diff", "--cached");
             Assert.Contains("+B", staged);
             Assert.DoesNotContain("+new1", staged);
@@ -118,7 +119,7 @@ public sealed class GitUiTests : IDisposable
             // The first added line alone, ending at the next line's start.
             view.Right.Selections = SelectionSet.Single(new Selection(text.GetOffset(new TextPosition(6, 0)), text.GetOffset(new TextPosition(7, 0))));
             Assert.Null(window.Actions.Registry.Run(A.Stage, new ActionContext(window.Editor, view.Right)));
-            await Wait.UntilAsync(() => Git("diff", "--cached").Contains("+new1"));
+            await Wait.UntilAsync(() => window.StatusText?.StartsWith("Staged 1 line") == true, now: () => window.StatusText ?? "");
             staged = Git("diff", "--cached");
             Assert.Contains("+B", staged);
             Assert.Contains("+new1", staged);

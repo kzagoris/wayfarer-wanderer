@@ -11,7 +11,7 @@ namespace WayfarerWanderer.Tests;
 public sealed partial class LinkedWorkspaceTests : IAsyncLifetime
 {
     private static readonly HostJvm Java = new("/jdk", "24", 24, null);
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30) * TestRun.TimeScale;
     /// <summary>How much sooner than its time a limit may end, as Stopwatch has it: the runtime's timers go by a clock of steps, 15.6 ms on Windows.</summary>
     private static readonly TimeSpan TimerStep = TimeSpan.FromMilliseconds(16);
 
@@ -98,7 +98,7 @@ public sealed partial class LinkedWorkspaceTests : IAsyncLifetime
     private static WorkspaceSlice? Slice(LinkedImports imports, string folder) =>
         imports.View.Slices.SingleOrDefault(slice => PathNames.Same(slice.Root, LinkAdmission.Folder(folder)));
 
-    private static Task UntilAsync(Func<bool> what) => Wait.UntilAsync(what);
+    private static Task UntilAsync(Func<bool> what, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(what))] string said = "") => Wait.UntilAsync(what, said);
 
     private static KeptLink Kept(LinkedImports imports, string folder) => imports.Links.Single(link => PathNames.Same(link.Build!.Root, LinkAdmission.Folder(folder)));
 
@@ -1038,7 +1038,7 @@ public sealed partial class LinkedWorkspaceTests : IAsyncLifetime
 
         public bool IsAsked => asked.Reader.Count > 0;
 
-        public Task<Asked> NextAsync() => asked.Reader.ReadAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        public Task<Asked> NextAsync() => asked.Reader.ReadAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
 
         public async Task<WorkspaceCandidate> AskAsync(string root, long generation, CancellationToken stopped)
         {

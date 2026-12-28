@@ -159,7 +159,7 @@ public sealed partial class WorkspacePublicationTests
         // The files are quiet while it still runs: it is not begun anew for them.
         await NothingMoreAsync();
         begun.Answer(Answer(begun, "newer"));
-        Assert.NotNull(await newer!.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
+        Assert.NotNull(await newer!.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel));
         await NothingMoreAsync();
         Assert.Equal((0, false), (Volatile.Read(ref said), importer.IsAsked));
         Assert.Equal(["newer"], session.State.Current!.Tasks);

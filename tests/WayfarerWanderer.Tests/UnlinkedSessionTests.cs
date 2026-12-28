@@ -69,7 +69,7 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
         string came = "";
         try
         {
-            await task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+            await task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
             came = task is Task<WorkspaceSnapshot> { Result: var given } ? given is null ? " null" : $" {given.Generation}" : "";
         }
         catch (Exception failed) when (failed is not TimeoutException)
@@ -222,6 +222,9 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
         Task second = session.ReimportAsync();
         await importer.AskedAsync(3);
         importer.Answer(3, root);
+        // The window's thread is busy until the import is over, so that all of its end is told at once.
+        Assert.True(SpinWait.SpinUntil(() => !session.IsImporting, TimeSpan.FromSeconds(30) * TestRun.TimeScale));
+        Wait.Pause();
         await DoneAsync("second", second);
         importer.Answer(2, root);
         await DoneAsync("first", first);
@@ -334,6 +337,8 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
     {
         File.Delete(Path.Combine(root, "pom.xml"));
         File.WriteAllText(Path.Combine(root, "plain.iml"), """<module type="JAVA_MODULE" version="4"><component name="NewModuleRootManager"><content url="file://$MODULE_DIR$" /><orderEntry type="sourceFolder" forTests="false" /></component></module>""");
+        // Written long before the import began, or it may have been written since: that asks for another.
+        File.SetLastWriteTimeUtc(Path.Combine(root, "plain.iml"), Written);
         JvmProjectHost[] Hosts() => [.. ProjectHosts.Current.Where(host => host.ServedFolders.Any(folder => PathNames.Same(Path.GetFullPath(folder), Path.GetFullPath(root))))];
         BuildToolWindow build = new();
         TestToolWindow tests = new();

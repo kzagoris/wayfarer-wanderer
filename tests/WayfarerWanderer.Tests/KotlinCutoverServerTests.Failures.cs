@@ -190,7 +190,7 @@ public sealed partial class KotlinCutoverServerTests
             return true;
         }
         long given = on.Client.AnswersBy.Model;
-        bool[] accepted = await Task.WhenAll(ImportAsync(Library.Codec), ImportAsync(Library.Text), ImportAsync(Library.Io)).WaitAsync(TimeSpan.FromMinutes(3), Cancel);
+        bool[] accepted = await Task.WhenAll(ImportAsync(Library.Codec), ImportAsync(Library.Text), ImportAsync(Library.Io)).WaitAsync(TimeSpan.FromMinutes(3) * TestRun.TimeScale, Cancel);
         ProcessResult ended = await built;
         Assert.True(ended.ExitCode == 0, $"The build ended with {ended.ExitCode}.");
         Assert.True(accepted[2]);
@@ -567,7 +567,7 @@ public sealed partial class KotlinCutoverServerTests
             await Wait.UntilAsync(() => window.Session is { IsImporting: false, Snapshot: not null }, "the project to be read", limit: TimeSpan.FromMinutes(2));
             string source = project.At(Probe);
             window.OpenSource(source);
-            JvmLanguageClient client = await window.LanguageSession.ClientAsync(source, Cancel).WaitAsync(TimeSpan.FromMinutes(2), Cancel);
+            JvmLanguageClient client = await window.LanguageSession.ClientAsync(source, Cancel).WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, Cancel);
             process = client.ServerProcessId!.Value;
             async Task ShowsAsync(string state) => await Wait.UntilAsync(() => window.LanguageShown == state, state, () => $"{window.LanguageShown}: {window.LanguageTip}", Longest);
             // The window imports by itself too, as a build file changed: the one asked for here may have given way to that.

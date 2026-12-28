@@ -102,10 +102,10 @@ public sealed class SavingAndOpeningTests : IDisposable
     }
 
     private static async Task Await(Task task) =>
-        await task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        await task.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, TestContext.Current.CancellationToken);
 
     private static async Task<T> Await<T>(Task<T> task) =>
-        await task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        await task.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, TestContext.Current.CancellationToken);
 
     private static void Close(EditorWindow window)
     {

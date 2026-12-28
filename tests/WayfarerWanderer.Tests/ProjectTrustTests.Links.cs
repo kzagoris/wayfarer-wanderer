@@ -12,7 +12,7 @@ namespace WayfarerWanderer.Tests;
 /// <summary>What trust taken back does to the builds linked in a folder.</summary>
 public sealed partial class ProjectTrustTests
 {
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30) * TestRun.TimeScale;
     private static readonly FieldInfo Trusted = typeof(WorkspaceTrust).GetField("folders", BindingFlags.Static | BindingFlags.NonPublic)!;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;

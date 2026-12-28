@@ -13,7 +13,8 @@ public sealed record LocalJvmProcess(int Pid, string MainClass, string DisplayAr
 /// <see cref="ProfilerFailure"/> that says what the person can do.</summary>
 public sealed class JcmdClient(string executable, IChildProcessRunner? runner = null)
 {
-    private static readonly TimeSpan ListLimit = TimeSpan.FromSeconds(15);
+    /// <summary>How long the running JVMs have to be listed.</summary>
+    internal TimeSpan ListLimit { get; init; } = TimeSpan.FromSeconds(15);
 
     /// <summary>How long a JVM has to start, dump or stop a recording.</summary>
     internal TimeSpan CommandLimit { get; init; } = TimeSpan.FromSeconds(60);

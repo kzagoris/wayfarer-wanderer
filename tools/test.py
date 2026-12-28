@@ -209,7 +209,8 @@ def run_parallel(command, gradle, others, seconds, times, expected, mode):
 
     def run(part):
         at, group = part
-        env = os.environ | {"GRADLE_USER_HOME": str(homes[at])} if at < len(homes) else None
+        # Side by side everything is slower: only what never comes reaches a test's limit (docs/development.md).
+        env = {"WAYFARER_TEST_TIME_SCALE": "2.5"} | os.environ | ({"GRADLE_USER_HOME": str(homes[at])} if at < len(homes) else {})
         with (RESULTS / f"{mode}-part{at}.log").open("wb") as log:
             return subprocess.run(command + ["--filter", group, "--results-directory", str(RESULTS),
                                              "--logger", f"trx;LogFileName={mode}-part{at}.trx"],

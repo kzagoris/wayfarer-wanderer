@@ -798,7 +798,7 @@ public sealed class McpPhase4Tests
         EditorWindow window = await OpenedAsync(folder, mainJava);
         try
         {
-            await listeningReady.Task.WaitAsync(TimeSpan.FromSeconds(15), Cancel);
+            await listeningReady.Task.WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, Cancel);
 
             // Run menu includes Attach to JVM…
             MenuItem runMenu = window.MainMenuNamed("Run");
@@ -824,7 +824,7 @@ public sealed class McpPhase4Tests
 
             // Stop detaches cleanly and lets the remote JVM finish printing RESULT=42!
             await McpWindowTests.CallAsync(agent, McpTools.Stop, []);
-            await liveJvm.WaitForExitAsync(Cancel).WaitAsync(TimeSpan.FromSeconds(15), Cancel);
+            await liveJvm.WaitForExitAsync(Cancel).WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, Cancel);
             Assert.Equal(0, liveJvm.ExitCode);
             string output;
             lock (stdoutBuf) output = stdoutBuf.ToString();
@@ -858,7 +858,7 @@ public sealed class McpPhase4Tests
             exitJvm.BeginErrorReadLine();
             try
             {
-                await exitReady.Task.WaitAsync(TimeSpan.FromSeconds(15), Cancel);
+                await exitReady.Task.WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, Cancel);
                 CallToolResult attached2 = await McpWindowTests.CallAsync(agent, McpTools.DebugAttach, new()
                 {
                     ["host"] = "127.0.0.1",
@@ -872,7 +872,7 @@ public sealed class McpPhase4Tests
                 Assert.Equal("idle", McpWindowTests.Json(continued).GetProperty("state").GetString());
                 await McpWindowTests.Pumped(() => window.Session?.IsDebugging == false, TimeSpan.FromSeconds(10));
                 Assert.False(window.Session!.IsDebugging);
-                await exitJvm.WaitForExitAsync(Cancel).WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+                await exitJvm.WaitForExitAsync(Cancel).WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, Cancel);
                 Assert.Equal(0, exitJvm.ExitCode);
             }
             finally

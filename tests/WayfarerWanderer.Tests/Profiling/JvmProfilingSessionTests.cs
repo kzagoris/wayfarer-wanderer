@@ -22,6 +22,9 @@ public sealed class JvmProfilingSessionTests : IDisposable
         Ending = TimeSpan.FromSeconds(20),
     };
 
+    /// <summary>For what does answer: only a program that ignores its stop is waited out, and a busy machine takes nothing for hung.</summary>
+    private static readonly JvmProfilingLimits Patient = Short with { GivenUp = Limit, Answer = Limit, Finalizing = Limit, Stopping = TimeSpan.FromSeconds(1), Ending = TimeSpan.FromMinutes(2) };
+
     private readonly string root = TestFolders.Create("wayfarer-profile-session-");
     private readonly StandIns processes = new();
     private readonly ToldJcmd jcmd = new();
@@ -205,7 +208,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
     public async Task ASecondJvmStartedAfterTheFirstEndedLeavesNoRecordingOfEither()
     {
         Process one = processes.Start();
-        JvmProfilingSession session = Launch(Short with { Finalizing = Limit });
+        JvmProfilingSession session = Launch();
         Says(one.Id);
         await ReadyAsync(session);
         File.WriteAllBytes(recording.Path, ToldJcmd.Whole);
@@ -257,7 +260,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
     public async Task AProgramThatDoesNotEndIsSaid()
     {
         // Never seen: its build tool hangs before it starts one.
-        JvmProfilingSession session = Launch();
+        JvmProfilingSession session = Launch(Short);
         Assert.Null(await Wait.ForTaskAsync(session.EndAsync(), Limit));
         Assert.Contains("may still be running", session.Problem, StringComparison.Ordinal);
         Assert.Equal(1, stops);
@@ -273,6 +276,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
     {
         Process jvm = processes.Start();
         using CancellationTokenSource person = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        if (how == "hangs") jcmd.Limit = TimeSpan.FromMilliseconds(400);
         jcmd.Answer = async (command, cancel) =>
         {
             if (command != "JFR.start")
@@ -313,7 +317,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
     public async Task AProgramAttachedToIsWatchedNoLongerThanItIsRecorded()
     {
         Process jvm = processes.Start();
-        JvmProfilingSession session = await JvmProfilingSession.AttachAsync(jcmd.Client, jvm.Id, "App", JvmProfilingPreset.Default, root, Short, Cancel);
+        JvmProfilingSession session = await JvmProfilingSession.AttachAsync(jcmd.Client, jvm.Id, "App", JvmProfilingPreset.Default, root, Patient, Cancel);
         Assert.True(session.IsWatching);
         await Wait.ForTaskAsync(session.StopProfilingAsync(), Limit);
         await Wait.UntilAsync(() => !session.IsWatching);
@@ -360,7 +364,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
         handoff = JvmPidHandoff.New(recording);
         beforehand?.Invoke();
         return JvmProfilingSession.Launched(jcmd.Client, recording,
-            JvmProfiledProgram.ThroughBuild(wrapper.Task, () => stops++, handoff) with { NoJvm = "No JVM." }, limits ?? Short);
+            JvmProfiledProgram.ThroughBuild(wrapper.Task, () => stops++, handoff) with { NoJvm = "No JVM." }, limits ?? Patient);
     }
 
     /// <summary>A JVM says which process it is.</summary>

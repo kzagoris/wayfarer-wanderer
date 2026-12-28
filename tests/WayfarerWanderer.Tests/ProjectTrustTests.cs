@@ -339,7 +339,7 @@ public sealed partial class ProjectTrustTests
             Task third = session.ReimportAsync();
             await AskedAsync(3);
             Answer(3);
-            await writing.Task.WaitAsync(TimeSpan.FromSeconds(20), cancel);
+            await writing.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, cancel);
             Task fourth = session.ReimportAsync();
             await AskedAsync(4);
             Answer(4);
@@ -350,7 +350,7 @@ public sealed partial class ProjectTrustTests
             Assert.Equal([2L, 4L], changes);
 
             // Told of a write that the fourth has read, as one is that comes to it late: nothing is asked for.
-            await session.ReimportAsync(isForWritten: true).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            await session.ReimportAsync(isForWritten: true).WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, TestContext.Current.CancellationToken);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal((4, 2), (importer.Asked.Count, changes.Count));
 

@@ -85,7 +85,7 @@ internal static class RealBuilds
         TaskCompletionSource closed = new();
         window.Closed += (_, _) => closed.TrySetResult();
         window.Close();
-        await closed.Task.WaitAsync(TimeSpan.FromSeconds(60), CancellationToken.None);
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, CancellationToken.None);
     }
 
     /// <summary>Runs a test on a trusted folder of its own, and leaves nothing of it.</summary>

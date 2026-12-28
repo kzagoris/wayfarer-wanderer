@@ -184,7 +184,7 @@ public sealed class WorktreeWindowsTests
         try
         {
             // The UI thread stays free, as the window answers on it.
-            await process.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30));
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale);
         }
         finally
         {

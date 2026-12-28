@@ -153,7 +153,7 @@ public sealed partial class UnlinkedMcpTests : IDisposable
             TaskCompletionSource closed = new();
             window.Closed += (_, _) => closed.TrySetResult();
             window.Close();
-            await closed.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, CancellationToken.None);
         }
         string all = string.Join('\n', said), hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(tools)));
         if (Environment.GetEnvironmentVariable("WAYFARER_UNLINKED_DUMP") is { Length: > 0 } dump)

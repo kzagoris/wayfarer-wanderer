@@ -40,7 +40,7 @@ public sealed record JvmProfiledProgram
 }
 
 /// <summary>How long each part of a recording's work may take. A test sets its own.</summary>
-internal sealed record JvmProfilingLimits
+public sealed record JvmProfilingLimits
 {
     /// <summary>How long after its process is seen a JVM is left alone: jcmd wakes it with a signal that ends one that does
     /// not listen for it yet.</summary>
@@ -199,7 +199,8 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     public static JvmProfilingSession Launched(JcmdClient jcmd, JvmProfilingRecording recording, JvmProfiledProgram program) =>
         Launched(jcmd, recording, program, new JvmProfilingLimits());
 
-    internal static JvmProfilingSession Launched(JcmdClient jcmd, JvmProfilingRecording recording, JvmProfiledProgram program, JvmProfilingLimits limits)
+    /// <summary>The same, its work limited otherwise than usual.</summary>
+    public static JvmProfilingSession Launched(JcmdClient jcmd, JvmProfilingRecording recording, JvmProfiledProgram program, JvmProfilingLimits limits)
     {
         ArgumentNullException.ThrowIfNull(jcmd);
         ArgumentNullException.ThrowIfNull(recording);

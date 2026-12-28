@@ -166,7 +166,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         {
             return;
         }
-        OnUi(() =>
+        // In the queue even on the UI thread: that the import ended was posted there, and what awaited it may come before what was posted.
+        Dispatcher.UIThread.Post(() =>
         {
             // That there is none was told as it was found.
             if (!lifetime.IsCancellationRequested && IsTrusted && snapshot is not null && ReferenceEquals(snapshot, Snapshot)) SnapshotChanged?.Invoke();

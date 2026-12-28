@@ -647,9 +647,20 @@ public static class JdkScanner
     /// <summary>The homes launchers said when asked, by the launcher as it was: asking starts a JVM.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Launcher, DateTime Written), string?> Said = new();
 
+    /// <summary>The launchers that did not answer in time, how long each was given and when that ended. That is no answer: a busy machine may only have been slow.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Launcher, DateTime Written), (TimeSpan Given, long Ended)> Silent = new();
+
+    /// <summary>How long a launcher has to start its JVM and answer.</summary>
+    private static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long one that did not answer is left alone, so that one that never does holds up no more than a look now and then.</summary>
+    private static readonly TimeSpan AskAgainAfter = TimeSpan.FromMinutes(1);
+
     /// <summary>The home of the JDK a <c>java</c> starts. One in no JDK's folder is a launcher of another program's (mise's,
     /// asdf's and scoop's shims, Oracle's javapath), and only the Java it starts knows its home.</summary>
-    internal static string? HomeOf(string launcher)
+    /// <param name="launcher">The <c>java</c>.</param>
+    /// <param name="limit">How long it has to answer; <see cref="AskLimit"/> unless said.</param>
+    internal static string? HomeOf(string launcher, TimeSpan? limit = null)
     {
         // The folders on the way are links too, not only the file: Arch's /usr/bin/java leads to
         // /usr/lib/jvm/default-runtime/bin/java, whose default-runtime is itself a link to the JDK's own folder.
@@ -659,10 +670,21 @@ public static class JdkScanner
             // The shim's answer depends on the shell's environment, and takes a JVM's start: none is asked for, nor kept,
             // before it stands.
             : !ShellReady.Landed.IsCompleted ? null
-            : Said.GetOrAdd((launcher, File.GetLastWriteTimeUtc(launcher)), asked => Ask(asked.Launcher));
+            : Ask((launcher, File.GetLastWriteTimeUtc(launcher)), limit ?? AskLimit);
     }
 
-    private static string? Ask(string launcher)
+    private static string? Ask((string Launcher, DateTime Written) asked, TimeSpan limit)
+    {
+        if (Said.TryGetValue(asked, out string? said)) return said;
+        if (Silent.TryGetValue(asked, out (TimeSpan Given, long Ended) before) && before.Given >= limit && Stopwatch.GetElapsedTime(before.Ended) < AskAgainAfter) return null;
+        (bool isAnswered, string? home) = Ask(asked.Launcher, limit);
+        if (isAnswered) Said[asked] = home;
+        else Silent[asked] = (limit, Stopwatch.GetTimestamp());
+        return home;
+    }
+
+    /// <summary>Whether a launcher answered in time, and the home it said, if any.</summary>
+    private static (bool IsAnswered, string? Home) Ask(string launcher, TimeSpan limit)
     {
         try
         {
@@ -671,22 +693,22 @@ public static class JdkScanner
             start.RedirectStandardOutput = start.RedirectStandardError = true;
             using Process java = Process.Start(start)!;
             Task<string> output = java.StandardOutput.ReadToEndAsync(), errors = java.StandardError.ReadToEndAsync();
-            if (!java.WaitForExit(TimeSpan.FromSeconds(10)))
+            if (!java.WaitForExit(limit))
             {
                 ChildProcesses.Kill(java);
-                return null;
+                return (false, null);
             }
             string? home = (errors.GetAwaiter().GetResult() + "\n" + output.GetAwaiter().GetResult()).Split('\n')
                 .Select(line => line.Trim()).FirstOrDefault(line => line.StartsWith("java.home = ", StringComparison.Ordinal))?["java.home = ".Length..];
-            if (home is null) return null;
+            if (home is null) return (true, null);
             // A JDK 8 runs on the JRE inside it.
             if (Path.GetFileName(Path.TrimEndingDirectorySeparator(home)) == "jre" && Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(home)) is { } outer
-                && JdkRelease.At(outer) is not null) return outer;
-            return JdkRelease.At(home) is not null ? home : null;
+                && JdkRelease.At(outer) is not null) return (true, outer);
+            return (true, JdkRelease.At(home) is not null ? home : null);
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            return null;
+            return (true, null);
         }
     }
 

@@ -316,7 +316,7 @@ public sealed partial class KotlinCutoverTests
         JvmLanguageClient client = await on.AskAsync();
         await on.HasAsync("good", "the server to start");
         int before = on.Stand.Asked("textDocument/definition");
-        Assert.Single(await client.DefinitionLocationsAsync(on.Source, 0, 5, Cancel).WaitAsync(TimeSpan.FromSeconds(15), Cancel));
+        Assert.Single(await client.DefinitionLocationsAsync(on.Source, 0, 5, Cancel).WaitAsync(TimeSpan.FromSeconds(15) * TestRun.TimeScale, Cancel));
         Assert.Equal(3, on.Stand.Asked("textDocument/definition") - before);
     }
 

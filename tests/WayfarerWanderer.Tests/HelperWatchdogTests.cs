@@ -244,7 +244,7 @@ public sealed class HelperWatchdogTests
         TaskCompletionSource<string> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         previewer.Ended += (_, why) => ended.TrySetResult(why);
         watcher.Exceed(process, 6L * 1024 * 1024 * 1024);
-        string why = await ended.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        string why = await ended.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, TestContext.Current.CancellationToken);
         Assert.Equal("The form previewer grew to 6 GB of memory, and was stopped; the next drawing starts it again", why);
     }
 
@@ -311,7 +311,7 @@ public sealed class HelperWatchdogTests
         TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         client.StatusChanged += () => { if (client.HasExited) changed.TrySetResult(); };
         watcher.Exceed(process, 3L * 1024 * 1024 * 1024);
-        await changed.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale);
         return (client, process);
     }
 
@@ -329,7 +329,7 @@ public sealed class HelperWatchdogTests
     private static async Task End(Process process)
     {
         ChildProcesses.Kill(process);
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale);
     }
 
     /// <summary>Stands in for <see cref="HelperMemory.Watch"/>: what it watches is kept until disposed, and a test says

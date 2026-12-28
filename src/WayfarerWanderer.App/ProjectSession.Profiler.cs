@@ -125,6 +125,9 @@ public sealed partial class ProjectSession
 
     private string? profilerState;
 
+    /// <summary>How long each part of a launched recording's work may take. A test sets its own.</summary>
+    internal JvmProfilingLimits ProfilerLimits { get; set; } = new();
+
     /// <summary>Runs a configuration with a recording from its start. Ends as the program does.</summary>
     /// <exception cref="ProfilerFailure">It cannot be profiled; nothing was started.</exception>
     public Task<ProcessResult> ProfileAsync(JvmLaunchConfiguration configuration, JvmProfilingPreset preset = JvmProfilingPreset.Default,
@@ -525,7 +528,7 @@ public sealed partial class ProjectSession
         await using IJvmProgram program = await host.StartAsync(plan.Start, ready, cancel);
         TrackProgram(configuration.MainClass, program, plan.Handoff is null);
         JvmProfilingSession recorded = JvmProfilingSession.Launched(jcmd, recording, plan.Handoff is { } handoff
-            ? JvmProfiledProgram.ThroughBuild(program.Exited, program.Stop, handoff) : JvmProfiledProgram.Direct(program));
+            ? JvmProfiledProgram.ThroughBuild(program.Exited, program.Stop, handoff) : JvmProfiledProgram.Direct(program), ProfilerLimits);
         try
         {
             Follow(recorded, mine, of);
@@ -573,7 +576,7 @@ public sealed partial class ProjectSession
             {
                 NoJvm = $"No recording of {tests.Recording.Target} was written: its build ended without a test JVM to record. The tests did not compile, "
                     + "none was found, or the build runs them inside its own JVM (Surefire's forkCount is 0).",
-            });
+            }, ProfilerLimits);
         Follow(tests.Session, mine, of);
     }
 

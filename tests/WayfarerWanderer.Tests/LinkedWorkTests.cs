@@ -213,12 +213,12 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
         await Wait.UntilAsync(() => answers.Asked.Count(folder => PathNames.Same(folder, In("server"))) == 2);
         Assert.False(server.IsCompleted);
         answers.LetGo(In("server"));
-        Assert.Equal(0, (await server.WaitAsync(TimeSpan.FromSeconds(20), Cancel)).ExitCode);
+        Assert.Equal(0, (await server.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel)).ExitCode);
 
         answers.Keep(In("server"));
         Task hanging = Session.Linked.ReloadAsync(Session.Linked.Links[1], Cancel);
         await Wait.UntilAsync(() => answers.Asked.Count(folder => PathNames.Same(folder, In("server"))) == 3);
-        Assert.Equal(0, (await Session.BuildAsync("core", cancellationToken: Cancel, owner: Owner("desktop")).WaitAsync(TimeSpan.FromSeconds(20), Cancel)).ExitCode);
+        Assert.Equal(0, (await Session.BuildAsync("core", cancellationToken: Cancel, owner: Owner("desktop")).WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel)).ExitCode);
         Assert.False(hanging.IsCompleted);
         answers.LetGo(In("server"));
         await hanging;
@@ -308,7 +308,7 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
             turn.SetResult(new ProcessResult(0, [], TimeSpan.Zero));
             await before;
             ProcessResult? result = null;
-            try { result = await asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel); }
+            try { result = await asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel); }
             catch (UntrustedFolderException) { Assert.Contains(what, new[] { "link", "folder" }); }
             Assert.Equal(starts ? [In("server")] : [], Folders, PathNames.Comparer);
             Assert.Equal(starts, result?.ExitCode == 0);
@@ -338,7 +338,7 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
             await let.Task;
         };
         Task<ProcessResult> asked = Session.RunAsync(new JvmLaunchConfiguration { Name = "Main", Module = "core", MainClass = "example.Main", Owner = Owner("desktop") }, Cancel);
-        await Task.WhenAny(about.Task, asked).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await Task.WhenAny(about.Task, asked).WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
         Assert.True(RunsOf(await about.Task, In("desktop"), OperatingSystem.IsWindows() ? "gradlew.bat" : "gradlew"));
         Assert.Empty(runs.Starts);
         IDisposable? asking = null;
@@ -356,7 +356,7 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
         {
             let.SetResult();
             ProcessResult? result = null;
-            try { result = await asked.WaitAsync(TimeSpan.FromSeconds(20), Cancel); }
+            try { result = await asked.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel); }
             catch (UntrustedFolderException) { Assert.Contains(what, new[] { "link", "folder" }); }
             Assert.Equal(starts ? [In("desktop")] : [], Folders, PathNames.Comparer);
             Assert.Equal(starts, result?.ExitCode == 0);

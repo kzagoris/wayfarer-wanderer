@@ -294,7 +294,7 @@ public sealed class MemorySnapshotsTests : IDisposable
 
             // Start switching to IncludeWeak (blocks on worker), then immediately reverse back to StrongOnly.
             Task includeWeakTask = view.UseAsync(HeapReferencePolicy.IncludeWeakSoftPhantomFinalizer);
-            await startedIncludeWeak.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await startedIncludeWeak.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
             await view.UseAsync(HeapReferencePolicy.StrongOnly);
             bool wasCancelled = await cancelledIncludeWeak.Task.WaitAsync(Cancel);
             await includeWeakTask;

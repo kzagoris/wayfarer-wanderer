@@ -68,7 +68,7 @@ public sealed class JvmProcessOwnershipTests
                     await window.OpenWorkspaceAsync(other, cancel);
                     break;
             }
-            await debugging.WaitAsync(TimeSpan.FromMinutes(1), cancel);
+            await debugging.WaitAsync(TimeSpan.FromMinutes(1) * TestRun.TimeScale, cancel);
             await Until<int>(() => owned.All(Exited) ? 1 : 0, () => true, "the owned service and adapter to exit");
             await Assert.ThrowsAsync<HttpRequestException>(() => http.GetStringAsync(endpoint, cancel));
             Assert.False(unrelated.HasExited, "The unrelated JVM was stopped.");
@@ -78,7 +78,7 @@ public sealed class JvmProcessOwnershipTests
             var rebound = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             restart.Output += line => { if (BoundPort([line]) is int bound) rebound.TrySetResult(bound); };
             await restart.StartAsync(snapshot, config with { Arguments = [$"--server.port={port}"] }, new Dictionary<string, int[]>(), cancel);
-            Assert.Equal(port, await rebound.Task.WaitAsync(TimeSpan.FromMinutes(2), cancel));
+            Assert.Equal(port, await rebound.Task.WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, cancel));
             Assert.Equal("Hello, Wayfarer", await http.GetStringAsync(endpoint, cancel));
             await restart.StopAsync();
             Assert.False(unrelated.HasExited, "The unrelated JVM was stopped.");

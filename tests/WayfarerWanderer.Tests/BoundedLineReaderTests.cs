@@ -55,7 +55,7 @@ public sealed class BoundedLineReaderTests
         using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         Endless silent = new(8192);
         Task<BoundedLine?> read = new BoundedLineReader(silent).ReadAsync(100_000, cancel.Token).AsTask();
-        await silent.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await silent.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, TestContext.Current.CancellationToken);
         Assert.False(read.IsCompleted);
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);

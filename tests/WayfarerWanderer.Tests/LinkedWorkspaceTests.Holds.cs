@@ -123,8 +123,13 @@ public sealed partial class LinkedWorkspaceTests
         }
         else
         {
-            imports.Own.Losing = Hold;
-            first = Task.Run(() => WorkspaceTrust.TakeBack(root), Cancel);
+            // Held on this thread alone: tests that run beside this one change trust too, and each such change is heard of here.
+            first = Task.Run(() =>
+            {
+                int own = Environment.CurrentManagedThreadId;
+                imports.Own.Losing = () => { if (Environment.CurrentManagedThreadId == own) Hold(); };
+                WorkspaceTrust.TakeBack(root);
+            }, Cancel);
             await UntilAsync(() => Volatile.Read(ref times) == 1);
             // Another folder's trust changes meanwhile: the loss is heard of by that too.
             WorkspaceTrust.Trust(state);

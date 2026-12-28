@@ -773,7 +773,7 @@ public sealed class TestRunAndDebugTests
     {
         try
         {
-            TestRunResult result = await run.WaitAsync(TimeSpan.FromMinutes(3), cancel);
+            TestRunResult result = await run.WaitAsync(TimeSpan.FromMinutes(3) * TestRun.TimeScale, cancel);
             return (result, result.WasCancelled);
         }
         catch (OperationCanceledException)

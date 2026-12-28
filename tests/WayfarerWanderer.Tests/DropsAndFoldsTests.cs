@@ -210,7 +210,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             await Wait.UntilAsync(() => window.Session is not null && PathNames.Same(window.Session.Root, other), "the folder dropped on Welcome to open");
             Assert.False(window.Welcome.IsVisible);
             // One interactive open at a time: the second drop waits for the first's import to settle.
-            await window.WorkspaceOpened.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+            await window.WorkspaceOpened.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, TestContext.Current.CancellationToken);
 
             // A build file Open accepts as a project acts as Open does: its folder opens.
             string second = OtherFolder("buildfile");

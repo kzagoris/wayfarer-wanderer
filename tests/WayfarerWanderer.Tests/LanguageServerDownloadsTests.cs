@@ -273,7 +273,7 @@ public sealed class LanguageServerDownloadsTests
 
             using CancellationTokenSource firstCancel = new();
             Task<string> first = downloader.DownloadAsync(spec, cancel: firstCancel.Token);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5) * TestRun.TimeScale, TestContext.Current.CancellationToken);
 
             Task<string> second = downloader.DownloadAsync(spec, cancel: TestContext.Current.CancellationToken);
 

@@ -163,7 +163,7 @@ public sealed partial class LinkedWindowTests
         TaskCompletionSource<(string, string?)> structure = new();
         Window.ShowStructure = dialog => { structure.TrySetResult((Path.GetFileName(dialog.Root), dialog.Page)); return Task.FromResult(false); };
         Find("Project Structure…");
-        Assert.Equal((Path.GetFileName(root), ProjectStructureDialog.LinkedBuildsPage), await structure.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
+        Assert.Equal((Path.GetFileName(root), ProjectStructureDialog.LinkedBuildsPage), await structure.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel));
         Assert.StartsWith("Which build is meant cannot be told: Main.java (desktop), Main.java (server).", Window.StatusText, StringComparison.Ordinal);
         OnRow("server");
         Assert.Null(WhyNot(EditorActions.UnlinkBuild));
@@ -263,7 +263,7 @@ public sealed partial class LinkedWindowTests
         TaskCompletionSource<string?> page = new();
         Window.ShowStructure = dialog => { page.TrySetResult(dialog.Page); return Task.FromResult(false); };
         Find("Linked Builds…");
-        Assert.Equal(ProjectStructureDialog.LinkedBuildsPage, await page.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
+        Assert.Equal(ProjectStructureDialog.LinkedBuildsPage, await page.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel));
     });
 
     /// <summary>The opened folder and its links in one Git repository, as the app starts: where nobody is asked, as in the other tests here, every folder is trusted whatever was refused.

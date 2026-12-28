@@ -680,7 +680,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         {
             for (int i = 0; i < 2; i++)
             {
-                HttpListenerContext request = await server.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(10), cancel);
+                HttpListenerContext request = await server.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale, cancel);
                 byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(listing);
                 request.Response.ContentLength64 = bytes.Length;
                 await request.Response.OutputStream.WriteAsync(bytes, cancel);

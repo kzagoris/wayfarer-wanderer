@@ -268,7 +268,7 @@ public sealed partial class KotlinCutoverTests
             }
             return others(method, asked);
         };
-        Assert.Single(await client.DefinitionLocationsAsync(on.Source, 0, 5, Cancel).WaitAsync(TimeSpan.FromSeconds(30), Cancel));
+        Assert.Single(await client.DefinitionLocationsAsync(on.Source, 0, 5, Cancel).WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel));
         Assert.Equal(["good", "better"], askedOf);
         // Given once: whoever comes to give it has it.
         int given = on.Stand.Asked("intellij/reloadWorkspace");

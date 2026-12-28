@@ -81,7 +81,7 @@ public sealed partial class WorkspacePublicationTests : IDisposable
         Asked asked = await importer.NextAsync();
         asked.Answer(answer(asked));
         // Limited: a file written meanwhile may have the import begun anew, and nobody answers that one.
-        return await import.WaitAsync(TimeSpan.FromSeconds(30));
+        return await import.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale);
     }
 
     /// <summary>The system tells of one write more than once, and on a busy machine so late that the first was said already.</summary>
@@ -822,11 +822,13 @@ public sealed partial class WorkspacePublicationTests : IDisposable
 
         public bool IsAsked => asked.Reader.Count > 0;
 
+        public Asked? TryNext() => asked.Reader.TryRead(out Asked? next) ? next : null;
+
         public event Action<ImportStep>? Stepped;
 
         public event Action<ImportOutput>? Printed;
 
-        public Task<Asked> NextAsync() => asked.Reader.ReadAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        public Task<Asked> NextAsync() => asked.Reader.ReadAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale);
 
         public void Step(long generation)
         {

@@ -82,7 +82,7 @@ public sealed partial class LinkedWindowTests
         await Wait.UntilAsync(() => (Ran("server").Length == 2 || Ran("desktop").Length > 0) && Session.IsRunning, "it to be ended and started again");
         Assert.Empty(Ran("desktop"));
         Assert.Equal(Ran("server")[0], Ran("server")[1]);
-        await again.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        await again.WaitAsync(TimeSpan.FromSeconds(20) * TestRun.TimeScale, Cancel);
 
         Assert.Null(await UnlinkAsync("server"));
         Assert.Contains("The build in server is not linked now", WhyNot(EditorActions.Rerun), StringComparison.Ordinal);

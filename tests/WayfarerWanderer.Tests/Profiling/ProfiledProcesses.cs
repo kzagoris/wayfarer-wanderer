@@ -15,7 +15,10 @@ internal sealed class ToldJcmd : IChildProcessRunner
     /// <summary>What a command comes to, by its name (<c>JFR.start</c>); null for what it does untold.</summary>
     public Func<string, CancellationToken, Task<string?>>? Answer { get; set; }
 
-    public JcmdClient Client => new("jcmd", this) { CommandLimit = TimeSpan.FromMilliseconds(400) };
+    /// <summary>How long a command may take: a test of one that hangs sets a short one.</summary>
+    public TimeSpan Limit { get; set; } = TimeSpan.FromMinutes(1);
+
+    public JcmdClient Client => new("jcmd", this) { CommandLimit = Limit };
 
     public IReadOnlyList<string> Asked
     {

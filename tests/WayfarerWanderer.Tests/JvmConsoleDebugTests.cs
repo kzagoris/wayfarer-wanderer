@@ -55,7 +55,7 @@ public sealed class JvmConsoleDebugTests
         TaskCompletionSource spinning = new(TaskCreationOptions.RunContinuationsAsynchronously);
         debug.Output += line => { if (line.Contains("Hello, Wayfarer", StringComparison.Ordinal)) spinning.TrySetResult(); };
         await debug.StartAsync(module.Snapshot, module.Launch("spin"), new Dictionary<string, int[]>(), cancel);
-        await spinning.Task.WaitAsync(TimeSpan.FromSeconds(60), cancel);
+        await spinning.Task.WaitAsync(TimeSpan.FromSeconds(60) * TestRun.TimeScale, cancel);
 
         await debug.PauseAsync();
         JvmDebugPause paused = await NextAsync(stops, cancel);

@@ -585,7 +585,7 @@ public sealed class DebugSteppingUiTests
             Assert.True(target.Start());
             target.BeginOutputReadLine();
             target.BeginErrorReadLine();
-            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, cancel);
 
             await window.OpenWorkspaceAsync(module.Snapshot.Root, cancel);
             ProjectSession session = window.Session!;
@@ -611,7 +611,7 @@ public sealed class DebugSteppingUiTests
             Assert.False(target.HasExited);
 
             File.WriteAllText(go, "go");
-            await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromMinutes(2), cancel);
+            await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, cancel);
             Assert.Equal(0, target.ExitCode);
             Assert.True(File.Exists(marker));
         }

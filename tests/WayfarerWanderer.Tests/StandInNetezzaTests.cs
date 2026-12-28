@@ -90,7 +90,7 @@ public sealed class StandInNetezzaTests
                 while (await reader.NextResultAsync(Cancel));
             });
         }
-        byte[] answered = await server.SentBackAsync().WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        byte[] answered = await server.SentBackAsync().WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
         Assert.Equal(Kept, await File.ReadAllTextAsync(kept, Cancel));
         return (Encoding.UTF8.GetString(answered).Contains(Kept, StringComparison.Ordinal) || Directory.GetFileSystemEntries(folder).Length > 1, answered, failed);
     }

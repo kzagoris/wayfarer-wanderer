@@ -180,7 +180,7 @@ public sealed class JavaFxLaunchTests : IDisposable
                 JvmDebugPause paused;
                 try
                 {
-                    paused = await stops.Reader.ReadAsync(cancel).AsTask().WaitAsync(TimeSpan.FromMinutes(2), cancel);
+                    paused = await stops.Reader.ReadAsync(cancel).AsTask().WaitAsync(TimeSpan.FromMinutes(2) * TestRun.TimeScale, cancel);
                 }
                 catch (TimeoutException failure)
                 {
