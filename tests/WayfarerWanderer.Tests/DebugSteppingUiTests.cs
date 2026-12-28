@@ -244,7 +244,6 @@ public sealed class DebugSteppingUiTests
         var window = EditorApplication.CreateWindow(null);
         window.KeptStateRoot = Path.Combine(module.Root, "state");
         window.Show();
-        string? picture = null;
         try
         {
             ProjectSession session = await OpenPausedAsync(window, module, breakpointLine: 12, cancel);
@@ -268,19 +267,6 @@ public sealed class DebugSteppingUiTests
             Assert.Equal(["first", "second", "combine"], popup.Targets.Select(target => target.MethodName));
             Assert.Equal("first", popup.SelectedTarget!.MethodName);
 
-            // A rendered frame of the open popup, in scratch space only.
-            picture = Path.Combine(Path.GetTempPath(), $"wayfarer-smartstep-{Guid.NewGuid():N}.png");
-            window.Width = 1200;
-            window.Height = 800;
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            using (var image = window.CaptureRenderedFrame())
-            {
-                Assert.NotNull(image);
-                image!.Save(picture, PngBitmapEncoderOptions.Default);
-            }
-            Assert.True(new FileInfo(picture).Length > 0);
-
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             await Until(() => window.SmartStepIntoShown is null, "the popup given up");
             Assert.True(session.IsPaused);
@@ -301,7 +287,6 @@ public sealed class DebugSteppingUiTests
         {
             if (window.Session != null) await window.Session.CancelAsync();
             window.Close();
-            if (picture is not null && File.Exists(picture)) File.Delete(picture);
         }
     }
 

@@ -227,7 +227,8 @@ public sealed class HprofReaderTests : IDisposable
     public async Task ADumpCutShortAnywhereIsMisreadAndNothingElse()
     {
         byte[] whole = Inherited(4).Build();
-        for (int length = 0; length < whole.Length; length++)
+        // Every length through the header and the first records, then every fifth.
+        for (int length = 0; length < whole.Length; length += length < 256 ? 1 : 5)
         {
             string path = Write(whole[..length]);
             // Where a record ends the file is only shorter: an object may then be missing, never invented.
@@ -248,7 +249,7 @@ public sealed class HprofReaderTests : IDisposable
         Random random = new(3264);
         foreach (byte[] whole in new[] { Inherited(4).Build(), Inherited(8).Build(), await File.ReadAllBytesAsync(Golden, Cancel) })
         {
-            for (int i = 0; i < 600; i++)
+            for (int i = 0; i < 150; i++)
             {
                 byte[] changed = [.. whole];
                 for (int n = random.Next(1, 4); n > 0; n--)

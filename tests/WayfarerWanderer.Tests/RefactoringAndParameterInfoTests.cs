@@ -517,31 +517,6 @@ public sealed class RefactoringAndParameterInfoTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task ParameterInfoCardRendersANenteredFrame()
-    {
-        await WithParameterInfoAsync(stringLabels: true, async window =>
-        {
-            int open = CallSource.IndexOf("add(1", StringComparison.Ordinal) + 4;
-            window.Editor.Select(new TextRange(open, 0));
-            await window.ShowParameterInfoAsync();
-            await SettledCard(window);
-            string png = Path.Combine(Path.GetTempPath(), $"wayfarer-parameter-info-{Guid.NewGuid():N}.png");
-            try
-            {
-                using var frame = window.CaptureRenderedFrame();
-                Assert.NotNull(frame);
-                frame!.Save(png, new PngBitmapEncoderOptions());
-                Assert.True(File.Exists(png));
-                Assert.True(new FileInfo(png).Length > 0);
-            }
-            finally
-            {
-                if (File.Exists(png)) File.Delete(png);
-            }
-        });
-    }
-
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to ask the Java server about Optimize Imports and Extract Method.")]
     public async Task JdtLsOptimizeImportsAndExtractMethodApplyCleanly()

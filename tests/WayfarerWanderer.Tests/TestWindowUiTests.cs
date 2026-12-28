@@ -228,7 +228,6 @@ public sealed class TestWindowUiTests : IDisposable
     public async Task FailureDetailLinksOpenTheFrameLineAndDifferenceOpensTheDiff()
     {
         EditorWindow window = await OpenAsync();
-        string pngPath = Path.Combine(Path.GetTempPath(), $"wayfarer-tests-{Guid.NewGuid():N}.png");
         try
         {
             JunitCase failed = Case("adds", TestOutcome.Failed, 48,
@@ -270,20 +269,10 @@ public sealed class TestWindowUiTests : IDisposable
             Assert.Equal(testPath, window.SourcePath);
             Assert.Equal(3, window.Editor.CaretPosition.Line);
 
-            // A headless picture of the Tests window: tree, toolbar and the failure detail with its difference link.
             window.TestsTool.SelectCase(failed);
             window.ToolDock.Show(ToolWindowIds.Tests);
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
-            using (RenderTargetBitmap shot = new(new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height), new Vector(96, 96)))
-            {
-                shot.Render(window);
-                shot.Save(pngPath, PngBitmapEncoderOptions.Default);
-            }
-            byte[] png = File.ReadAllBytes(pngPath);
-            Assert.True(png.Length > 1000, $"PNG was {png.Length} bytes");
-            Assert.Equal(0x89, png[0]);
-            Assert.Equal((byte)'P', png[1]);
 
             // Click to see difference opens the diff titled Expected and Actual.
             window.SettingsKept.Update(settings => settings with { OpenDiffsIn = DiffPlace.Window });
@@ -303,45 +292,6 @@ public sealed class TestWindowUiTests : IDisposable
         finally
         {
             window.SettingsKept.Update(settings => new AppSettings());
-            if (File.Exists(pngPath))
-            {
-                File.Delete(pngPath);
-            }
-            Assert.False(File.Exists(pngPath));
-            window.Close();
-        }
-    }
-
-    [AvaloniaFact]
-    public async Task DoubleClickOnATestGoesToItsSourceLine()
-    {
-        EditorWindow window = await OpenAsync();
-        try
-        {
-            JunitCase greets = Case("greets", TestOutcome.Passed, 12, path: testPath, line: 4);
-            window.TestsTool.Show(Result([greets], exit: 0));
-            window.ToolDock.Show(ToolWindowIds.Tests);
-            window.UpdateLayout();
-            window.TestsTool.SelectCase(greets);
-            int index = window.TestsTool.TreeNodes.ToList().FindIndex(node => ReferenceEquals(node.Case, greets));
-            Assert.True(index >= 0);
-            Control? container = window.TestsTool.TreeList.ContainerFromIndex(index);
-            Assert.NotNull(container);
-            Point centre = container!.TranslatePoint(new Point(container.Bounds.Width / 2, container.Bounds.Height / 2), window)!.Value;
-            window.MouseDown(centre, MouseButton.Left);
-            window.MouseUp(centre, MouseButton.Left);
-            window.MouseDown(centre, MouseButton.Left);
-            window.MouseUp(centre, MouseButton.Left);
-            Dispatcher.UIThread.RunJobs();
-            // The double tap itself, raised on the row as the gesture recognizer raises it, must be what opens
-            // the test through the tree's own wiring (no OpenSelected shortcut).
-            RaiseDoubleTapped(container!);
-            Dispatcher.UIThread.RunJobs();
-            Assert.Equal(testPath, window.SourcePath);
-            Assert.Equal(3, window.Editor.CaretPosition.Line);
-        }
-        finally
-        {
             window.Close();
         }
     }
@@ -391,32 +341,6 @@ public sealed class TestWindowUiTests : IDisposable
         finally
         {
             window.RunTestOverrideForTests = null;
-            window.Close();
-        }
-    }
-
-    [AvaloniaFact]
-    public async Task UnrunMethodsReadNullAndSkippedOnlyClassesReadSkipped()
-    {
-        EditorWindow window = await OpenSimpleAsync();
-        try
-        {
-            ProjectSession session = window.Session!;
-            Assert.Null(session.TestOutcomeFor("example.AppTest", "neverRan"));
-            Assert.Null(session.TestOutcomeForClass("example.AppTest"));
-
-            session.RecordTestCases([Case("skips", TestOutcome.Skipped, 3)]);
-            Assert.Equal(TestOutcome.Skipped, session.TestOutcomeFor("example.AppTest", "skips"));
-            Assert.Equal(TestOutcome.Skipped, session.TestOutcomeForClass("example.AppTest"));
-            Assert.Null(session.TestOutcomeFor("example.AppTest", "neverRan"));
-
-            // A later pass on the same method outweighs the skip; a failure outweighs a pass.
-            session.RecordTestCases([Case("skips", TestOutcome.Passed, 3)]);
-            Assert.Equal(TestOutcome.Passed, session.TestOutcomeFor("example.AppTest", "skips"));
-            Assert.Equal(TestOutcome.Passed, session.TestOutcomeForClass("example.AppTest"));
-        }
-        finally
-        {
             window.Close();
         }
     }

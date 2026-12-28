@@ -24,6 +24,9 @@ class RunnerTests(unittest.TestCase):
         self.runner = runpy.run_path("tools/test.py")
         memory = patch.dict(self.runner["main"].__globals__, free_gb=lambda: 99)
         memory.start()
+        gradle = patch.dict(os.environ, GRADLE_USER_HOME=str(Path("gradle-of-user").resolve()))
+        gradle.start()
+        self.addCleanup(gradle.stop)
         self.addCleanup(memory.stop)
         self.project = self.runner["PROJECT"]
         self.project.mkdir(parents=True)
@@ -33,7 +36,7 @@ class RunnerTests(unittest.TestCase):
         self.dll = self.output / "test.dll"
         self.dll.write_bytes(b"one")
         self.git("init", "-q", "-b", "main")
-        Path(".gitignore").write_text("artifacts/\n")
+        Path(".gitignore").write_text("artifacts/\ngradle-of-user*/\n")
         Path("Editor.cs").write_text("class Editor {}")
         (self.project / "ViewsTests.cs").write_text("[Fact] void Open() => new Editor();")
         (self.project / "HelperTests.cs").write_text("class HelperTests { Editor view; }")
@@ -220,6 +223,21 @@ class RunnerTests(unittest.TestCase):
             self.assertNotIn("Covered", self.invoke("full"))
             with patch.dict(os.environ, WAYFARER_TEST_TIME_SCALE="9"):
                 self.assertNotIn("Covered", self.invoke("fast"))
+
+    def test_each_gradle_process_has_daemons_of_its_own_and_the_users_caches(self):
+        real = Path(os.environ["GRADLE_USER_HOME"])
+        real.mkdir()
+        (real / "gradle.properties").write_text("org.gradle.jvmargs=-Xmx1g")
+        gradle, others = self.runner["split"](self.runner["GRADLE"] | {"QuickTests"}, {}, 1, False)
+        self.assertEqual((2, 1), (len(gradle), len(others)))
+        self.assertEqual(sorted(self.runner["GRADLE"]), sorted(n for g in gradle for n in self.runner["re"].findall(r"~\.(\w+)\.", g)))
+        homes = [self.runner["gradle_home"](part) for part in (0, 1, 1)]
+        self.assertEqual(homes[1], homes[2])
+        (homes[0] / "caches" / "kept").write_text("jar")
+        self.assertEqual("jar", (homes[1] / "caches" / "kept").read_text())
+        (homes[0] / "daemon").mkdir()
+        self.assertFalse((homes[1] / "daemon").exists() or (real / "daemon").exists())
+        self.assertIn("-Xmx1g\n", (homes[0] / "gradle.properties").read_text())
 
     def test_parallel_full_run_splits_once_shares_the_lock_and_names_what_did_not_run(self):
         for name in ("NoPassengerInUi", "NewProject", "JavaModel", "Slow", "Quick"):

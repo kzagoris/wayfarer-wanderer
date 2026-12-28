@@ -190,7 +190,7 @@ public sealed partial class LinkedWindowTests
             TrustState answers = person.Trust.Value;
             Window.ApplyTrust(answers, answers.Declined(In("desktop")));
             await TaggedAsync("desktop", "Not trusted");
-            Assert.Equal("Up to date", RowNamed("server").Tag);
+            await TaggedAsync("server", "Up to date");
             // The answer forgotten there, it is trusted with the folder around it again.
             answers = person.Trust.Value;
             Window.ApplyTrust(answers, answers.Forgotten(In("desktop")));

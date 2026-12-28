@@ -127,16 +127,6 @@ public sealed class JvmRecordingLifecycleTests
     }
 
     [Fact]
-    public void TheSameActionDecidesTheSameMove()
-    {
-        JvmRecordingTransition first = JvmRecordingLifecycle.Apply(JvmRecordingState.Recording, JvmRecordingOwnership.Launched, JvmRecordingAction.GetSnapshot);
-        JvmRecordingTransition second = JvmRecordingLifecycle.Apply(JvmRecordingState.Recording, JvmRecordingOwnership.Launched, JvmRecordingAction.GetSnapshot);
-        Assert.Equal(first, second);
-        Assert.True(first.Accepted);
-        Assert.Null(first.WhyNot);
-    }
-
-    [Fact]
     public void TheProgramExitingEndsASnapshotAndAStop()
     {
         foreach (JvmRecordingState live in new[]

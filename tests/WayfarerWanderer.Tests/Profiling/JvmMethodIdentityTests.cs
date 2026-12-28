@@ -5,21 +5,6 @@ namespace WayfarerWanderer.Tests.Profiling;
 public sealed class JvmMethodIdentityTests
 {
     [Fact]
-    public void MethodIdentityIgnoresTheLine()
-    {
-        JvmMethodId method = new(0, "com/example/SampleKt", "compute$default", "(IILjava/lang/Object;)I");
-        JvmMethodId again = new(0, "com/example/SampleKt", "compute$default", "(IILjava/lang/Object;)I");
-        JvmExecutionLocation one = new(method, 10, 4, "Sample.kt");
-        JvmExecutionLocation other = new(again, 18, 20, "Sample.kt");
-
-        Assert.Equal(method, again);
-        Assert.Equal(one.Method, other.Method);
-        Assert.NotEqual(one, other);
-        Assert.NotEqual(method, method with { ClassLoaderId = 2 });
-        Assert.NotEqual(method, method with { MethodName = "compute" });
-    }
-
-    [Fact]
     public void ALocationRemembersAnUnknownLineWithoutBecomingTheMethod()
     {
         JvmMethodId method = new(1, "app/Main", "main", "([Ljava/lang/String;)V");

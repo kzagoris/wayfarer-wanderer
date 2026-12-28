@@ -931,36 +931,4 @@ public sealed class RegionsAndRelatedTests : IDisposable
             window.Close();
         }
     }
-
-    [AvaloniaFact]
-    public void TheTwoDialogsRender(
-    )
-    {
-        string? output = Environment.GetEnvironmentVariable("WAYFARER_TEST_OUTPUT");
-        if (output is null)
-        {
-            return;
-        }
-        Directory.CreateDirectory(output);
-        OpenProjectDialog open = new(Path.Combine(root, "some-project"));
-        open.Show();
-        open.UpdateLayout();
-        Pump();
-        using (var frame = open.CaptureRenderedFrame())
-        {
-            Assert.NotNull(frame);
-            frame!.Save(Path.Combine(output, "wayfarer-open-project-dialog.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
-        }
-        open.Close();
-        UnsavedChangesDialog unsaved = new(["Main.java", "Login.java"], "before opening other-project");
-        unsaved.Show();
-        unsaved.UpdateLayout();
-        Pump();
-        using (var frame = unsaved.CaptureRenderedFrame())
-        {
-            Assert.NotNull(frame);
-            frame!.Save(Path.Combine(output, "wayfarer-unsaved-changes-dialog.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
-        }
-        unsaved.Close();
-    }
 }

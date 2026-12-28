@@ -1681,6 +1681,20 @@ public sealed class WorkspaceImportTests
         return true;
     }
 
+    /// <summary>Whether a file that another process writes is there with something in it and let go of.</summary>
+    internal static bool CanBeRead(string path)
+    {
+        try
+        {
+            using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return file.Length > 0;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
     internal static async Task EndAllHostsAsync()
     {
         foreach (JvmProjectHost host in ProjectHosts.Current)

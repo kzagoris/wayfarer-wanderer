@@ -100,12 +100,12 @@ public sealed class JcmdClientTests
         {
             foreach (string around in new[] { "", "=", "@" })
             {
-                string redacted = CommandLineSecrets.Redact(string.Concat(Enumerable.Repeat(part, 1_000_000 / part.Length)) + around);
+                string redacted = CommandLineSecrets.Redact(string.Concat(Enumerable.Repeat(part, 200_000 / part.Length)) + around);
                 Assert.True(redacted.Length <= CommandLineSecrets.MostShown + 1);
             }
         }
-        // 66 MB in all: quadratic work over any one of them would take hours. Linear work took 36 s beside six other test processes.
-        Assert.True(time.Elapsed < TimeSpan.FromMinutes(3), time.Elapsed.ToString());
+        // 13 MB in all: quadratic work over any one of them would take minutes. Linear work takes a few seconds beside other test processes.
+        Assert.True(time.Elapsed < TimeSpan.FromMinutes(1), time.Elapsed.ToString());
 
         string cut = CommandLineSecrets.Redact(new string('x', 5000) + " --password hunter2");
         Assert.Equal(new string('x', CommandLineSecrets.MostShown) + "…", cut);

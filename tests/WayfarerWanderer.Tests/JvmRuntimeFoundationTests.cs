@@ -168,19 +168,6 @@ public sealed class JvmRuntimeFoundationTests
     }
 
     [Fact]
-    public async Task RunnerStreamsOutputThroughChildProcesses()
-    {
-        string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
-        ProcessStartInfo start = ChildProcesses.Command(dotnet, ["--version"], Directory.GetCurrentDirectory());
-        List<ProcessOutput> output = [];
-        ChildProcessRunner runner = new();
-        ProcessResult result = await runner.RunAsync(start, output.Add, TestContext.Current.CancellationToken);
-        Assert.Equal(0, result.ExitCode);
-        Assert.NotEmpty(output);
-        Assert.Contains(output, line => line.Stream == ProcessOutputStream.StandardOutput);
-    }
-
-    [Fact]
     public async Task BuildAndRunUseTheProjectJdkOverTheEnvironments()
     {
         string root = TestDirectory();

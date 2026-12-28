@@ -1038,7 +1038,7 @@ public sealed partial class LinkedWorkspaceTests : IAsyncLifetime
 
         public bool IsAsked => asked.Reader.Count > 0;
 
-        public Task<Asked> NextAsync() => asked.Reader.ReadAsync(Cancel).AsTask().WaitAsync(Soon, Cancel);
+        public Task<Asked> NextAsync() => asked.Reader.ReadAsync(Cancel).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Cancel);
 
         public async Task<WorkspaceCandidate> AskAsync(string root, long generation, CancellationToken stopped)
         {

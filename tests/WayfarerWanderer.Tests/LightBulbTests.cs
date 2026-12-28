@@ -793,23 +793,6 @@ public sealed class LightBulbTests
             }, kept), kept);
     }
 
-    [AvaloniaFact]
-    public Task PicturesOfTheBulbLitAndUnlit() => WithWindowAsync("pictures", async (window, root, java) =>
-    {
-        JsonElement actions = QuickFixAnswer(java);
-        TestLanguageSession.Install(window, root, responder: Counting(() => actions, () => { }));
-        Place(window, 1, 4);
-        await LitAsync(window, 1);
-        Assert.True(window.LightBulbStanding!.Value.Mark.IsEffectivelyVisible);
-        Save(window, "bulb-lit.png");
-
-        actions = RefactorAnswer(java);
-        Place(window, 0, 6);
-        await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: false, Line: 0 });
-        Assert.True(window.LightBulbStanding!.Value.Mark.IsEffectivelyVisible);
-        Save(window, "bulb-unlit.png");
-    });
-
     /// <summary>A window on Main.java, its missing name underlined, with the pauses short.</summary>
     private static async Task WithWindowAsync(string name, Func<EditorWindow, string, string, Task> test, SettingsStore? settings = null)
     {

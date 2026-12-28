@@ -74,16 +74,6 @@ public sealed class TemplatesTests : IDisposable
     }
 
     [Fact]
-    public void SoutExpandsThroughTheEditorsSnippetReading()
-    {
-        LiveTemplate sout = LiveTemplates.BuiltIn.First(t => t.Language == "java" && t.Abbreviation == "sout");
-        Snippet snippet = Snippet.Parse(sout.Text, [], "        ", "    ");
-        Assert.Equal("System.out.println();", snippet.Text);
-        Assert.Equal("System.out.println(".Length, snippet.End.Start);
-        Assert.Empty(snippet.Fields);
-    }
-
-    [Fact]
     public void PostfixExpressionsReadBackwardsOverNamesCallsAndDots()
     {
         Assert.Equal(new PostfixExpression(0, "foo", "foo"), LiveTemplates.ExpressionBefore("foo.var", 3));

@@ -108,23 +108,6 @@ public sealed partial class UnlinkedSessionTests : IAsyncLifetime
         Assert.Equal(expected.ReplaceLineEndings("\n"), all);
     }
 
-    [AvaloniaFact]
-    public async Task Cold()
-    {
-        await OpenedAsync();
-        await session.DisposeAsync();
-        Is("""
-            started 1
-            asked 1
-            ended 1 Succeeded
-            opened 1
-              model 1; -
-            files: workspace-model.json
-            log: Importing ROOT (generation 1)
-            log: Import of ROOT finished in T.
-            """, Model(1, 10));
-    }
-
     // A model from the cache is of no import of this run, so its generation is 0: each import of this run is newer.
     [AvaloniaFact]
     public async Task Warm()

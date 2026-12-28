@@ -394,7 +394,7 @@ public sealed class ProjectionRebuildTests : IAsyncLifetime
         [Kotlin] = KotlinOf(KotlinWorkspaceModels.Of(snapshot.Queries, cancel: Cancel)),
         [Structure] = StructureOf(snapshot),
         // Last, as what it asks may write to a folder of the state.
-        [Commands] = await LaunchCommandParityTests.LinesOfAsync(snapshot, jdks),
+        [Commands] = await LaunchCommandLines.LinesOfAsync(snapshot, jdks),
     };
 
     /// <summary>A source in each folder the model names, there or not.</summary>

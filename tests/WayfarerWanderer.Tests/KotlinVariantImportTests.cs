@@ -381,7 +381,8 @@ public sealed class KotlinVariantImportTests
                 Assert.Contains("lacks the platform android-36", lacking.Unknown, StringComparison.Ordinal);
                 Assert.Empty(Directory.EnumerateFileSystemEntries(empty));
                 Assert.NotEmpty(session.State.Current!.Module("app")!.Platforms!.SourceSets);
-                Assert.Contains(said, line => line.Contains("lacks the platform android-36", StringComparison.Ordinal));
+                // What Gradle writes may come after the import has ended.
+                await Wait.UntilAsync(() => said.Any(line => line.Contains("lacks the platform android-36", StringComparison.Ordinal)), "the lack to be said", () => string.Join('\n', said));
                 // The plugin looks for its SDK as each Java compile's arguments are asked for, which Java's view of a module did before there were platforms. These add nothing to
                 // that: of each look there are two lines here, the import's and the host's own.
                 Assert.Equal(2 * session.State.Current.Modules.Sum(one => one.Compilations.Count), said.Count(line => line.StartsWith("Checking the license for package Android SDK Platform 36", StringComparison.Ordinal)));

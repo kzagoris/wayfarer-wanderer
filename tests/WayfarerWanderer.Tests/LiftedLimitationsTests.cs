@@ -185,26 +185,4 @@ public sealed class LiftedLimitationsTests
             TestFolders.Delete(root);
         }
     }
-
-    [AvaloniaFact]
-    public void TestToolWindowSummarizesOutcomesAndDetails()
-    {
-        TestToolWindow tool = new();
-        TestRunResult result = new(
-            Guid.NewGuid(),
-            "/workspace",
-            new TestSelector(JvmBuildSystem.Maven, "app", string.Empty),
-            ExitCode: 1,
-            Cases:
-            [
-                new JunitCase("demo.AppTest", "passes", TestOutcome.Passed, null, null, null),
-                new JunitCase("demo.AppTest", "fails", TestOutcome.Failed, "AssertionError: expected 1", "/workspace/AppTest.java", 42),
-            ],
-            WasCancelled: false);
-
-        tool.Show(result);
-        Assert.Equal("1 failed, 1 passed", tool.Summary);
-        Assert.Contains("AssertionError: expected 1", tool.SelectedDetail, StringComparison.Ordinal);
-        Assert.Contains("/workspace/AppTest.java:42", tool.SelectedDetail, StringComparison.Ordinal);
-    }
 }

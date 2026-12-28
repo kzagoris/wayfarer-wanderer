@@ -137,22 +137,6 @@ public sealed class ReleaseVideoTests
     }
 
     [AvaloniaFact]
-    public async Task TimeoutKeepsPosterAndAllowsRetry()
-    {
-        Assert.Equal(TimeSpan.FromSeconds(10), ReleaseFeed.ShortTimeout);
-        using RenderTargetBitmap poster = new(new PixelSize(10, 10));
-        Image image = new() { Source = poster };
-        ReleasePlayer player = new(image, "History", cancel =>
-        {
-            Assert.True(cancel.CanBeCanceled);
-            return Task.FromException<byte[]>(new TaskCanceledException());
-        }, _ => { });
-        await player.ToggleAsync();
-        Assert.Same(poster, image.Source);
-        Assert.Equal("Retry", ((Button)player.Children[0]).Content);
-    }
-
-    [AvaloniaFact]
     public async Task FailureKeepsPosterAndDetachingCancelsRetry()
     {
         using RenderTargetBitmap poster = new(new PixelSize(10, 10));

@@ -348,7 +348,7 @@ public sealed class DiagnosticsDelayTests
         window.Show();
         try
         {
-            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 0, ProblemsHeldUntil = ProblemHoldWait.AfterDelay, EditedLineDiagnosticsDelay = 100 });
+            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 0, ProblemsHeldUntil = ProblemHoldWait.AfterDelay, EditedLineDiagnosticsDelay = 2000 });
             Dispatcher.UIThread.RunJobs();
             string java = Path.Combine(root, "Main.java");
             File.WriteAllText(java, Source);

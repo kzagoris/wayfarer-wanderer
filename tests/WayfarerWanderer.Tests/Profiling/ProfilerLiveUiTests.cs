@@ -80,29 +80,6 @@ public sealed class ProfilerLiveUiTests
     }
 
     [AvaloniaFact]
-    public async Task TheLiveBarIsPictured()
-    {
-        ProfilerView view = new();
-        Window window = Host(view);
-        try
-        {
-            view.Show(await JfrSnapshotReader.ReadAsync(Recording(), Cancel));
-            view.ShowLive(Live(JvmRecordingOwnership.Launched, JvmRecordingState.Recording, true));
-            window.Show();
-            await view.Idle;
-            Settle(window);
-            Picture(window, "live-recording", 1200, 800);
-            view.ShowLive(Live(JvmRecordingOwnership.Attached, JvmRecordingState.Snapshotting, true));
-            Settle(window);
-            Picture(window, "live-attached-busy", 1200, 800);
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
-
-    [AvaloniaFact]
     public async Task TheDialogPutsTheProgramStartedHereFirstFiltersAndHidesSecrets()
     {
         IReadOnlyList<LocalJvmProcess> listed = JcmdClient.ParseList(

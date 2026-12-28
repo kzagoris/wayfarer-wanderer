@@ -93,7 +93,7 @@ public sealed class LinkedBuildsWindowTests
 
             window.OpenSource(waits);
             Assert.Null(window.Actions.Registry.Run(EditorActions.Run));
-            await Wait.UntilAsync(() => File.Exists(Path.Combine(core, "begun.txt")), "the program to begin", () => Built(window), Long);
+            await Wait.UntilAsync(() => WorkspaceImportTests.CanBeRead(Path.Combine(core, "begun.txt")), "the program to begin", () => Built(window), Long);
             Assert.DoesNotContain("The last import of", Built(window), StringComparison.Ordinal);
             Dictionary<string, string> before = LinkedKeys.Files(server);
             Assert.True(window.Editor.Focus());

@@ -228,6 +228,19 @@ Each waited out its 30 seconds once in a full run in seven processes, and their 
 - `LinkedWindowTests.ACommandIsOfTheRowThenTheFileThenTheRunConfiguration`: "server to be read again".
 - `LinkedWorkspaceTests.WhatIsLateOfALossOfTrustSaysNothingOfTheNextImport(late: "word")`: "what".
 
+## Tests that failed once in the measured full runs of the test purge (2026-12-28)
+
+Each failed once at most in five full runs before the purge and six after it. Where no cause is given, it is unknown. The two recorded on 2026-12-27, `ProjectHostTests` and
+`JvmProfilingSessionTests`, failed once more, both in one run.
+
+- `GitUiTests.StageInADiffTakesOnly…`: "+new1" was not staged within 30 s.
+- `ProjectTrustTests.ALinkWhoseTrustIsTakenBackNeverLands`: no import was asked for within 10 s.
+- `LinkedSessionTests.WhateverFindsTheBuildGoneTheModelItHadGoesWithIt("link")`: the folder itself was asked for before its link. Perhaps the watcher told of the deleted `pom.xml` first.
+- `ProfilerLiveUiTests.TheGuttersProfile…` (line 335, in a trial of three Gradle processes): no recording, as `StopProgramAsync` gives up after `JvmProfilingLimits.Finalizing` (15 s). The window has no
+  way for a test to give it a longer limit. **To do:** add one.
+- `WorkspacePublicationTests.AModelOlderThanItsStampsIsKeptAsOld(isWritten: true)` never ended, and its process was stopped after ten minutes with 348 tests not run. It writes `pom.xml` during an import,
+  which may begin the import anew. The wait is now limited to 30 s. **To do:** let the test answer a second import.
+
 ## Import progress may show the password of a repository's address (2026-12-24)
 
 `ImportReports.status` hands Gradle's own description of a step to the app as it is, and `ProjectHost` raises it as `Stepped`, which the status bar
@@ -794,8 +807,8 @@ One model of the build serves the editor, both language servers, launches and an
 - **Tests that fail beside others and pass alone.** Run one alone before its failure counts: `RelatedSymbolsTests.JdtLsAndKotlinLspGoAcrossJavaAndKotlinOnTheMavenFixture` (the Kotlin server answers too late),
   `NewProjectTests.AllGeneratedStartersBuildRunTestsAndLaunchWithoutEditingBuildFiles` (a generated service is not ready in time, once at `1b9ae8d1` too) and `JavaModelTests.ChangesOutsideTheEditorReachTheServer` (once in ten
   runs: Windows still held a library of the Java server 15 s after the server had ended; the next Wayfarer removes that folder), `KotlinModelLifecycleTests.WhereNothingIsWrittenTheServerKeepsWhatItHas` (9,000 libraries, 4 s alone,
-  not done within 30 s once) and `DiagnosticsDelayTests.TheEditedLinesWaitRunsOutAndNoneHoldsItLongerThanTheFile` (it looks within a wait of 100 ms). No full run of phase 16 was without one such failure, nor was the one before it.
-  **To do:** let the last two wait for the moment they mean, and run fewer processes at once.
+  not done within 30 s once). No full run of phase 16 was without one such failure, nor was the one before it.
+  **To do:** let the last one wait for the moment it means, and run fewer processes at once.
 - **Reopening a Maven project may take longer to the first Java navigation**: 12 % in the median of twelve pairs, with no cause found in the code. The [measurements](validation/jvm-backends.md#measured-after-the-shared-workspace-model) say what was ruled out.
 - **The signpost test's 500 ms limit** is missed beside other test processes. [Run it alone](#signposts-a-tests-time-limit-and-a-row-in-the-wrong-place-2026-12-26) before a miss counts. The row in the wrong place has no known cause.
 - **A kept module may be missing after a restart** when its script is wrong and an included build that it uses moved in the same import. The [entry above](#a-module-kept-from-the-last-import-may-be-missing-after-a-restart-2026-12-26) has the case. Accepted because it is

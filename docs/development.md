@@ -252,13 +252,18 @@ edit it says that a full run is still needed. It has nothing to run after a run 
 
 `only` runs just the classes given with `--class`. With `--parallel [N]` it splits them as `full` does.
 `full --parallel [N]` holds the same lock. It splits the suite over N processes (5 unless given), with the classes that
-import with Gradle in one more and `JavaModelTests` in another. Add a new class that imports with Gradle to `GRADLE` in
-`tools/test.py`. It balances by the times of earlier runs, kept in `.git/wayfarer-test-seconds.json`, prints each failure,
+import with Gradle in two more and `JavaModelTests` in another. Add a new class that imports with Gradle to `GRADLE` in
+`tools/test.py`: two processes that share a Gradle daemon end each other's builds, so each of the two has a Gradle home of its
+own in `<your Gradle home>-wayfarer-tests`, which links to your caches and keeps its own daemons. Deleting that folder is safe as
+long as the tool deletes links and not what they lead to.
+ It balances by the times of earlier runs, kept in `.git/wayfarer-test-seconds.json`, prints each failure,
 and fails if a test class did not run. Use it instead of a private copy of a parallel runner.
 Direct `dotnet test` commands bypass those locks. A full run always executes. For one hour a plain
 `fast` can reuse a successful full result in the same checkout when the source files, test output and
 selected tool environment still match. Use `fast --force` for an independent run or after changes to
 external tools, caches or services. A failed test run invalidates reuse.
+
+Before you delete or trim a test, look in [`good-tests.md`](good-tests.md): it lists those that caught a real fault.
 
 The latest results for each mode live in `artifacts/test-results/<mode>.trx`, a parallel run's in `full-part<N>.trx` and `.log`. The runner prints elapsed
 time and the five longest cases. Durations overlap where xUnit runs cases concurrently. Run

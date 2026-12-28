@@ -721,9 +721,19 @@ public sealed class SelfUpdateTests
                 }
                 response.StatusCode = 404;
             }
+            catch (HttpListenerException)
+            {
+                // The client reads no further than it allows and hangs up: the next request is still answered.
+            }
             finally
             {
-                response.Close();
+                try
+                {
+                    response.Close();
+                }
+                catch (HttpListenerException)
+                {
+                }
             }
         }
 

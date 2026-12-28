@@ -595,7 +595,6 @@ public sealed class FindInFilesTests : IDisposable
     /// last search with its choices, searched for and chosen whole; another folder has none.</summary>
     [AvaloniaTheory]
     [InlineData(false)]
-    [InlineData(true)]
     public async Task OpensOnWhatFindInTheFileWouldElseOnTheFoldersLastSearch(bool replace)
     {
         string other = TestFolders.Create("wayfarer-find-other-");

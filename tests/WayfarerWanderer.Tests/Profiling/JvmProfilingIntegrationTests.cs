@@ -468,7 +468,9 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
         ProcessStartInfo java = JvmProfilingLaunch.WithRecording(
             ChildProcesses.Command(Path.Combine(runtime, "bin", Tool("java")), ["-cp", classes, "Busy", .. arguments]), recording, null);
         IJvmProgram program = await new PipedProgramHost(_ => { }).StartAsync(java, Cancel);
-        return (JvmProfilingSession.Launched(JcmdClient.Locate([runtime]), recording, JvmProfiledProgram.Direct(program)), program);
+        return (JvmProfilingSession.Launched(JcmdClient.Locate([runtime]), recording, JvmProfiledProgram.Direct(program),
+            // Beside other test processes the last recording may take longer than a person would wait for it.
+            new JvmProfilingLimits { Finalizing = TimeSpan.FromMinutes(1) }), program);
     }
 
     /// <summary>A Java program no part of Wayfarer started.</summary>

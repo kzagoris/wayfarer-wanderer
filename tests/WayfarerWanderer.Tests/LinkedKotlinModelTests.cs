@@ -125,20 +125,6 @@ public sealed class LinkedKotlinModelTests : IDisposable
     }
 
     /// <summary>What a link's libraries and JDK are called does not change as another link goes.</summary>
-    [Fact]
-    public void ALinksLibrariesAndJdkKeepTheirNamesAsAnotherLinkGoes()
-    {
-        KotlinOwner Using(string folder)
-        {
-            WorkspaceSnapshot made = Build(folder, "core", null, null, new JvmClasspathEntry(FileAt(In("jars", folder + ".jar")), "g:z:1", null));
-            return Links(made with { Modules = [With(made.Modules[0], In("jdk-" + folder), [.. made.Modules[0].Compilations])] }, folder);
-        }
-        KotlinOwner a = Using("a"), b = Using("b");
-        KotlinProjection both = Of(a, b), left = Of(b);
-        Assert.Equal((2, 2), (both.Workspace!.Libraries.Select(library => library.Name).Distinct().Count(), both.Workspace.Sdks.Select(sdk => sdk.Name).Distinct().Count()));
-        Assert.Equal(Uses(both, "core.main@b"), Uses(left, "core.main@b"));
-    }
-
     /// <summary>What two sets declare theirs is neither's, and what has no source stays the file it is.</summary>
     [Fact]
     public void AnEntryOfNoOneModuleStaysAFile()

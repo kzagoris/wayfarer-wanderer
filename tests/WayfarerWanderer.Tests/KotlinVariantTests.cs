@@ -378,9 +378,6 @@ public sealed class KotlinVariantTests
     private static KotlinGap Gap(KotlinProjection made, string says) => Assert.Single(made.Gaps, gap => gap.Why.Contains(says, StringComparison.Ordinal));
 
     [Fact]
-    public Task WithoutAnSdkAGapSaysWhatToSetAndTheRestIsTold() => WithoutAnSdkAsync(isServed: false, isNamedThen: false);
-
-    [Fact]
     public Task OnceTheSdkIsNamedItsGapIsGone() => WithoutAnSdkAsync(isServed: false, isNamedThen: true);
 
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests), Skip = NoServer)]

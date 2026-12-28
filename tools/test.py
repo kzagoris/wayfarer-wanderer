@@ -20,17 +20,19 @@ PROJECT = Path("tests/WayfarerWanderer.Tests")
 RESULTS = Path("artifacts/test-results")
 OUTPUT = Path("artifacts/bin/WayfarerWanderer.Tests/debug")
 GUARD = "NoPassengerInUiTests"
-# These import with Gradle and share its daemon, so a parallel run keeps them in one process. Add new ones here.
+# These import with Gradle. Two processes that share a Gradle daemon end each other's builds, so a parallel run gives each process
+# that takes some of these a Gradle home of its own. Add new ones here.
 GRADLE = set("""
 BuildJdksTests CompilationModelTests CompilerSettingsTests FileOwnerParityTests GeneratedSourcesTests
 GradleTaskConfigurationTests JavaProjectionParityTests JvmDebugTests JvmMeasurementTests JvmProcessOwnershipTests
 JvmProfilingIntegrationTests JvmRuntimeFoundationTests KotlinClassBridgeTests KotlinCutoverServerTests
 KotlinImportTests KotlinModelMeasurementTests KotlinVariantImportTests KotlinVariantTests KotlinWorkspaceModelTests
-LanguageServerModelTests LaunchCommandParityTests LinkedBuildTests LinkedBuildsWindowTests LinkedRunTests
+LanguageServerModelTests LinkedBuildTests LinkedBuildsWindowTests LinkedRunTests
 McpLaunchTests MissingJdkBannerTests NewProjectTests ProjectionRebuildTests RealRepositoryChangeTests
 RealRepositoryTests ReloadMeasurementTests SetlessModuleTests TestRunAndDebugTests TestWindowUiTests
 WorkspaceChangeImportTests WorkspaceImportTests WorkspaceKeysTests WorkspaceQueryTests
 """.split())
+GRADLE_PARTS = 2
 ALONE = {"JavaModelTests"}  # long, and needs no Gradle daemon
 # The tests that run what each folder of jvm/ builds.
 JVM_FOLDERS = {
@@ -149,31 +151,69 @@ def test_filter(names, fast):
 
 
 def split(classes, seconds, count, whole=True):
-    """One filter for each process. In a whole run the last takes every test not in another, so none is dropped."""
-    load, bins = [0.0] * count, [[] for _ in range(count)]
-    for name in sorted(set(classes) - GRADLE - ALONE, key=lambda n: (-seconds.get(n, 5), n)):
-        at = load.index(min(load))
-        bins[at].append(name)
-        load[at] += seconds.get(name, 5)
+    """The filters of the processes that need a Gradle home of their own, and those of the others. In a whole run the last takes
+    every test not in another, so none is dropped."""
+    def balanced(names, count):
+        load, bins = [0.0] * count, [[] for _ in range(count)]
+        for name in sorted(names, key=lambda n: (-seconds.get(n, 5), n)):
+            at = load.index(min(load))
+            bins[at].append(name)
+            load[at] += seconds.get(name, 5)
+        return bins
+
+    gradle = [g for g in balanced(GRADLE & set(classes), GRADLE_PARTS) if g]
+    bins = balanced(set(classes) - GRADLE - ALONE, count)
+    others = [g for g in (ALONE & set(classes), *(bins[:-1] if whole else bins)) if g]
     if not whole:
-        return [test_filter(g, False) for g in (GRADLE & set(classes), ALONE & set(classes), *bins) if g]
-    groups = [g for g in (GRADLE & set(classes), ALONE & set(classes), *bins[:-1]) if g]
+        return [test_filter(g, False) for g in gradle], [test_filter(g, False) for g in others]
+    groups = gradle + others
     rest = "&".join(f"FullyQualifiedName!~.{name}." for name in sorted(set().union(*groups)))
-    return [test_filter(g, False) for g in groups] + [rest]
+    return [test_filter(g, False) for g in gradle], [test_filter(g, False) for g in others] + [rest]
+
+
+def gradle_home(part):
+    """A Gradle home that shares the user's downloads and caches but has its own daemons. It stands beside the user's, not in the
+    checkout, where a tool that removes the worktree could follow its links."""
+    real = Path(os.environ.get("GRADLE_USER_HOME") or Path.home() / ".gradle").resolve()
+    homes = real.with_name(f"{real.name}-wayfarer-tests")
+    homes.mkdir(mode=0o700, parents=True, exist_ok=True)
+    homes.chmod(0o700)
+    home = homes / str(part)
+    home.mkdir(mode=0o700, exist_ok=True)
+    for name in ("caches", "wrapper", "native", "jdks", "android", "init.d"):
+        (real / name).mkdir(parents=True, exist_ok=True)
+        if not os.path.lexists(home / name):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(real / name), str(home / name))
+            else:
+                (home / name).symlink_to(real / name, target_is_directory=True)
+    kept = real / "gradle.properties"
+    # Later lines win. A daemon that a test leaves idle goes after ten minutes, not three hours.
+    # The user's file may hold credentials, so the copy is made anew, for its owner alone.
+    copy = home / "gradle.properties"
+    copy.unlink(missing_ok=True)
+    with os.fdopen(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="latin-1") as out:
+        out.write((kept.read_text("latin-1") + "\n" if kept.is_file() else "") + "org.gradle.daemon.idletimeout=600000\n")
+    return home
 
 
 def class_name(result):
     return result.get("testName", "").split("(")[0].rpartition(".")[0].rpartition(".")[2]
 
 
-def run_parallel(command, groups, seconds, times, expected, mode):
+def run_parallel(command, gradle, others, seconds, times, expected, mode):
     """Run each group in a process of its own, print its failures and keep how long each class took."""
+    groups = gradle + others
+    homes = [gradle_home(at) for at in range(len(gradle))]
+
     def run(part):
         at, group = part
+        env = os.environ | {"GRADLE_USER_HOME": str(homes[at])} if at < len(homes) else None
         with (RESULTS / f"{mode}-part{at}.log").open("wb") as log:
             return subprocess.run(command + ["--filter", group, "--results-directory", str(RESULTS),
                                              "--logger", f"trx;LogFileName={mode}-part{at}.trx"],
-                                  stdout=log, stderr=subprocess.STDOUT).returncode
+                                  stdout=log, stderr=subprocess.STDOUT, env=env).returncode
 
     with ThreadPoolExecutor(len(groups)) as pool:
         codes = list(pool.map(run, enumerate(groups)))
@@ -345,7 +385,7 @@ def main():
     parser.add_argument("--force", action="store_true", help="run fast even after a matching full pass")
     parser.add_argument("--dry-run", action="store_true", help="print selection without building or testing")
     parser.add_argument("--parallel", type=int, nargs="?", const=5, metavar="N",
-                        help="split full or only over N processes, with the Gradle and Java model tests in two more")
+                        help="split full or only over N processes, with the Gradle tests in two more and the Java model tests in another")
     parser.add_argument("--wait", type=float, default=90, metavar="MIN",
                         help="minutes that a heavy run waits for another, and for free memory (90)")
     parser.add_argument("--min-free", type=float, metavar="GB",
@@ -420,13 +460,13 @@ def main():
         started = time.monotonic()
         if args.parallel:
             chosen = picked if full else names | {GUARD}
-            code, reports = run_parallel(command[:6], split(chosen, seconds, args.parallel, full), seconds, times,
+            code, reports = run_parallel(command[:6], *split(chosen, seconds, args.parallel, full), seconds, times,
                                          chosen, args.mode)
         else:
             code, reports = subprocess.run(command + ["--results-directory", str(RESULTS),
                                                       "--logger", f"trx;LogFileName={trx.name}"]).returncode, [trx]
         print(f"{args.mode} elapsed {time.monotonic()-started:.1f}s. Results in {', '.join(map(str, reports))}")
-        parts = len(split(picked, seconds, args.parallel)) if full and args.parallel else 1
+        parts = sum(map(len, split(picked, seconds, args.parallel))) if full and args.parallel else 1
         if code and full and len(reports) == parts and (found := failures(reports, picked)):
             record.write_text(json.dumps({"key": key, "tests": found[0], "classes": found[1]}), "utf-8")
             print(f"Run test.py failed to run only the {len(found[1])} classes that failed or did not run.")

@@ -80,7 +80,8 @@ public sealed partial class WorkspacePublicationTests : IDisposable
         Task<WorkspaceSnapshot?> import = session.RefreshAsync(root, Cancel);
         Asked asked = await importer.NextAsync();
         asked.Answer(answer(asked));
-        return await import;
+        // Limited: a file written meanwhile may have the import begun anew, and nobody answers that one.
+        return await import.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     /// <summary>The system tells of one write more than once, and on a busy machine so late that the first was said already.</summary>
