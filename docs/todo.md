@@ -221,12 +221,14 @@ Each failed once in a full run in seven processes, and their classes passed alon
 - `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords`: the host was said to have stopped answering, without its last words ("wayfarer host test crash").
 - `JvmProfilingSessionTests.AJvmItsBuildToolLeftIsStillStoppedOnceItIsKnownToBeTheRecordings` (line 151): a value was null.
 
-## Three linked-build tests that failed once under load (2026-12-28)
+## Four linked-build tests that failed once under load (2026-12-28)
 
-Each waited out its 30 seconds once in a full run in seven processes, and their classes passed alone. The branch tested, DB Deck's PostgreSQL and SSH fixes, changes none of their code. The causes are unknown.
+The first and last waited out their 30 seconds. Each failed once in a full run in seven processes, and their classes passed alone. The branches tested, DB Deck's PostgreSQL and SSH fixes and the Containers window, change none of their code. The causes are unknown.
 
 - `LinkedWindowTests.ACommandIsOfTheRowThenTheFileThenTheRunConfiguration`: "server to be read again".
-- `LinkedWindowTests.ABuildFileIsLookedAtAgainJustBeforeItIsWritten(retargeted)`: in the Containers window's merge check, which changes none of its code either.
+- `LinkedWindowTests.ABuildFileIsLookedAtAgainJustBeforeItIsWritten(retargeted)`: in the Containers window's merge check.
+- `LinkedWindowTests.AFormIsOfItsOwnBuild`: in the Containers window's full run, and not for waiting: `PreviewHost.Send` (line 113) met
+  a previewer that was gone (`live!`, a `NullReferenceException`) as a form's preview was drawn. The class passed alone.
 - `LinkedWorkspaceTests.WhatIsLateOfALossOfTrustSaysNothingOfTheNextImport(late: "word")`: "what".
 
 ## Tests that failed once in the measured full runs of the test purge (2026-12-28)
