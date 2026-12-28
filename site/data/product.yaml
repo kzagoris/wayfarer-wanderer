@@ -1,10 +1,10 @@
 name: Wayfarer Wanderer
 short: Wayfarer
-version: "0.6.3"
+version: "0.7.0"
 repo: https://github.com/kzagoris/wayfarer-wanderer
 releases: https://github.com/kzagoris/wayfarer-wanderer/releases
-releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.6.3
-releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.6.3.md
+releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.7.0
+releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.7.0.md
 licenseUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE
 passenger: https://passenger-ide.net/
 openidea: https://openidea.sh/en
@@ -67,6 +67,18 @@ views:
     img2x: problems@2x.webp
     alt: "Main.java with an unresolved variable underlined in red. The problem card offers Change to 'line' and More actions (Alt+Enter), faded warnings appear at the end of their lines, and the Problems window lists 1 error and 2 warnings."
     caption: "Inline errors and warnings at the end of each line, hover quick fixes that undo in one step, and a project-wide Problems window."
+  - id: db-deck
+    label: DB Deck
+    img: db-deck.webp
+    img2x: db-deck@2x.webp
+    alt: "DB Deck showing a SQLite datasource discovered from application.yml with Tables (customers, orders) and Views (big_orders), and the customers table open beside it."
+    caption: "Databases discovered from Spring, Quarkus, and Micronaut configs in DB Deck, with in-place row editing, SQL consoles, and schema tools."
+  - id: containers
+    label: Containers
+    img: containers.webp
+    img2x: containers@2x.webp
+    alt: "Containers tool window open beneath compose.yaml, showing the shop Compose project with web and db services, standalone containers, Testcontainers, and live container logs."
+    caption: "Compose stacks, standalone containers, and Testcontainers from your existing Docker or Podman context, with live logs, stats, and file browsing."
 
 keys:
   - action: Search Everywhere

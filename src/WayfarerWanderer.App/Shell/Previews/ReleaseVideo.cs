@@ -17,7 +17,7 @@ internal sealed class ReleaseVideo(HttpClient client)
 
     internal Func<CancellationToken, Task<byte[]>>? Resolve(string version, string? video, string? digest)
     {
-        if (video is not ("git-history.mp4" or "base-symbols.mp4") ||
+        if (video is not ("git-history.mp4" or "base-symbols.mp4" or "db-deck.mp4" or "containers.mp4") ||
             !Version.TryParse(version, out Version? parsed) || parsed.Build < 0 || parsed.Revision >= 0 ||
             parsed.ToString() != version || digest is not { Length: 64 } || !digest.All(char.IsAsciiHexDigit))
         {

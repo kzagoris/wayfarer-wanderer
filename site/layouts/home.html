@@ -122,6 +122,8 @@
                   <span class="rounded bg-night-2/65 px-1.5 py-0.5">Gradle</span>
                   <span class="rounded bg-night-2/65 px-1.5 py-0.5">JUnit</span>
                   <span class="rounded bg-night-2/65 px-1.5 py-0.5">Debug</span>
+                  <span class="rounded bg-night-2/65 px-1.5 py-0.5">DB Deck</span>
+                  <span class="rounded bg-night-2/65 px-1.5 py-0.5">Containers</span>
                 </div>
               </div>
               <p class="mt-3 border-t border-amber/25 pt-2 font-mono text-[0.68rem] text-snow/90">No subscription · portable <span class="text-amber">data/</span></p>
@@ -133,9 +135,9 @@
         <div class="p-6">
           <h3 class="display text-2xl">Compared to IntelliJ IDEA</h3>
           <ul class="mt-4 space-y-2.5 text-sm text-fog leading-relaxed">
-            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Smaller surface:</b> keeps the IntelliJ keymap, Project Structure, tests, and debugger without polyglot or AI clutter.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Smaller surface:</b> keeps the IntelliJ keymap, Project Structure, tests, debugger, DB Deck, and containers without polyglot or AI clutter.</p></li>
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">MIT open source:</b> no account login, trial prompts, or paid Ultimate tier inside the UI.</p></li>
-            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Standard tooling:</b> runs your Maven or Gradle wrapper and uses open language servers.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">One build import:</b> evaluates your Maven or Gradle wrapper once and shares that workspace model with both language servers.</p></li>
           </ul>
         </div>
       </article>
@@ -197,7 +199,7 @@
           <ul class="mt-4 space-y-2.5 text-sm text-fog leading-relaxed">
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Native desktop UI:</b> .NET, Avalonia, and Skia rendering with WCAG AAA contrast instead of React and CodeMirror in a WebView.</p></li>
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, built-in FXML and Swing GUI designers, and live Compose previews.</p></li>
-            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Focused scope:</b> no bundled database browser, HTTP client, or WASM plugin layer, plus strict Workspace Trust.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Focused on JVM workflows:</b> built-in DB Deck (discovering Spring, Quarkus, and Micronaut datasources), Containers, and JFR/HPROF Profiler under strict Workspace Trust, with no WASM plugin layer or 60-language sprawl.</p></li>
           </ul>
         </div>
       </article>
@@ -301,9 +303,9 @@
     <div class="reveal reveal-a grid items-center gap-10 lg:grid-cols-2">
       <div>
         <p class="eyebrow rv" style="--i:0">Java &amp; Kotlin</p>
-        <h2 class="display sec-title mt-2 rv" style="--i:1">Java and Kotlin in the same project</h2>
-        <p class="lede mt-5 rv" style="--i:2"><span class="text-java">Java</span> uses Eclipse JDT LS and <span class="text-kotlin">Kotlin</span> uses JetBrains' standalone <span class="font-mono text-[0.9em]">kotlin-lsp</span>. In Maven reactors, Wayfarer compiles Kotlin sources through your project's wrapper so Java files can resolve Kotlin declarations.</p>
-        <p class="mt-4 text-fog leading-relaxed rv" style="--i:3">Jump from a Java call straight to its Kotlin declaration with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd>, or inspect its signature with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd>.</p>
+        <h2 class="display sec-title mt-2 rv" style="--i:1">One build import for Java and Kotlin</h2>
+        <p class="lede mt-5 rv" style="--i:2">Wayfarer evaluates a Maven or Gradle project once through its own project host and hands that exact workspace model to both <span class="text-java">Eclipse JDT LS</span> and <span class="text-kotlin">JetBrains kotlin-lsp</span>. Neither server re-evaluates the build, unchanged re-imports are skipped, and Kotlin reloads changes in place without losing unsaved edits.</p>
+        <p class="mt-4 text-fog leading-relaxed rv" style="--i:3">Jump from a Java call straight to its Kotlin declaration with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd>, inspect its signature with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd>, or link independent Maven, Gradle, and IntelliJ builds in one window with per-build Workspace Trust.</p>
       </div>
       <div class="panel overflow-hidden rv" style="--i:3" x-data="jumpDemo()" x-init="loop()">
         <div class="flex items-center justify-between border-b border-line pr-4">
@@ -515,7 +517,29 @@
           <p class="mt-2.5 text-fog leading-relaxed">Work with Git worktrees, stashes, interactive rebase, push previews, file and selection history, and revision or branch comparisons without leaving the IDE. In <span class="font-mono text-[0.88em] text-snow/85">.gitignore</span> and <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> files, you get path completion, hover cards explaining what each rule matches, warnings for patterns that match nothing, and <b class="font-semibold text-snow">Go to Ignoring Line</b> from the project tree.</p>
         </article>
 
-        <!-- Row 4: Swing GUI Designer + Themes & JDWP Attach -->
+        <!-- Row 4: Databases (DB Deck) + Containers -->
+        <article class="rise panel p-6 md:col-span-3" style="--i:0">
+          <h3 class="display text-2xl">Databases (<span class="font-mono text-[0.88em]">DB Deck</span>)</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Auto-discovers JDBC connections from Spring Boot, Quarkus, and Micronaut <span class="font-mono text-[0.88em] text-snow/85">application</span> files plus local SQLite and DuckDB databases, and supports 14 engines directly or over SSH tunnels. Edit table rows in place, run SQL consoles with live schema completion and <b class="font-semibold text-snow">Explain Plan</b>, view DDL, draw and compare schemas, and keep passwords in the system credential store.</p>
+        </article>
+
+        <article class="rise panel p-6 md:col-span-3" style="--i:1">
+          <h3 class="display text-2xl">Containers &amp; Compose</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Browse Compose stacks, standalone containers, <b class="font-semibold text-snow">Testcontainers</b>, images, volumes, and networks using your own <span class="font-mono text-[0.88em] text-snow/85">docker</span>, Podman, or Windows <span class="font-mono text-[0.88em] text-snow/85">wslc</span> context. Stream logs and stats, browse container files read-only, run <b class="font-semibold text-snow">Compose Up/Down</b>, validate open compose files and Dockerfiles in Problems, and mask secrets in Details and Inspect.</p>
+        </article>
+
+        <!-- Row 5: Unified import & linked builds + Java & Kotlin Profiler -->
+        <article class="rise panel p-6 md:col-span-3" style="--i:0">
+          <h3 class="display text-2xl">Linked builds &amp; shared model</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Link independent Maven, Gradle, or IntelliJ builds in one window through <b class="font-semibold text-snow">Project Structure › Linked Builds</b> and the Build tool window strip, with per-folder Workspace Trust. Editor, language servers, Run, Debug, Tests, and Profiler all resolve files and source sets from the same imported model, including Kotlin Multiplatform and Android variants.</p>
+        </article>
+
+        <article class="rise panel p-6 md:col-span-3" style="--i:1">
+          <h3 class="display text-2xl">Java &amp; Kotlin Profiler</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Record live <span class="font-mono text-[0.88em] text-snow/85">JFR</span> CPU and allocation profiles, attach to running local JVMs, or open offline <span class="font-mono text-[0.88em] text-snow/85">.jfr</span> and <span class="font-mono text-[0.88em] text-snow/85">.hprof</span> snapshots. Inspect call trees, sampled allocations, and six HPROF heap views (Biggest Objects, Types, Snapshot Comparison, and Retention Paths) with a frozen first column.</p>
+        </article>
+
+        <!-- Row 6: Swing GUI Designer + Themes & JDWP Attach -->
         <article class="rise panel p-6 md:col-span-3" style="--i:0">
           <h3 class="display text-2xl">Swing GUI Designer (<span class="font-mono text-[0.88em]">.form</span>)</h3>
           <p class="mt-2.5 text-fog leading-relaxed">Open IntelliJ GUI Designer <span class="font-mono text-[0.88em] text-snow/85">.form</span> files in Design, Split, or Code mode and save in IntelliJ's native format. Edit <span class="font-mono text-[0.88em] text-snow/85">GridLayoutManager</span> and <span class="font-mono text-[0.88em] text-snow/85">GridBagLayout</span> panels with cell-edge drops, row/column captions, and span handles, bind fields and listeners to Java, and compile forms into <span class="font-mono text-[0.88em] text-snow/85">.iml</span> builds.</p>
@@ -526,11 +550,11 @@
           <p class="mt-2.5 text-fog leading-relaxed">Choose from six dark and light themes: Wayfarer, Cubicle, High Contrast (WCAG AAA), Tokyo Night, Dracula, and Catppuccin. Use <b class="font-semibold text-snow">Find Usages</b>, <b class="font-semibold text-snow">Go to Type Declaration</b>, <b class="font-semibold text-snow">Base Symbols</b>, and <b class="font-semibold text-snow">Derived Symbols</b> across Java and Kotlin, or attach the debugger to any running JVM over JDWP via <b class="font-semibold text-snow">Run › Attach to JVM…</b>.</p>
         </article>
 
-        <!-- Row 5: MCP server for coding agents -->
+        <!-- Row 7: MCP server for coding agents -->
         <article class="rise panel grid gap-6 p-6 md:col-span-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-center" style="--i:0">
           <div>
             <h3 class="display text-2xl">MCP server for coding agents</h3>
-            <p class="mt-2.5 text-fog leading-relaxed">Attach Claude Code, Codex, Claude Desktop, or OpenCode to your live window with <span class="font-mono text-[0.88em] text-snow/85">--mcp-attach</span> (behind per-tool consent prompts and Workspace Trust), or run an unattended headless IDE on stdio with <span class="font-mono text-[0.88em] text-snow/85">--mcp</span> (which trusts its folder without prompts). Agents share JDT LS, <span class="font-mono text-[0.88em] text-snow/85">kotlin-lsp</span>, Maven/Gradle builds, JUnit, JDWP debugging, Maven Central dependency edits, and Java 17+ Swing/JavaFX UI inspection for launched apps.</p>
+            <p class="mt-2.5 text-fog leading-relaxed">Attach Claude Code, Codex, Claude Desktop, or OpenCode to your live window with <span class="font-mono text-[0.88em] text-snow/85">--mcp-attach</span> (behind per-tool consent prompts and Workspace Trust), or run an unattended headless IDE on stdio with <span class="font-mono text-[0.88em] text-snow/85">--mcp</span> (which trusts its folder without prompts). Agents share JDT LS, <span class="font-mono text-[0.88em] text-snow/85">kotlin-lsp</span>, Maven/Gradle builds, JUnit, JDWP debugging, JFR/HPROF profiling, read-only DB Deck queries, Containers, Maven Central dependency edits, and Java 17+ Swing/JavaFX UI inspection for launched apps.</p>
           </div>
           <div class="rounded-lg bg-night-3 p-4 font-mono text-xs text-fog ring-1 ring-line">
             <p class="text-snow/90"><span class="text-amber">$</span> wayfarer-wanderer --mcp-attach</p>
@@ -555,15 +579,15 @@
       <div class="mt-12 grid gap-3">
         <div class="stack layer layer-top grid items-center gap-2 md:grid-cols-[14rem_1fr]" style="--i:0">
           <p class="font-display text-lg font-bold text-amber">Wayfarer Wanderer</p>
-          <p class="text-snow/85">Window chrome, actions, keymaps, run configurations, test runner, and debugger UI. Built with .NET and Avalonia on top of the editor, terminal, Git, and DAP libraries from <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a>.</p>
+          <p class="text-snow/85">Window chrome, actions, keymaps, run configurations, test runner, debugger, profiler, DB Deck, and Containers UI. Built with .NET and Avalonia on top of the editor, terminal, Git, and DAP libraries from <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a>.</p>
         </div>
         <div class="grid gap-3 md:grid-cols-2">
-          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:1"><p class="font-display text-lg font-bold text-java">Java</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.jdtls }}">Eclipse JDT LS</a> for completion, diagnostics, quick fixes, navigation, hover docs, formatting, rename, and inlay hints.</p></div>
-          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:2"><p class="font-display text-lg font-bold text-kotlin">Kotlin</p><p class="text-fog">JetBrains' standalone <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp</a> language server.</p></div>
+          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:1"><p class="font-display text-lg font-bold text-java">Java</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.jdtls }}">Eclipse JDT LS</a> fed Wayfarer's workspace model for completion, diagnostics, quick fixes, navigation, hover docs, formatting, rename, and inlay hints.</p></div>
+          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:2"><p class="font-display text-lg font-bold text-kotlin">Kotlin</p><p class="text-fog">JetBrains' standalone <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp</a> language server, reading Wayfarer's generated workspace model on Maven and Gradle projects.</p></div>
         </div>
         <div class="stack layer grid items-center gap-2 md:grid-cols-[14rem_1fr]" style="--i:3">
           <p class="font-display text-lg font-bold">Build system</p>
-          <p class="text-fog">Maven and Gradle invoked through your repository's own wrapper, matching what your team and CI run.</p>
+          <p class="text-fog">Maven and Gradle evaluated once through your repository's own wrapper for imports, builds, tests, and linked multi-build workspaces, matching what your team and CI run.</p>
         </div>
       </div>
     </div>
@@ -639,7 +663,7 @@
       {{ $faq := slice
         (dict "q" "Is it free?" "a" "Yes. Wayfarer Wanderer is free and open source under the MIT licence, with no subscription or licence server required.")
         (dict "q" "Is it a fork of IntelliJ IDEA?" "a" "No. It follows IntelliJ IDEA's workflow and includes its keymap, but it's a separate .NET and Avalonia application built on the open-source Passenger editor libraries. Java and Kotlin support comes from Eclipse JDT LS and JetBrains' kotlin-lsp.")
-        (dict "q" "Which projects can it open?" "a" "Maven multi-module builds, Gradle builds (Groovy or Kotlin DSL), and folders whose only project file is an IntelliJ .iml. It also supports mixed Java and Kotlin repositories.")
+        (dict "q" "Which projects can it open?" "a" "Maven multi-module builds, Gradle builds (Groovy or Kotlin DSL), and folders whose only project file is an IntelliJ .iml. It supports mixed Java and Kotlin repositories and lets you link multiple independent builds in one window.")
         (dict "q" "Does it create Spring Boot projects?" "a" "Yes. New Project creates a Spring Boot web application in Java or Kotlin, built with Maven or Gradle. Choosing dependencies interactively from start.spring.io is planned for a future release.")
         (dict "q" "Can I run a portable copy?" "a" "Yes. Windows and macOS have portable ZIP downloads, and both the Linux AppImage and .tar.gz archive support portable mode. Unpack the archive (or place the AppImage) and create a folder named data beside the app (beside WayfarerWanderer.app on macOS, or beside the .AppImage file on Linux) to keep all settings and state inside it. Portable copies do not auto-update.")
         (dict "q" "Can I use JetBrains' own language server?" "a" "Not yet. Support for an optional IntelliJ backend (using your own JetBrains licence) is planned for a future release, while the open-source language servers will remain the default.")

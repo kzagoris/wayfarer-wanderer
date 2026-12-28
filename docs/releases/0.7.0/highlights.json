@@ -1,0 +1,32 @@
+{
+  "version": "0.7.0",
+  "highlights": [
+    {
+      "title": "Link independent builds in one window",
+      "description": "Open Project Structure › Linked Builds or the Build window strip to link Maven, Gradle, or IntelliJ builds and track each build's import status.",
+      "scenario": "linked-builds",
+      "image": "linked-builds.webp",
+      "imageSha256": "26c808d87ec281a2bea599f5b1cb275aa2d91a39fc0db6c5be5d259ad4120617"
+    },
+    {
+      "title": "Query project databases in DB Deck",
+      "description": "Open DB Deck to inspect databases found in your Spring, Quarkus, or Micronaut config, edit table rows in place, and run SQL consoles.",
+      "scenario": "db-deck",
+      "video": "db-deck.mp4",
+      "image": "db-deck.webp",
+      "imageSha256": "30b98a5d7a1466096b3bac775119e5140fe457c6717b509b5dec7d75b2be54ab",
+      "videoSha256": "0e94169a8b6ea54c3234ef3935e05fe830d79c81c2221b1a6c089c0454e6dead",
+      "framesSha256": "c750b579cf1beaf2a3c521f0067c08809eeeceb4119c24a8869d5e6bfe87e7f6"
+    },
+    {
+      "title": "Inspect containers and Compose stacks",
+      "description": "Open the Containers window to browse Compose services, Testcontainers, live logs, stats, and container files from your Docker or Podman setup.",
+      "scenario": "containers",
+      "video": "containers.mp4",
+      "image": "containers.webp",
+      "imageSha256": "12b58e82725d4606cc3414d2ab42da8e776ccf5c148eb1618f539439b7d1ad7a",
+      "videoSha256": "84fa63f1037d336314c858a79e5d4422ecc244343149f12363eb70007a59bb5f",
+      "framesSha256": "978e95c4c7ec09262be6371c46f355079ac005171e535a8e12045b2329e2de3c"
+    }
+  ]
+}

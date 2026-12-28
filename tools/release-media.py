@@ -22,6 +22,9 @@ SCENARIOS = {
     "base-symbols": ("RelatedSymbolsTests.ObjectIsNoBaseOfATypeThatHasItOnlyThroughAnother", (0, -33, 350, 148)),
     "quick-fixes": ("LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice",
                     (-5, -55, 295, 117)),
+    "db-deck": ("DatabaseWindowTests.DbDeckPicture", (0, -33, 350, 162)),
+    "containers": ("ContainersTests.ContainersPicture", (0, -33, 350, 165)),
+    "linked-builds": ("LinkedWindowTests.LinkedBuildsPicture", (0, -33, 350, 148)),
 }
 
 
@@ -43,7 +46,7 @@ def selection(folder, videos=False, *, manifest=None):
             raise ValueError(f"Unknown, duplicate or mismatched scenario: {name}")
         if not item["title"].strip() or not item["description"].strip():
             raise ValueError(f"Missing copy for {name}")
-        if "video" in item and (name == "quick-fixes" or item["video"] != name + ".mp4"):
+        if "video" in item and (name in ("quick-fixes", "linked-builds") or item["video"] != name + ".mp4"):
             raise ValueError(f"Invalid video for {name}")
         if "video" not in item and ("framesSha256" in item or "videoSha256" in item):
             raise ValueError(f"Remove video digests from screenshot-only {name}")

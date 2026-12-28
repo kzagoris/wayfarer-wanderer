@@ -649,6 +649,38 @@ public sealed class ContainersTests : IDisposable
         Assert.Equal(ContainerSecrets.Masked, inspected["Config"]!["Cmd"]![0]!.GetValue<string>());
     }
 
+    [AvaloniaFact]
+    public async Task ContainersPicture()
+    {
+        if (Environment.GetEnvironmentVariable("WAYFARER_RELEASE_PICTURES") is null)
+        {
+            return;
+        }
+        string compose = Path.Combine(project, "compose.yaml");
+        File.WriteAllText(compose, "services:\n  web:\n    image: eclipse-temurin:21\n    ports:\n      - \"8080:8080\"\n  db:\n    image: postgres:17\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.Width = 1360;
+            window.Height = 800;
+            window.OpenSource(compose);
+            if (ReleasePictures.Recording)
+            {
+                window.Editor.Focus();
+                await ReleasePictures.CaptureAsync("containers-0", window, window.Editor);
+                await ReleasePictures.ChooseAsync("containers", window, AppActions.ShowContainers, "Containers");
+            }
+            ContainersView view = await ShowAsync(window);
+            Assert.True(view.Choose(r => r.Label == "web"));
+            await Wait.UntilAsync(() => view.Log.Console.Text.Contains("Started ShopApplication", StringComparison.Ordinal), "the log");
+            await ReleasePictures.CaptureAsync("containers", window, view);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     [Fact]
     public void AFindingIsPlacedWhereTheEngineSaysAndNoFrontendAFileNamesRuns()
     {

@@ -783,6 +783,24 @@ public sealed partial class LinkedWindowTests : IDisposable
         Assert.Contains("\"core\"", kept.RootElement.GetRawText(), StringComparison.Ordinal);
     });
 
+    [AvaloniaFact]
+    public Task LinkedBuildsPicture() => ClosedAfterAsync(async () =>
+    {
+        if (Environment.GetEnvironmentVariable("WAYFARER_RELEASE_PICTURES") is null)
+        {
+            return;
+        }
+        await OpenAsync(own: false, "app", "api");
+        Window.Width = 1360;
+        Window.Height = 800;
+        Window.ToolDock.Show(ToolWindowIds.Build);
+        await Wait.UntilAsync(() => Window.LinkedBuilds!.Builds.Count == 2 && Window.LinkedBuilds.Builds.All(b => b.Row.Tag == "Up to date"), "linked builds to show");
+        Window.BuildTool.Reset();
+        Window.BuildTool.Append("Imported app (Gradle): 2 modules");
+        Window.BuildTool.Append("Imported api (Maven): 1 module");
+        await ReleasePictures.CaptureAsync("linked-builds", Window, Window.BuildTool);
+    });
+
     /// <summary>A folder with no build of its own: the Java server starts for the first linked, has each that comes, and goes with the last.</summary>
     [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests), Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install the language servers.")]
     public Task TheJavaServerFollowsTheLinksOfAFolderWithNoBuild() => ClosedAfterAsync(async () =>

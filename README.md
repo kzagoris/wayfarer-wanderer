@@ -15,8 +15,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.6.3"><b>0.6.3</b></a>
-(<a href="docs/releases/0.6.3.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.7.0"><b>0.7.0</b></a>
+(<a href="docs/releases/0.7.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Why Wayfarer
 
@@ -27,7 +27,7 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 | **Languages** | Java and Kotlin only | Polyglot (Java, Kotlin, JS/TS, Python, SQL, …) | 60+ languages via generic LSP |
 | **UI stack** | Native .NET, Avalonia, and Skia | JVM / Swing | OS WebView (React + CodeMirror 6) on Tauri |
 | **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot & JavaFX starters, FXML & Swing GUI designers, Compose previews | Full JVM & enterprise ecosystem | General LSP/DAP integration |
-| **Scope** | Edit, build, JUnit, debug, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
+| **Scope** | Edit, build, JUnit, debug, profile, DB Deck, containers, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
 | **Licence** | MIT (no paid tier) | Free baseline + paid Ultimate tier | Apache-2.0 |
 | **Linux download** | `74 MiB` (AppImage) · `80 MiB` (`.tar.gz`) | `1.55 GiB` (`.tar.gz`) | `94 MiB` (`.deb`) · `161 MiB` (AppImage) |
 | **Installed on disk** | `74 MiB` (AppImage) · `180 MiB` (`.tar.gz`) | `4.6 GiB` | `261 MiB` (`.deb`) · `504 MiB` (AppImage) |
@@ -74,6 +74,27 @@ break, unless the file's `.editorconfig` says `insert_final_newline` is false.
 </p>
 <p align="center"><sub>Quick Documentation (<kbd>Ctrl</kbd>+<kbd>Q</kbd>) on a Kotlin function called from Java (using the
 <code>tests/fixtures/jvm/maven</code> fixture).</sub></p>
+
+### Unified workspace import and linked builds
+
+Wayfarer evaluates a Maven or Gradle project once through its own project host and hands that exact workspace model to
+both Eclipse JDT LS and `kotlin-lsp`, instead of letting each language server run a separate build import.
+
+- **No redundant build evaluations:** `kotlin-lsp` reads Wayfarer's generated `workspace.json` on Maven and Gradle
+  projects and reloads changes in place without restarting or dropping unsaved edits. Projects built only with IntelliJ
+  `.iml` files and folders without a build stay on `kotlin-lsp`'s own import.
+- **One source of truth:** Builds, modules, source sets, and compilations carry stable keys alongside per-compilation
+  JDKs, compiler flags, annotation processors, Kotlin compiler options, opt-ins, compiler plugins, and friend
+  (`internal`) visibility. The editor, language servers, Run, Debug, Profiler, Tests, Previews, Project Structure, and
+  MCP tools all resolve a file's module and source set by the same rule.
+- **Unchanged imports skipped:** Re-imports compare accepted models by stable IDs and meaning; when nothing changed,
+  the existing snapshot stays in place and neither language server is notified. Kotlin Multiplatform targets and
+  selected Android variants are read in the same pass, and broken modules keep their last good model while healthy
+  modules stay usable.
+- **Linked builds:** Combine independent Maven, Gradle, or IntelliJ builds in one window, even when the opened folder
+  has no build of its own. Manage, reload, cancel, trust, or unlink builds from **Project Structure › Linked Builds**,
+  the **Build** tool window strip, **File**, or **Find Action**. Each linked build keeps its own wrapper, JDK,
+  classpath, watcher, cache, and per-folder Workspace Trust.
 
 ### JavaFX FXML designer
 
@@ -277,6 +298,14 @@ and exit, caught and uncaught exceptions, and muting. Use the Run menu to import
   <img src="docs/readme/debugger.webp" width="100%" alt="Paused at a breakpoint on line 10 of Main.java. Inline values show name = Wanderer and line = Hello, Wanderer. The Debug tab lists the frame main:10 and the locals args, travellers, name and line.">
 </p>
 
+### Java and Kotlin Profiler
+
+Profile launched Java and Kotlin applications, attach to running local JVMs, or open offline `.jfr` recordings and
+`.hprof` heap snapshots in the **Profiler** tool window. Inspect JFR CPU call trees and sampled allocations alongside
+six HPROF heap views (Biggest Objects, Types, Snapshot Comparison, Objects, Shortest Paths to Roots, and Key Retention
+Paths) with a frozen first column for wide tables. Coding agents can also capture and inspect profiles through the MCP
+`profile` tool in trusted workspaces.
+
 ### Clickable output in Run, Debug and the Terminal
 
 Stack traces and compiler messages in the Run and Debug consoles are links: click a frame such as
@@ -351,6 +380,10 @@ Oracle and Derby are not supported yet.
 
 Nothing connects until you open a connection, and one the project's files name waits until you trust the project.
 
+<p align="center">
+  <img src="docs/readme/db-deck.webp" width="100%" alt="The DB Deck tool window showing a datasource discovered from application.yml with Tables (customers, orders) and Views (big_orders), and the customers table open beside it listing rows for Ada, Grace, Linus, and Margaret.">
+</p>
+
 ### SQL, web files and Dockerfiles
 
 The files next to a JVM project's code open coloured: Flyway and Liquibase `.sql` migrations, HTML templates with their
@@ -380,6 +413,10 @@ which has no Compose.
 
 Values that look like passwords, tokens or keys are masked in Details and Inspect. Logs are shown as the container wrote them.
 Running or debugging your own program inside a container is not supported yet.
+
+<p align="center">
+  <img src="docs/readme/containers.webp" width="100%" alt="The Containers tool window open below compose.yaml, listing the shop Compose stack (db and web services), standalone containers, and Testcontainers, with the web service's live log showing Started ShopApplication.">
+</p>
 
 ### Git files
 
@@ -483,16 +520,16 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 | Component | Role |
 |---|---|
-| **Wayfarer Wanderer** | Window chrome, actions, keymaps, run configurations, test runner, and debugger UI. Built with .NET and Avalonia on top of the editor, terminal, Git, and DAP libraries from [Passenger](https://github.com/Zaneris/passenger). |
-| **Java** | [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) for completion, navigation, hover docs, formatting, rename, and inlay hints. |
-| **Kotlin** | [JetBrains kotlin-lsp](https://github.com/Kotlin/kotlin-lsp/releases) standalone language server. |
-| **Build system** | Maven and Gradle invoked through your repository's own wrapper, matching what your team and CI run. |
+| **Wayfarer Wanderer** | Window chrome, actions, keymaps, run configurations, test runner, debugger, profiler, DB Deck, and Containers UI. Built with .NET and Avalonia on top of the editor, terminal, Git, and DAP libraries from [Passenger](https://github.com/Zaneris/passenger). |
+| **Java** | [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) fed Wayfarer's workspace model for completion, navigation, hover docs, formatting, rename, and inlay hints. |
+| **Kotlin** | [JetBrains kotlin-lsp](https://github.com/Kotlin/kotlin-lsp/releases) standalone language server, reading Wayfarer's generated workspace model on Maven and Gradle projects. |
+| **Build system** | Maven and Gradle invoked once through your repository's own wrapper for imports, builds, tests, and linked multi-build workspaces, matching what your team and CI run. |
 
 ## Get started
 
 ### Download
 
-The current release is **0.6.3** ([release notes](docs/releases/0.6.3.md)). These links always fetch the latest
+The current release is **0.7.0** ([release notes](docs/releases/0.7.0.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |
@@ -556,7 +593,8 @@ JDT LS and JetBrains' `kotlin-lsp`.
 <summary><b>Which projects can it open?</b></summary>
 
 Maven multi-module builds, Gradle builds (Groovy or Kotlin DSL), and folders whose only project file is
-an IntelliJ `.iml`. Mixed Java and Kotlin repositories are supported out of the box.
+an IntelliJ `.iml`. Mixed Java and Kotlin repositories are supported out of the box, and you can link multiple
+independent builds in one window through **Project Structure › Linked Builds**.
 </details>
 
 <details>

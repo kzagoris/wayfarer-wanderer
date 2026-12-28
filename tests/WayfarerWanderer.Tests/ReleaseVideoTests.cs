@@ -79,6 +79,9 @@ public sealed class ReleaseVideoTests
     {
         string digest = new('a', 64);
         Assert.NotNull(ReleaseVideo.Source("0.6.3", "git-history.mp4", digest));
+        Assert.NotNull(ReleaseVideo.Source("0.7.0", "db-deck.mp4", digest));
+        Assert.NotNull(ReleaseVideo.Source("0.7.0", "containers.mp4", digest));
+        Assert.Null(ReleaseVideo.Source("0.7.0", "linked-builds.mp4", digest));
         Assert.Null(ReleaseVideo.Source("0.6.3", "git-history.mp4", null));
         Assert.Null(ReleaseVideo.Source("0.6.3", null, digest));
         Assert.Null(ReleaseVideo.Source("../other", "git-history.mp4", digest));

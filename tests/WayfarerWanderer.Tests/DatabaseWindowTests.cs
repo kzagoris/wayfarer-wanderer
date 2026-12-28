@@ -497,6 +497,37 @@ public sealed class DatabaseWindowTests : IDisposable
 
     /// <summary>An agent's read leans on what each driver does with a text of two statements, proven in one version: a move of
     /// its pin proves it again first.</summary>
+    [AvaloniaFact]
+    public async Task DbDeckPicture()
+    {
+        if (Environment.GetEnvironmentVariable("WAYFARER_RELEASE_PICTURES") is null)
+        {
+            return;
+        }
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.Width = 1360;
+            window.Height = 800;
+            window.OpenSource(Path.Combine(root, "src", "main", "resources", "application.yml"));
+            if (ReleasePictures.Recording)
+            {
+                window.Editor.Focus();
+                await ReleasePictures.CaptureAsync("db-deck-0", window, window.Editor);
+                await ReleasePictures.ChooseAsync("db-deck", window, AppActions.ShowDatabase, "DB Deck");
+            }
+            DatabaseTableTab tab = await TableAsync(window, "customers");
+            Assert.Equal(3, tab.Rows!.RowCount);
+            CellGrid grid = window.GetVisualDescendants().OfType<CellGrid>().Single(g => g.IsEffectivelyVisible);
+            DockPanel page = grid.FindAncestorOfType<DockPanel>()!;
+            await ReleasePictures.CaptureAsync("db-deck", window, page);
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
     [Fact]
     public void EveryDriverAnAgentsReadLeansOnIsPinnedWhereItWasProven()
     {
