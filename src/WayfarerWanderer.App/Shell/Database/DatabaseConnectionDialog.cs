@@ -28,7 +28,7 @@ public sealed class DatabaseConnectionDialog : IdeWindow
     private readonly CheckBox integrated = new() { Name = "DatabaseIntegrated", Content = "Windows authentication" };
     private readonly FormDropDown mark = new() { Name = "DatabaseMark", ItemsSource = DropDown.Choices(["Read and write", "Read-only", "Production: asks before a change"]), SelectedIndex = 0 };
     private readonly TextBox connection = new() { Name = "DatabaseConnectionString", PasswordChar = '•', RevealPassword = false, PlaceholderText = "Optional: overrides the fields above" };
-    private readonly TextBlock error = new WrappingWords { Name = "DatabaseConnectionError", VerticalAlignment = VerticalAlignment.Center, Classes = { StyleClasses.Error } };
+    private readonly TextBlock error = new WrappingWords { Name = "DatabaseConnectionError", Classes = { StyleClasses.Error } };
     private readonly TextBlock progress = MutedText.Wrapped(string.Empty);
     private readonly FormDropDown ssl = new() { Name = "DatabaseSsl", ItemsSource = DropDown.Choices(DatabaseSsl.Titles), SelectedIndex = 0 };
     private readonly TextBox certificate = new() { Name = "DatabaseSslCertificate", PlaceholderText = "A PEM file, to verify by" };
@@ -415,7 +415,8 @@ public sealed class DatabaseConnectionDialog : IdeWindow
             }
         }
 
-        // Why it cannot connect, at the footer's start as every dialog's problem stands.
+        // Why it cannot connect, over the footer rather than beside its buttons: a server's or a tunnel's reason is
+        // sentences long, and three buttons leave it a few words a line.
         void Say(string words)
         {
             error.SetValue(TextBlock.TextProperty, ContainerSecrets.InSaid(words));
@@ -434,8 +435,8 @@ public sealed class DatabaseConnectionDialog : IdeWindow
         {
             [DialogFooter.InsetProperty] = true,
             Spacing = FormRows.Between,
-            Children = { fields, about, progress },
-        }, DialogFooter.OkCancel(connect, () => Close(null), error, test));
+            Children = { fields, about, progress, error },
+        }, DialogFooter.OkCancel(connect, () => Close(null), null, test));
         error.IsVisible = false;
         progress.IsVisible = false;
         ShowProvider();

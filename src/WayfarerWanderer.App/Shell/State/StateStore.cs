@@ -113,16 +113,20 @@ public sealed class StateStore
     public static string? Named => Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } folder
         && !(ThisCopy.Data is { } data && PathNames.Same(folder, data)) ? folder : null;
 
-    /// <summary>Makes a folder WAYFARER_SETTINGS names by a relative path the one it names from the folder Wayfarer was
-    /// started in, and names a portable copy's data folder where it names none: this process and every program it starts
-    /// (a terminal's shell, another Wayfarer) then take the same folder.</summary>
+    /// <summary>The one way to write a folder: from the folder Wayfarer was started in, and with this system's separators and
+    /// no "..", so a file's path under it is the path its tab has.</summary>
+    internal static string Whole(string named) => Path.GetFullPath(named);
+
+    /// <summary>Makes the folder WAYFARER_SETTINGS names whole (<see cref="Whole"/>), and names a portable copy's data
+    /// folder where it names none: this process and every program it starts (a terminal's shell, another Wayfarer) then
+    /// take the same folder.</summary>
     public static void NameWhole()
     {
         // Settled here, before the login shell's environment is read.
         _ = DefaultRoot;
-        if (Named is { } named && !Path.IsPathFullyQualified(named))
+        if (Named is { } named && Whole(named) is var whole && whole != named)
         {
-            OwnEnvironment.Set(Variable, Path.GetFullPath(named));
+            OwnEnvironment.Set(Variable, whole);
         }
         else if (Named is null && ThisCopy.Data is { } data)
         {

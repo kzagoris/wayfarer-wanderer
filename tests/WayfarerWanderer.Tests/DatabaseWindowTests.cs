@@ -1,6 +1,8 @@
 using System.Xml.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Data.Sqlite;
@@ -13,6 +15,7 @@ using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Database;
+using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Tables;
 using WayfarerWanderer.App.Shell.Workspace;
 
@@ -353,6 +356,49 @@ public sealed class DatabaseWindowTests : IDisposable
         {
             await CloseAsync(window);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task ATunnelsFailureIsReadWholeInTheDialog()
+    {
+        int port;
+        using (System.Net.Sockets.TcpListener closed = new(System.Net.IPAddress.Loopback, 0))
+        {
+            closed.Start();
+            port = ((System.Net.IPEndPoint)closed.LocalEndpoint).Port;
+        }
+        DatabaseConnectionDialog dialog = new(root, new DatabaseSource("far", DatabaseKind.Postgres, "")
+        {
+            ConnectionString = "Host=db.internal;Username=shop;Database=shop",
+            Tunnel = new SshTunnel("127.0.0.1", port, "tunnel"),
+        });
+        dialog.Show();
+        try
+        {
+            Button test = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "DatabaseConnectionTest");
+            test.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            TextBlock error = dialog.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Name == "DatabaseConnectionError");
+            await Wait.UntilAsync(() => error.IsVisible, "why the tunnel can't be opened");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains("127.0.0.1", error.Text, StringComparison.Ordinal);
+            // The page's whole width, not what the buttons leave of the footer.
+            Assert.True(((Control)error.Parent!).Bounds.Width - error.Bounds.Width < 1, $"{error.Bounds.Width} of {((Control)error.Parent!).Bounds.Width}");
+            Assert.True(error.Bounds.Width > 2 * test.Bounds.Width, $"{error.Bounds.Width} by a button of {test.Bounds.Width}");
+            Assert.True(error.TranslatePoint(new Avalonia.Point(0, error.Bounds.Height), dialog)!.Value.Y <= test.TranslatePoint(default, dialog)!.Value.Y, "over the buttons");
+        }
+        finally
+        {
+            dialog.Close();
+        }
+    }
+
+    [Fact]
+    public void AStateFolderIsNamedOneWay()
+    {
+        string folder = Path.Combine(root, "state");
+        Assert.Equal(folder, StateStore.Whole(folder));
+        Assert.Equal(folder, StateStore.Whole(folder.Replace(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+        Assert.Equal(folder, StateStore.Whole(Path.Combine(root, "other", "..", "state")));
     }
 
     [AvaloniaFact]

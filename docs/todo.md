@@ -364,6 +364,7 @@ DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
 - **Compare Schemas on PostgreSQL** says in a comment, and does not script, what it can't make: types and domains, materialized
   views, rules, row security, partitioning, inheritance, aggregates, collations and a computed or serial column changed in place.
 - **An SSH server that asks more than a password** (a one-time code) can't be signed in to: nothing is sent and the message says what it asked.
+- **The explorer opens one connection at a time.** While one is slow to answer (a silent SSH server takes 30 seconds), opening another is refused until it ends or Stop is pressed. Consoles and tables already open keep working.
 - **A table's Edit menu:** Copy, Undo and Redo work by their keys in a table; the Edit menu's items still act on the editor.
 
 ## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)
