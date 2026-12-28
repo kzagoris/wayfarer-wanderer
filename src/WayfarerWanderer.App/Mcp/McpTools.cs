@@ -21,6 +21,9 @@ public static class McpTools
     public const string Build = "build";
     public const string CodeActions = "code_actions";
     public const string Database = "database";
+    public const string ContainerAction = "container_action";
+    public const string ContainerExec = "container_exec";
+    public const string Containers = "containers";
     public const string DebugAttach = "debug_attach";
     public const string DebugContinue = "debug_continue";
     public const string DebugEvaluate = "debug_evaluate";
@@ -112,6 +115,7 @@ public static class McpTools
         (VcsCommit, [AppActions.Commit]),
         (VcsStash, [AppActions.Stash, AppActions.Unstash]),
         (LocalHistoryLabel, [AppActions.PutLabel]),
+        (ContainerAction, [AppActions.ContainerStart, AppActions.ContainerStop, AppActions.ContainerRestart, AppActions.ContainerRemove]),
         (SettingsSet, [AppActions.ShowSettings]));
 
     private static Dictionary<string, string> Covering(params (string Tool, string[] Actions)[] tools) =>
@@ -119,7 +123,7 @@ public static class McpTools
 
     /// <summary>The tools a window whose folder is not trusted refuses, each with why: those that run the open folder's code,
     /// its Maven or Gradle wrapper first (build it, run, debug or test its programs, apply Hot Reload, run a command in its
-    /// terminal, add a library to its build, <see cref="Refusals.Untrusted"/>). library_search asks Maven Central alone, so
+    /// terminal or in a container, act on a container, add a library to its build, <see cref="Refusals.Untrusted"/>). library_search asks Maven Central alone, so
     /// it stays allowed.</summary>
     public static IReadOnlyDictionary<string, string> Untrusted { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -131,6 +135,8 @@ public static class McpTools
         [TestsRun] = Refusals.Untrusted,
         [HotReload] = Refusals.Untrusted,
         [TerminalRun] = Refusals.Untrusted,
+        [ContainerExec] = Refusals.Untrusted,
+        [ContainerAction] = Refusals.Untrusted,
         [LibraryAdd] = Refusals.Untrusted,
     };
 }

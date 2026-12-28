@@ -359,6 +359,29 @@ Containerfiles. **Comment with Line Comment** and **Comment with Block Comment**
 fenced blocks in these languages are coloured as well. No language server reads these files, so they do not
 fold and have no navigation. SQL files get completion and **Reformat Code** from DB Deck, and error marks once they run
 against an open connection. The others are coloured only.
+fenced blocks in these languages are coloured as well. No language server reads these files, so there is no completion or
+navigation in them, and they do not fold. Dockerfiles are checked by your container engine, as described below.
+
+### Containers
+
+The **Containers** window lists your Compose projects with their services, other containers (Testcontainers' in a group of
+their own), images, volumes and networks. It runs your own `docker` command in its current context, so Docker Desktop,
+Rancher Desktop and Podman work with the setup you already have. On Windows it falls back to WSL Containers' `wslc`,
+which has no Compose.
+
+- A container's **Log**, **Stats**, **Files** and **Details** open beside the list. A Compose project's log merges its
+  services, with a toggle for each. Files open read-only.
+- Start, stop, restart, pause, remove, pull, inspect or open a shell from the toolbar or a row's menu. **Scale Service…**
+  and **Prune…** are there too. Prune and removing a volume ask first. Scaling a service and pulling a project's images read
+  its compose files, so those need the project's folder to be trusted.
+- **Compose Up** and **Compose Down** are in a compose file's menu in the project tree and under **Tools**. They run in a
+  Terminal tab and need a trusted project.
+- In a trusted project, `docker compose config` checks the compose file you have open and BuildKit checks Dockerfiles as
+  they open and are saved, building nothing. Both report to **Problems**. BuildKit reads base images' metadata from their
+  registries; **Settings › Build, Run and Debug › Run** turns that off.
+
+Values that look like passwords, tokens or keys are masked in Details and Inspect. Logs are shown as the container wrote them.
+Running or debugging your own program inside a container is not supported yet.
 
 ### Git files
 
@@ -422,7 +445,7 @@ the window.
 - **Consent and Workspace Trust for attached sessions:** your window asks before admitting an agent (with an
   option to remember a folder in **Settings › MCP Server**), before any tool changes files or runs code, and
   before opening another folder. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests,
-  debugging, terminal commands, and dependency edits are refused until you trust the project. Start with
+  debugging, terminal commands, commands in containers, and dependency edits are refused until you trust the project. Start with
   `--no-mcp` to disable the agent socket for a window.
 - **Standalone headless IDE (`--mcp [FOLDER]`):** runs a headless Wayfarer directly on standard input and output
   for unattended agent sessions. Unlike attached sessions, standalone `--mcp` trusts the workspace it starts on
@@ -432,6 +455,8 @@ the window.
   `code_actions`), Maven/Gradle builds, JUnit runs, JDWP debugging (launching via `debug_start` or attaching to
   an existing JVM via `debug_attach`), Compose Hot Reload, Maven Central search and dependency edits, read-only database queries, JDK and
   Project Structure management, Git, terminal commands, and UI inspection (`app_*`) for Wayfarer's own windows
+  an existing JVM via `debug_attach`), Compose Hot Reload, Maven Central search and dependency edits, JDK and
+  Project Structure management, Git, terminal commands, containers (`containers`, `container_exec`, `container_action`), and UI inspection (`app_*`) for Wayfarer's own windows
   (`app: "ide"`) and launched Java 17+ Swing or JavaFX applications (`app: "run"` for direct and default Gradle
   runs without a custom build task, and `app: "debug"` for debugger launches started by Wayfarer; external JDWP
   attaches do not inject the UI agent).

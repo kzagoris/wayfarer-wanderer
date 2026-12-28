@@ -692,6 +692,8 @@ public sealed partial class EditorWindow
         workspaceDiagnostics.Clear();
         publishedDiagnostics.Clear();
         RefreshProblemsViews();
+        // What the container engine found went with the servers' problems: it is asked again.
+        containerChecks?.RunAll();
     }
 
     private void ApplyKnownDiagnostics(OpenDocument open)

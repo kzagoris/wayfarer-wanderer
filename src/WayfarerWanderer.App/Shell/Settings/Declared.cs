@@ -206,6 +206,17 @@ public static class Declared
             + "follows the editor's font size; the terminal has its own."),
         given: s => s.ConsoleFontSize is not null, same: ("Same as the editor", s => s with { ConsoleFontSize = null }));
 
+    public static readonly ChoiceSetting<Containers.EngineCli> ContainerEngine = new(s => s.ContainerEngine, (s, v) => s with { ContainerEngine = v },
+        [(Containers.EngineCli.Automatic, "Docker's CLI, else WSL Containers"), (Containers.EngineCli.Docker, "Docker's CLI (docker)"), (Containers.EngineCli.Wslc, "WSL Containers (wslc)")],
+        new(D.RunPage, "Container engine", "container containers engine docker podman wsl wslc windows cli context runtime compose",
+            "The command the Containers window and the checks of Dockerfiles and compose files use: docker, through its current context (Docker Desktop, "
+            + "Rancher Desktop, Podman), or wslc, which comes with WSL. WSL Containers has no Compose, Buildx or Docker Scout."));
+
+    public static readonly ToggleSetting BuildKitChecks = new(s => s.BuildKitChecks, (s, v) => s with { BuildKitChecks = v },
+        new(D.RunPage, "Check Dockerfiles with BuildKit", "buildkit buildx build check checks lint rules warnings dockerfile containerfile base image metadata registry docker engine container",
+            "As a Dockerfile opens and is saved, BuildKit checks it by its build rules, building nothing. It reads each base image's metadata from its registry. "
+            + "Off, no registry is asked. Compose files are still checked, on this computer alone."));
+
     public static readonly NumberSetting EditorLineSpacing = new(s => s.EditorLineSpacing, (s, v) => s with { EditorLineSpacing = v }, 0.8, 3, 0.1,
         new(D.EditorPage, "Line spacing", "font line height"));
 

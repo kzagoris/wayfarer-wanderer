@@ -44,6 +44,7 @@ public static class MainMenu
         new("Window/Editor Tabs", 1, 0),
         new("Navigate/Bookmarks", 5, 0),
         new("Tools/Database", 2, 1),
+        new("Tools/Container", 2, 3),
     ];
 
     private static readonly MenuEntry Separator = new(null);

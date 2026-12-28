@@ -293,6 +293,7 @@ public sealed partial class EditorWindow
                 group.Editor.Keymap = keys;
             }
             TerminalSettingsChanged(change);
+            FollowContainerSettings(change);
             FollowMainMenu(SettingsKept.Value);
             FollowTitleBar(SettingsKept.Value);
             FollowEditorTabs(SettingsKept.Value);
