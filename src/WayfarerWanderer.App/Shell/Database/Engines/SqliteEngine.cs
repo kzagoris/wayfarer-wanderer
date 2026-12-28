@@ -76,7 +76,7 @@ public sealed partial class SqliteEngine : SqlEngine
     public override IReadOnlyList<string> PrimaryKeyChanged(string table, TableShape now, TableShape was) =>
         [$"-- SQLite cannot change the primary key of a table in place: make the table again with it as the source has it"];
 
-    public override string KeyDropped(string table, ForeignKeyShape key) => $"-- SQLite cannot drop the foreign key {key.Name} from a table: make the table again without it";
+    public override string KeyDropped(string table, ForeignKeyShape key) => SchemaCompare.Remark($"SQLite cannot drop the foreign key {key.Name} from a table: make the table again without it");
 
     /// <summary>Its whole statement, where it holds more than its columns.</summary>
     public override string IndexMade(string made, IndexShape index) => index.Definition;

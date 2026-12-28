@@ -153,4 +153,29 @@ public sealed class PostgresValuesTests
         Assert.DoesNotContain("SET DEFAULT", script, StringComparison.Ordinal);
         Assert.Contains("ALTER TABLE \"empty\".\"orders\" ADD CONSTRAINT \"positive\" CHECK (total > 0);", script, StringComparison.Ordinal);
     }
+
+    /// <summary>A name may hold any character, a line's end too: what follows it stays in the comment that names it.</summary>
+    [Theory]
+    [InlineData(DatabaseKind.Postgres)]
+    [InlineData(DatabaseKind.SqlServer)]
+    [InlineData(DatabaseKind.Sqlite)]
+    public void ANameOfTwoLinesLeavesNoCommentOfAScript(DatabaseKind kind)
+    {
+        foreach (string end in (string[])["\n", "\r", "\r\n"])
+        {
+            string evil = $"x{end}DROP TABLE accounts; --";
+            TableShape Table(string type, params ForeignKeyShape[] keys) => new("orders", [new ColumnShape(evil, type, false)], [evil], [.. keys], []);
+            ForeignKeyShape key = new(evil, ["a"], "customers", ["id"], string.Empty);
+            SchemaShape one = new(kind, "a", [Table("int", key)], []) { Unscripted = [new("type " + evil, evil)], Sequences = [new(evil, "int", "1", "1", "1", "9", false)] };
+            SchemaShape other = new(kind, "b", [Table("text")], []) { Sequences = [new(evil, "bigint", "2", "1", "1", "9", false)] };
+            foreach ((SchemaShape from, SchemaShape to) in ((SchemaShape, SchemaShape)[])[(one, other), (other, one)])
+            {
+                string script = SchemaCompare.Script(kind, SchemaCompare.Differences(from, to), evil, evil, "b");
+                Assert.DoesNotContain(SqlText.Runs(script, kind), run => Bare(run, kind).StartsWith("DROP TABLE accounts", StringComparison.Ordinal));
+            }
+        }
+
+        // A statement past the comments and lines before it.
+        static string Bare(string run, DatabaseKind kind) => SqlText.Tokens(run, kind) is [var first, ..] ? run[first.Start..] : string.Empty;
+    }
 }

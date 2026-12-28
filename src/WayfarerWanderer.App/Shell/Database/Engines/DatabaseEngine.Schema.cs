@@ -37,7 +37,7 @@ public abstract partial class DatabaseEngine
 
     /// <summary>A column changed in place as the source has it.</summary>
     public virtual IReadOnlyList<string> ColumnChanged(string table, ColumnShape was, ColumnShape now, TableShape there) =>
-        [$"-- SQLite cannot change the column {now.Name} in place: make the table again with it as the source has it"];
+        [SchemaCompare.Remark($"SQLite cannot change the column {now.Name} in place: make the table again with it as the source has it")];
 
     /// <summary>A foreign key dropped from a table.</summary>
     public virtual string KeyDropped(string table, ForeignKeyShape key) => $"ALTER TABLE {table} DROP CONSTRAINT {QuotedName(key.Name)}";

@@ -287,11 +287,10 @@ public static class SchemaCompare
     public static string Script(DatabaseKind kind, IReadOnlyList<SchemaDifference> differences, string from, string to, string schema = "")
     {
         StringBuilder script = new();
-        script.Append("-- Makes ").Append(to).Append(" as ").Append(from).Append(" is: ").Append(Plural.Of(differences.Count, "difference"))
-            .Append(". Read it through before running it.\n").Append(kind.Engine.ScriptOpening(schema));
+        script.Append(Remark($"Makes {to} as {from} is: {Plural.Of(differences.Count, "difference")}. Read it through before running it.")).Append('\n').Append(kind.Engine.ScriptOpening(schema));
         foreach (SchemaDifference difference in differences)
         {
-            script.Append("\n-- ").Append(difference.What).Append(": ").Append(difference.Said).Append('\n');
+            script.Append('\n').Append(Remark($"{difference.What}: {difference.Said}")).Append('\n');
             foreach (string statement in difference.Statements)
             {
                 script.Append(statement).Append(statement.StartsWith("--", StringComparison.Ordinal) ? "\n" : kind.Engine.TransactSql ? ";\nGO\n" : ";\n");
@@ -300,7 +299,7 @@ public static class SchemaCompare
         return script.Append(kind.Engine.ScriptClosing(schema)).ToString();
     }
 
-    /// <summary>Text as a script's comment, each of its lines one.</summary>
+    /// <summary>Text as a script's comment, each of its lines one, as a name in it may hold a line's end and SQL after it.</summary>
     internal static string Remark(string text) => "-- " + text.Trim().ReplaceLineEndings("\n-- ");
 
     private static bool Same(IndexShape one, IndexShape other) =>
@@ -373,7 +372,7 @@ public static class SchemaCompare
 
     private static string AddKey(DatabaseKind kind, string table, ForeignKeyShape key, string to) =>
         kind.Engine.MakesKeysWithTable
-            ? $"-- SQLite cannot add the foreign key {key.Name} to a table: make the table again with it"
+            ? Remark($"SQLite cannot add the foreign key {key.Name} to a table: make the table again with it")
             : $"ALTER TABLE {table} ADD CONSTRAINT {SqlText.QuotedName(kind, key.Name)} {KeyClause(kind, key, to)}";
 
     private static string DropKey(DatabaseKind kind, string table, ForeignKeyShape key) => kind.Engine.KeyDropped(table, key);
@@ -402,7 +401,7 @@ public static class SchemaCompare
     {
         if (kind.Engine.SetsSequenceAsMade && (was.Type != now.Type || was.Start != now.Start))
         {
-            return [$"-- The sequence {now.Name}'s type or start differs: SQL Server sets them only as a sequence is made, so it is made again",
+            return [Remark($"The sequence {now.Name}'s type or start differs: SQL Server sets them only as a sequence is made, so it is made again"),
                 $"DROP SEQUENCE {name}", MakeSequence(kind, name, now)];
         }
         string type = kind.Engine.ChangesSequenceType && was.Type != now.Type ? " AS " + now.Type : string.Empty;

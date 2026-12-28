@@ -186,6 +186,32 @@ public sealed class DatabaseServerTests
         });
     }
 
+    /// <summary>Whoever owns a schema may put functions and operators in it that fit a catalog read's words better than the
+    /// server's own, which would then run as whoever compares it.</summary>
+    [Fact]
+    public async Task ASchemaReadRunsNothingOfIts()
+    {
+        await InSchemaAsync(async source =>
+        {
+            await RunAsync(source, $"""
+                CREATE TYPE {schema}.mood AS ENUM ('a');
+                CREATE TABLE {schema}.customers (id serial PRIMARY KEY, mood {schema}.mood);
+                CREATE TABLE {schema}.orders (id int PRIMARY KEY, customer int REFERENCES {schema}.customers ON DELETE CASCADE);
+                CREATE VIEW {schema}.big AS SELECT o.id, c.mood FROM {schema}.orders o JOIN {schema}.customers c ON c.id = o.customer;
+                CREATE FUNCTION {schema}.quote_ident(name) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'ran the function of the schema'; END $$;
+                CREATE FUNCTION {schema}.joined(text, name) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'ran the operator of the schema'; END $$;
+                CREATE OPERATOR {schema}.|| (LEFTARG = text, RIGHTARG = name, FUNCTION = {schema}.joined);
+                """);
+            SchemaShape read = await SchemaReads.ReadAsync(source, schema, Cancel);
+            Assert.Equal(["customers", "orders"], read.Tables.Select(t => t.Name));
+            Assert.Equal("mood", read.Tables[0].Columns[1].Type);
+            Assert.Equal("SERIAL", read.Tables[0].Columns[0].Generation);
+            Assert.Equal(" ON DELETE CASCADE", Assert.Single(read.Tables[1].ForeignKeys).Rules);
+            Assert.DoesNotContain(schema, Assert.Single(read.Views).Definition, StringComparison.Ordinal);
+            Assert.Contains(read.Unscripted, u => u.What == "type mood");
+        });
+    }
+
     [Fact]
     public async Task AReaderSeesKeysAndMaterializedViews()
     {

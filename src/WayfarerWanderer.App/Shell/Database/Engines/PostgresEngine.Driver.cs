@@ -104,10 +104,17 @@ public sealed partial class PostgresEngine
         _ => null,
     };
 
-    /// <summary>The schema read is the one names are read in, so its own objects are written without its name in every definition,
-    /// which a script then reads in the target's; an object of any other schema is written with its own.</summary>
+    /// <summary>No schema but the server's own is one names are read in, so nothing a schema's owner put in it answers for a function
+    /// or operator of the reads. Each read then names the schema as it runs (<see cref="InSchema"/>).</summary>
     internal override async Task ShapesOpenAsync(DbConnection connection, string schema, CancellationToken cancel) =>
-        await DatabaseClient.ReadAsync(connection, "SELECT set_config('search_path', quote_ident(@schema), false)", [("@schema", schema)], cancel);
+        await DatabaseClient.ReadAsync(connection, "SELECT pg_catalog.set_config('search_path', '', false)", [], cancel);
+
+    /// <summary>A read whose words are the server's own, and whose definitions are written with the schema read as the one names are
+    /// read in: without its name, which a script then reads in the target's, and any other schema's with its own. The server settles
+    /// which functions and operators a statement calls before it runs, and runs this condition, which is of no row, before the
+    /// read; the setting ends with the statement.</summary>
+    private static string InSchema(string read) =>
+        $"SELECT * FROM ({read}) shape WHERE (SELECT pg_catalog.set_config('search_path', pg_catalog.quote_ident(@schema), true)) IS NOT NULL";
 
     /// <summary>A sequence's settings as CREATE SEQUENCE writes them, those left as they come unsaid.</summary>
     private const string SequenceSettings = "concat_ws(' ', CASE WHEN s.seqstart<>1 THEN 'START WITH ' || s.seqstart END, CASE WHEN s.seqincrement<>1 THEN 'INCREMENT BY ' || s.seqincrement END, "
@@ -160,37 +167,37 @@ public sealed partial class PostgresEngine
 
     /// <summary>Its catalog's reads of a schema's shape, for Compare Schemas.</summary>
     internal override ShapeReads? Shapes { get; } = new(
-        "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, "
+        InSchema("SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, "
             + $"CASE WHEN {Serial} THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END, NULL, CASE WHEN {Serial} THEN 'SERIAL' "
             + "WHEN a.attidentity<>'' THEN 'GENERATED ' || CASE a.attidentity WHEN 'a' THEN 'ALWAYS' ELSE 'BY DEFAULT' END || ' AS IDENTITY' "
             + $"|| CASE WHEN {SequenceSettings}<>'' THEN ' (' || {SequenceSettings} || ')' ELSE '' END "
             + "WHEN to_jsonb(a)->>'attgenerated'='s' THEN 'STORED' WHEN to_jsonb(a)->>'attgenerated'='v' THEN 'VIRTUAL' ELSE '' END FROM pg_class c "
             + "JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped "
-            + "LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum " + OwnedSequence + "WHERE n.nspname=@schema AND c.relkind IN ('r','p') ORDER BY c.relname, a.attnum",
-        "SELECT c.relname, con.conname, CAST(con.contype AS text), "
+            + "LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum " + OwnedSequence + "WHERE n.nspname=@schema AND c.relkind IN ('r','p') ORDER BY c.relname, a.attnum"),
+        InSchema("SELECT c.relname, con.conname, CAST(con.contype AS text), "
             + "array_to_string(ARRAY(SELECT a.attname FROM unnest(con.conkey) WITH ORDINALITY k(n, o) JOIN pg_attribute a ON a.attrelid=con.conrelid AND a.attnum=k.n ORDER BY k.o), ','), "
             + "r.relname, array_to_string(ARRAY(SELECT a.attname FROM unnest(con.confkey) WITH ORDINALITY k(n, o) JOIN pg_attribute a ON a.attrelid=con.confrelid AND a.attnum=k.n ORDER BY k.o), ',') "
             + ", rn.nspname, CASE WHEN con.contype IN ('u','c','x') THEN pg_get_constraintdef(con.oid) WHEN con.contype='f' THEN "
-            + $"CASE WHEN starts_with(pg_get_constraintdef(con.oid), {KeyHead}) THEN substr(pg_get_constraintdef(con.oid), length({KeyHead}) + 1) ELSE ' /* not scripted: ' || pg_get_constraintdef(con.oid) || ' */' END END "
+            + $"CASE WHEN starts_with(pg_get_constraintdef(con.oid), {KeyHead}) THEN substr(pg_get_constraintdef(con.oid), length({KeyHead}) + 1) ELSE ' /* not scripted: ' || replace(replace(pg_get_constraintdef(con.oid), '*/', '* /'), '/*', '/ *') || ' */' END END "
             + "FROM pg_constraint con JOIN pg_class c ON c.oid=con.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_class r ON r.oid=con.confrelid "
-            + "LEFT JOIN pg_namespace rn ON rn.oid=r.relnamespace WHERE n.nspname=@schema AND con.contype IN ('p','f','u','c','x') ORDER BY 1, 2",
-        "SELECT t.relname, i.relname, ix.indisunique, array_to_string(ARRAY(SELECT a.attname FROM unnest(ix.indkey) WITH ORDINALITY k(n, o) "
+            + "LEFT JOIN pg_namespace rn ON rn.oid=r.relnamespace WHERE n.nspname=@schema AND con.contype IN ('p','f','u','c','x') ORDER BY 1, 2"),
+        InSchema("SELECT t.relname, i.relname, ix.indisunique, array_to_string(ARRAY(SELECT a.attname FROM unnest(ix.indkey) WITH ORDINALITY k(n, o) "
             + "JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.n ORDER BY k.o), ','), substring(pg_get_indexdef(ix.indexrelid) from ' (USING .*)$') "
             + "FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid "
             + "JOIN pg_class t ON t.oid=ix.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace "
-            + "WHERE n.nspname=@schema AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid=ix.indexrelid) ORDER BY 1, 2",
-        "SELECT c.relname, pg_get_viewdef(c.oid, true) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=@schema AND c.relkind='v' ORDER BY 1",
-        Triggers: "SELECT t.tgname, c.relname, pg_get_triggerdef(t.oid, true) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "
-            + "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=@schema AND NOT t.tgisinternal ORDER BY 2, 1",
-        Routines: "SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', "
+            + "WHERE n.nspname=@schema AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid=ix.indexrelid) ORDER BY 1, 2"),
+        InSchema("SELECT c.relname, pg_get_viewdef(c.oid, true) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=@schema AND c.relkind='v' ORDER BY 1"),
+        Triggers: InSchema("SELECT t.tgname, c.relname, pg_get_triggerdef(t.oid, true) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "
+            + "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=@schema AND NOT t.tgisinternal ORDER BY 2, 1"),
+        Routines: InSchema("SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', "
             + "CASE p.prokind WHEN 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END, substr(pg_get_functiondef(p.oid), length('CREATE OR REPLACE ' || CASE p.prokind WHEN 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END "
             + "|| ' ' || quote_ident(n.nspname) || '.' || quote_ident(p.proname)) + 1) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
-            + "WHERE n.nspname=@schema AND p.prokind IN ('f','p') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid=p.oid AND d.deptype='e') ORDER BY 1",
-        Sequences: "SELECT s.sequencename, CAST(s.data_type AS text), CAST(s.start_value AS text), CAST(s.increment_by AS text), "
+            + "WHERE n.nspname=@schema AND p.prokind IN ('f','p') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid=p.oid AND d.deptype='e') ORDER BY 1"),
+        Sequences: InSchema("SELECT s.sequencename, CAST(s.data_type AS text), CAST(s.start_value AS text), CAST(s.increment_by AS text), "
             + "CAST(s.min_value AS text), CAST(s.max_value AS text), s.cycle FROM pg_sequences s WHERE s.schemaname=@schema AND NOT EXISTS (SELECT 1 FROM pg_class c "
             + "JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_depend d ON d.objid=c.oid WHERE n.nspname=s.schemaname AND c.relname=s.sequencename "
-            + "AND d.deptype IN ('a','i')) ORDER BY 1",
-        Unscripted: OthersQuery);
+            + "AND d.deptype IN ('a','i')) ORDER BY 1"),
+        Unscripted: InSchema(OthersQuery));
 
     internal override int? Claims(FoundConnection found) => found.Has("Host") ? 33 : null;
 }
