@@ -602,10 +602,6 @@ public sealed partial class ProjectTrustTests
         "App.ProjectSession.FollowProfiledAsync",
         "App.ProjectSession.HotReloadAsync",
         "App.ProjectSession.HotRunAsync",
-        // DB Deck's: programs the person's own AWS and ssh configuration name, in their home, never a folder's.
-        "App.Shell.Database.AwsProfiles.ProcessAsync",
-        "App.Shell.Database.SshFiles.Succeeds",
-        "App.Shell.Database.SshTunnels.ProxyBridge..ctor",
         "App.Shell.Containers.ComposeCheck.Offline",
         "App.Shell.Containers.ContainerEngine.ReadEventsAsync",
         "App.Shell.Containers.ContainerEngine.RunAsync",
@@ -614,6 +610,10 @@ public sealed partial class ProjectTrustTests
         "App.Shell.Containers.ContainerLogPane.Following.RunAsync",
         "App.Shell.Containers.ContainerStatsPane.StreamAsync",
         "App.Shell.Containers.DockerfileCheck.CheckAsync",
+        // DB Deck's: programs the person's own AWS and ssh configuration name, in their home, never a folder's.
+        "App.Shell.Database.AwsProfiles.ProcessAsync",
+        "App.Shell.Database.SshFiles.Succeeds",
+        "App.Shell.Database.SshTunnels.ProxyBridge..ctor",
         "App.Shell.FileManager.Show",
         "App.Shell.ScreenReaders.ReadLinuxAsync",
         "App.Shell.Sounds.PlayAsync",
