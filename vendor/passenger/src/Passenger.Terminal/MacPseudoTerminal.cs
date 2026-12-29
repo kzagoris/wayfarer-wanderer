@@ -44,7 +44,7 @@ internal sealed unsafe partial class MacPseudoTerminal : IPseudoTerminal
 
     public Stream WriterStream { get; }
 
-    public bool HasExited => ended.IsSet;
+    public bool WaitForExit(TimeSpan limit) => ended.Wait(limit);
 
     public int ExitCode { get; private set; }
 

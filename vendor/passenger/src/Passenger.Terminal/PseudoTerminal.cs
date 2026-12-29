@@ -16,7 +16,7 @@ internal interface IPseudoTerminal : IDisposable
     /// <summary>Raised once, on any thread, as the program ends, with its exit code: 0 for one a signal ended.</summary>
     event EventHandler<int>? Exited;
 
-    bool HasExited { get; }
+    bool WaitForExit(TimeSpan limit);
 
     int ExitCode { get; }
 
@@ -56,7 +56,7 @@ internal static class PseudoTerminals
 
         public Stream WriterStream => connection.WriterStream;
 
-        public bool HasExited => connection.WaitForExit(0);
+        public bool WaitForExit(TimeSpan limit) => connection.WaitForExit((int)limit.TotalMilliseconds);
 
         public int ExitCode => connection.ExitCode;
 

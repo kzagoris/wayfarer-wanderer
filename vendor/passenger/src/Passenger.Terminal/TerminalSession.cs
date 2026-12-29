@@ -223,7 +223,7 @@ public sealed partial class TerminalSession : IAsyncDisposable
         IPseudoTerminal started = pty;
         started.Exited += (_, code) => Ended(code, started.ExitSignal);
         // Watched from its start on, a program that ends at once may have ended unheard before the line above.
-        if (started.HasExited)
+        if (started.WaitForExit(TimeSpan.Zero))
         {
             Ended(started.ExitCode, started.ExitSignal);
         }
@@ -358,7 +358,18 @@ public sealed partial class TerminalSession : IAsyncDisposable
         }
         if (!OperatingSystem.IsWindows())
         {
-            readDone.Wait(Waits.Of(EndingLimit));
+            // The terminal can hang up before the child is reaped. Wait for both within the same budget.
+            TimeSpan limit = Waits.Of(EndingLimit);
+            long began = Stopwatch.GetTimestamp();
+            if (running)
+            {
+                connection.WaitForExit(limit);
+            }
+            TimeSpan leftToRead = limit - Stopwatch.GetElapsedTime(began);
+            if (leftToRead > TimeSpan.Zero)
+            {
+                readDone.Wait(leftToRead);
+            }
         }
         connection.Dispose();
         if (left is not null)
