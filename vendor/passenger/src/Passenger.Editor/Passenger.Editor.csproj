@@ -15,9 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The tests read UI Automation's providers as UI Automation calls them (UiaTextTests). -->
+    <!-- The tests read UI Automation's providers as UI Automation calls them (UiaTextTests) and verify ComposedKeys. -->
     <InternalsVisibleTo Include="Passenger.Tests" />
     <InternalsVisibleTo Include="Passenger.UnitTests" />
+    <InternalsVisibleTo Include="WayfarerWanderer.Tests" />
   </ItemGroup>
 
   <ItemGroup>

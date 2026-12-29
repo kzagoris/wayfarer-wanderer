@@ -10,7 +10,8 @@ namespace WayfarerWanderer.App.Shell.Vcs;
 
 /// <summary>The merge window over the Conflicts dialog: the three-way merge, with Accept Left and Accept Right (the
 /// whole file as that side has it), Cancel and Apply Changes (the result), either of which writes the file and marks it
-/// resolved. Applying with changes left asks first, as cancelling a merge begun does; Escape cancels. The merge's own keys
+/// resolved. Applying with changes left asks first, saying what would be written and going back to them unless told, as
+/// cancelling a merge begun does; Escape cancels. The merge's own keys
 /// go to it wherever in the window the keys are, ahead of the IDE's.</summary>
 public sealed class MergeWindow : IdeWindow, IOwnKeys
 {
@@ -74,14 +75,15 @@ public sealed class MergeWindow : IdeWindow, IOwnKeys
     /// <summary>Whether it closed with the file written and marked resolved.</summary>
     public bool Resolved { get; private set; }
 
-    /// <summary>Apply Changes: the result written and the file marked resolved, asked first when changes are left
-    /// unprocessed. Whether it was.</summary>
+    /// <summary>Apply Changes: the result written and the file marked resolved, asked first when changes are left, where the
+    /// answer Enter gives goes to them. Whether it was written.</summary>
     public async Task<bool> ApplyAsync()
     {
         int changes = View.UnresolvedChanges;
         int conflicts = View.UnresolvedConflicts;
-        if (changes + conflicts > 0 && !await ask("Apply Changes", Unprocessed(changes, conflicts), "Yes", "No"))
+        if (changes + conflicts > 0 && !await ask("Apply Changes", SavedAsItIs(changes), "Save Anyway", conflicts > 0 ? "Go to the Conflict" : "Go to the Change"))
         {
+            View.GoToUnsolved();
             return false;
         }
         return await FinishAsync(View.ResultText);
@@ -135,20 +137,39 @@ public sealed class MergeWindow : IdeWindow, IOwnKeys
         return true;
     }
 
-    /// <summary>The words for what Apply Changes leaves behind.</summary>
-    private static string Unprocessed(int changes, int conflicts)
+    /// <summary>What Apply Changes would write of the conflicts not solved, and of the <paramref name="changes"/> of one side
+    /// not taken: where neither side of a conflict is in, the lines as they were before both.</summary>
+    private string SavedAsItIs(int changes)
     {
-        List<string> left = [];
-        if (changes > 0)
+        string extra = changes == 0 ? string.Empty
+            : $" {Plural.Of(changes, "change")} only one side made {Plural.Agreeing(changes, "is", "are")} left out too.";
+        IReadOnlyList<MergeChange> before = View.LeftAsBefore;
+        if (before.Count > 0)
         {
-            left.Add(Plural.Of(changes, "change"));
+            MergeChange first = before[0];
+            if (before.Count == 1)
+            {
+                string written = (first.ResultEnd - first.ResultStart) switch
+                {
+                    0 => "nothing is written there",
+                    1 => "the line goes back to how it was before both changes",
+                    _ => "the lines go back to how they were before both changes",
+                };
+                return $"The conflict on line {Numbers.Said(first.ResultStart + 1)} isn't solved. Saved as it is, {written}, and yours and theirs are left out.{extra}";
+            }
+            return $"{Plural.Of(before.Count, "conflict")} {Plural.Agreeing(before.Count, "isn't", "aren't")} solved, the first on line {Numbers.Said(first.ResultStart + 1)}. Saved as it is, their lines go back to how they were before both changes, and yours and theirs are left out.{extra}";
         }
-        if (conflicts > 0)
+        if (View.Changes.FirstOrDefault(c => c.IsConflict && !c.IsResolved) is { } halfway)
         {
-            left.Add(Plural.Of(conflicts, "conflict"));
+            int unresolved = View.UnresolvedConflicts;
+            string intro = unresolved == 1
+                ? $"The conflict on line {Numbers.Said(halfway.ResultStart + 1)} isn't solved"
+                : $"{Plural.Of(unresolved, "conflict")} aren't solved, the first on line {Numbers.Said(halfway.ResultStart + 1)}";
+            return $"{intro}. Saved as it is, the file has what the middle shows there.{extra}";
         }
-        string verb = Plural.Agreeing(changes > 0 ? changes : conflicts, "is", "are");
-        return $"There {verb} {Plural.Listed(left)} left unprocessed.\nSave changes and mark the conflict resolved anyway?";
+        return changes == 1
+            ? "1 change isn't taken. Saved as it is, the file is left without it."
+            : $"{Plural.Of(changes, "change")} aren't taken. Saved as it is, the file is left without them.";
     }
 
     private static Button Action(string label, Func<Task> run)

@@ -1,6 +1,7 @@
-// From Passenger 213a9ba5 src/Passenger.App/DesktopPlatform.cs, MIT (notices/Passenger/LICENSE): OverlayPopups is
+// From Passenger 638054c3 src/Passenger.App/DesktopPlatform.cs, MIT (notices/Passenger/LICENSE): OverlayPopups is
 // Wayfarer's own (menus and popups in the window's overlay on Linux, not separate X11 windows).
 using Avalonia;
+using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell;
 
@@ -9,7 +10,14 @@ namespace WayfarerWanderer.App.Shell;
 /// takes the headless platform.</summary>
 public static class DesktopPlatform
 {
-    public static AppBuilder UseDesktopPlatform(this AppBuilder builder) => builder.UsePlatformDetect().With(X11());
+    public static AppBuilder UseDesktopPlatform(this AppBuilder builder) =>
+        builder.UsePlatformDetect().With(X11()).AfterPlatformServicesSetup(_ =>
+        {
+            if (ComposedKeys.Keep() is { } why)
+            {
+                IdeErrors.Write(why);
+            }
+        });
 
     /// <summary>X11's options: a window extended into its frame, for the merged title bar, menus and popups in the
     /// window's own overlay layer on Linux rather than separate X11 override-redirect windows (so Wayland compositors

@@ -718,7 +718,7 @@ public sealed partial class EditorWindow
     /// status line says how the Conflicts dialog resolves it.</summary>
     public async Task<bool> MergeAsync(string path, Window? over = null)
     {
-        if (Vcs.Repository is not { } repository || Vcs.Conflicts.FirstOrDefault(c => c.Path == path) is not { } conflict)
+        if (Vcs.Repository is not { } repository || Vcs.Conflicts.FirstOrDefault(c => PathNames.Same(c.Path, path)) is not { } conflict)
         {
             return false;
         }
@@ -751,6 +751,27 @@ public sealed partial class EditorWindow
         Window owner = over is { IsVisible: true } ? over : this;
         await window.ShowDialog<bool?>(owner);
         return window.Resolved;
+    }
+
+    /// <summary>Reopen Conflict: a conflict solved earlier in the merge put back in conflict, and the merge window on it, the
+    /// file as it was saved until Apply Changes there.</summary>
+    public async Task ReopenConflictAsync(string path)
+    {
+        Git? repository = Vcs.Repository;
+        Task<bool> merging;
+        using (Working? reopening = Actions.Registry.Work.Begin(AppActions.ReopenConflict, $"Reopening the conflict in {Path.GetFileName(path)}"))
+        {
+            if (reopening is null || repository is null || !(await Vcs.ReopenConflictAsync(path)).Succeeded)
+            {
+                return;
+            }
+            if (vcsClosed || !ReferenceEquals(Vcs.Repository, repository))
+            {
+                return;
+            }
+            merging = MergeAsync(Vcs.Conflicts.FirstOrDefault(c => PathNames.Same(c.Path, path))?.Path ?? path);
+        }
+        await merging;
     }
 
     /// <summary>The Conflicts dialog with a file one side lacks (or a binary one) chosen, and the status line saying how it

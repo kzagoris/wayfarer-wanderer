@@ -150,6 +150,7 @@ public sealed partial class EditorWindow
         view.IgnoreRequested += (_, path) => IdeErrors.Observe(IgnoreAsync(path));
         view.ResolveRequested += (_, _) => ShowConflicts();
         view.MergeRequested += (_, path) => IdeErrors.Observe(MergeAsync(path));
+        view.ReopenRequested += (_, path) => IdeErrors.Observe(ReopenConflictAsync(path));
         view.StageRequested += (_, asked) => IdeErrors.Observe(StageFilesAsync(asked.Changes, asked.Stage));
         view.Confirm = (title, text, yes) => new ConfirmDialog(title, text, yes).ShowDialog<bool>(this);
         view.Committed += (_, made) => Session?.CommitMessages.Committed(made.Repository, made.Message);
@@ -499,6 +500,11 @@ public sealed partial class EditorWindow
         Add(AppActions.NextChange, "Next Change", () => GoToChange(1), onFile: true);
         Add(AppActions.PreviousChange, "Previous Change", () => GoToChange(-1), onFile: true);
         Add(AppActions.ResolveConflicts, "Resolve Conflicts…", () => ShowConflicts(), () => Vcs.Conflicts.Count == 0 ? "No files are in conflict" : null);
+        Actions.Registry.Add(new IdeAction(AppActions.ReopenConflict, "Reopen Conflict…", "Git",
+            context => IdeErrors.Observe(ReopenConflictAsync(SolvedConflictOf(context)!)))
+        {
+            WhyNot = context => WhyNotGit(onFile: false, remote: false, () => WhyNotReopenConflict(context)),
+        });
         Actions.Registry.Add(new IdeAction(AppActions.CreateRepository, VcsController.CreateRepository, "Git", _ => IdeErrors.Observe(Vcs.InitAsync()))
         {
             WhyNot = _ => Vcs.WhyNotCreate,
@@ -629,6 +635,21 @@ public sealed partial class EditorWindow
         : onFile && SourcePath is null ? "No file is open"
         : remote ? Vcs.WhyNotRemote
         : whyNot?.Invoke();
+
+    /// <summary>The file whose solved conflict Reopen Conflict acts on: the one chosen in Commit or shown in the editor,
+    /// else the only one solved in this merge.</summary>
+    private string? SolvedConflictOf(ActionContext context) =>
+        (commitView is not null && (context.Focused as Visual)?.FindAncestorOfType<CommitView>(includeSelf: true) == commitView
+            && commitView.SelectedChanges is [var selected]
+            ? Vcs.SolvedConflicts.FirstOrDefault(path => PathNames.Same(path, selected.Path))
+            : null)
+        ?? (SourcePath is { } open ? Vcs.SolvedConflicts.FirstOrDefault(path => PathNames.Same(path, open)) : null)
+        ?? (Vcs.SolvedConflicts is [var only] ? only : null);
+
+    private string? WhyNotReopenConflict(ActionContext context) =>
+        Vcs.SolvedConflicts.Count == 0 ? "No conflict solved in this merge to open again"
+        : SolvedConflictOf(context) is null ? "Open the file whose conflict to open again first"
+        : null;
 
     /// <summary>The Git log with the keys, else the Git window's Log.</summary>
     private GitLogView? LogWithKeys(ActionContext context) =>

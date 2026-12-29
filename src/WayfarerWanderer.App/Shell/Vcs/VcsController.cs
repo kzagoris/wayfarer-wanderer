@@ -222,6 +222,10 @@ public sealed class VcsController : IDisposable
     /// <summary>The files in conflict, as the last status read them (each also among <see cref="Changes"/>).</summary>
     public IReadOnlyList<GitConflict> Conflicts { get; private set; } = [];
 
+    /// <summary>The files whose conflicts were solved in the merge, or the like, under way, which can be opened again until it
+    /// is committed.</summary>
+    public IReadOnlyList<string> SolvedConflicts { get; private set; } = [];
+
     /// <summary>What the tree is in the middle of (a merge, a rebase), as the last status found it.</summary>
     public MergeState Merge { get; private set; } = MergeState.Idle;
 
@@ -680,6 +684,7 @@ public sealed class VcsController : IDisposable
             Submodules = [];
             Conflicts = [];
             Merge = MergeState.Idle;
+            SolvedConflicts = [];
             unstashed = null;
             bool taken = !textsRead;
             if (taken)
@@ -702,6 +707,7 @@ public sealed class VcsController : IDisposable
         GitStatus? status = null;
         IReadOnlyList<string>? submodules = null;
         MergeState? merge = null;
+        IReadOnlyList<string> solved = [];
         UInt128? refs = null;
         string? worktrees = null;
         (int Ahead, int Behind)? divergence = null;
@@ -714,6 +720,7 @@ public sealed class VcsController : IDisposable
             status = await repository.StatusAsync();
             submodules = await repository.SubmodulesAsync();
             merge = await repository.MergeStateAsync(status.Branch, status.Head);
+            solved = merge.Operation is MergeOperation.None ? [] : await repository.SolvedConflictsAsync();
             refs = history ? await repository.RefsAsync() : null;
             worktrees = history ? repository.LinkedWorktreesStamp : null;
             divergence = await DivergenceAsync(repository, status, refs ?? knownHistory?.Refs);
@@ -753,6 +760,7 @@ public sealed class VcsController : IDisposable
             ignored = new HashSet<string>(status.Ignored.Select(path => PathNames.Relative(path, repository.Root)).OfType<string>(), PathNames.Comparer);
             Submodules = submodules ?? [];
             Merge = merge ?? MergeState.Idle;
+            SolvedConflicts = [.. solved.Where(path => !Conflicts.Any(c => PathNames.Same(c.Path, path)))];
             if (Conflicts.Count == 0 && begun > readsBeforeUnstash)
             {
                 unstashed = null;
@@ -2774,6 +2782,22 @@ public sealed class VcsController : IDisposable
             ReloadOpenFiles();
             await RefreshAsync();
             return Report(marked.Succeeded, marked.Succeeded ? $"{Path.GetFileName(path)} resolved" : marked.Message);
+        }, refused => refused);
+    }
+
+    /// <summary>A conflict solved earlier in the merge put back in conflict, the file left as it was saved.</summary>
+    public async Task<VcsOutcome> ReopenConflictAsync(string path)
+    {
+        if (git is not { } repository)
+        {
+            return Report(false, NoRepository);
+        }
+        return await OneAtATimeAsync(async () =>
+        {
+            GitResult? reopened = await repository.ReopenConflictAsync(path);
+            await RefreshAsync();
+            return reopened is null ? Report(false, "No conflict solved in this merge to open again")
+                : Report(reopened.Succeeded, reopened.Succeeded ? $"{Path.GetFileName(path)} is in conflict again. The file is as you saved it." : reopened.Message);
         }, refused => refused);
     }
 
