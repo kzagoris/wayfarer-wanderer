@@ -16,11 +16,14 @@ namespace WayfarerWanderer.App.Shell.Previews;
 /// folder with the editor's text as it is now, under a secret made anew each time the page is given
 /// (<see cref="Address"/>), so nothing else on the machine can guess it. Every other address is answered only with a file
 /// of the open folder (links resolved) that the page's scripts may read: never one whose name or a folder's on its way
-/// begins with a dot (.env, .git), nor one .gitignore leaves out, each refused saying why (<see cref="Refused"/>); and
-/// nothing at all once the folder is trusted no more. A page of a file outside the open folder is given no file
+/// begins with a dot (.env, .git), nor one .gitignore leaves out, nor one of a folder not trusted, each refused saying why
+/// (<see cref="Refused"/>); and nothing at all once the page or the open folder is trusted no more
+/// (<see cref="Trusted(string, string?)"/>). A page of a file outside the open folder is given no file
 /// beside it.</summary>
 public sealed class ServedPage
 {
+    private readonly string path;
+    private readonly string? root;
     private readonly string page;
     private readonly string? folder;
     private readonly byte[] text;
@@ -42,6 +45,7 @@ public sealed class ServedPage
     /// Asks the disk, so off the window's thread.</summary>
     public ServedPage(string path, string html, string? root, Uri server)
     {
+        (this.path, this.root) = (path, root);
         page = PathNames.Canonical(path);
         folder = root is not null && PathNames.Canonical(root) is var open && PathNames.IsUnder(page, open) ? open : null;
         text = Encoding.UTF8.GetBytes(html);
@@ -49,6 +53,14 @@ public sealed class ServedPage
         string below = folder is null ? Path.GetFileName(page) : Slashed(page, folder);
         Address = new Uri(server, $"/{secret}/{string.Join('/', below.Split('/').Select(Uri.EscapeDataString))}");
     }
+
+    /// <summary>Whether a page is shown with its scripts, the open folder's files served to it: the page's path is trusted, the
+    /// place its links lead to, and the open folder, where there is one. Asks the disk, so off the window's thread.</summary>
+    internal static bool Trusted(string path, string? root) => WorkspaceTrust.Trusts(path) && WorkspaceTrust.Trusts(PathNames.Canonical(path))
+        && (root is null || WorkspaceTrust.Trusts(root) && WorkspaceTrust.Trusts(PathNames.Canonical(root)));
+
+    /// <summary>Whether the page is still trusted, and where its links led as it was given.</summary>
+    private bool IsTrusted => WorkspaceTrust.Trusts(page) && (folder is null || WorkspaceTrust.Trusts(folder)) && Trusted(path, root);
 
     /// <summary>Where the web view is sent for the page.</summary>
     public Uri Address { get; }
@@ -79,7 +91,8 @@ public sealed class ServedPage
 
     private bool Inside(string file) => folder is not null && PathNames.IsUnder(file, folder);
 
-    /// <summary>The place an address names, its links resolved, wherever that is; null for none.</summary>
+    /// <summary>The place an address names, its links resolved, wherever that is; null for none, and for one never asked of the
+    /// disk (<see cref="InsidePaths"/>).</summary>
     private string? Named(Uri address)
     {
         string named = Uri.UnescapeDataString(address.AbsolutePath);
@@ -91,14 +104,7 @@ public sealed class ServedPage
         {
             return null;
         }
-        try
-        {
-            return PathNames.Canonical(Path.Join((secretly ? folder : null) ?? Path.GetDirectoryName(page), below));
-        }
-        catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        return Path.GetDirectoryName(page) is { } beside ? InsidePaths.Resolved(Path.Join((secretly ? folder : null) ?? beside, below), folder ?? beside) : null;
     }
 
     /// <summary>Where an address without the secret, asked for by something this page gave (its referrer has the secret),
@@ -118,7 +124,7 @@ public sealed class ServedPage
         {
             return PageAnswer.Missing;
         }
-        if (!WorkspaceTrust.Trusts(page))
+        if (!IsTrusted)
         {
             return PageAnswer.Forbidden;
         }
@@ -137,7 +143,7 @@ public sealed class ServedPage
             return PageAnswer.Forbidden;
         }
         // Git may have taken a while.
-        if (!WorkspaceTrust.Trusts(page))
+        if (!IsTrusted || !WorkspaceTrust.Trusts(file))
         {
             return PageAnswer.Forbidden;
         }
@@ -162,6 +168,11 @@ public sealed class ServedPage
             {
                 return i == names.Length - 1 ? "as its name begins with a dot" : $"as it is in {string.Join('/', names[..(i + 1)])}, whose name begins with a dot";
             }
+        }
+        // A folder in a trusted one may be one the person said not to trust; nor is git run in it.
+        if (!WorkspaceTrust.Trusts(file))
+        {
+            return "as its folder is not trusted";
         }
         // A work tree inside another (a submodule, a clone) has its own .gitignore, and may be left out whole by the outer's.
         foreach (string tree in WorkspaceTrust.WorkTreeTops(Path.GetDirectoryName(file)!))
@@ -204,8 +215,9 @@ public sealed class ServedPage
 
     private static string Slashed(string file, string folder) => PathNames.Slashed(PathNames.Below(file, folder).ToString());
 
-    /// <summary>The media type a file is served as, from its extension; null where the web view is left to tell.</summary>
-    public static string? TypeOf(string file) => Path.GetExtension(file).ToLowerInvariant() switch
+    /// <summary>The media type a file is served as, from its extension; plain bytes for one not
+    /// known, which the web view is never left to guess.</summary>
+    public static string TypeOf(string file) => Path.GetExtension(file).ToLowerInvariant() switch
     {
         ".html" or ".htm" => "text/html",
         ".xhtml" => "application/xhtml+xml",
@@ -237,12 +249,12 @@ public sealed class ServedPage
         ".ogg" or ".oga" => "audio/ogg",
         ".wav" => "audio/wav",
         ".pdf" => "application/pdf",
-        _ => null,
+        _ => "application/octet-stream",
     };
 }
 
 /// <summary>What a request on the page's host is answered with: its status, the file whose bytes are sent or the page's own
-/// text, and the media type said, null where the web view tells.</summary>
+/// text, and the media type said; null where nothing is sent.</summary>
 public readonly record struct PageAnswer(int Status, string? File, byte[]? Text, string? Type)
 {
     /// <summary>The answer for an address with nothing there.</summary>

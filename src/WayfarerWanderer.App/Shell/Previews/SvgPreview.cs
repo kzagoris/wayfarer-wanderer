@@ -94,6 +94,7 @@ public sealed class SvgPreview : FilePreview, IOwnKeys
         {
             return;
         }
+        Zoomed.MostZoom = picture.MostZoom;
         Zoomed.Picture = picture;
         leftOut.Say(picture.LeftOut);
         size.Text = string.Create(CultureInfo.InvariantCulture, $"{picture.Size.Width:0.##} × {picture.Size.Height:0.##}");

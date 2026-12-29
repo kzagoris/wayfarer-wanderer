@@ -150,6 +150,68 @@ public sealed class HtmlPreviewTests : IDisposable
         }
     }
 
+    /// <summary>The page is let go as soon as any place its trust rests on is trusted no more: its own path, where its links
+    /// lead, and the open folder.</summary>
+    [AvaloniaTheory]
+    [InlineData("where its link leads")]
+    [InlineData("the open folder")]
+    [InlineData("while it is on its way")]
+    public async Task APageStaysWhileEveryPlaceItsTrustRestsOnIsTrusted(string which)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a link needs Developer Mode there");
+        string site = Directory.CreateDirectory(Path.Join(root, "site")).FullName;
+        string shown = Path.Join(site, "page.html");
+        string apart = Path.Join(state, "page.html");
+        File.WriteAllText(which == "where its link leads" ? apart : shown, Html);
+        if (which == "where its link leads")
+        {
+            File.CreateSymbolicLink(shown, apart);
+        }
+        string lost = PathNames.Canonical(which == "where its link leads" ? state : root);
+        WorkspaceTrust.TrustAlone(PathNames.Canonical(root));
+        WorkspaceTrust.TrustAlone(PathNames.Canonical(state));
+        HtmlPreview preview = new();
+        Window window = new() { Width = 600, Height = 400, Content = preview };
+        window.Show();
+        try
+        {
+            if (which == "while it is on its way")
+            {
+                views.OnAsked = () => WorkspaceTrust.TakeBack(lost);
+                preview.Follow(new TextDocument(Html), shown, root);
+            }
+            else
+            {
+                preview.Follow(new TextDocument(Html), shown, root);
+                View view = await ShownAsync(preview);
+                Uri served = preview.Address!;
+                WorkspaceTrust.TakeBack(lost);
+                if (which == "the open folder")
+                {
+                    // The page's own folder stays trusted.
+                    WorkspaceTrust.TrustAlone(PathNames.Canonical(site));
+                }
+                await Wait.UntilAsync(() => view.Disposed);
+                await LetGoAsync(served);
+            }
+            await Wait.UntilAsync(() => preview.Why is not null && preview.Blocks.Any());
+            Assert.Equal(Refusals.Untrusted, preview.Why);
+            Assert.False(preview.Shows);
+            Assert.Null(preview.Address);
+            Assert.Equal(which == "while it is on its way" ? 0 : 1, views.Made.Count);
+
+            views.OnAsked = null;
+            WorkspaceTrust.TrustAlone(lost);
+            await Wait.UntilAsync(() => preview.Shows && preview.Address is not null);
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(PathNames.Canonical(site));
+            WorkspaceTrust.TakeBack(PathNames.Canonical(state));
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("missing", "The page needs WebKitGTK")]
     [InlineData("making", "The page could not be given to the system's web view: no display")]
@@ -345,11 +407,14 @@ public sealed class HtmlPreviewTests : IDisposable
 
         public int Asked { get; private set; }
 
+        public Action? OnAsked { get; set; }
+
         public List<View> Made { get; } = [];
 
         public Task<string?> WhyNoneAsync(TopLevel? window, CancellationToken cancel)
         {
             Asked++;
+            OnAsked?.Invoke();
             return Task.FromResult(None);
         }
 

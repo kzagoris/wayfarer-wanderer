@@ -8,13 +8,20 @@ namespace WayfarerWanderer.App.Shell.Previews;
 
 /// <summary>What Avalonia's web view leaves for WebKitGTK to be told on Linux: it sizes GTK's window in the screen's pixels,
 /// which GTK takes for its own units, each as many pixels as GDK_SCALE (2 on a sharp screen) says, so a page stood twice as
-/// large as its place and was cut; and the frames WebKitGTK hands an X11 window through the graphics card come with red and
-/// blue changed for each other.</summary>
+/// large as its place and was cut; the frames WebKitGTK hands an X11 window through the graphics card come with red and
+/// blue changed for each other; and what a page downloads, which WebKitGTK saves to the person's Downloads folder where
+/// nothing tells it not to, is told to nobody.</summary>
 [SupportedOSPlatform("linux")]
 internal static partial class WebKitGtk
 {
     /// <summary>How long the application's end waits for GTK's thread to let its pages go.</summary>
     private static readonly TimeSpan Leaving = TimeSpan.FromSeconds(3);
+
+    /// <summary>The libraries a WebKitWebView may be of, in the order Avalonia's web view looks for them, the first there
+    /// being its own.</summary>
+    private static readonly string[] Gtk = ["libwebkit2gtk-4.1.so.0", "libwebkit2gtk-4.1.so", "libwebkit2gtk-4.0.so.37", "libwebkit2gtk-4.0.so"];
+
+    private static readonly string[] Wpe = ["libWPEWebKit-2.0.so.1"];
 
     private static bool prepared;
 
@@ -57,11 +64,22 @@ internal static partial class WebKitGtk
     private static int LetGoNow(nint asked)
     {
         GCHandle handle = GCHandle.FromIntPtr(asked);
-        DispatcherFrame frame = (DispatcherFrame)handle.Target!;
-        handle.Free();
-        // Behind all it was told of the pages before: a message left when the window's thread ends throws where nothing
-        // catches it.
-        Dispatcher.UIThread.Post(() => frame.Continue = false, DispatcherPriority.SystemIdle);
+        try
+        {
+            DispatcherFrame frame = (DispatcherFrame)handle.Target!;
+            // Behind all it was told of the pages before: a message left when the window's thread ends throws where nothing
+            // catches it.
+            Dispatcher.UIThread.Post(() => frame.Continue = false, DispatcherPriority.SystemIdle);
+        }
+        catch (Exception error)
+        {
+            // Thrown into GTK it would end the process; the application's end waits no longer than Leaving.
+            Log("could not say that its pages were let go", error);
+        }
+        finally
+        {
+            handle.Free();
+        }
         return 0;
     }
 
@@ -81,16 +99,84 @@ internal static partial class WebKitGtk
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int ZoomNow(nint asked)
+    private static unsafe int ZoomNow(nint asked)
     {
         GCHandle handle = GCHandle.FromIntPtr(asked);
-        (nint webView, double scale) = ((nint, double))handle.Target!;
-        handle.Free();
-        SetZoomLevel(webView, scale);
-        GObjectUnref(webView);
+        nint held = 0;
+        try
+        {
+            (held, double scale) = ((nint, double))handle.Target!;
+            ((delegate* unmanaged[Cdecl]<nint, double, void>)Export(Gtk, "webkit_web_view_set_zoom_level"))(held, scale);
+        }
+        catch (Exception error)
+        {
+            // Thrown into GTK it would end the process.
+            Log("could not make its page as large as the window's text", error);
+        }
+        finally
+        {
+            handle.Free();
+            if (held != 0)
+            {
+                GObjectUnref(held);
+            }
+        }
         // Once.
         return 0;
     }
+
+    /// <summary>Has every download of a WebKitWebView of WebKitGTK cancelled as it starts, from now on: WebKitGTK tells its
+    /// web context of them.</summary>
+    /// <exception cref="InvalidOperationException">WebKitGTK would not be told.</exception>
+    public static unsafe void RefuseDownloads(nint webView) =>
+        Refuse(((delegate* unmanaged[Cdecl]<nint, nint>)Export(Gtk, "webkit_web_view_get_context"))(webView), &CancelGtk);
+
+    /// <summary><see cref="RefuseDownloads"/> of WPE WebKit's, which tells its network session.</summary>
+    /// <exception cref="InvalidOperationException">WPE WebKit would not be told.</exception>
+    public static unsafe void RefuseWpeDownloads(nint webView) =>
+        Refuse(((delegate* unmanaged[Cdecl]<nint, nint>)Export(Wpe, "webkit_web_view_get_network_session"))(webView), &CancelWpe);
+
+    private static unsafe void Refuse(nint teller, delegate* unmanaged[Cdecl]<nint, nint, nint, void> cancel)
+    {
+        if (teller == 0 || GSignalConnectData(teller, "download-started", cancel, 0, 0, 0) == 0)
+        {
+            throw new InvalidOperationException("WebKit tells of no download");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void CancelGtk(nint teller, nint download, nint data) => Cancel(Gtk, download);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void CancelWpe(nint teller, nint download, nint data) => Cancel(Wpe, download);
+
+    private static unsafe void Cancel(string[] library, nint download)
+    {
+        try
+        {
+            ((delegate* unmanaged[Cdecl]<nint, void>)Export(library, "webkit_download_cancel"))(download);
+        }
+        catch (Exception error)
+        {
+            Log("could not cancel a download its page started", error);
+        }
+    }
+
+    /// <summary>A function of the first of some libraries there is, loaded already by the web view.</summary>
+    /// <exception cref="InvalidOperationException">None is there, or it has no such function.</exception>
+    private static nint Export(string[] libraries, string name)
+    {
+        foreach (string library in libraries)
+        {
+            if (NativeLibrary.TryLoad(library, out nint loaded))
+            {
+                return NativeLibrary.TryGetExport(loaded, name, out nint found) ? found : throw new InvalidOperationException($"{library} has no {name}");
+            }
+        }
+        throw new InvalidOperationException($"{libraries[0]} is not there");
+    }
+
+    private static void Log(string what, Exception error) => IdeErrors.Write($"The HTML preview {what}: {error}");
 
     [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int SetEnv(string name, string value, int overwrite);
@@ -104,6 +190,6 @@ internal static partial class WebKitGtk
     [LibraryImport("libglib-2.0.so.0", EntryPoint = "g_timeout_add")]
     private static unsafe partial uint GTimeoutAdd(uint interval, delegate* unmanaged[Cdecl]<nint, int> function, nint data);
 
-    [LibraryImport("libwebkit2gtk-4.1.so.0", EntryPoint = "webkit_web_view_set_zoom_level")]
-    private static partial void SetZoomLevel(nint webView, double level);
+    [LibraryImport("libgobject-2.0.so.0", EntryPoint = "g_signal_connect_data", StringMarshalling = StringMarshalling.Utf8)]
+    private static unsafe partial nuint GSignalConnectData(nint instance, string signal, delegate* unmanaged[Cdecl]<nint, nint, nint, void> handler, nint data, nint destroyed, int flags);
 }

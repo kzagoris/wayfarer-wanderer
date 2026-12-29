@@ -488,11 +488,28 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
   it at the next WebView package.
 - **A page's other files.** The page is given again as its own text changes. A stylesheet, script or picture it names,
   edited and saved, shows the next time the HTML file is typed in or shown.
-- **What SVG previews refuse.** An SVG past `SvgGuard`'s and `SvgPicture`'s bounds (16 million characters, 250,000 elements
-  with every copy drawn, 256 levels, 65,536 units a side, 10 seconds) is not drawn, saying why. Pictures come from the
-  open folder alone. Svg.Skia cannot be told to stop, so one given up runs to its end on its own thread; two at a time are
-  read, so two that never end leave every later SVG undrawn until a restart. Theme icons are still drawn by Wayfarer's own `SvgDrawing`, which is read at once on the window's
-  thread and names no file.
+- **What SVG previews refuse.** An SVG past `SvgGuard`'s, `SvgWeight`'s and `SvgPicture`'s bounds is not drawn, saying why:
+  16 million characters, 250,000 elements with every copy drawn, 256 levels, 65,536 units a side, 10 seconds; and in a
+  filter 100 parts (500 with each worked out again for every part that takes it, each counting as 25 elements), a blur,
+  displacement or CSS filter length of 2,000, a morphology radius of 100, a matrix of 16 a side, 16 octaves, and a place
+  of 65,536 units or 100 times the shape. One with a filter too slow to draw enlarged is zoomed to 1× or 4× at the most.
+  Pictures come from the open folder alone, and no `@import`, no font in the SVG's own text and no animation is taken.
+  `SvgCss` writes the CSS again and keeps the properties it lists, so one new to Svg.Skia is to be added there; a rule
+  nested in another is dropped. Svg.Skia cannot be told to stop, so one given up runs to its end on its own thread; two at
+  a time are read, so two that never end leave every later SVG undrawn until a restart. Theme icons are still drawn by
+  Wayfarer's own `SvgDrawing`, which is read at once on the window's thread and names no file.
+- **A page's downloads.** Every download a page starts is cancelled: WebKitGTK tells its web context (run on 2.54.3), WPE
+  WebKit its network session and WebView2 its `DownloadStarting`, both written from their headers and never run. WKWebView
+  starts none unless its navigation delegate answers with one, which Avalonia's never does; read from its code, not run.
+- **The HTML preview's server on macOS.** Its address is `localhost` while it listens on IPv4 alone (`PageServer`). A Mac
+  that tries `::1` first should fall back to `127.0.0.1`, or the page does not load; untested.
+- **What `.gitignore` leaves out may be two seconds old.** `ServedPage` keeps git's answer for that long, as a page asks
+  for its files together, so a file newly ignored may be served until then.
+- **A file changed for a link while it is served.** `PageAnswer.Opened` looks where a file leads once it is open. One
+  changed for a link and back in that moment is served from where the link led; who can do that writes in the folder
+  already.
+- **Avalonia's message bridge.** A page's scripts can send text to Avalonia's web view (`invokeCSharpAction`), which raises
+  an event Wayfarer listens to nowhere. Look again before anything does.
 - **Concurrent designers.** Each window hosts one FXML designer, one form designer and one Compose preview. When two splits need the same designer, the active one takes priority and the other shows code. Markdown, SVG and HTML previews work independently in each split.
 - **Compare with the clipboard.** Compare Files takes two files chosen together or one and a file picked, as upstream;
   IntelliJ's Compare with Clipboard has no action yet.

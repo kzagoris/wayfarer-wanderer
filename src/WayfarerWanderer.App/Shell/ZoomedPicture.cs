@@ -1,5 +1,5 @@
 // From Passenger 7894717d5 src/Passenger.App/ZoomedPicture.cs, MIT (notices/Passenger/LICENSE): the steps are ZoomBar's,
-// where Wayfarer keeps them.
+// where Wayfarer keeps them, and a picture slow to draw enlarged is enlarged less (MostZoom).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -72,10 +72,13 @@ public sealed class ZoomedPicture : ScrollViewer, IZoomed
             image.Source = value;
             if (fitting == Fitting.None || !Refit())
             {
-                Show(Zoom);
+                Show(Math.Min(Zoom, MostZoom));
             }
         }
     }
+
+    /// <summary>The most the picture is enlarged; one set lower than it stands at shows at the next picture given.</summary>
+    public double MostZoom { get; set; } = ZoomBar.Most;
 
     /// <summary>The zoom the picture is shown at: 1 is one picture pixel a unit.</summary>
     public double Zoom { get; private set; } = 1;
@@ -95,7 +98,7 @@ public sealed class ZoomedPicture : ScrollViewer, IZoomed
     public void ZoomTo(double zoom)
     {
         fitting = Fitting.None;
-        Show(Math.Clamp(zoom, Math.Min(Zoom, ZoomBar.Least), ZoomBar.Most));
+        Show(Math.Clamp(zoom, Math.Min(Zoom, ZoomBar.Least), MostZoom));
     }
 
     /// <summary>The zoom at which the whole picture fits its room, kept as the room changes.</summary>
@@ -126,7 +129,7 @@ public sealed class ZoomedPicture : ScrollViewer, IZoomed
         double room = Math.Min((Bounds.Width - (2 * Gap) - 2) / picture.Size.Width, (Bounds.Height - (2 * Gap) - 2) / picture.Size.Height);
         // However large the picture, a fit shows it whole, down to a unit along its longer side where there is no room.
         double least = 1 / Math.Max(1, Math.Max(picture.Size.Width, picture.Size.Height));
-        Show(Math.Min(Math.Max(room, least), fitting == Fitting.Down ? 1 : ZoomBar.Most));
+        Show(Math.Min(Math.Max(room, least), fitting == Fitting.Down ? 1 : MostZoom));
         return true;
     }
 

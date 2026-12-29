@@ -43,11 +43,12 @@ public sealed class SvgPicture : IImage
         SvgDocument.ResolveExternalElements = ExternalType.None;
     }
 
-    private SvgPicture(SKSvg svg, SKPicture picture, string? leftOut)
+    private SvgPicture(SKSvg svg, SKPicture picture, string? leftOut, double mostZoom)
     {
         this.svg = svg;
         this.picture = picture;
         LeftOut = leftOut;
+        MostZoom = mostZoom;
         Size = new Size(picture.CullRect.Width, picture.CullRect.Height);
     }
 
@@ -56,6 +57,9 @@ public sealed class SvgPicture : IImage
 
     /// <summary>Its size in units: the SVG's own width and height, else its view box's.</summary>
     public Size Size { get; }
+
+    /// <summary>The most it is enlarged: past it a filter of its would hold the window for each frame.</summary>
+    public double MostZoom { get; }
 
     /// <summary>What the picture leaves out of what its text names, and why; null where it leaves out nothing.</summary>
     public string? LeftOut { get; }
@@ -156,31 +160,67 @@ public sealed class SvgPicture : IImage
         {
             return (null, FormattableString.Invariant($"The SVG is too large to draw: {size.Width:0} × {size.Height:0}, where {Largest:0} is the most a side measures"));
         }
-        return TooSlow(drawn) ? (null, "The SVG takes too long to draw") : (new SvgPicture(svg, drawn, guard.LeftOut), null);
+        return MostZoomOf(drawn, guard.HasFilter, cancel) is { } most ? (new SvgPicture(svg, drawn, guard.LeftOut, most), null) : (null, "The SVG takes too long to draw");
     }
 
-    /// <summary>Whether a frame's worth of the picture takes longer than a window can give it, drawn once here to see.</summary>
-    private static bool TooSlow(SKPicture picture)
+    /// <summary>The most the picture is enlarged with a frame still drawn in the time a window can give it, drawn here to see:
+    /// small first, where the slowest is found out soonest, then as large as a window; and, where it has a filter, whose
+    /// cost grows with its size on the screen, by parts at a few zooms up to the most. Null for one slow at any size.</summary>
+    private static double? MostZoomOf(SKPicture picture, bool filtered, CancellationToken cancel)
     {
         const float side = 1024;
+        const float part = side / 2;
         SKRect size = picture.CullRect;
-        float scale = Math.Min(1, side / Math.Max(size.Width, size.Height));
-        using SKSurface? surface = SKSurface.Create(new SKImageInfo(Math.Max(1, (int)(size.Width * scale)), Math.Max(1, (int)(size.Height * scale))));
+        float whole = Math.Max(size.Width, size.Height);
+        foreach (float small in (float[])[side / 8, side])
+        {
+            float scale = Math.Min(1, small / whole);
+            if (TooSlow(picture, scale, size.Left, size.Top, size.Width * scale, size.Height * scale, FrameLimit, cancel))
+            {
+                return null;
+            }
+        }
+        double? most = filtered ? null : ZoomBar.Most;
+        foreach (double zoom in filtered ? (double[])[1, 4, ZoomBar.Most] : [])
+        {
+            float scale = (float)zoom;
+            (float width, float height) = (Math.Min(part, size.Width * scale), Math.Min(part, size.Height * scale));
+            for (int i = 0; i < 9; i++)
+            {
+                // The middle first, where a drawing's shapes most often are; a part's share of a window's time.
+                (int across, int down) = ((i + 4) % 9 % 3, (i + 4) % 9 / 3);
+                (float left, float top) = (size.Left + (size.Width - width / scale) * across / 2, size.Top + (size.Height - height / scale) * down / 2);
+                if (TooSlow(picture, scale, left, top, width, height, FrameLimit / 4, cancel))
+                {
+                    return most;
+                }
+            }
+            most = zoom;
+        }
+        return most;
+    }
+
+    /// <summary>Whether a part of the picture takes longer than <paramref name="limit"/> to draw, or there is no room to
+    /// try.</summary>
+    private static bool TooSlow(SKPicture picture, float scale, float left, float top, float width, float height, TimeSpan limit, CancellationToken cancel)
+    {
+        using SKSurface? surface = SKSurface.Create(new SKImageInfo(Math.Max(1, (int)width), Math.Max(1, (int)height)));
         if (surface is null)
         {
-            return false;
+            return true;
         }
         // The first drawing decodes its pictures and reads its typefaces, which those after it do not.
         for (int turn = 0; turn < 2; turn++)
         {
+            cancel.ThrowIfCancellationRequested();
             long started = Stopwatch.GetTimestamp();
             surface.Canvas.Save();
             surface.Canvas.Scale(scale);
-            surface.Canvas.Translate(-size.Left, -size.Top);
+            surface.Canvas.Translate(-left, -top);
             surface.Canvas.DrawPicture(picture);
             surface.Canvas.Restore();
             surface.Flush();
-            if (Stopwatch.GetElapsedTime(started) < FrameLimit)
+            if (Stopwatch.GetElapsedTime(started) < limit)
             {
                 return false;
             }

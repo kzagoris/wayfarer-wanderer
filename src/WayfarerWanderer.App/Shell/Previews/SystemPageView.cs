@@ -98,6 +98,10 @@ public sealed class SystemPageViews : IPageViews
         /// <summary>The window it stands in, whose scale its page has.</summary>
         private TopLevel? window;
 
+        /// <summary>Whether the page is kept from saving files to the person's Downloads folder; until it is, it goes
+        /// nowhere.</summary>
+        private bool saves = true;
+
         public SystemPageView()
         {
             web.EnvironmentRequested += (_, e) => Private(e);
@@ -134,6 +138,7 @@ public sealed class SystemPageViews : IPageViews
             {
                 window.ScalingChanged += OnScaling;
             }
+            RefuseDownloads(e.TryGetPlatformHandle());
             Scale(e.TryGetPlatformHandle());
             // A WKWebView left to draw no ground shows the window through a page setting no background.
             if (OperatingSystem.IsMacOS() && e.TryGetPlatformHandle() is IAppleWKWebViewPlatformHandle apple)
@@ -141,6 +146,40 @@ public sealed class SystemPageViews : IPageViews
                 nint key = MacObjC.Send(MacObjC.Class("NSString"), MacObjC.Selector("stringWithUTF8String:"), "drawsBackground");
                 nint yes = MacObjC.Send(MacObjC.Class("NSNumber"), MacObjC.Selector("numberWithBool:"), true);
                 MacObjC.Send(apple.WKWebView, MacObjC.Selector("setValue:forKey:"), yes, key);
+            }
+        }
+
+        /// <summary>Has what a page downloads cancelled, which each system's web view but WKWebView saves unasked: that one
+        /// starts a download only where its navigation is answered with one, and Avalonia's never is. The page is not
+        /// loaded before: whether it may go on is asked of this thread.</summary>
+        private void RefuseDownloads(IPlatformHandle? handle)
+        {
+            saves = true;
+            try
+            {
+                if (OperatingSystem.IsLinux() && handle is IGtkWebViewPlatformHandle { WebKitWebView: not 0 } gtk)
+                {
+                    WebKitGtk.RefuseDownloads(gtk.WebKitWebView);
+                }
+                else if (OperatingSystem.IsLinux() && handle is ILinuxWpePlatformHandle { WebKitWebView: not 0 } wpe)
+                {
+                    WebKitGtk.RefuseWpeDownloads(wpe.WebKitWebView);
+                }
+                else if (OperatingSystem.IsWindows() && handle is IWindowsWebView2PlatformHandle { CoreWebView2: not 0 } windows)
+                {
+                    WebView2Downloads.Refuse(windows.CoreWebView2);
+                }
+                else if (!OperatingSystem.IsMacOS())
+                {
+                    throw new InvalidOperationException("The web view gives no handle");
+                }
+                saves = false;
+            }
+            catch (Exception error)
+            {
+                // Each system's web view throws its own.
+                IdeErrors.Write($"The HTML preview could not keep its page from downloading files: {error}");
+                Failed?.Invoke(this, "The system's web view could not be kept from saving files the page downloads");
             }
         }
 
@@ -156,7 +195,8 @@ public sealed class SystemPageViews : IPageViews
 
         private void OnNavigating(object? sender, WebViewNavigationStartingEventArgs e)
         {
-            if (e.Request is { } to && MayGo?.Invoke(to) == false)
+            // Where it goes is said of every load; one that is not is kept from.
+            if (saves || e.Request is not { } to || MayGo?.Invoke(to) == false)
             {
                 e.Cancel = true;
             }

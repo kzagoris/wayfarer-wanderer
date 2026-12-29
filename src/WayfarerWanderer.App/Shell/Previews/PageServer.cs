@@ -243,8 +243,9 @@ public sealed class PageServer : IDisposable
 
     private static async Task HeadersAsync(NetworkStream stream, int status, string reason, string headers, long length, CancellationToken cancel) =>
         await stream.WriteAsync(Encoding.Latin1.GetBytes(string.Create(CultureInfo.InvariantCulture,
-            // The secret in the page's address is told to nothing but this server.
-            $"HTTP/1.1 {status} {reason}\r\n{headers}\r\nContent-Length: {length}\r\nReferrer-Policy: same-origin\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n")), cancel);
+            // The secret in the page's address is told to nothing but this server, and a file is what it is said to be: none is
+            // read as a script or a page for what its text looks like.
+            $"HTTP/1.1 {status} {reason}\r\n{headers}\r\nContent-Length: {length}\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n")), cancel);
 
     public void Dispose()
     {

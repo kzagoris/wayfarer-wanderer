@@ -145,24 +145,39 @@ public sealed class HtmlPreview : PagePreview
     private void OnTrustChanged(object? sender, EventArgs e) => UiThread.Post(FollowTrust);
 
     /// <summary>The file's page given again where its folder's trust no longer stands as it did when last given: shown once
-    /// trusted, and taken away with its scripts at once where its trust is taken back.</summary>
+    /// trusted, and taken away with its scripts where its trust is taken back, or the open folder's.</summary>
     private void FollowTrust()
     {
-        if (Path is { } path && WorkspaceTrust.Trusts(path) == withheld)
+        if (Path is { } path)
+        {
+            IdeErrors.Observe(FollowTrustAsync(path, Root));
+        }
+    }
+
+    private async Task FollowTrustAsync(string path, string? root)
+    {
+        bool trusted = await BackgroundWork.Run(() => ServedPage.Trusted(path, root));
+        if (Path != path || Root != root)
+        {
+            // Another file is shown, which was asked about before this change perhaps.
+            FollowTrust();
+        }
+        else if (trusted == withheld)
         {
             if (!withheld)
             {
                 TakeAway();
             }
-            IdeErrors.Observe(DrawNowAsync());
+            await DrawNowAsync();
         }
     }
 
     protected override async Task DrawAsync(TextSnapshot text, string path, Func<bool> current)
     {
         CancellationToken shown = showing.Token;
-        // A link in a trusted folder may lead to a file of one that is not.
-        bool trusted = await BackgroundWork.Run(() => WorkspaceTrust.Trusts(path) && WorkspaceTrust.Trusts(PathNames.Canonical(path)));
+        string? root = Root;
+        // A link in a trusted folder may lead to a file of one that is not, and the page is served the open folder's files.
+        bool trusted = await BackgroundWork.Run(() => ServedPage.Trusted(path, root));
         if (!current())
         {
             return;
@@ -190,8 +205,11 @@ public sealed class HtmlPreview : PagePreview
         {
             try
             {
-                await GiveAsync(text, path, current, shown);
-                return;
+                if (await GiveAsync(text, path, root, current, shown))
+                {
+                    return;
+                }
+                withheld = true;
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
@@ -225,15 +243,16 @@ public sealed class HtmlPreview : PagePreview
     }
 
     /// <summary>The web view given the page, made as it is first needed; the page it holds is read first for where it was
-    /// scrolled to, unless that has yet to load.</summary>
-    private async Task GiveAsync(TextSnapshot text, string path, Func<bool> current, CancellationToken shown)
+    /// scrolled to, unless that has yet to load. False where it is trusted no more, the page and the server then to be let
+    /// go.</summary>
+    private async Task<bool> GiveAsync(TextSnapshot text, string path, string? root, Func<bool> current, CancellationToken shown)
     {
         if (view is { } holding && landing is null)
         {
             PagePlace? at = await PlaceOf(holding);
             if (!current())
             {
-                return;
+                return true;
             }
             scrolled = at;
         }
@@ -248,13 +267,21 @@ public sealed class HtmlPreview : PagePreview
                 // A page that takes that long to load is waiting for the network, not for this thread.
             }
         }
-        string? root = Root;
-        Uri host = (server ??= new PageServer()).Host;
-        ServedPage page = await BackgroundWork.Run(() => new ServedPage(path, text.ToString(), root, host));
-        // Its folder's trust may have been taken back meanwhile.
-        if (!current() || server is not { } serves || !WorkspaceTrust.Trusts(path))
+        // Its trust may have been taken back meanwhile, here and as the page is made.
+        bool trusted = await BackgroundWork.Run(() => ServedPage.Trusted(path, root));
+        if (!current() || !trusted)
         {
-            return;
+            return !current();
+        }
+        Uri host = (server ??= new PageServer()).Host;
+        (ServedPage page, trusted) = await BackgroundWork.Run(() => (new ServedPage(path, text.ToString(), root, host), ServedPage.Trusted(path, root)));
+        if (!current() || !trusted)
+        {
+            return !current();
+        }
+        if (server is not { } serves)
+        {
+            return true;
         }
         page.Refused += (_, file) => UiThread.Post(() => NotServed(page, file));
         serves.Serve(page);
@@ -283,6 +310,7 @@ public sealed class HtmlPreview : PagePreview
         asking.Stop();
         asking.Interval = AskingLimit;
         asking.Start();
+        return true;
     }
 
     /// <summary>Ends the wait for a page on its way, loaded or let go.</summary>

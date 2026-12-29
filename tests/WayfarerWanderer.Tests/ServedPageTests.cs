@@ -59,6 +59,15 @@ public sealed class ServedPageTests : IDisposable
             Assert.True(style.Headers.CacheControl?.NoStore);
             Assert.Equal("same-origin", style.Headers.GetValues("Referrer-Policy").Single());
             Assert.Equal("same-origin", style.Headers.GetValues("Cross-Origin-Resource-Policy").Single());
+            Assert.Equal("nosniff", style.Headers.GetValues("X-Content-Type-Options").Single());
+        }
+        // Nor is one of no known kind, or one refused, left to be guessed.
+        Write(root, "site/data.unknown", "<script>");
+        foreach ((string named, string? type) in ((string, string?)[])[("data.unknown", "application/octet-stream"), ("none.css", null)])
+        {
+            using HttpResponseMessage answer = await http.GetAsync(new Uri(page.Address, named), TestContext.Current.CancellationToken);
+            Assert.Equal(type, answer.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("nosniff", answer.Headers.GetValues("X-Content-Type-Options").Single());
         }
 
         // Nothing answers without the secret, but the page itself naming a file from its site's root.
@@ -191,6 +200,65 @@ public sealed class ServedPageTests : IDisposable
             {
                 Assert.Equal(said, refused[^1]);
             }
+        }
+    }
+
+    [Fact]
+    public async Task TheOpenFolderAndTheFileServedAreTrustedToo()
+    {
+        Write(root, "site/apart/app.js", "apart");
+        using PageServer server = new();
+        ServedPage page = new(index, Html, root, server.Host);
+        server.Serve(page);
+        string? refused = null;
+        page.Refused += (_, said) => refused = said;
+        Assert.Equal((200, "apart"), await AskAsync(new Uri(page.Address, "apart/app.js")));
+
+        // A folder the person said not to trust, in the one that is.
+        string apart = PathNames.Canonical(Path.Join(root, "site", "apart"));
+        WorkspaceTrust.DeclineAlone(apart);
+        try
+        {
+            Assert.Equal((403, string.Empty), await AskAsync(new Uri(page.Address, "apart/app.js")));
+            Assert.Equal("site/apart/app.js as its folder is not trusted", refused);
+            Assert.Equal((200, Html), await AskAsync(page.Address));
+        }
+        finally
+        {
+            WorkspaceTrust.ForgetAlone(apart);
+        }
+
+        // The page's own folder trusted, in an open one that is not.
+        WorkspaceTrust.TakeBack(root);
+        string site = PathNames.Canonical(Path.Join(root, "site"));
+        WorkspaceTrust.TrustAlone(site);
+        try
+        {
+            Assert.False(ServedPage.Trusted(index, root));
+            Assert.True(ServedPage.Trusted(index, null));
+            Assert.Equal(403, (await AskAsync(page.Address)).Status);
+            Assert.Equal(403, (await AskAsync(new Uri(page.Address, "site.css"))).Status);
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(site);
+        }
+    }
+
+    [Fact]
+    public async Task AnAddressOfAnotherMachinesIsNeverAskedOfTheDisk()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "/net is mounted as it is named elsewhere alone");
+        File.CreateSymbolicLink(Path.Join(root, "site", "away"), "/net/example.invalid");
+        using PageServer server = new();
+        ServedPage page = new(index, Html, root, server.Host);
+        server.Serve(page);
+        Uri climbing = new(page.Address, string.Concat(Enumerable.Repeat("..%2F", 40)) + "net%2Fexample.invalid%2Fa.js");
+        foreach (Uri named in (Uri[])[climbing, new Uri(page.Address, "away/a.js")])
+        {
+            Assert.Null(page.FileOf(named));
+            // Nothing is there: where it leads was never looked at, or it would be said to lie outside.
+            Assert.Equal((404, string.Empty), await AskAsync(named));
         }
     }
 
