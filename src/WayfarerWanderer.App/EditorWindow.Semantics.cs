@@ -687,6 +687,7 @@ public sealed partial class EditorWindow
         CompletionPopup popup = new(Editor);
         popup.PlacementChanged += () => parameterInfoCard?.FollowCompletion(popup.OverlayTop);
         popup.Chosen += choice => UnawaitedWork.Observe(AcceptCompletionAsync(choice));
+        AddCompletionDocumentation(popup);
         return popup;
     }
 
@@ -836,8 +837,8 @@ public sealed partial class EditorWindow
         LightBulbHearCompletion();
     }
 
-    /// <summary>Takes a suggestion into the text: resolved first when the server holds back its extra edits (JDT LS adds a
-    /// type's import only then), and applied to the text as it reads now.</summary>
+    /// <summary>Takes a suggestion into the text as it reads now, at once: the servers are told that only documentation may
+    /// wait to be resolved (<c>resolveSupport</c>), so an item has its edits, a type's import with them, as it is listed.</summary>
     private async Task AcceptCompletionAsync(CompletionChoice choice)
     {
         if (completing is not { } session) return;
@@ -849,17 +850,6 @@ public sealed partial class EditorWindow
             return;
         }
         JsonElement item = choice.Item;
-        if (session.Mark?.WhyNot is null && !item.TryGetProperty("additionalTextEdits", out _) && item.TryGetProperty("data", out _) && session.Client is not null)
-        {
-            try
-            {
-                using CancellationTokenSource resolving = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
-                resolving.CancelAfter(TimeSpan.FromSeconds(2));
-                JsonElement resolved = await session.Client.RequestAsync("completionItem/resolve", item, resolving.Token);
-                if (resolved.ValueKind == JsonValueKind.Object) item = resolved.Clone();
-            }
-            catch (Exception error) when (error is OperationCanceledException or InvalidOperationException or IOException) { /* insert it unresolved */ }
-        }
         if (SourcePath != session.Path || !Shows(editor, session.Document)) return;
         var snapshot = session.Document.Snapshot;
         int caret = Editor.Selections.Primary.Caret;

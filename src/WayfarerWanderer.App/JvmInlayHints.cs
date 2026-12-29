@@ -157,7 +157,7 @@ public static class JvmInlayHints
     /// <summary>A tooltip or documentation as Markdown, by its kind as <see cref="Shell.HoverMarkdown.IsPlain"/> reads it
     /// (a bare string here is plain, as a completion item's, a signature's and an inlay hint's tooltip are): plain text's
     /// punctuation escaped so it reads as written; null where it says nothing.</summary>
-    private static string? Markdown(JsonElement said)
+    internal static string? Markdown(JsonElement said)
     {
         string? words = said.ValueKind switch
         {
@@ -171,7 +171,7 @@ public static class JvmInlayHints
     }
 
     /// <summary>Plain text as Markdown that reads as it: a backslash before each ASCII punctuation mark.</summary>
-    private static string Escaped(string plain)
+    internal static string Escaped(string plain)
     {
         System.Text.StringBuilder markdown = new(plain.Length + 8);
         foreach (char c in plain)

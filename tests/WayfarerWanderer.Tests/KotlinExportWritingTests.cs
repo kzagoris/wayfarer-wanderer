@@ -470,7 +470,7 @@ public sealed class KotlinExportWritingTests
 
         JsonNode capabilities = JsonNode.Parse("""
             {"workspace":{"configuration":true,"workspaceFolders":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true,"resourceOperations":["create","rename","delete"]},"inlayHint":{"refreshSupport":true}},
-            "textDocument":{"completion":{"completionItem":{"snippetSupport":true}},"publishDiagnostics":{"relatedInformation":true,"versionSupport":true},"hover":{"dynamicRegistration":false,"contentFormat":["markdown","plaintext"]},
+            "textDocument":{"completion":{"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"],"resolveSupport":{"properties":["documentation"]}}},"publishDiagnostics":{"relatedInformation":true,"versionSupport":true},"hover":{"dynamicRegistration":false,"contentFormat":["markdown","plaintext"]},
             "documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"references":{"dynamicRegistration":false},"documentHighlight":{"dynamicRegistration":false},"selectionRange":{"dynamicRegistration":false},
             "implementation":{"dynamicRegistration":false,"linkSupport":true},"typeDefinition":{"dynamicRegistration":false,"linkSupport":true},"foldingRange":{"dynamicRegistration":false},"typeHierarchy":{"dynamicRegistration":false},
             "callHierarchy":{"dynamicRegistration":false},"formatting":{"dynamicRegistration":false},"rangeFormatting":{"dynamicRegistration":false},"codeAction":{"dynamicRegistration":false,"isPreferredSupport":true,"dataSupport":true,

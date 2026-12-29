@@ -725,17 +725,21 @@ public sealed class LightBulbTests
     public Task AQuestionThatFailsTakesTheOlderBulbAway() => WithWindowAsync("fails", async (window, root, java) =>
     {
         bool fails = false;
-        int requests = 0;
+        // The failure waits until the older bulb was seen: a slow machine's pause runs out while the caret is placed.
+        TaskCompletionSource<JsonElement?> failing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<CancellationToken> asked = [];
         TestLanguageSession.Install(window, root,
-            responder: Counting(() => fails ? throw new IOException("gone") : QuickFixAnswer(java), () => requests++));
+            responder: Gated(asked, () => fails ? failing.Task : Task.FromResult<JsonElement?>(QuickFixAnswer(java))));
         Place(window, 1, 4);
         await LitAsync(window, 1);
 
         fails = true;
         Place(window, 1, 14);
         Assert.NotNull(window.LightBulbStanding);
+        await Wait.UntilAsync(() => asked.Count == 2);
+        failing.SetException(new IOException("gone"));
         await Wait.UntilAsync(() => window.LightBulbStanding is null);
-        Assert.Equal(2, requests);
+        Assert.Equal(2, asked.Count);
 
         // Nothing was learned there, so it is asked once the caret is back.
         fails = false;

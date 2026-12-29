@@ -107,6 +107,15 @@ public sealed class CompletionPopup
 
     internal event Action? PlacementChanged;
 
+    /// <summary>A suggestion was chosen in the list, or it was listed again: <see cref="Selected"/> may be the same.</summary>
+    internal event Action? SelectionChanged;
+
+    /// <summary>Where the open list stands in the window's overlay, and the top and foot there of the line it is of.</summary>
+    internal (Rect List, double LineTop, double LineBottom)? Standing =>
+        IsOpen && frame.Parent is Visual layer && editor.TranslatePoint(lastCaretTop, layer) is { } at
+            ? (new Rect(new Point(Canvas.GetLeft(frame), Canvas.GetTop(frame)), frame.DesiredSize * InterfaceScale.Factor), at.Y, at.Y + lastLineHeight)
+            : null;
+
     internal double? OverlayTop => IsOpen ? Canvas.GetTop(frame) : null;
 
     public bool IsOpen => frame.IsVisible && frame.Parent is not null;
@@ -298,6 +307,7 @@ public sealed class CompletionPopup
         {
             scroller.Offset = new Vector(0, bottom - view);
         }
+        SelectionChanged?.Invoke();
     }
 
     private Border Row(CompletionChoice choice, int index, string typed, Look look)

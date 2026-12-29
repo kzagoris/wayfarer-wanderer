@@ -744,6 +744,19 @@ outside meanwhile come with the next reload or save. **To do:** one budget for t
 The Build window may show "Build succeeded in" above a build's last lines, and those lines after the next build's start: `ProjectSession.OnUi`
 runs at once on the UI thread, before the lines queued for it. With links or without. **To do:** queue every line of a run the same way.
 
+## Completion documentation card: what it left out (2026-12-29)
+
+The card beside the completion list (`EditorWindow.CompletionDocumentation.cs`, drawn by `QuickDocCard`) documents the chosen
+Java or Kotlin suggestion through `completionItem/resolve`, and one of a file's own help by its words.
+
+- **A JDK without sources documents nothing.** JDT LS answers with no documentation for a class whose `src.zip` is missing,
+  so there is no card, as there is none for a member without Javadoc or KDoc.
+- **The keys do not reach the card.** It scrolls by the wheel or its bar, and its links are clicked, as the arrows move in the
+  list. A screen reader is not told of it: Passenger says it on Quick Documentation while the list is open
+  (`CodeCompletion.SayDocumentation`), where Wayfarer closes the list and documents the caret.
+- **Overloads have a row each**, so Passenger's list of a suggestion's overloads in the card was not ported.
+- **At most 16,000 characters are laid out** (`CompletionDocumentation.MostCharacters`); Quick Documentation still shows the whole.
+
 ## Refresh Problems: Kotlin language server limits (2026-12-20)
 
 - **Workspace-wide Kotlin refresh is capped at 200 closed `.kt` files.** `kotlin-lsp` advertises

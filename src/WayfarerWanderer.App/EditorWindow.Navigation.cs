@@ -78,6 +78,9 @@ public sealed partial class EditorWindow
 
         public CompletionPopup? Completion { get; set; }
 
+        /// <summary>The chosen suggestion's documentation, beside the list.</summary>
+        public QuickDocCard? CompletionDocumentation { get; set; }
+
         public ParameterInfoCard? Parameters { get; set; }
 
         /// <summary>A word chosen in the editor (a double click's), its other places lit.</summary>
