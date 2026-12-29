@@ -554,11 +554,13 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
     public async Task ABuildIsLinkedCancelledAndUnlinkedThroughIt()
     {
         ProjectSession session = await SessionAsync();
-        using LinkedBuildsState shown = new(session, () => default, _ => { }, clock);
+        TaskCompletionSource proceed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using LinkedBuildsState shown = new(session, () => default, _ => { }, clock) { BeforeLink = _ => proceed.Task };
         Assert.False(shown.HasLinks);
         LinkCandidate a = await shown.LookAsync(In("a"), Cancel), b = await shown.LookAsync(In("b"), Cancel);
         Task<string?> linking = shown.LinkAsync(a);
-        Assert.Equal("A build is being linked already", await shown.LinkAsync(b));
+        try { Assert.Equal("A build is being linked already", await shown.LinkAsync(b).WaitAsync(Soon, Cancel)); }
+        finally { proceed.SetResult(); }
         Assert.Null(await linking.WaitAsync(Soon, Cancel));
         Asked running = await NextAsync(In("a"));
         await Wait.UntilAsync(() => shown.HasLinks && Item(shown, "a").Row.IsImporting);
@@ -628,7 +630,10 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         };
         string id = shown.Builds.Single(one => one.Row.IsOwn).Row.Id;
         Task<string?> first = shown.ReloadAsync(id);
-        await AnswerAsync(root);
+        Asked running = await NextAsync(root);
+        // Until the UI has observed the start, the initial row also offers Reload.
+        await Wait.UntilAsync(() => shown.Builds.Single(one => one.Row.IsOwn).Row.IsImporting);
+        running.Answer(LinkedWorkspaceTests.Answer(running));
         await Wait.UntilAsync(() => shown.Builds.Single(one => one.Row.IsOwn).Row.WhyNotReload is null);
         Task<string?> second = shown.ReloadAsync(id);
         Assert.False(first.IsCompleted || second.IsCompleted);
@@ -732,6 +737,7 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         Task reload = session.ImportOwnAsync(stop.Token);
         Asked running = await NextAsync(root);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gaveWay.WaitAsync(Soon, Cancel));
+        await Wait.UntilAsync(() => own.Row.IsImporting);
         Assert.True(session.IsStale);
         using CancellationTokenRegistration heeded = running.Stopped.Register(() => running.Fail(new OperationCanceledException()));
         if (fromRow) Assert.Null(await shown.CancelAsync(own.Row.Id));
