@@ -81,8 +81,20 @@ internal static class KotlinExportDifferences
         ("plain", "uses", "itself | JDK", null, Empty),
     ];
 
-    public static readonly (string Module, string Field, string? Theirs, string? Ours, string Why)[] Multiplatform =
+    // The export was made on Java 24. Only the non-JVM source sets inherit the daemon's level.
+    private static IEnumerable<(string, string, string, string, string)> InheritedLevels()
+    {
+        int java = TestRun.GradleJava;
+        if (java == 24) yield break;
+        const string flags = " | inherited output false | excluded output false | manifest 0";
+        foreach (string platform in new[] { "common", "js", "wasmJs", "web" })
+            foreach (string set in new[] { "Main", "Test" })
+                yield return ($"shared.{platform}{set}", "Java", "JDK_24" + flags, $"JDK_{java}" + flags, "the Gradle daemon's Java level");
+    }
+
+    public static (string Module, string Field, string? Theirs, string? Ours, string Why)[] Multiplatform =>
     [
+        .. InheritedLevels(),
         ("(the workspace)", "folders that are not there", "shared/src/commonMain/resources | shared/src/commonTest/resources | shared/src/jsMain/resources | shared/src/jsTest/kotlin | shared/src/jsTest/resources | shared/src/jvmMain/resources | shared/src/jvmTest/java | shared/src/jvmTest/resources | shared/src/wasmJsMain/resources | shared/src/wasmJsTest/kotlin | shared/src/wasmJsTest/resources | shared/src/webMain/resources | shared/src/webTest/kotlin | shared/src/webTest/resources", "consumer/build/generated/sources/annotationProcessor/java/main | consumer/build/generated/sources/annotationProcessor/java/test | consumer/src/main/java | consumer/src/main/resources | consumer/src/test/java | consumer/src/test/kotlin | consumer/src/test/resources | shared/build/generated/sources/annotationProcessor/java/jvmMain | shared/build/generated/sources/annotationProcessor/java/jvmTest | shared/src/commonMain/resources | shared/src/commonTest/resources | shared/src/jsMain/resources | shared/src/jsTest/kotlin | shared/src/jsTest/resources | shared/src/jvmMain/resources | shared/src/jvmTest/java | shared/src/jvmTest/resources | shared/src/wasmJsMain/resources | shared/src/wasmJsTest/kotlin | shared/src/wasmJsTest/resources | shared/src/webMain/resources | shared/src/webTest/kotlin | shared/src/webTest/resources", Absent),
         ("(the workspace)", "JDKs", "JavaSDK for 15 modules", "JavaSDK for 12 modules", Empty),
         ("(the workspace)", "keys", "externalSystem javaSettings kotlinSettings libraries modules sdks", "javaSettings kotlinSettings libraries modules sdks", External),
