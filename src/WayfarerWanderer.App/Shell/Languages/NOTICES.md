@@ -66,6 +66,10 @@ project its header names:
   `contrib/syntax/textmate/Docker.tmbundle` (https://github.com/moby/moby), under the Apache License 2.0, whose text is
   `Apache-2.0.txt`, with Docker's NOTICE below.
 
+And one that colours .http and .rest files: `http.tmLanguage.json`, REST Client's grammar, the file
+`syntaxes/http.tmLanguage.json` of Huachao/vscode-restclient (https://github.com/Huachao/vscode-restclient, MIT,
+Copyright (c) 2016 - present Huachao Mao) at commit 0773d56b, unchanged.
+
 And one that colours Kotlin's .kt and .kts files, Gradle's Kotlin builds among them: `Kotlin.tmLanguage.json`, the
 file `dist/Kotlin.JSON-tmLanguage` of nishtahir/language-kotlin (https://github.com/nishtahir/language-kotlin,
 Apache-2.0, Copyright 2018 Nish Tahir) at commit a4c6c660, unchanged but for its name. The licence's text is
