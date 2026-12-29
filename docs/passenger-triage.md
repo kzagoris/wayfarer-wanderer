@@ -21,6 +21,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Conflict handling, scroll position and Linux input (2026-12-29)** — Apply Changes defaults to returning to the conflict. Reopen Conflict restores Git’s index stages before commit and leaves the working file alone (`f0abaf83c`, `ea609050e`). KeepPlace retains the top line as folds arrive (`d206cfd08`). X11 dead keys and Compose work with IBus (`638054c34`). These are targeted vendor edits at the existing pin.
+- **DB Deck safeguards (2026-12-29)** — Distinguish same-named connections and refuse ambiguous agent selections (`8bb2526cf`), confirm whole-table UPDATE and DELETE (`743b9fd79`), warn about values that do not fit (`f5408e808`), keep the cell being edited on Save, Build and Run (`80aee7c71`) and recover unsaved SQL consoles from private drafts (`8e8f8c852`).
+- **Git and editor (2026-12-29)** — Diffs start at the first change and use the full width for added or deleted files (`dd8681b5f`, `269f50f7b`). Skip redundant Git reads (`294eee4b9`) and show worktree removal progress (`2a9efc96b`). Added relative line numbers (`61b20c4f3`), Copy Path with Line (`30b1277ae`), disabled unavailable Undo and Redo (`e10343c36`), whole tabs in Hidden Tabs (`d784f1f97`, `51228c005`, `5a36eca93`, `9d9a8016f`) and inline colour editing (`86da11776`, `bd45325ea`). A bounded scanner recognizes common markup and JVM literals. Named JavaFX constants require the full qualifier.
+
 - **A save on Linux asks before it replaces a file (`bc3618caf`, #3709, v0.5.10, 2026-12-27)** — `SavePanel` gets the name as it was typed, and `Pickers.SaveAsync` adds the extension and asks about the file of that very name. DB Deck’s export and Export Breakpoints ask through it, and `PickersTests` fails a save panel asked anywhere else. Windows’ and macOS’ panels ask for themselves, as before. `PickersTests` run on Windows too. Left out: the `UiRulesTests` change, as Wayfarer has no such rule.
 
 - **Wide query results show at once (`612dfc7f5`, #3732, v0.5.10, 2026-12-27)** — A pass over many cells (`Table.Cells`: fitting columns, a frame, a sort, Filter Rows, a copy, a screen reader’s text) and an agent’s query answer read the known secrets once, not once a cell. What is masked stays the same (`CellMaskingTests`). Left out: `TableSearch`, part of the table viewer.
@@ -131,16 +135,14 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 ## 3. Queued / Deferred for Future Syncs
 
 ### Optional ports reviewed through `873631443`
-- Relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
+- Vim scrolling (`db97ca4fc`) still needs window wiring.
 
 ### Queued from `873631443..d346150f2`
 Suggested for the next sync, not yet approved. Compare each diff with Wayfarer’s copy first.
 
 | Change | Commits |
 |---|---|
-| Diffs open at the first change; a new or deleted file’s diff uses the full width | `dd8681b5f`, `269f50f7b` |
 | `--mcp-attach` joins the right window, brings none forward and keeps live connections | `1f938cdb2`, `b3d6ff421` |
-| Tabs that don’t fit go behind Hidden Tabs instead of being cut | `d784f1f97`, `51228c005`, `5a36eca93`, `9d9a8016f` |
 | Long Markdown paragraphs scroll and edit faster, with selection and accessibility kept | `9eec3b3c5`, `f5aa10f95` |
 | Windows program input uses the encoding the program writes (Wayfarer does not call `ChildEncoding` yet, so this needs wiring) | `667a31c16` |
 | Cubicle’s bottom tool windows share one place | `4a7f8882d` |
@@ -152,13 +154,13 @@ Needs a product decision:
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 
 ### Left from `d346150f2..32c967849` (2026-12-23)
-Later: no second Git read after Wayfarer’s own commands (`294eee4b9`, `Git.StateHeld`), Copy Path with Line (`30b1277ae`), folder gone from disk (`0f3ff4f05`), recent projects that are gone (`b32804b1e`, `14ca8be72`), worktree removal progress (`2a9efc96b`), Keymap page as a list (`510ba4dcc`), Undo and Redo greyed (`e10343c36`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), inline colour swatches (`86da11776`, `bd45325ea`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
+Later: folder gone from disk (`0f3ff4f05`), recent projects that are gone (`b32804b1e`, `14ca8be72`), Keymap page as a list (`510ba4dcc`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
 
 Needs a product decision:
 - **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.
 - **Agents in several worktrees over one connection** (`d0f3e6ce7`, `92c0fbf23`) — about 2,100 added lines; starts a headless Wayfarer for each worktree.
 
-Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds unsaved console text kept across a crash (`8e8f8c852`), connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`). Watch `37e241d1f` and `fe141fbbf`, which stop a failed git read from being taken for “not there”.
+Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`). Watch `37e241d1f` and `fe141fbbf`, which stop a failed git read from being taken for “not there”.
 
 ### Left from the database review of `32c967849..7a4897f90` (2026-12-27)
 
@@ -166,25 +168,10 @@ Upstream’s unreleased branch, `0.6.0` above, is now named `1.0.0`. Its databas
 
 | Change | Commit |
 |---|---|
-| A console asks before an UPDATE or DELETE that reaches every row | `743b9fd79` |
-| A value that doesn’t fit its column is marked, and asked about before it is written | `f5408e808` |
-| A cell still being typed is not lost on Save, Build or Run | `80aee7c71` |
-| Unsaved console text kept across a crash | `8e8f8c852` |
 | A console chooses its database, and completion follows | `e874e81e3` |
 | Tables filtered with a SQL condition | `7c6e244b1` |
 | Object definitions and alter scripts opened from SQL | `28b954446` |
-
-### Left from `32c967849..3bf648a33` (2026-12-29)
-
-The Linux save prompt and wide query results are already in Section 1. The vendor pin has not moved.
-
-| Change | Commits |
-|---|---|
-| Default to returning to an unresolved conflict, explain what Save Anyway omits, and allow reopening a resolved conflict before committing. Adapt Git.cs, MergeView, MergeWindow and the Git and Commit menus. | `f0abaf83c`, `ea609050e` |
-| Keep the top line stable when folds and usage counts arrive after a jump and a scroll (`CodeEditor.KeepPlace`). | `d206cfd08` |
-| Preserve Linux dead keys and Compose under X11 with IBus. Wire `ComposedKeys` in `DesktopPlatform` while the Avalonia workaround is needed. | `638054c34` |
-
-Two leads from a spot check of unreleased `1.0.0` at `ac94e72c8` merit comparison with DB Deck. Distinguish same-named connections before running SQL (`8bb2526cf`) and filter query results off the UI thread (`9159b9d19`). The branch as a whole remains untriaged.
+| Filter query results off the UI thread (`1.0.0` spot check at `ac94e72c8`) | `9159b9d19` |
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
