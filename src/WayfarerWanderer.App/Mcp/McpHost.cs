@@ -76,7 +76,8 @@ public static class McpHost
     /// <summary>What a person's window asks them, and what it refuses while its folder is not trusted.</summary>
     private static readonly string Attached = $"""
         Beside a person (--mcp-attach)
-        - Your first call joins the window open on your folder, or opens one. They may be asked to let you in.
+        - Your first call joins the window open on your folder, else one on a folder inside it, or opens one. They may be asked to let you in.
+        - An {McpTools.Open} of what another window has open goes to that window, where you work from then.
         - They may be asked before each call that changes something, {McpTools.SaveAll}, {McpTools.Stop} and stepping included, or opens another folder. The call waits up to 2 minutes; if refused, a later one asks again. Reading never asks.
         - Before several changes, {McpTools.RequestFullAccess} asks once for them all.
         - Until they trust the folder, none of its code runs: no import, no language server, and {Plural.Listed([.. McpTools.Untrusted.Keys])} are refused.

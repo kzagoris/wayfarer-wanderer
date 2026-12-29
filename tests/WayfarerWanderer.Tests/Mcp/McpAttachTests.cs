@@ -63,6 +63,61 @@ public class McpAttachTests
         TestFolders.Delete(state);
     }
 
+    /// <summary>An agent's open of a folder another window is on goes to that window, by a path relative to its own folder too,
+    /// and its later calls stay there; an open that window does not take leaves the agent on its own.</summary>
+    [Fact]
+    public async Task AnOpenOfAnotherWindowsFolderGoesThereAndTheAgentWorksThereFromThen()
+    {
+        string root = TestFolders.Create("wayfarer-mcp-two-");
+        string first = PathNames.Canonical(Directory.CreateDirectory(Path.Combine(root, "first")).FullName);
+        string second = PathNames.Canonical(Directory.CreateDirectory(Path.Combine(root, "second")).FullName);
+        File.WriteAllText(Path.Combine(second, "Second.java"), "class Second {}");
+        File.WriteAllBytes(Path.Combine(second, "Binary.class"), [0, 1, 2, 0, 0xCA, 0xFE]);
+        string state = TestFolders.Create("wayfarer-mcp-state-");
+        Process one = Start(first, state);
+        Process? two = null;
+        try
+        {
+            await using McpClient agent = await ClientAsync(one);
+            Assert.Equal(first, await FolderAsync(agent));
+            two = Start(second, state);
+            await using McpClient other = await ClientAsync(two);
+            Assert.Equal(second, await FolderAsync(other));
+            Assert.Equal(2, Sockets(state).Length);
+
+            CallToolResult refused = await OpenAsync(agent, Path.Combine("..", "second", "Binary.class"));
+            Assert.True(refused.IsError == true, McpWindowTests.Text(refused));
+            Assert.Contains("binary", McpWindowTests.Text(refused), StringComparison.Ordinal);
+            Assert.Equal(first, await FolderAsync(agent));
+
+            CallToolResult opened = await OpenAsync(agent, Path.Combine("..", "second"));
+            Assert.True(opened.IsError != true, McpWindowTests.Text(opened));
+            Assert.Equal(second, McpWindowTests.Json(opened).GetProperty("folder").GetString());
+            Assert.Equal(second, await FolderAsync(agent));
+            Assert.Equal(2, Sockets(state).Length);
+        }
+        finally
+        {
+            if (two is not null)
+            {
+                await EndedAsync(two);
+            }
+            await EndedAsync(one);
+            TestFolders.Delete(root);
+            TestFolders.Delete(state);
+        }
+
+        static async Task<string?> FolderAsync(McpClient from)
+        {
+            CallToolResult said = await from.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel);
+            Assert.True(said.IsError != true, McpWindowTests.Text(said));
+            return McpWindowTests.Json(said).GetProperty("folder").GetString();
+        }
+
+        static async Task<CallToolResult> OpenAsync(McpClient from, string path) =>
+            await from.CallToolAsync(McpTools.Open, new Dictionary<string, object?> { ["path"] = path }, cancellationToken: Cancel);
+    }
+
     /// <summary>An agent's client that asks the system to end its server 20 ms after closing the server's input (OpenCode
     /// 1's end) has it end cleanly: exit code 0, and the headless Wayfarer it started ended with it and its socket taken
     /// away (Passenger's McpAttachTests).</summary>

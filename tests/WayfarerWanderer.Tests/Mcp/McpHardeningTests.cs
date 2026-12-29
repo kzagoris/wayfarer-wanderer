@@ -260,4 +260,105 @@ public sealed class McpHardeningTests
             TestFolders.Delete(elsewhere);
         }
     }
+
+    /// <summary>An agent whose folder no window holds joins the nearest window on a folder inside it, and its open of what
+    /// another window has open goes to that window (a file to the innermost holding it), each without a Wayfarer started.</summary>
+    [AvaloniaFact]
+    public async Task AnAgentJoinsAWindowInsideItsFolderAndItsOpenGoesToTheWindowOnWhatItNames()
+    {
+        string root = McpWindowTests.Folder();
+        string module = Directory.CreateDirectory(Path.Combine(root, "module")).FullName;
+        string deep = Directory.CreateDirectory(Path.Combine(module, "nested", "deep")).FullName;
+        string file = Path.Combine(deep, "Deep.java");
+        File.WriteAllText(file, "class Deep {}");
+        string other = McpWindowTests.Folder();
+        EditorWindow[] windows = [EditorApplication.CreateWindow(null), EditorApplication.CreateWindow(null), EditorApplication.CreateWindow(null)];
+        McpProxy proxy = McpProxy.ForTest(null, root, null);
+        try
+        {
+            foreach ((EditorWindow window, string folder) in windows.Zip([deep, module, other]))
+            {
+                window.AgentsUnattended = true;
+                window.Show();
+                await window.OpenWorkspaceAsync(folder, Cancel);
+            }
+            await McpWindowTests.Until(proxy.JoinForTestAsync(Cancel));
+            Assert.Equal(module, proxy.JoinedOn);
+
+            // What the joined window holds stays there, though another holds it closer.
+            await McpWindowTests.Until(proxy.JoinForTestAsync(Cancel, opens: Path.Combine("nested", "deep", "Deep.java")));
+            Assert.Equal(module, proxy.JoinedOn);
+            await McpWindowTests.Until(proxy.JoinForTestAsync(Cancel, opens: other));
+            Assert.Equal(other, proxy.JoinedOn);
+            await McpWindowTests.Until(proxy.JoinForTestAsync(Cancel, opens: file));
+            Assert.Equal(deep, proxy.JoinedOn);
+            // A path that is not there is the joined window's to refuse.
+            await McpWindowTests.Until(proxy.JoinForTestAsync(Cancel, opens: Path.Combine(other, "none")));
+            Assert.Equal(deep, proxy.JoinedOn);
+        }
+        finally
+        {
+            proxy.LeaveForTest();
+            foreach (EditorWindow window in windows)
+            {
+                window.Close();
+            }
+            TestFolders.Delete(root);
+            TestFolders.Delete(other);
+        }
+    }
+
+    /// <summary>A worktree inside its repository's folder is a checkout of its own: an agent in it joins the window on it,
+    /// never the repository's, whose agent never joins the worktree's, and an open of a file there goes to the worktree's.</summary>
+    [AvaloniaFact]
+    public async Task AnAgentInAWorktreeInsideItsRepositoryJoinsTheWindowOnTheWorktree()
+    {
+        string repository = McpWindowTests.Folder();
+        Directory.CreateDirectory(Path.Combine(repository, ".git", "worktrees", "x"));
+        string worktree = Directory.CreateDirectory(Path.Combine(repository, ".agents", "x")).FullName;
+        File.WriteAllText(Path.Combine(worktree, ".git"), $"gitdir: {Path.Combine(repository, ".git", "worktrees", "x")}\n");
+        string source = Directory.CreateDirectory(Path.Combine(worktree, "src")).FullName;
+        string file = Path.Combine(source, "X.java");
+        File.WriteAllText(file, "class X {}");
+        EditorWindow onRepository = EditorApplication.CreateWindow(null);
+        EditorWindow onWorktree = EditorApplication.CreateWindow(null);
+        McpProxy inWorktree = McpProxy.ForTest(null, source, null);
+        McpProxy inRepository = McpProxy.ForTest(null, repository, null);
+        try
+        {
+            // The repository's window the newest, so nothing but the checkout tells the two apart.
+            foreach ((EditorWindow window, string folder) in new[] { (onWorktree, worktree), (onRepository, repository) })
+            {
+                window.AgentsUnattended = true;
+                window.Show();
+                await window.OpenWorkspaceAsync(folder, Cancel);
+            }
+            await McpWindowTests.Until(inWorktree.JoinForTestAsync(Cancel));
+            Assert.Equal(worktree, inWorktree.JoinedOn);
+            await McpWindowTests.Until(inRepository.JoinForTestAsync(Cancel));
+            Assert.Equal(repository, inRepository.JoinedOn);
+            await McpWindowTests.Until(inRepository.JoinForTestAsync(Cancel, opens: file));
+            Assert.Equal(worktree, inRepository.JoinedOn);
+        }
+        finally
+        {
+            inWorktree.LeaveForTest();
+            inRepository.LeaveForTest();
+            onRepository.Close();
+            onWorktree.Close();
+            TestFolders.Delete(repository);
+        }
+    }
+
+    /// <summary>A read that takes what made the connection readable between the look's two questions is no end of it; an end
+    /// stays readable with nothing to read.</summary>
+    [Fact]
+    public void AReadUnderWayIsNotTakenForTheEndOfAConnection()
+    {
+        Queue<bool> readable = new([true, false]);
+        Assert.False(McpProxy.LooksEnded(readable.Dequeue, () => 0));
+        Assert.False(McpProxy.LooksEnded(() => true, () => 12));
+        Assert.False(McpProxy.LooksEnded(() => false, () => 0));
+        Assert.True(McpProxy.LooksEnded(() => true, () => 0));
+    }
 }

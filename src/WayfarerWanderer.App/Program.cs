@@ -114,6 +114,8 @@ public partial class EditorApplication : Application
             EditorWindow window = CreateWindow(null);
             // --no-mcp: a window no agent's --mcp-attach ever joins.
             window.AgentsAllowed = Launch.ListenForAgents;
+            // One an agent started comes without the keys, which stay with what the person is at.
+            window.ShowActivated = !Mcp.McpProxy.StartedForAgent;
             desktop.MainWindow = window;
             window.WatchUpdates(stateRoot);
             // The theme asked first on a new state folder, over the folder the command line names; without one, the folder
