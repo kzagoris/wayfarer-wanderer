@@ -435,6 +435,8 @@ JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Re
 - **Change Signature** does not edit exceptions, annotations or varargs beyond what the type field says, keeps no delegate
   under the old signature, and does not work on record constructors, enum constructors or annotation members.
 - **Extract Interface** puts the interface in the class's package, in a file of its own.
+- **At most 2,000 files that use the code** are compiled with a change to see that they stay right; with more it is refused.
+  A package or class reached through a symbolic link is not moved or deleted.
 - **Not in the agents' `refactor` tool.** The six are the person's, through their dialogs.
 
 ## Cross-file Undo: upstream CommandHistory's remaining fidelity

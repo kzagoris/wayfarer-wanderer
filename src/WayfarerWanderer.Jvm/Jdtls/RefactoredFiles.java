@@ -54,7 +54,7 @@ import org.eclipse.ltk.core.refactoring.TextChange;
 final class RefactoredFiles {
     /** The most text an answer holds, and the most files that use the refactored code that are compiled again. */
     private static final long MOST_TEXT = 32L << 20;
-    static final int MOST_AROUND = 500;
+    static final int MOST_AROUND = 2000;
 
     /** A file changed: the unit it is (the one it becomes, for a file made), the unit it becomes where it moves, and its
      * text before (null for a file made) and after (null for one deleted or one only moved). */
@@ -84,7 +84,8 @@ final class RefactoredFiles {
         }
     }
 
-    record Wrong(String text, String path, int line) {
+    /** An error: what it says, its file and line, and how that line reads, by which one that only says it in other words is known. */
+    record Wrong(String text, String path, int line, String code) {
     }
 
     /** A file as the answer gives it: its address, where it moves, whether it is made or deleted, the SHA-256 of the text it
@@ -93,6 +94,7 @@ final class RefactoredFiles {
     }
 
     private final Map<Path, Changed> files = new LinkedHashMap<>();
+    private long size;
 
     Collection<Changed> all() {
         return files.values();
@@ -139,14 +141,23 @@ final class RefactoredFiles {
         if (!file.after.equals(change.getCurrentContent(monitor))) {
             throw new Unknown(unit.getElementName() + " is changed twice by it");
         }
-        file.after = change.getPreviewContent(monitor);
+        file.after = holding(change.getPreviewContent(monitor));
+    }
+
+    /** Counts a text that is kept, and gives up once they are more than an answer holds: before the others are worked out. */
+    private String holding(String text) throws Unknown {
+        size += text.length();
+        if (size > MOST_TEXT) {
+            throw new Unknown("It changes more than Wayfarer applies at once");
+        }
+        return text;
     }
 
     Changed of(ICompilationUnit unit) throws JavaModelException, Unknown {
         Path path = pathOf(unit);
         Changed known = files.get(path);
         if (known == null) {
-            files.put(path, known = new Changed(unit, path, unit.getSource()));
+            files.put(path, known = new Changed(unit, path, holding(unit.getSource())));
         }
         if (known.deleted || known.after == null) {
             throw new Unknown(unit.getElementName() + " is changed and deleted by it");
@@ -160,7 +171,7 @@ final class RefactoredFiles {
             throw new Unknown(path.getFileName() + " is already in " + path.getParent());
         }
         Changed made = new Changed(unit.getPrimary(), path, null);
-        made.after = text;
+        made.after = holding(text);
         files.put(path, made);
     }
 
@@ -174,7 +185,7 @@ final class RefactoredFiles {
         Changed file = of(unit.getPrimary());
         file.becomes = to.getCompilationUnit(unit.getElementName());
         file.to = folderOf(to).resolve(unit.getElementName());
-        file.after = inPackage(file.after, to.getElementName(), unit.getJavaProject());
+        file.after = holding(inPackage(file.after, to.getElementName(), unit.getJavaProject()));
     }
 
     private void rename(RenamePackageChange change) throws CoreException, Unknown {
@@ -250,19 +261,14 @@ final class RefactoredFiles {
         return fragment.getElementName().isEmpty() ? folder : folder.resolve(fragment.getElementName().replace('.', '/'));
     }
 
-    List<File> answer() throws Unknown {
+    List<File> answer() {
         List<File> answered = new ArrayList<>();
-        long size = 0;
         for (Changed file : files.values()) {
             boolean isSame = file.after != null && file.after.equals(file.before);
             if (isSame && file.to == null) {
                 continue;
             }
             String text = isSame ? null : file.after;
-            size += text == null ? 0 : text.length();
-            if (size > MOST_TEXT) {
-                throw new Unknown("It changes more than Wayfarer applies at once");
-            }
             answered.add(new File(uri(file.path), file.to == null ? null : uri(file.to), file.unit != null && file.before == null, file.deleted,
                     file.before == null ? null : hash(file.before), text));
         }
@@ -324,12 +330,10 @@ final class RefactoredFiles {
                 }
                 if (file.deleted || file.to != null) {
                     // It is there until the change is made: with nothing in it, its classes are gone.
-                    copies.add(copy(file.unit, "", owner, monitor));
+                    copy(file.unit, "", owner, copies, monitor);
                 }
                 if (!file.deleted) {
-                    ICompilationUnit made = copy(file.to == null ? file.unit : file.becomes, file.after, owner, monitor);
-                    copies.add(made);
-                    after.add(made);
+                    after.add(copy(file.to == null ? file.unit : file.becomes, file.after, owner, copies, monitor));
                     if (file.to != null) {
                         cameFrom.put(file.to, file.path);
                     }
@@ -339,21 +343,42 @@ final class RefactoredFiles {
             List<Wrong> wrong = new ArrayList<>();
             problems(after, owner, ast -> looked.accept(true, ast), monitor).forEach((path, byId) -> byId.forEach((id, now) -> {
                 List<Wrong> was = had.getOrDefault(cameFrom.getOrDefault(path, path), Map.of()).getOrDefault(id, List.of());
-                if (now.size() > was.size()) {
-                    List<String> known = new ArrayList<>(was.stream().map(Wrong::text).toList());
-                    now.stream().filter(problem -> !known.remove(problem.text())).forEach(wrong::add);
-                }
+                // As many as before may still be others: each is one there was only where it says the same, or stands in a line that reads the same.
+                List<Wrong> left = new ArrayList<>(was);
+                List<Wrong> unlike = now.stream().filter(problem -> !removed(left, old -> old.text.equals(problem.text))).toList();
+                unlike.stream().filter(problem -> !removed(left, old -> old.code.equals(problem.code))).forEach(wrong::add);
             }));
             return wrong;
         } finally {
             for (ICompilationUnit copy : copies) {
-                copy.discardWorkingCopy();
+                try {
+                    copy.discardWorkingCopy();
+                } catch (JavaModelException | RuntimeException error) {
+                    // The others are let go all the same.
+                    org.eclipse.jdt.ls.core.internal.JavaLanguageServerPlugin.logException(error);
+                }
             }
         }
     }
 
-    private static ICompilationUnit copy(ICompilationUnit unit, String text, WorkingCopyOwner owner, IProgressMonitor monitor) throws JavaModelException {
-        ICompilationUnit copy = unit.getWorkingCopy(owner, monitor);
+    private static boolean removed(List<Wrong> from, java.util.function.Predicate<Wrong> which) {
+        for (int i = 0; i < from.size(); i++) {
+            if (which.test(from.get(i))) {
+                from.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A unit with another text, noted among the copies to let go before anything of it can fail or be given up. */
+    private static ICompilationUnit copy(ICompilationUnit unit, String text, WorkingCopyOwner owner, List<ICompilationUnit> copies, IProgressMonitor monitor)
+            throws JavaModelException {
+        if (monitor.isCanceled()) {
+            throw new OperationCanceledException();
+        }
+        ICompilationUnit copy = unit.getWorkingCopy(owner, null);
+        copies.add(copy);
         copy.getBuffer().setContents(text);
         copy.makeConsistent(monitor);
         return copy;
@@ -381,15 +406,17 @@ final class RefactoredFiles {
                         throw new OperationCanceledException();
                     }
                     Path path;
+                    String text;
                     try {
                         path = folderOf((IPackageFragment) source.getParent()).resolve(source.getElementName());
-                    } catch (Unknown error) {
+                        text = ast.getProblems().length == 0 ? "" : source.getSource();
+                    } catch (Unknown | JavaModelException error) {
                         return;
                     }
                     for (IProblem problem : ast.getProblems()) {
                         if (problem.isError()) {
                             found.computeIfAbsent(path, file -> new LinkedHashMap<>()).computeIfAbsent(problem.getID(), id -> new ArrayList<>())
-                                    .add(new Wrong(problem.getMessage(), path.toString(), problem.getSourceLineNumber()));
+                                    .add(new Wrong(problem.getMessage(), path.toString(), problem.getSourceLineNumber(), JavaUsages.textAt(text, Math.max(0, problem.getSourceStart()))));
                         }
                     }
                     looked.accept(ast);

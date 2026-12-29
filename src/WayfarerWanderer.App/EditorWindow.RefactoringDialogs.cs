@@ -113,7 +113,8 @@ public sealed partial class EditorWindow
                 StatusText = $"{label}: {problem}";
                 return;
             }
-            RefactoringWork work = new((request, cancel) => PrepareRefactoringAsync(request, subject, file, lifetime, cancel), MakeRefactoring);
+            RefactoringWork work = new((request, cancel) => PrepareRefactoringAsync(request, subject, file, lifetime, cancel),
+                (looked, request, cancel) => MakeRefactoringAsync(looked, given => PrepareRefactoringAsync(request, subject, file, lifetime, given), cancel));
             switch (kind)
             {
                 case JavaRefactorings.ChangeSignature:
@@ -231,8 +232,12 @@ public sealed partial class EditorWindow
                 }
                 string before = one.Created ? string.Empty : files.TextOf(path)?.ToString() ?? string.Empty;
                 string? to = one.To is { } moved ? ServerAddress.PathOf(moved) : null;
+                if ((one.Deleted || to is not null) && LinkOnTheWay(ServerAddress.PathOf(one.Uri)!, root) is { } link)
+                {
+                    return (null, $"{Path.GetFileName(link)} is a link to another place: moving or deleting what is there would change that place");
+                }
                 shown.Add(new(to ?? path, to is null ? Place(path) : $"{Place(path)} → {Place(to)}", one.Created ? "New" : one.Deleted ? "Deleted" : to is not null ? "Moved" : "Changed",
-                    before, one.Deleted ? string.Empty : one.Text ?? before));
+                    before, one.Deleted ? string.Empty : one.Text ?? before) { From = path });
             }
             string At(string path, int line) => line > 0 ? $"{Place(path)}:{line}" : Place(path);
             List<RefactoringNote> notes = [.. (made.Problems ?? []).Select(problem => new RefactoringNote(problem.Text, problem.Path is { } where ? At(where, problem.Line) : null, problem.Severity != "info"))];
@@ -268,6 +273,39 @@ public sealed partial class EditorWindow
         }
     }
 
+    /// <summary>The link that a file under <paramref name="root"/> is or is reached by, below the root; null where there is none. A file moved or deleted by its real place would be taken from where
+    /// the link leads.</summary>
+    private static string? LinkOnTheWay(string path, string root)
+    {
+        for (string? at = path; at is not null && !PathNames.Same(PathNames.Canonical(at), root); at = Path.GetDirectoryName(at))
+        {
+            if (new FileInfo(at).LinkTarget is not null)
+            {
+                return at;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Makes a refactoring that was looked at, where it is worked out again the same: a use written since, in a file that this does not change, is as good a reason to look again as a
+    /// change of one that it does. What it comes to now is given back to be looked at otherwise.</summary>
+    private async Task<(PreparedRefactoring? Changed, string? WhyNot)> MakeRefactoringAsync(PreparedRefactoring looked, Func<CancellationToken, Task<(PreparedRefactoring? Prepared, string? WhyNot)>> again, CancellationToken cancel)
+    {
+        UiThread.Check();
+        // Said first where it is known without asking: which file it is.
+        if (WhyNotMade(looked) is { } known)
+        {
+            return (null, known);
+        }
+        (PreparedRefactoring? now, string? whyNot) = await again(cancel);
+        cancel.ThrowIfCancellationRequested();
+        if (now is null)
+        {
+            return (null, whyNot);
+        }
+        return now.IsAs(looked) ? (null, MakeRefactoring(now)) : (now, null);
+    }
+
     /// <summary>The names that a refactoring takes from where they were, by which files that JDT does not read may know them.</summary>
     private static ChangedNames NamesChanged(JavaRefactoringRequest asked, JavaRefactoringSubject subject)
     {
@@ -291,8 +329,8 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Makes a refactoring that was looked at, as one step of Undo; why not where the folder, the model or a file is no longer what it was worked out for.</summary>
-    private string? MakeRefactoring(PreparedRefactoring prepared)
+    /// <summary>Why a refactoring worked out is not to be made any more: the folder, the model or a file it changes is no longer what it was worked out for. Null while they are.</summary>
+    private string? WhyNotMade(PreparedRefactoring prepared)
     {
         UiThread.Check();
         if (!StillInFolder(prepared.Session, prepared.Generation))
@@ -315,6 +353,16 @@ public sealed partial class EditorWindow
         {
             return $"{stale} Go back and preview it again.";
         }
+        return null;
+    }
+
+    /// <summary>Makes a refactoring as one step of Undo; why not where it cannot be.</summary>
+    private string? MakeRefactoring(PreparedRefactoring prepared)
+    {
+        if (WhyNotMade(prepared) is { } whyNot)
+        {
+            return whyNot;
+        }
         string? shown = SourcePath;
         try
         {
@@ -326,7 +374,7 @@ public sealed partial class EditorWindow
         }
         LeaveNoEmptyPackage(prepared);
         // The file worked in moved: its editor goes with it.
-        if (shown is not null && prepared.Files.FirstOrDefault(one => one.Action == "Moved" && one.Place.StartsWith(PathNames.Route(shown, prepared.Root) + " →", StringComparison.Ordinal)) is { } moved)
+        if (shown is not null && prepared.Files.FirstOrDefault(one => one.Action == "Moved" && PathNames.Same(one.From, PathNames.Canonical(shown))) is { } moved)
         {
             OpenSource(moved.Path);
         }

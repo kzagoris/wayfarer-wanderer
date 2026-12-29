@@ -21,6 +21,7 @@ import org.eclipse.jdt.core.IClasspathEntry;
 import org.eclipse.jdt.core.ICompilationUnit;
 import org.eclipse.jdt.core.IField;
 import org.eclipse.jdt.core.IJavaElement;
+import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.ILocalVariable;
 import org.eclipse.jdt.core.IMember;
 import org.eclipse.jdt.core.IMethod;
@@ -32,8 +33,18 @@ import org.eclipse.jdt.core.ITypeHierarchy;
 import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.core.JavaModelException;
 import org.eclipse.jdt.core.Signature;
+import org.eclipse.jdt.core.dom.ASTParser;
+import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
+import org.eclipse.jdt.core.dom.BodyDeclaration;
+import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.IVariableBinding;
+import org.eclipse.jdt.core.dom.Javadoc;
+import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
+import org.eclipse.jdt.core.dom.VariableDeclaration;
 import org.eclipse.jdt.core.search.IJavaSearchConstants;
+import org.eclipse.jdt.internal.corext.dom.IASTSharedValues;
 import org.eclipse.jdt.internal.corext.refactoring.ParameterInfo;
 import org.eclipse.jdt.internal.corext.refactoring.RefactoringAvailabilityTesterCore;
 import org.eclipse.jdt.internal.corext.refactoring.rename.MethodChecks;
@@ -576,7 +587,7 @@ public final class Refactorings implements IDelegateCommandHandler {
                 throw new Refused("The signature is as it was");
             }
         }, problems, monitor);
-        Set<ICompilationUnit> around = JavaUsages.around(List.of(method, method.getDeclaringType()), IJavaSearchConstants.ALL_OCCURRENCES, problems, monitor);
+        Set<ICompilationUnit> around = JavaUsages.around(List.of(method, method.getDeclaringType()), IJavaSearchConstants.ALL_OCCURRENCES, monitor);
         return checked("Change signature of " + textOf(method), change, around, calls, problems, monitor);
     }
 
@@ -592,7 +603,7 @@ public final class Refactorings implements IDelegateCommandHandler {
             // JDT's comments put "(non-Javadoc)" over the ones the class has.
             processor.setComments(false);
         }, problems, monitor);
-        Set<ICompilationUnit> around = JavaUsages.around(List.of(type), IJavaSearchConstants.REFERENCES, problems, monitor);
+        Set<ICompilationUnit> around = JavaUsages.around(List.of(type), IJavaSearchConstants.REFERENCES, monitor);
         return checked("Extract interface " + asked.name + " from " + type.getElementName(), change, around, null, problems, monitor);
     }
 
@@ -625,7 +636,7 @@ public final class Refactorings implements IDelegateCommandHandler {
             // A stub that returns null compiles and does the wrong thing: another subclass without the method is said instead.
             processor.setCreateMethodStubs(false);
         }, problems, monitor);
-        return checked("Pull members of " + type.getElementName() + " up to " + target.getElementName(), change, hierarchyAround(target, type, members, problems, monitor), null, problems, monitor);
+        return checked("Pull members of " + type.getElementName() + " up to " + target.getElementName(), change, hierarchyAround(target, type, members, monitor), null, problems, monitor);
     }
 
     private static Made pushDown(IType type, Asked asked, List<Problem> problems, IProgressMonitor monitor)
@@ -640,25 +651,28 @@ public final class Refactorings implements IDelegateCommandHandler {
                 }
             }
         }, problems, monitor);
-        return checked("Push members of " + type.getElementName() + " down", change, hierarchyAround(type, type, members, problems, monitor), null, problems, monitor);
+        return checked("Push members of " + type.getElementName() + " down", change, hierarchyAround(type, type, members, monitor), null, problems, monitor);
     }
 
-    private static Set<ICompilationUnit> hierarchyAround(IType top, IType type, IMember[] members, List<Problem> problems, IProgressMonitor monitor) throws CoreException {
+    private static Set<ICompilationUnit> hierarchyAround(IType top, IType type, IMember[] members, IProgressMonitor monitor) throws CoreException, Refused {
         List<IJavaElement> near = new ArrayList<>(List.of(members));
         near.add(type);
         near.add(top);
         Set<ICompilationUnit> around = new LinkedHashSet<>();
         for (IType below : top.newTypeHierarchy(monitor).getAllSubtypes(top)) {
-            if (below.getCompilationUnit() != null && around.size() < RefactoredFiles.MOST_AROUND) {
+            if (around.size() > RefactoredFiles.MOST_AROUND) {
+                throw new Refused("More than " + RefactoredFiles.MOST_AROUND + " classes extend it, too many to compile with the change and see that they stay right");
+            }
+            if (below.getCompilationUnit() != null) {
                 around.add(below.getCompilationUnit().getPrimary());
             }
         }
-        around.addAll(JavaUsages.around(near, IJavaSearchConstants.REFERENCES, problems, monitor));
+        around.addAll(JavaUsages.around(near, IJavaSearchConstants.REFERENCES, monitor));
         return around;
     }
 
     private static Made delete(IMember member, Asked asked, List<Problem> problems, IProgressMonitor monitor) throws CoreException, Refused, RefactoredFiles.Unknown {
-        List<JavaUsages.Usage> usages = JavaUsages.of(member, monitor);
+        List<JavaUsages.Usage> usages = JavaUsages.of(member, problems, monitor);
         RefactoredFiles files = new RefactoredFiles();
         if (member instanceof IType type && isWholeFile(type)) {
             files.delete(type.getCompilationUnit());
@@ -673,7 +687,7 @@ public final class Refactorings implements IDelegateCommandHandler {
             throw new Refused("There is nothing of " + textOf(member) + " to delete");
         }
         JavaUsages.effects(member, problems);
-        Set<ICompilationUnit> around = JavaUsages.around(List.of(member, member.getDeclaringType() == null ? member : member.getDeclaringType()), IJavaSearchConstants.REFERENCES, problems, monitor);
+        Set<ICompilationUnit> around = JavaUsages.around(List.of(member, member.getDeclaringType() == null ? member : member.getDeclaringType()), IJavaSearchConstants.REFERENCES, monitor);
         // What would not compile and names no usage (a class left without a method it has to have) is as good as one.
         for (RefactoredFiles.Wrong wrong : files.broken(around, (after, ast) -> {
         }, monitor)) {
@@ -763,15 +777,55 @@ public final class Refactorings implements IDelegateCommandHandler {
             }
             default -> throw new Refused("Wayfarer does not move anything " + asked.to);
         }
-        Made made = checked(title, change, JavaUsages.around(near, IJavaSearchConstants.REFERENCES, problems, monitor), null, problems, monitor);
-        return "file".equals(asked.to) && asked.name != null && made.files != null ? withoutEmptyComments(made, asked.name) : made;
+        Made made = checked(title, change, JavaUsages.around(near, IJavaSearchConstants.REFERENCES, monitor), null, problems, monitor);
+        return "file".equals(asked.to) && asked.name != null && made.files != null ? withoutEmptyComments(made, asked.name, element.getJavaProject()) : made;
     }
 
-    /** The comments JDT's templates put over the field and the constructor of the outer object say nothing. */
-    private static Made withoutEmptyComments(Made made, String outer) {
-        String empty = "[ \\t]*/\\*\\*[\\s*]*(@param " + java.util.regex.Pattern.quote(outer) + "[\\s*]*)?\\*/\\r?\\n";
+    /** Takes out the comments that JDT's templates put over the field and the constructor of the outer object and that say nothing: those of just these two, and nothing else that looks
+     * like one, as in a text block. */
+    private static Made withoutEmptyComments(Made made, String outer, IJavaProject project) {
         return new Made(made.refused, made.title, made.problems, made.usages, made.files.stream().map(file -> !file.created() || file.text() == null ? file
-                : new RefactoredFiles.File(file.uri(), file.to(), true, file.deleted(), file.before(), file.text().replaceAll(empty, ""))).toList());
+                : new RefactoredFiles.File(file.uri(), file.to(), true, file.deleted(), file.before(), withoutEmptyComments(file.text(), outer, project))).toList());
+    }
+
+    private static String withoutEmptyComments(String text, String outer, IJavaProject project) {
+        ASTParser parser = ASTParser.newParser(IASTSharedValues.SHARED_AST_LEVEL);
+        parser.setSource(text.toCharArray());
+        parser.setProject(project);
+        if (!(((CompilationUnit) parser.createAST(null)).types().stream().findFirst().orElse(null) instanceof AbstractTypeDeclaration type)) {
+            return text;
+        }
+        // JDT names the constructor's parameter by itself: it is the one of the field's type.
+        String of = null;
+        for (Object member : type.bodyDeclarations()) {
+            if (member instanceof FieldDeclaration field && field.fragments().stream().anyMatch(one -> ((VariableDeclaration) one).getName().getIdentifier().equals(outer))) {
+                of = field.getType().toString();
+            }
+        }
+        String left = text;
+        for (Object member : type.bodyDeclarations().reversed()) {
+            String parameter = null;
+            if (member instanceof MethodDeclaration method && method.isConstructor()) {
+                for (Object one : method.parameters()) {
+                    if (one instanceof SingleVariableDeclaration declared && declared.getType().toString().equals(of)) {
+                        parameter = declared.getName().getIdentifier();
+                    }
+                }
+            } else if (member instanceof FieldDeclaration field && field.fragments().stream().anyMatch(one -> ((VariableDeclaration) one).getName().getIdentifier().equals(outer))) {
+                parameter = outer;
+            }
+            Javadoc says = ((BodyDeclaration) member).getJavadoc();
+            if (parameter == null || says == null || !text.substring(says.getStartPosition(), says.getStartPosition() + says.getLength())
+                    .matches("/\\*\\*[\\s*]*(@param\\s+" + java.util.regex.Pattern.quote(parameter) + "[\\s*]*)?\\*/")) {
+                continue;
+            }
+            int end = says.getStartPosition() + says.getLength();
+            while (end < text.length() && Character.isWhitespace(text.charAt(end))) {
+                end++;
+            }
+            left = left.substring(0, says.getStartPosition()) + left.substring(end);
+        }
+        return left;
     }
 
     private static Made movePackage(IPackageFragment fragment, Asked asked, List<Problem> problems, IProgressMonitor monitor) throws CoreException, Refused, RefactoredFiles.Unknown {
@@ -796,7 +850,7 @@ public final class Refactorings implements IDelegateCommandHandler {
             }
         }
         return checked("Move package " + fragment.getElementName() + " to " + asked.name, change,
-                JavaUsages.around(near, IJavaSearchConstants.REFERENCES, problems, monitor), null, problems, monitor);
+                JavaUsages.around(near, IJavaSearchConstants.REFERENCES, monitor), null, problems, monitor);
     }
 
     // ---- What they share ---------------------------------------------------------------------------

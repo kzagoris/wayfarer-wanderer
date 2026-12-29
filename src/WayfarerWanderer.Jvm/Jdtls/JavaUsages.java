@@ -5,8 +5,11 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.ProgressMonitorWrapper;
 import org.eclipse.jdt.core.Flags;
 import org.eclipse.jdt.core.ICompilationUnit;
 import org.eclipse.jdt.core.IField;
@@ -30,7 +33,7 @@ import org.eclipse.jdt.internal.corext.refactoring.rename.MethodChecks;
 
 /** Where an element is used, by JDT's search of the workspace. */
 final class JavaUsages {
-    /** The most usages an answer lists. */
+    /** The most usages an answer lists, and the most of them that are looked at: with more, no list would be read. */
     private static final int MOST = 2000;
 
     /** A usage: its file and line, the line's text or what it is, and which kind (use, comment, unsure, overrides, overridden, error). */
@@ -41,12 +44,22 @@ final class JavaUsages {
     }
 
     /** What still uses a member, but the member itself: its references, and the methods it overrides or is overridden by. */
-    static List<Usage> of(IMember member, IProgressMonitor monitor) throws CoreException, RefactoredFiles.Unknown {
+    static List<Usage> of(IMember member, List<Refactorings.Problem> problems, IProgressMonitor monitor) throws CoreException, RefactoredFiles.Unknown {
         List<Usage> usages = new ArrayList<>();
         ISourceRange own = member.getSourceRange();
-        for (SearchMatch match : search(List.of(member), IJavaSearchConstants.REFERENCES, monitor)) {
+        List<SearchMatch> matches = new ArrayList<>();
+        boolean isWhole = search(List.of(member), IJavaSearchConstants.REFERENCES, match -> {
+            if (matches.size() == MOST) {
+                return false;
+            }
+            return matches.add(match);
+        }, monitor);
+        if (!isWhole) {
+            problems.add(new Refactorings.Problem("warning", "It is used in more than " + MOST + " places: the first of them are listed", null, 0));
+        }
+        for (SearchMatch match : matches) {
             ICompilationUnit unit = unitOf(match);
-            if (unit == null || usages.size() >= MOST) {
+            if (unit == null) {
                 continue;
             }
             int offset = match.getOffset();
@@ -101,24 +114,21 @@ final class JavaUsages {
         }
     }
 
-    /** The files that use any of these, to be compiled again beside those changed. */
-    static Set<ICompilationUnit> around(Collection<? extends IJavaElement> elements, int limitTo, List<Refactorings.Problem> problems, IProgressMonitor monitor) throws CoreException {
+    /** The files that use any of these, to be compiled again beside those changed; refused where they are too many for that, as the code could not be told to be right then. */
+    static Set<ICompilationUnit> around(Collection<? extends IJavaElement> elements, int limitTo, IProgressMonitor monitor) throws CoreException, Refactorings.Refused {
         Set<ICompilationUnit> units = new LinkedHashSet<>();
-        for (SearchMatch match : search(elements, limitTo, monitor)) {
+        boolean isWhole = search(elements, limitTo, match -> {
             ICompilationUnit unit = unitOf(match);
-            if (unit != null) {
-                units.add(unit);
-            }
+            return unit == null || units.contains(unit) || units.size() < RefactoredFiles.MOST_AROUND && units.add(unit);
+        }, monitor);
+        if (!isWhole) {
+            throw new Refactorings.Refused("More than " + RefactoredFiles.MOST_AROUND + " files use it, too many to compile with the change and see that they stay right");
         }
-        if (units.size() <= RefactoredFiles.MOST_AROUND) {
-            return units;
-        }
-        problems.add(new Refactorings.Problem("warning", units.size() + " files use it: Wayfarer compiled the first " + RefactoredFiles.MOST_AROUND
-                + " of them with the change, so build the project after it", null, 0));
-        return new LinkedHashSet<>(List.copyOf(units).subList(0, RefactoredFiles.MOST_AROUND));
+        return units;
     }
 
-    private static List<SearchMatch> search(Collection<? extends IJavaElement> elements, int limitTo, IProgressMonitor monitor) throws CoreException {
+    /** Gives what is found one by one, and stops looking once that is not taken any more; whether all was. */
+    private static boolean search(Collection<? extends IJavaElement> elements, int limitTo, Predicate<SearchMatch> takes, IProgressMonitor monitor) throws CoreException {
         SearchPattern pattern = null;
         for (IJavaElement element : elements) {
             SearchPattern one = SearchPattern.createPattern(element, limitTo, SearchPattern.R_EXACT_MATCH | SearchPattern.R_CASE_SENSITIVE | SearchPattern.R_ERASURE_MATCH);
@@ -126,16 +136,29 @@ final class JavaUsages {
                 pattern = pattern == null ? one : SearchPattern.createOrPattern(pattern, one);
             }
         }
-        List<SearchMatch> matches = new ArrayList<>();
-        if (pattern != null) {
+        if (pattern == null) {
+            return true;
+        }
+        boolean[] full = new boolean[1];
+        IProgressMonitor until = new ProgressMonitorWrapper(monitor) {
+            @Override
+            public boolean isCanceled() {
+                return full[0] || super.isCanceled();
+            }
+        };
+        try {
             new SearchEngine().search(pattern, new SearchParticipant[] {SearchEngine.getDefaultSearchParticipant()}, SearchEngine.createWorkspaceScope(), new SearchRequestor() {
                 @Override
                 public void acceptSearchMatch(SearchMatch match) {
-                    matches.add(match);
+                    full[0] = full[0] || !takes.test(match);
                 }
-            }, monitor);
+            }, until);
+        } catch (OperationCanceledException given) {
+            if (!full[0]) {
+                throw given;
+            }
         }
-        return matches;
+        return !full[0];
     }
 
     private static ICompilationUnit unitOf(SearchMatch match) {
@@ -153,7 +176,7 @@ final class JavaUsages {
         return line;
     }
 
-    private static String textAt(String source, int offset) {
+    static String textAt(String source, int offset) {
         int start = Math.max(source.lastIndexOf('\n', Math.max(0, offset - 1)), source.lastIndexOf('\r', Math.max(0, offset - 1))) + 1;
         int end = start;
         while (end < source.length() && source.charAt(end) != '\n' && source.charAt(end) != '\r') {

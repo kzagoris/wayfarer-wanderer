@@ -746,6 +746,12 @@ public sealed partial class EditorWindow
             WorkspaceContainment.TryCanonicalInside(path, root, out string canonical) && PathNames.Same(canonical, path)
                 ? null
                 : $"'{Path.GetFileName(path)}' now leaves the workspace or goes through a link that does";
+        // An open file is planned by its text here. What the disk has instead, written since it was read, would be lost with neither text showing it.
+        foreach (string path in plan.Modified.Select(one => one.Path).Concat(plan.Deleted.Select(one => one.Path)).Concat(plan.Renamed.Select(one => one.From)))
+        {
+            if (documents.TryGetValue(path, out OpenDocument? known) && known.HoldsText && File.Exists(path) && !IsOnDiskAsRead(known))
+                return $"'{Path.GetFileName(path)}' is not on disk as it was read into the editor: something else changed it. Load it again first.";
+        }
         foreach (PlannedModified modified in plan.Modified)
         {
             if (Containment(modified.Path) is { } outside) return outside;
@@ -818,6 +824,12 @@ public sealed partial class EditorWindow
                 return $"'{Path.GetFileName(renamed.To)}' is gone since the edit was previewed.";
         }
         return null;
+    }
+
+    private static bool IsOnDiskAsRead(OpenDocument document)
+    {
+        try { return FileText.Load(document.Path, document.Encoding)?.Text == document.File.Text; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>Refuses one write whose path no longer stays inside <paramref name="root"/> (a link swapped in

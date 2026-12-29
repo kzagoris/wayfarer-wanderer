@@ -41,9 +41,10 @@ internal sealed class RefactoringCheck(string name, object value, bool chosen) :
     }
 }
 
-/// <summary>What a refactoring's dialog asks of the window: the changes worked out for what was chosen, or why there are none; and those changes made, or why they were not.</summary>
+/// <summary>What a refactoring's dialog asks of the window: the changes worked out for what was chosen, or why there are none; and those changes made, for the same options, or why they
+/// were not, or what they come to by now where that is no longer what was looked at.</summary>
 internal sealed record RefactoringWork(Func<JavaRefactoringRequest, CancellationToken, Task<(PreparedRefactoring? Prepared, string? WhyNot)>> PrepareAsync,
-    Func<PreparedRefactoring, string?> Make);
+    Func<PreparedRefactoring, JavaRefactoringRequest, CancellationToken, Task<(PreparedRefactoring? Changed, string? WhyNot)>> MakeAsync);
 
 /// <summary>The frame of the refactoring dialogs: the refactoring's name in the title bar, the page's title and what to do above its options, and Preview and Cancel below, with why the
 /// options will not do beside them. Preview has the changes worked out and shows them in place of the options (<see cref="RefactoringPreview"/>); Refactor makes them and closes the
@@ -122,13 +123,16 @@ internal abstract class RefactoringDialog : IdeWindow
     {
         ArgumentNullException.ThrowIfNull(prepared);
         body.Child = new RefactoringPreview(prepared, () => GreyNext(Preview?.WhyNot));
-        about.Text = $"{prepared.Title}. {Plural.Of(prepared.Files.Count, "file")} will change.";
+        about.Text = About(prepared);
         NextButton.Content = RefactorWords;
         BackButton.IsVisible = options is not null;
         problem.Text = null;
         Widen(DialogWidths.Workspace);
         GreyNext(Preview!.WhyNot);
     }
+
+    /// <summary>What is said over changes.</summary>
+    protected virtual string About(PreparedRefactoring prepared) => $"{prepared.Title}. {Plural.Of(prepared.Files.Count, "file")} will change.";
 
     private void ShowOptions()
     {
@@ -169,36 +173,26 @@ internal abstract class RefactoringDialog : IdeWindow
         {
             return;
         }
-        if (Preview is { } shown)
+        RefactoringPreview? looked = Preview;
+        if (looked is not null ? looked.WhyNot is not null : Check() is not null)
         {
-            if (shown.WhyNot is not null)
+            if (looked is null)
             {
-                return;
+                Refuse(Check());
             }
-            if (work.Make(shown.Prepared) is { } failed)
-            {
-                problem.Text = failed;
-                return;
-            }
-            Close(true);
-            return;
-        }
-        if (Check() is { } wrong)
-        {
-            Refuse(wrong);
             return;
         }
         running = true;
         problem.Text = null;
         GreyNext(null);
-        // The options are what the changes are worked out for: they stand still until then.
-        body.IsEnabled = false;
+        // The options are what the changes are worked out for, and those are what was looked at: they stand still until then.
+        body.IsEnabled = BackButton.IsEnabled = false;
         BackgroundWork.Begin();
         PreparedRefactoring? prepared;
         string? refused;
         try
         {
-            (prepared, refused) = await work.PrepareAsync(Asked(), closed.Token);
+            (prepared, refused) = looked is null ? await work.PrepareAsync(Asked(), closed.Token) : await work.MakeAsync(looked.Prepared, Asked(), closed.Token);
         }
         catch (OperationCanceledException)
         {
@@ -207,21 +201,27 @@ internal abstract class RefactoringDialog : IdeWindow
         finally
         {
             running = false;
-            body.IsEnabled = true;
+            body.IsEnabled = BackButton.IsEnabled = true;
             BackgroundWork.End();
         }
         if (closed.IsCancellationRequested)
         {
             return;
         }
-        if (prepared is null)
+        if (prepared is not null)
         {
-            // Not a fault of the options to grey the button by: what the server found may be put right in the files.
-            problem.Text = refused;
-            GreyNext(null);
+            Show(prepared);
+            problem.Text = looked is null ? null : "The code changed since, and this is what it comes to now: look at it again";
             return;
         }
-        Show(prepared);
+        if (looked is not null && refused is null)
+        {
+            Close(true);
+            return;
+        }
+        // Not a fault of the options to grey the button by: what the server found may be put right in the files.
+        problem.Text = refused;
+        GreyNext(null);
     }
 
     /// <summary>A list of choices to check, as every list of check rows is (<see cref="CheckRows.List"/>): one stop of Tab, arrows within it, Space checking the chosen row and Enter

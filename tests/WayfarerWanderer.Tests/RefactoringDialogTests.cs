@@ -148,7 +148,7 @@ public sealed class RefactoringDialogTests
             await PreviewAsync(dialog);
             // And once it was looked at.
             File.WriteAllText(other, before + "// someone's\n");
-            Click(dialog.NextButton);
+            await dialog.NextAsync();
             Assert.StartsWith("'Other.java' changed since the edit was previewed.", dialog.Problem, StringComparison.Ordinal);
             Assert.NotNull(dialog.Preview);
             Assert.Equal(Main, window.Editor.Document.Snapshot.ToString());
@@ -157,6 +157,92 @@ public sealed class RefactoringDialogTests
             await running;
         });
     }
+
+    /// <summary>A use written since it was looked at is in a file that the change leaves alone: it is worked out again and shown, not made.</summary>
+    [AvaloniaFact]
+    public async Task AUseWrittenSinceItWasLookedAtIsShownBeforeAnythingIsDeleted()
+    {
+        await WithWindowAsync(new() { ["Main.java"] = Main, ["Other.java"] = Other }, async (window, root) =>
+        {
+            string main = Path.Combine(root, "Main.java"), other = Path.Combine(root, "Other.java");
+            string after = Main.Replace("    int add(int a) { return a; }\n", string.Empty, StringComparison.Ordinal);
+            List<object> usages = [];
+            Server server = new(new() { ["safeDelete"] = """{"id":"=m","kind":"method","name":"add","qualified":"add","text":"add(int): int"}""" },
+                _ => JsonSerializer.SerializeToElement(new { title = "Delete add(int): int", files = new[] { File_(main, Main, after) }, usages }));
+            TestLanguageSession.Install(window, root, responder: server.Answer);
+            Task running = window.RunDialogRefactoringAsync("safeDelete");
+            SafeDeleteDialog dialog = await ShownAsync<SafeDeleteDialog>(window);
+            Assert.Null(dialog.Preview!.AgreeBox);
+            usages.Add(new { path = other, line = 2, text = "return main.add(2);", kind = "use" });
+            await dialog.NextAsync();
+            Assert.Equal("The code changed since, and this is what it comes to now: look at it again", dialog.Problem);
+            Assert.Equal(Main, window.Editor.Document.Snapshot.ToString());
+            Assert.Equal("Other.java:2", Assert.Single(dialog.Preview!.Prepared.Notes).Place);
+            Assert.False(dialog.NextButton.IsEnabled);
+            dialog.Preview.AgreeBox!.IsChecked = true;
+            await dialog.NextAsync();
+            await running;
+            Assert.Equal(after, window.Editor.Document.Snapshot.ToString());
+        });
+    }
+
+    /// <summary>What is on disk is not what the editor read, and no sign of it is there but the text itself.</summary>
+    [AvaloniaFact]
+    public async Task AFileChangedOnDiskUnderItsOpenTextIsNeitherDeletedNorWritten()
+    {
+        await WithWindowAsync(new() { ["Main.java"] = Main }, async (window, root) =>
+        {
+            string main = Path.Combine(root, "Main.java");
+            const string others = "class Main { /* someone's */ }\n";
+            bool deletes = true;
+            Server server = new(new() { ["changeSignature"] = Subject }, _ => deletes
+                ? JsonSerializer.SerializeToElement(new { title = "Delete", files = new[] { new { uri = Uri_(main), before = RefactoredFiles.HashOf(Main), deleted = true } } })
+                : Result("Change signature", [File_(main, Main, Main + "// main\n")]));
+            TestLanguageSession.Install(window, root, responder: server.Answer);
+            Task running = window.RunDialogRefactoringAsync("changeSignature");
+            ChangeSignatureDialog dialog = await ShownAsync<ChangeSignatureDialog>(window);
+            foreach (bool each in (bool[])[true, false])
+            {
+                deletes = each;
+                await PreviewAsync(dialog);
+                DateTime at = File.GetLastWriteTimeUtc(main);
+                File.WriteAllText(main, others);
+                File.SetLastWriteTimeUtc(main, at);
+                await dialog.NextAsync();
+                Assert.StartsWith("'Main.java' is not on disk as it was read into the editor", dialog.Problem, StringComparison.Ordinal);
+                Assert.Equal(others, File.ReadAllText(main));
+                File.WriteAllText(main, Main);
+                File.SetLastWriteTimeUtc(main, at);
+                Click(dialog.BackButton);
+            }
+            dialog.Close(false);
+            await running;
+        });
+    }
+
+    [AvaloniaFact(Skip = "Making a link needs a right that Windows does not give everyone", SkipWhen = nameof(IsWindows))]
+    public async Task ALinkIsNotMovedAsWhatItLeadsTo()
+    {
+        await WithWindowAsync(new() { ["a/Main.java"] = "package a;\n\nclass Main { }\n", ["kept/important.txt"] = "kept\n" }, async (window, root) =>
+        {
+            string link = Path.Combine(root, "a", "config.txt"), kept = Path.Combine(root, "kept", "important.txt");
+            File.CreateSymbolicLink(link, kept);
+            Server server = new(new() { ["move"] = """{"id":"=a","kind":"package","name":"a","text":"a","ways":[{"id":"package","text":"To another name","name":"a"}]}""" },
+                _ => JsonSerializer.SerializeToElement(new { title = "Move package a to b", files = new[] { new { uri = Uri_(link), to = Uri_(Path.Combine(root, "b", "config.txt")) } } }));
+            TestLanguageSession.Install(window, root, responder: server.Answer);
+            Task running = window.RunDialogRefactoringAsync("move");
+            MoveDialog dialog = await ShownAsync<MoveDialog>(window);
+            Type(dialog.NameBox, "b");
+            await dialog.NextAsync();
+            Assert.Null(dialog.Preview);
+            Assert.StartsWith("config.txt is a link to another place", dialog.Problem, StringComparison.Ordinal);
+            Assert.Equal("kept\n", File.ReadAllText(kept));
+            dialog.Close(false);
+            await running;
+        });
+    }
+
+    public static bool IsWindows => OperatingSystem.IsWindows();
 
     [AvaloniaFact]
     public async Task AFileOutsideTheFolderAndARefusalOfTheServersChangeNothing()

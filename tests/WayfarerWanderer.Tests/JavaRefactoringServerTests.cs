@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
@@ -33,6 +34,9 @@ public sealed class JavaRefactoringProject : IAsyncLifetime
         ["face/Service.java"] = "package face;\n\nimport java.io.IOException;\nimport java.util.List;\n\npublic class Service<T extends Comparable<T>> {\n    /** Adds. */\n    public List<T> add(T item) throws IOException { return null; }\n    public void stop() { }\n    void own() { }\n}\n",
         ["face/Client.java"] = "package face;\n\nclass Client {\n    Service<String> service = new Service<>();\n    void go(Service<String> other) throws Exception { service.add(\"x\"); other.add(\"y\"); }\n}\n",
         ["over/Over.java"] = "package over;\n\nclass Over {\n    void f(long x) { }\n    void g(int x) { }\n    static int i;\n    static int n() { return i++; }\n    void swap(int a, int b) { }\n    void calls() { g(1); f(2); swap(n(), n()); Runnable r = () -> g(3); }\n}\n",
+        ["over/Takes.java"] = "package over;\n\nclass Takes {\n    static void take(String s) { }\n    static void take(Object o) { }\n    String value() { return \"x\"; }\n    void both(int a, int b) { }\n    void go() {\n        take(value());\n        int i = 0;\n        both(i++, i);\n        both(i, 5);\n    }\n}\n",
+        ["over/Base.java"] = "package over;\n\nclass Base {\n    Base() { }\n}\n\nclass Low extends Base {\n    Low() { }\n}\n",
+        ["blocks/Blocks.java"] = "package blocks;\n\npublic class Blocks {\n    int n = 1;\n\n    class Inner {\n        String s = \"\"\"\n            a\n            /** */\n            b\n            \"\"\";\n\n        int m() { return n; }\n    }\n}\n",
         ["window/Main.java"] = "package window;\n\nclass Main {\n    int add(int a) { return a; }\n    int run() { return add(1); }\n}\n",
         ["window/Calls.java"] = "package window;\n\nclass Calls {\n    int use(Main main) { return main.add(2); }\n}\n",
     };
@@ -122,7 +126,28 @@ public sealed class JavaRefactoringServerTests(JavaRefactoringProject project) :
         JavaRefactoringResult swapped = await JavaRefactorings.ChangeAsync(project.Java,
             at with { Name = "swap", ReturnType = "void", Visibility = "package-private", Parameters = [new(1, "int", "b"), new(0, "int", "a")] }, await MarkAsync(), Cancel);
         Assert.Null(swapped.Refused);
-        Assert.Contains(swapped.Problems!, problem => problem.Text.Contains("another order", StringComparison.Ordinal) && problem.Line == 9);
+        Assert.Contains(swapped.Problems!, problem => problem.Text.Contains("will do it after", StringComparison.Ordinal) && problem.Line == 9);
+    }
+
+    /// <summary>Each compiles, and does something else than it did: the person is told where.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task WhatTheNewSignatureMakesTheCodeAroundDoOtherwiseIsSaid()
+    {
+        (JavaRefactoringRequest at, _) = await SubjectAsync(JavaRefactorings.ChangeSignature, "over/Takes.java", "String |value");
+        JavaRefactoringResult made = await JavaRefactorings.ChangeAsync(project.Java, at with { Name = "value", ReturnType = "Object", Visibility = "package-private", Parameters = [] }, await MarkAsync(), Cancel);
+        Assert.Null(made.Refused);
+        JavaRefactoringProblem said = Assert.Single(made.Problems!);
+        Assert.Equal(("This runs take(String), and will run take(Object): it fits the new type", 9), (said.Text, said.Line));
+
+        // Only one of the two does something, and the other reads what that changes.
+        (at, _) = await SubjectAsync(JavaRefactorings.ChangeSignature, "over/Takes.java", "void |both");
+        made = await JavaRefactorings.ChangeAsync(project.Java, at with { Name = "both", ReturnType = "void", Visibility = "package-private", Parameters = [new(1, "int", "b"), new(0, "int", "a")] }, await MarkAsync(), Cancel);
+        Assert.Null(made.Refused);
+        Assert.Equal(11, Assert.Single(made.Problems!).Line);
+
+        // The call of a superclass's constructor that goes without saying is written.
+        (at, _) = await SubjectAsync(JavaRefactorings.ChangeSignature, "over/Base.java", "    |Base()");
+        Assert.Contains("super(3)", (await CompiledAsync(at with { Name = "Base", Visibility = "package-private", Parameters = [new(-1, "int", "a", "3")] }))["over/Base.java"], StringComparison.Ordinal);
     }
 
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
@@ -157,6 +182,11 @@ public sealed class JavaRefactoringServerTests(JavaRefactoringProject project) :
         Assert.NotNull(Way(subject, "file"));
         after = await CompiledAsync(at with { To = "file" });
         Assert.Contains("class Part", after["move/Part.java"], StringComparison.Ordinal);
+
+        // What JDT writes over the outer object says nothing and goes; what only looks like it in a text stays.
+        (at, _) = await SubjectAsync(JavaRefactorings.Move, "blocks/Blocks.java", "class |Inner");
+        string inner = (await CompiledAsync(at with { To = "file", Name = "outer" }))["blocks/Inner.java"];
+        Assert.True(Regex.IsMatch(inner, "\\n(\\s*)a\\n\\1/\\*\\* \\*/\\n\\1b\\n") && inner.Split("/**").Length == 2, inner);
 
         at = new(JavaRefactorings.Move, new Uri(project.PathOf("move")).AbsoluteUri, -1);
         subject = await JavaRefactorings.DescribeAsync(project.Java, at, await MarkAsync(), Cancel);

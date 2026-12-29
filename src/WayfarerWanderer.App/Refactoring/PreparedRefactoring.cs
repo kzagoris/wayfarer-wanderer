@@ -5,6 +5,9 @@ namespace WayfarerWanderer.App.Refactoring;
 /// <summary>A file as a refactoring makes it, for the person to look at: where it is and what becomes of it, its text before and after.</summary>
 internal sealed record RefactoredFileShown(string Path, string Place, string Action, string Before, string After)
 {
+    /// <summary>Where it is now, whose <see cref="Path"/> is where it goes for one moved.</summary>
+    public string From { get; init; } = Path;
+
     public bool IsNew => Action == "New";
 
     public bool IsDeleted => Action == "Deleted";
@@ -24,6 +27,9 @@ internal sealed class PreparedRefactoring
     public required IReadOnlyList<RefactoringNote> Notes { get; init; }
 
     public string? Agree { get; init; }
+
+    /// <summary>Whether it comes to the same as <paramref name="other"/>, down to each text and each thing to be known.</summary>
+    public bool IsAs(PreparedRefactoring other) => Title == other.Title && Agree == other.Agree && Files.SequenceEqual(other.Files) && Notes.SequenceEqual(other.Notes);
 
     internal required WorkspaceEditPlan Plan { get; init; }
 
