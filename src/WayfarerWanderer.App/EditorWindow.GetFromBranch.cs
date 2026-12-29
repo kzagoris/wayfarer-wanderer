@@ -18,7 +18,7 @@ public sealed partial class EditorWindow
     public ConfirmDialog? GetFromQuestion { get; private set; }
 
     private void AddGetFromBranch() =>
-        Actions.Registry.Add(new IdeAction(AppActions.GetFromBranch, "Get from Branch or Tag…", "Git", c => IdeErrors.Observe(ShowGetFromBranchAsync(HistoryTarget(c, fileOnly: true)!)))
+        Actions.Registry.Add(new IdeAction(AppActions.GetFromBranch, "Get from Branch or Tag…", "Git", c => ObserveGit(ShowGetFromBranchAsync(HistoryTarget(c, fileOnly: true)!)))
         {
             WhyNot = c => WhyNotHistory(HistoryTarget(c, fileOnly: true), InExplorer(c), fileOnly: true, tracked: false),
             Words = ["Branch", "Tag", "Version", "Revision"],
@@ -45,7 +45,7 @@ public sealed partial class EditorWindow
         {
             if (chosen is not null)
             {
-                IdeErrors.Observe(GetFromAsync(chosen.Ref.FullName, chosen.Name, [(path, path)]));
+                ObserveGit(GetFromAsync(chosen.Ref.FullName, chosen.Name, [(path, path)]));
             }
         });
         return popup;
@@ -87,47 +87,56 @@ public sealed partial class EditorWindow
         List<string> deletes = [];
         // The files git itself says the commit has none of (added since, tracked or not), which alone may go to the Trash.
         HashSet<string>? absent = null;
-        foreach ((string path, string named) in files)
+        string reading = string.Empty;
+        try
         {
-            string then = named;
-            if (new FileInfo(path).LinkTarget is not null)
+            foreach ((string path, string named) in files)
             {
-                return Told(false, $"{Path.GetFileName(path)} is a symbolic link here: Get from Branch takes a text file's version alone");
-            }
-            // A file renamed since the last commit is found in the version under the name that commit has it by, before its
-            // new name, where a file of the version may be another file. A name given for the version is tried first.
-            string? origin = vcs.Origin(PathNames.Canonical(path)) is { } before && !PathNames.Same(before, path) ? before : null;
-            FileVersion? was = null;
-            if (origin is not null && PathNames.Same(Path.GetFullPath(then, repository.Root), path) && await vcs.VersionAsync(at.Hash, origin, path) is { } old)
-            {
-                (was, then) = (old, origin);
-            }
-            was ??= await vcs.VersionAsync(at.Hash, then, path);
-            if (was is null && origin is not null && !PathNames.Same(origin, then))
-            {
-                (was, then) = (await vcs.VersionAsync(at.Hash, origin, path), origin);
-            }
-            if (was is not null && await vcs.IsLinkAtAsync(at.Hash, then))
-            {
-                return Told(false, $"{Path.GetFileName(path)} is a symbolic link in {version}: Get from Branch takes a text file's version alone");
-            }
-            if (was is { Stored: null })
-            {
-                return Told(false, $"{Path.GetFileName(path)} is binary in {version}: Get from Branch takes a text file's version alone");
-            }
-            if (was?.Stored is { } stored)
-            {
-                writes.Add((path, stored));
-            }
-            else if (File.Exists(path))
-            {
-                absent ??= [.. (await vcs.ChangesSinceAsync(new WorkingTreeComparison(version, at.Hash))).Where(c => c.Kind is ChangeKind.Added).Select(c => c.Path)];
-                if (!absent.Contains(path, PathNames.Comparer))
+                string then = named;
+                reading = path;
+                if (new FileInfo(path).LinkTarget is not null)
                 {
-                    return Told(false, $"Git could not read {Path.GetFileName(path)} in {version}, nor say it has none: nothing was changed");
+                    return Told(false, $"{Path.GetFileName(path)} is a symbolic link here: Get from Branch takes a text file's version alone");
                 }
-                deletes.Add(path);
+                // A file renamed since the last commit is found in the version under the name that commit has it by, before its
+                // new name, where a file of the version may be another file. A name given for the version is tried first.
+                string? origin = vcs.Origin(PathNames.Canonical(path)) is { } before && !PathNames.Same(before, path) ? before : null;
+                FileVersion? was = null;
+                if (origin is not null && PathNames.Same(Path.GetFullPath(then, repository.Root), path) && await vcs.VersionAsync(at.Hash, origin, path) is { } old)
+                {
+                    (was, then) = (old, origin);
+                }
+                was ??= await vcs.VersionAsync(at.Hash, then, path);
+                if (was is null && origin is not null && !PathNames.Same(origin, then))
+                {
+                    (was, then) = (await vcs.VersionAsync(at.Hash, origin, path), origin);
+                }
+                if (was is not null && await vcs.IsLinkAtAsync(at.Hash, then))
+                {
+                    return Told(false, $"{Path.GetFileName(path)} is a symbolic link in {version}: Get from Branch takes a text file's version alone");
+                }
+                if (was is { Stored: null })
+                {
+                    return Told(false, $"{Path.GetFileName(path)} is binary in {version}: Get from Branch takes a text file's version alone");
+                }
+                if (was?.Stored is { } stored)
+                {
+                    writes.Add((path, stored));
+                }
+                else if (File.Exists(path))
+                {
+                    absent ??= [.. (await vcs.ChangesSinceAsync(new WorkingTreeComparison(version, at.Hash))).Where(c => c.Kind is ChangeKind.Added).Select(c => c.Path)];
+                    if (!absent.Contains(path, PathNames.Comparer))
+                    {
+                        return Told(false, $"Git could not read {Path.GetFileName(path)} in {version}, nor say it has none: nothing was changed");
+                    }
+                    deletes.Add(path);
+                }
             }
+        }
+        catch (GitUnreadException unread)
+        {
+            return Told(false, $"Git could not read {Path.GetFileName(reading)} in {version}: {unread.Message}. Nothing was changed");
         }
         string what = NamesListed(files.Select(f => Path.GetFileName(f.Path)));
         string lost = deletes.Count == 0 ? string.Empty : $" {NamesListed(deletes.Select(Path.GetFileName).OfType<string>())} {(deletes.Count == 1 ? "is" : "are")} not in {version} and {(deletes.Count == 1 ? "goes" : "go")} to the Trash.";
@@ -167,7 +176,7 @@ public sealed partial class EditorWindow
                 return Told(false, $"{what} did not take {version}'s version: {refused.Message}");
             }
         }
-        if (deletes.Count > 0 && await TrashForGitAsync("Get from Branch", deletes) is [var why, ..])
+        if (deletes.Count > 0 && await TrashForGitAsync("Get from Branch", deletes) is { Left: [var why, ..] })
         {
             vcs.ReloadOpenFiles();
             return Told(false, $"{what} did not take {version}'s version: {why}");

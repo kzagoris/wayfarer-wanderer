@@ -21,6 +21,9 @@ public sealed class CommandHistory
     /// <summary>The most commands kept, the oldest going first.</summary>
     public const int Limit = 10;
 
+    /// <summary>The most bytes the commands' own parts (<see cref="IPart"/>) keep together, the oldest commands going first.</summary>
+    public const long MostKept = 96L * 1024 * 1024;
+
     private readonly List<Command> done = [];
     private readonly List<Command> undone = [];
     private Recording? making;
@@ -107,6 +110,14 @@ public sealed class CommandHistory
         return latest.PassedOver is { } why ? (latest, why) : null;
     }
 
+    /// <summary>The latest command where it is one with a part of its own (a rollback), which Undo reaches where no editor
+    /// has the keys; null where it is any other.</summary>
+    public Command? LatestOwn(bool redo) => (redo ? undone : done) is [.., { Own: not null } latest] ? latest : null;
+
+    /// <summary>Keeps a command just made that puts itself back: made now, so what the open files took from disk as it ran
+    /// counts as older.</summary>
+    public void Keep(string name, IPart own) => Keep(new Command(name, Stopwatch.GetTimestamp(), [], []) { Own = own });
+
     /// <summary>Notes that the person declined a command's Undo or Redo in a file's editor, so that editor's Undo and
     /// Redo take its file's own steps over it until it is put from elsewhere or a newer command comes.</summary>
     public static void Decline(Command command, OpenDocument document) => command.DeclinedIn.Add(document.Path);
@@ -167,7 +178,8 @@ public sealed class CommandHistory
     /// <summary>Whether a command changed a file's text: the document itself where it was open, else its path (the
     /// file reopened in a new tab is still the file it left).</summary>
     public static bool Changed(Command command, OpenDocument document) =>
-        command.Texts.Any(t => ReferenceEquals(t.Document, document) || PathNames.Same(t.Path, document.Path));
+        command.Texts.Any(t => ReferenceEquals(t.Document, document) || PathNames.Same(t.Path, document.Path))
+        || command.Own?.Paths.Contains(document.Path, PathNames.Comparer) == true;
 
     /// <summary>Takes a command back (or makes it again, given true): its texts put to what they were (or are again),
     /// its moves moved back (or again), each applied by the window (<paramref name="applyTexts"/>,
@@ -196,6 +208,11 @@ public sealed class CommandHistory
         bool movesApplied = false;
         try
         {
+            // Put whole or not at all by itself; a folder left meanwhile has it put, and no history to land on.
+            if (command.Own is { } own && await own.PutAsync(redo) is { } failedOwn)
+            {
+                return failedOwn;
+            }
             if (await applyMoves(command.Moves, redo) is { } failedMove)
             {
                 return failedMove;
@@ -271,7 +288,7 @@ public sealed class CommandHistory
     private void Keep(Command command)
     {
         done.Add(command);
-        while (done.Count > Limit)
+        while (done.Count > Limit || (done.Count > 1 && done.Sum(c => c.Own?.Size ?? 0) > MostKept))
         {
             done.RemoveAt(0);
         }
@@ -299,6 +316,9 @@ public sealed class CommandHistory
         internal List<TextPart> Texts { get; }
 
         internal List<MovePart> Moves { get; }
+
+        /// <summary>What it changed that is neither a text nor a move, which puts itself back; null for most.</summary>
+        internal IPart? Own { get; init; }
 
         /// <summary>The paths of the files whose editors declined it, which pass it over.</summary>
         internal HashSet<string> DeclinedIn { get; } = new(PathNames.Comparer);
@@ -356,6 +376,19 @@ public sealed class CommandHistory
         /// is its own and moves it with the whole command; null where the file was written closed. Updated where a
         /// put had to make a new step in its place.</summary>
         internal object? Step { get; set; }
+    }
+
+    /// <summary>What a command changed that only it knows how to put back (a rollback's files, git's index and the Trash).</summary>
+    public interface IPart
+    {
+        /// <summary>The files it changed.</summary>
+        IReadOnlyList<string> Paths { get; }
+
+        /// <summary>How many bytes it keeps for that.</summary>
+        long Size { get; }
+
+        /// <summary>Puts it back (or again, given true), whole: null once done, else why not, everything as it was.</summary>
+        Task<string?> PutAsync(bool redo);
     }
 
     /// <summary>One file or folder a command moved, from where it was to where it stands.</summary>

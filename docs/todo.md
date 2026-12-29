@@ -464,6 +464,18 @@ JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Re
   A package or class reached through a symbolic link is not moved or deleted.
 - **Not in the agents' `refactor` tool.** The six are the person's, through their dialogs.
 
+## Git's safer questions: what was left out (2026-12-29)
+
+- **Undo of a Rollback keeps what it took in memory** (`Shell/Vcs/KeptRollback.cs`): 32 MB of files a rollback, 96 MB in
+  all, gone as the folder or the window closes. Over that, and for a submodule's checkout, the question says it cannot be
+  undone. Undo is whole or not at all: one file changed since refuses it for every file.
+- **Abort Merge does not mention Local History.** Upstream has it read the files first (`LookBeforeAsync`) and says whether
+  it holds each; Wayfarer's Local History has no such look, so the question says that this cannot be undone.
+- **Staging has no Undo here**, so upstream's refusal to stage where the index does not read (`IndexChangedAsync`) has
+  nothing to guard; `VcsController.IndexEntriesAsync` throws where git could not say, for when it comes.
+- **Changes held back from a commit** (upstream's Held Back) do not exist here, nor their guard against a last commit that
+  does not read.
+
 ## Cross-file Undo: upstream CommandHistory's remaining fidelity
 
 **Status:** left out of the v0.5.3 port (2026-12-11); Wayfarer's `Shell/Editors/CommandHistory` records Replace in
@@ -762,9 +774,12 @@ most; Stop All ends them all. The workspace's one operation is still the ordinar
 - **A merge's unsaved result goes with its window** (`Shell/Vcs/MergeWindow.cs`): the merge window asks only when it is
   closed itself. Wayfarer quitting or restarting to update over it drops what was merged so far, as the question before
   closing covers open files alone; the conflict stays in Git, to be merged again.
-- **The system's shutdown, or its request to end (SIGTERM), asks nothing about unsaved files** (`SaveForShutdown`): it waits for no answer. What autosave
-  may write is saved, and a file it may not (read-only, changed or gone on disk, in an untrusted folder) is lost, named
-  in the log.
+- **Text typed and never saved is offered at the next start** (`EditorWindow.UnsavedText.cs`, `Shell/Editors/UnsavedTexts.cs`,
+  2026-12-29): after a crash, a kill, a power cut or the system's shutdown, which asks nothing, saves what autosave may
+  write and keeps the rest. Not kept: files open with no folder open, a text over 20 MB, a merge window's result (above),
+  and what was typed in the last 0.4 s (up to 5 s in a text over 256K characters; five times that while typing never
+  pauses). For a file that is gone only Compare and Copy Text are offered, as making it again was judged the person's to
+  do. Upstream keeps these texts among a file's Local History versions, where they stay after Hide; here Hide deletes them.
 - **Closing a modified tab saves it without asking** (`EditorWindow.Tabs.cs:186`, `CloseTab`): it does not discard
   the changes — it saves through the normal save path and keeps the tab open if that fails — but offers no
   Save / Don't Save / Cancel choice.

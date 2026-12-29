@@ -53,11 +53,27 @@ public sealed partial class EditorWindow
         set => statusText.Text = value;
     }
 
+    /// <summary>Observes an action that asks git first: what git could not say refuses it, in the status line.</summary>
+    private void ObserveGit(Task asked) => IdeErrors.Observe(ToldAsync(asked));
+
+    private async Task ToldAsync(Task asked)
+    {
+        try
+        {
+            await asked;
+        }
+        catch (GitUnreadException unread)
+        {
+            ActionWork.Tell(false, unread.Message);
+            StatusText = unread.Message;
+        }
+    }
+
     /// <summary>The status line along the window's foot (<see cref="StatusBar"/>): what was said last, the branch, which
     /// opens the branches, and the shown file's widgets.</summary>
     private Control StatusLine()
     {
-        branchButton.Click += (_, _) => IdeErrors.Observe(ShowBranchPopupAsync());
+        branchButton.Click += (_, _) => ObserveGit(ShowBranchPopupAsync());
         statusText.Classes.Add(StyleClasses.Status);
         return StatusBar();
     }
@@ -107,6 +123,7 @@ public sealed partial class EditorWindow
         Vcs.SaveFirst = SaveAllFirstAsync;
         Vcs.WhyNotRemoveElsewhere = WhyNotRemoveWorktree;
         Vcs.MoveToTrash = TrashForGitAsync;
+        Vcs.RolledBack += (_, kept) => Commands.Keep(kept.Name, kept);
         Vcs.ChooseRemote = ChooseRemoteAsync;
         Vcs.AskGit = AskGitAsync;
         Vcs.Work = Actions.Registry.Work;
@@ -158,15 +175,17 @@ public sealed partial class EditorWindow
         CommitView view = commitView = new CommitView(Vcs);
         view.OpenRequested += (_, path) => OpenFromExplorer(path);
         view.ActionRequested += (_, action) => Actions.TryExecute(action);
-        view.DiffRequested += (_, path) => IdeErrors.Observe(ShowDiffAsync(path));
-        view.RollbackRequested += (_, changes) => IdeErrors.Observe(RollbackAsync(changes));
+        view.DiffRequested += (_, path) => ObserveGit(ShowDiffAsync(path));
+        view.RollbackRequested += (_, changes) => ObserveGit(RollbackAsync(changes));
         view.RollbackRefused += (_, why) => StatusText = why;
         view.DeleteRequested += (_, path) => IdeErrors.Observe(DeleteAsync(path));
-        view.IgnoreRequested += (_, path) => IdeErrors.Observe(IgnoreAsync(path));
+        view.IgnoreRequested += (_, path) => ObserveGit(IgnoreAsync(path));
         view.ResolveRequested += (_, _) => ShowConflicts();
-        view.MergeRequested += (_, path) => IdeErrors.Observe(MergeAsync(path));
-        view.ReopenRequested += (_, path) => IdeErrors.Observe(ReopenConflictAsync(path));
-        view.StageRequested += (_, asked) => IdeErrors.Observe(StageFilesAsync(asked.Changes, asked.Stage));
+        // Fetched by now: the Push dialog, which lists what the remote has and offers Update and Push.
+        view.PushRefusedAsBehind += (_, why) => ObserveGit(ShowPushAsync(null, elsewhere: false, why));
+        view.MergeRequested += (_, path) => ObserveGit(MergeAsync(path));
+        view.ReopenRequested += (_, path) => ObserveGit(ReopenConflictAsync(path));
+        view.StageRequested += (_, asked) => ObserveGit(StageFilesAsync(asked.Changes, asked.Stage));
         view.Confirm = (title, text, yes) => new ConfirmDialog(title, text, yes).ShowDialog<bool>(this);
         view.Committed += (_, made) => Session?.CommitMessages.Committed(made.Repository, made.Message);
         return view;
@@ -176,43 +195,43 @@ public sealed partial class EditorWindow
     private GitView MakeGit()
     {
         GitView view = gitView = new GitView(Vcs);
-        view.DiffRequested += (_, chosen) => IdeErrors.Observe(ShowCommitDiffAsync(chosen.Commit, chosen.File));
-        view.CompareRequested += (_, chosen) => IdeErrors.Observe(CompareWithAsync(chosen.Local, chosen.Commit.Hash, chosen.Commit.Short, chosen.File.Path));
-        view.WorkingTreeDiffRequested += (_, chosen) => IdeErrors.Observe(CompareWithWorkingTreeAsync(chosen.Compared, chosen.File));
+        view.DiffRequested += (_, chosen) => ObserveGit(ShowCommitDiffAsync(chosen.Commit, chosen.File));
+        view.CompareRequested += (_, chosen) => ObserveGit(CompareWithAsync(chosen.Local, chosen.Commit.Hash, chosen.Commit.Short, chosen.File.Path));
+        view.WorkingTreeDiffRequested += (_, chosen) => ObserveGit(CompareWithWorkingTreeAsync(chosen.Compared, chosen.File));
         view.OpenRequested += (_, path) => OpenFromExplorer(path);
         view.ActionRequested += (_, action) => Actions.TryExecute(action);
         view.NewBranchRequested += (_, commit) =>
             Ask(ClosingAsking(new NamePopup($"New Branch from {commit.Short}", string.Empty, async name => (await NewBranchAtAsync(name, commit))?.Problem)));
-        view.ResetRequested += (_, reset) => IdeErrors.Observe(ResetToAsync(reset));
-        view.CheckoutRequested += (_, commit) => IdeErrors.Observe(CheckoutRevisionAsync(commit));
-        view.CherryPickRequested += (_, commit) => IdeErrors.Observe(CherryPickAsync(commit));
-        view.RevertRequested += (_, commit) => IdeErrors.Observe(RevertCommitAsync(commit));
-        view.NewTagRequested += (_, commit) => IdeErrors.Observe(ShowNewTagAsync(commit.Hash));
-        view.InteractiveRebaseRequested += (_, commit) => IdeErrors.Observe(InteractiveRebaseAsync(commit));
-        view.StashDiffRequested += (_, asked) => IdeErrors.Observe(ShowStashDiffAsync(asked.Stash, asked.File));
+        view.ResetRequested += (_, reset) => ObserveGit(ResetToAsync(reset));
+        view.CheckoutRequested += (_, commit) => ObserveGit(CheckoutRevisionAsync(commit));
+        view.CherryPickRequested += (_, commit) => ObserveGit(CherryPickAsync(commit));
+        view.RevertRequested += (_, commit) => ObserveGit(RevertCommitAsync(commit));
+        view.NewTagRequested += (_, commit) => ObserveGit(ShowNewTagAsync(commit.Hash));
+        view.InteractiveRebaseRequested += (_, commit) => ObserveGit(InteractiveRebaseAsync(commit));
+        view.StashDiffRequested += (_, asked) => ObserveGit(ShowStashDiffAsync(asked.Stash, asked.File));
         view.DropStash = AskDropStashAsync;
-        view.GetFromRequested += (_, chosen) => IdeErrors.Observe(GetFromAsync(chosen.Compared.Revision, chosen.Compared.Name, [(chosen.File.Path, chosen.File.From ?? chosen.File.Path)]));
+        view.GetFromRequested += (_, chosen) => ObserveGit(GetFromAsync(chosen.Compared.Revision, chosen.Compared.Name, [(chosen.File.Path, chosen.File.From ?? chosen.File.Path)]));
         if (view.Log.Branches is { } branches)
         {
-            branches.NewWorktreeRequested += (_, from) => IdeErrors.Observe(ShowNewWorktreeAsync(from));
+            branches.NewWorktreeRequested += (_, from) => ObserveGit(ShowNewWorktreeAsync(from));
             branches.OpenWorktreeRequested += (_, asked) => OpenWorktree(asked.Worktree.Folder, asked.NewWindow);
-            branches.RemoveWorktreeRequested += (_, worktree) => IdeErrors.Observe(RemoveWorktreeAsync(worktree));
+            branches.RemoveWorktreeRequested += (_, worktree) => ObserveGit(RemoveWorktreeAsync(worktree));
             branches.WhyNotRemoveWorktree = WhyNotRemoveWorktree;
             branches.NewBranchRequested += (_, from) =>
                 Ask(ClosingAsking(new NamePopup($"New Branch from {from.Name}", from.Kind == RefKind.Remote ? from.Name[(from.Name.IndexOf('/') + 1)..] : string.Empty,
                     async name => (await NewBranchFromAsync(name, from))?.Problem)));
-            branches.CheckoutRequested += (_, asked) => IdeErrors.Observe(CheckoutAsync(asked.Branch, asked.All));
-            branches.MergeRequested += (_, branch) => IdeErrors.Observe(MergeBranchAsync(branch));
-            branches.PushRequested += (_, branch) => IdeErrors.Observe(ShowPushAsync(branch, elsewhere: false));
+            branches.CheckoutRequested += (_, asked) => ObserveGit(CheckoutAsync(asked.Branch, asked.All));
+            branches.MergeRequested += (_, branch) => ObserveGit(MergeBranchAsync(branch));
+            branches.PushRequested += (_, branch) => ObserveGit(ShowPushAsync(branch, elsewhere: false));
             branches.RemotesRequested += (_, _) => ShowRemotes();
             // The branch by its full name, which a tag of the same name never stands for; a moved tag to HEAD at first.
-            branches.NewTagRequested += (_, branch) => IdeErrors.Observe(ShowNewTagAsync(branch.Ref.GitName ?? branch.Ref.FullName));
-            branches.MoveTagRequested += (_, tag) => IdeErrors.Observe(ShowNewTagAsync("HEAD", tag.Name));
-            branches.PushTagRequested += (_, tag) => IdeErrors.Observe(PushTagAsync(tag));
-            branches.DeleteRemoteTagRequested += (_, tag) => IdeErrors.Observe(DeleteRemoteTagAsync(tag));
+            branches.NewTagRequested += (_, branch) => ObserveGit(ShowNewTagAsync(branch.Ref.GitName ?? branch.Ref.FullName));
+            branches.MoveTagRequested += (_, tag) => ObserveGit(ShowNewTagAsync("HEAD", tag.Name));
+            branches.PushTagRequested += (_, tag) => ObserveGit(PushTagAsync(tag));
+            branches.DeleteRemoteTagRequested += (_, tag) => ObserveGit(DeleteRemoteTagAsync(tag));
             branches.RenameRequested += (_, branch) =>
                 Ask(ClosingAsking(new NamePopup($"Rename {branch.Name}", branch.Name, async name => (await Vcs.RenameBranchAsync(branch, name)).Problem)));
-            branches.DeleteRequested += (_, branch) => IdeErrors.Observe(DeleteBranchAsync(branch));
+            branches.DeleteRequested += (_, branch) => ObserveGit(DeleteBranchAsync(branch));
             branches.WorkingTreeDiffRequested += (_, branch) => ShowWorkingTreeDiff(WorkingTreeComparison.Of(branch));
         }
         return view;
@@ -391,7 +410,7 @@ public sealed partial class EditorWindow
         history.Places.Attach(document.Path, document.Document);
         history.Attach(document.Path, document.Document);
         CheckContainerFile(document);
-        TrackConsoleForRecovery(document);
+        TrackUnsavedText(document);
         WatchTableFile(document);
     }
 
@@ -410,7 +429,7 @@ public sealed partial class EditorWindow
         history.Places.Release(document.Document);
         history.Release(document.Document);
         containerChecks?.Detach(document);
-        ForgetConsoleRecovery(document);
+        ForgetUnsavedText(document);
         DisposeTable(document);
     }
 
@@ -480,24 +499,24 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(Vcs.RefreshAsync());
             CommitView.FocusMessage();
         });
-        Add(AppActions.Push, "Push…", () => IdeErrors.Observe(ShowPushAsync(null, elsewhere: false)), remote: true);
-        Add(AppActions.PushTo, "Push to…", () => IdeErrors.Observe(ShowPushAsync(null, elsewhere: true)), () => Vcs.Branch is null ? Refusals.Detached : null, remote: true);
+        Add(AppActions.Push, "Push…", () => ObserveGit(ShowPushAsync(null, elsewhere: false)), remote: true);
+        Add(AppActions.PushTo, "Push to…", () => ObserveGit(ShowPushAsync(null, elsewhere: true)), () => Vcs.Branch is null ? Refusals.Detached : null, remote: true);
         Add(AppActions.ManageRemotes, "Manage Remotes…", () => ShowRemotes());
         Add(AppActions.UpdateProject, "Update Project…", () => IdeErrors.Observe(Vcs.UpdateAsync()), remote: true);
         Add(AppActions.Fetch, "Fetch", () => IdeErrors.Observe(Vcs.FetchAsync()), remote: true);
         Add(AppActions.UpdateSubmodules, "Update Submodules", () => IdeErrors.Observe(Vcs.UpdateSubmodulesAsync()), () => Vcs.WhyNotUpdateSubmodules, remote: true);
         Add(AppActions.Branches, "Branches…", ShowAllBranches);
         // At the commit chosen in the Git log where the log has the keys, else at HEAD; the dialog takes any other.
-        Add(AppActions.NewTag, "New Tag…", () => IdeErrors.Observe(ShowNewTagAsync(
+        Add(AppActions.NewTag, "New Tag…", () => ObserveGit(ShowNewTagAsync(
             (FocusManager?.GetFocusedElement() as Visual)?.FindAncestorOfType<GitLogView>(includeSelf: true)?.Selected?.Hash ?? "HEAD")));
         Add(AppActions.Stash, "Stash Changes…", () =>
             Ask(ClosingAsking(new NamePopup("Stash Changes", string.Empty, async message => (await Vcs.StashAsync(message)).Problem))), () => Vcs.WhyNotStash);
-        Add(AppActions.Unstash, "Unstash Changes…", () => IdeErrors.Observe(ShowUnstashAsync()));
-        Add(AppActions.ShowDiff, "Show Diff", () => IdeErrors.Observe(ShowDiffAsync(SourcePath!)), onFile: true);
-        Add(AppActions.Annotate, "Annotate with Git Blame", () => IdeErrors.Observe(ToggleAnnotationsAsync()), onFile: true);
+        Add(AppActions.Unstash, "Unstash Changes…", () => ObserveGit(ShowUnstashAsync()));
+        Add(AppActions.ShowDiff, "Show Diff", () => ObserveGit(ShowDiffAsync(SourcePath!)), onFile: true);
+        Add(AppActions.Annotate, "Annotate with Git Blame", () => ObserveGit(ToggleAnnotationsAsync()), onFile: true);
         // In a diff, the change at the caret of the side with the keys, as its band's arrow puts it back.
         Actions.Registry.Add(new IdeAction(AppActions.RollbackLines, "Rollback Lines", "Git", context =>
-            IdeErrors.Observe(DiffWithKeys(context) is { } diff ? RollBackInDiffAsync(diff) : RollbackLinesAsync()))
+            ObserveGit(DiffWithKeys(context) is { } diff ? RollBackInDiffAsync(diff) : RollbackLinesAsync()))
         {
             WhyNot = context => DiffWithKeys(context) is { } diff ? diff.WhyNotRollBack : WhyNotGit(onFile: true, remote: false, null),
         });
@@ -520,7 +539,7 @@ public sealed partial class EditorWindow
         Add(AppActions.PreviousChange, "Previous Change", () => GoToChange(-1), onFile: true);
         Add(AppActions.ResolveConflicts, "Resolve Conflicts…", () => ShowConflicts(), () => Vcs.Conflicts.Count == 0 ? "No files are in conflict" : null);
         Actions.Registry.Add(new IdeAction(AppActions.ReopenConflict, "Reopen Conflict…", "Git",
-            context => IdeErrors.Observe(ReopenConflictAsync(SolvedConflictOf(context)!)))
+            context => ObserveGit(ReopenConflictAsync(SolvedConflictOf(context)!)))
         {
             WhyNot = context => WhyNotGit(onFile: false, remote: false, () => WhyNotReopenConflict(context)),
         });
@@ -528,7 +547,7 @@ public sealed partial class EditorWindow
         {
             WhyNot = _ => Vcs.WhyNotCreate,
         });
-        Actions.Registry.Add(new IdeAction(AppActions.CommitSigning, SigningFailure.SetUp.Shown, "Git", _ => IdeErrors.Observe(ShowCommitSigningAsync()))
+        Actions.Registry.Add(new IdeAction(AppActions.CommitSigning, SigningFailure.SetUp.Shown, "Git", _ => ObserveGit(ShowCommitSigningAsync()))
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : null,
         });
@@ -541,7 +560,7 @@ public sealed partial class EditorWindow
         {
             if (ToolWindowWithKeys(context)?.Id == ToolWindowIds.Commit)
             {
-                IdeErrors.Observe(CommitAndPushAsync());
+                ObserveGit(CommitAndPushAsync());
             }
             else
             {
@@ -563,11 +582,11 @@ public sealed partial class EditorWindow
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : null,
         });
-        Actions.Registry.Add(new IdeAction(AppActions.ContinueRebase, "Continue Rebase", "Git", _ => IdeErrors.Observe(ContinueRebase()))
+        Actions.Registry.Add(new IdeAction(AppActions.ContinueRebase, "Continue Rebase", "Git", _ => ObserveGit(ContinueRebase()))
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : Vcs.WhyNotContinueRebase,
         });
-        Actions.Registry.Add(new IdeAction(AppActions.SkipRebase, "Skip Commit", "Git", _ => IdeErrors.Observe(SkipRebase()))
+        Actions.Registry.Add(new IdeAction(AppActions.SkipRebase, "Skip Commit", "Git", _ => ObserveGit(SkipRebase()))
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : Vcs.WhyNotSkip,
         });
@@ -581,7 +600,7 @@ public sealed partial class EditorWindow
         {
             string abortTitle = title;
             MergeOperation abortOperation = operation;
-            Actions.Registry.Add(new IdeAction(id, title, "Git", _ => IdeErrors.Observe(AbortUnderWayAsync()))
+            Actions.Registry.Add(new IdeAction(id, title, "Git", _ => ObserveGit(AbortUnderWayAsync()))
             {
                 WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository
                     : Vcs.Merge.Operation != abortOperation ? $"{abortTitle}: nothing is under way to abort" : null,
@@ -593,7 +612,7 @@ public sealed partial class EditorWindow
             WhyNot = _ => WhyNoCommitMessages(),
         });
         // From the commit chosen in the Git log, the commits after it up to HEAD planned in the Interactive Rebase dialog.
-        Actions.Registry.Add(new IdeAction(AppActions.InteractiveRebase, "Interactively Rebase from Here…", "Git", _ => IdeErrors.Observe(InteractiveRebaseAsync(gitView!.Log.Selected!)))
+        Actions.Registry.Add(new IdeAction(AppActions.InteractiveRebase, "Interactively Rebase from Here…", "Git", _ => ObserveGit(InteractiveRebaseAsync(gitView!.Log.Selected!)))
         {
             WhyNot = _ => Session is null ? Refusals.NoFolder : Vcs.WhyNotInteractiveRebase
                 ?? (gitView?.Log.Selected is null ? "Choose the oldest commit to rebase in the Git log first" : null),
@@ -713,7 +732,7 @@ public sealed partial class EditorWindow
             }
             return;
         }
-        IdeErrors.Observe(StageFilesAsync(CommitView.SelectedChanges, stage && !CommitView.SelectedStaged));
+        ObserveGit(StageFilesAsync(CommitView.SelectedChanges, stage && !CommitView.SelectedStaged));
     }
 
     /// <summary>Why Stage (or Unstage) can't run: no diff that stages nor the Commit window has the keys, or nothing chosen
@@ -752,7 +771,62 @@ public sealed partial class EditorWindow
 
     private async Task SkipRebase() => StatusText = (await Vcs.SkipRebaseAsync()).Message;
 
-    private async Task AbortUnderWayAsync() => StatusText = (await Vcs.AbortAsync()).Message;
+    /// <summary>The question before a merge, rebase, cherry-pick or revert is aborted, while it is asked.</summary>
+    public ConfirmDialog? AbortQuestion { get; private set; }
+
+    /// <summary>Abort, once the person agrees to what goes with it: the conflicts solved, and what was changed since of the
+    /// files the operation staged, saved or not.</summary>
+    private async Task AbortUnderWayAsync()
+    {
+        MergeOperation operation = Vcs.Merge.Operation;
+        string? root = Vcs.Repository?.Root;
+        if (operation.Command() is { } name)
+        {
+            ConfirmDialog question = new(operation switch
+            {
+                MergeOperation.Rebase => "Abort Rebase",
+                MergeOperation.CherryPick => "Abort Cherry-Pick",
+                MergeOperation.Revert => "Abort Revert",
+                _ => "Abort Merge",
+            }, AbortLoses(operation, name), "Abort");
+            AbortQuestion = question;
+            try
+            {
+                if (!await question.ShowDialog<bool>(this))
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                AbortQuestion = null;
+            }
+            if (Vcs.Merge.Operation != operation || Vcs.Repository?.Root != root)
+            {
+                StatusText = $"The {name} asked about is no longer under way";
+                return;
+            }
+        }
+        StatusText = (await Vcs.AbortAsync()).Message;
+    }
+
+    private string AbortLoses(MergeOperation operation, string name)
+    {
+        string[] solved = [.. Vcs.SolvedConflicts];
+        HashSet<string> unsaved = new(documents.Values.Where(d => d.IsModified).Select(d => d.Path), PathNames.Comparer);
+        string[] edited = [.. Vcs.Changes.Where(c => c.Staged is StagedState.Part || (c.Staged is StagedState.Whole && unsaved.Contains(c.Path)))
+            .Select(c => c.Path).Except(solved, PathNames.Comparer)];
+        string asked = $"Abort the {name}? Its files go back to how they were before it began.";
+        if (solved.Length + edited.Length == 0)
+        {
+            return asked;
+        }
+        string gone = solved.Length == 0 ? $"What you changed since in {Few(edited)}"
+            : $"{Plural.Of(solved.Length, "solved conflict")}, in {Few(solved)}{(edited.Length == 0 ? string.Empty : $", and what you changed since in {Few(edited)}")}";
+        return $"{asked}\n\n{gone}, {(solved.Length + edited.Length == 1 ? "is" : "are")} lost. This cannot be undone.";
+
+        static string Few(string[] paths) => FilesNamed([.. paths.Select(p => Path.GetFileName(p))]);
+    }
 
     /// <summary>VCS Operations: the Git menu's actions that can run where it was asked, in the menu's order with
     /// their keys, in a popup narrowed as words are typed; the one chosen runs there. The popup shown, for
@@ -918,8 +992,11 @@ public sealed partial class EditorWindow
         await Vcs.ResetAsync(reset.Commit.Hash, reset.Mode);
     }
 
+    /// <summary>The question before a rollback, while it is asked.</summary>
+    public ConfirmDialog? RollbackQuestion { get; private set; }
+
     /// <summary>Rollback: the files listed, so what goes back is seen before it does, and done once the person agrees.</summary>
-    private async Task RollbackAsync(IReadOnlyList<FileChange> changes)
+    internal async Task RollbackAsync(IReadOnlyList<FileChange> changes)
     {
         if ((changes.Count == 0 ? "No files are chosen to roll back" : Vcs.WhyNotRollback(changes)) is { } refused)
         {
@@ -927,35 +1004,51 @@ public sealed partial class EditorWindow
             return;
         }
         string what = changes.Count == 1 ? changes[0].Name : $"these {changes.Count} files";
-        string kept = changes.Any(c => c.Kind is ChangeKind.Added) ? " Files added to Git stay on disk, unversioned." : string.Empty;
-        bool unversioned = changes.Any(c => c.Kind is ChangeKind.Unversioned);
-        bool tracked = changes.Any(c => c.Kind is not (ChangeKind.Unversioned or ChangeKind.Added));
-        string lost = (unversioned ? " Unversioned files are moved to the Trash." : string.Empty)
-            + (!tracked ? string.Empty : unversioned ? " The other changes cannot be undone." : " This cannot be undone.");
-        if (await new ConfirmDialog("Rollback Changes", $"Roll back the changes to {what}?{kept}{lost}", "Rollback",
-            detail: CommitView.FileList(changes, Vcs.Repository)).ShowDialog<bool>(this))
+        string[] lost = [.. KeptRollback.LostWords(changes)];
+        string asked = string.Join(' ', [$"Roll back the changes to {what}?", .. lost]);
+        ConfirmDialog question = new("Rollback Changes", asked, "Rollback", detail: CommitView.FileList(changes, Vcs.Repository));
+        RollbackQuestion = question;
+        try
         {
-            await Vcs.RollbackAsync(changes);
+            if (!await question.ShowDialog<bool>(this))
+            {
+                return;
+            }
         }
+        finally
+        {
+            RollbackQuestion = null;
+        }
+        // Agreed to with an Undo that a file grown too large since would not have.
+        if (!lost.SequenceEqual(KeptRollback.LostWords(changes)))
+        {
+            StatusText = "Nothing was rolled back: the files changed while you were asked";
+            return;
+        }
+        await Vcs.RollbackAsync(changes);
     }
 
     /// <summary>Files Git's operation takes away that git has nothing of (a rollback's unversioned files), moved to the
     /// Trash: each that stayed, saying why.</summary>
-    private static async Task<IReadOnlyList<string>> TrashForGitAsync(string command, IReadOnlyList<string> paths)
+    private static async Task<(IReadOnlyList<string> Left, IReadOnlyList<Trashed> Moved)> TrashForGitAsync(string command, IReadOnlyList<string> paths)
     {
         List<string> left = [];
+        List<Trashed> moved = [];
         foreach (string path in paths)
         {
             try
             {
-                await BackgroundWork.Run(() => Trash.Move(path));
+                if (await BackgroundWork.Run(() => Trash.Move(path)) is { } item)
+                {
+                    moved.Add(item);
+                }
             }
             catch (Exception refused) when (refused is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
                 left.Add($"{Path.GetFileName(path)} could not be moved to the Trash: {refused.Message}");
             }
         }
-        return left;
+        return (left, moved);
     }
 
     /// <summary>A changed file the Commit window asks to delete: to the Trash, once the person agrees.</summary>
@@ -963,7 +1056,7 @@ public sealed partial class EditorWindow
     {
         if (await new ConfirmDialog("Delete", $"Move {Path.GetFileName(path)} to the Trash?", "Delete").ShowDialog<bool>(this))
         {
-            if (await TrashForGitAsync("Delete", [path]) is [var why, ..])
+            if (await TrashForGitAsync("Delete", [path]) is { Left: [var why, ..] })
             {
                 StatusText = why;
             }

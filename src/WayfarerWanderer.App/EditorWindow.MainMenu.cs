@@ -76,6 +76,10 @@ public sealed partial class EditorWindow
                         table.Step(again);
                         return;
                     }
+                    if (UndoesOwn(context.Focused) && UndoOwn(again))
+                    {
+                        return;
+                    }
                     if (context.Focused is CodeEditor focused && focused != Editor)
                     {
                         if (focused.Document != ShownDocument?.Text || !UndoThere(again))
@@ -95,6 +99,7 @@ public sealed partial class EditorWindow
                 WhyNot = context => redo is { } again
                     ? InExplorer(context) ? WhyNotUndoInExplorer(context, again)
                         : context.Focused is not (TextBox or CodeEditor or Passenger.Terminal.TerminalView) && ShownFile?.DatabaseTable is { } table ? table.WhyNotStep(again)
+                        : UndoesOwn(context.Focused) && Commands.LatestOwn(again) is not null ? null
                         : WhyNotEditText(context, id) ?? NothingToStep(again, context)
                     : WhyNotEditText(context, id)
                         ?? (FxmlDesignShown && context.Focused is not TextBox ? "Design has no text to select here" : null),
@@ -299,6 +304,7 @@ public sealed partial class EditorWindow
         ResetOpenDocuments(kept: kept);
         Session = null;
         UnbindBookmarks();
+        UnbindUnsavedTexts();
         UnbindDatabase();
         localHistoryView?.CloseAll();
         AgentsGoTo(null);

@@ -472,7 +472,7 @@ public sealed partial class WayfarerTools
         {
             throw new ArgumentException($"{name} is {change.Kind.ToString().ToLowerInvariant()}: only a modified text file's changes go in apart; commit it whole with paths");
         }
-        string head = await vcs.HeadTextAsync(change.Path) ?? string.Empty;
+        string head = (await vcs.KnownHeadAsync(change.Path))?.Text ?? string.Empty;
         TextSnapshot text = window.OpenText(change.Path) ?? new TextDocument(FileText.Load(change.Path)?.Text ?? string.Empty).Snapshot;
         FileDiff diff = await BackgroundWork.Run(() => FileDiff.Compare(head, text));
         (IReadOnlyList<DiffHunk> hunks, string? why) = PartialCommit.Touched(diff, ranges);
@@ -518,7 +518,14 @@ public sealed partial class WayfarerTools
                 {
                     throw new InvalidOperationException(stashFailed);
                 }
-                stashed = (await vcs.StashesAsync()).FirstOrDefault();
+                try
+                {
+                    stashed = (await vcs.StashesAsync()).FirstOrDefault();
+                }
+                catch (GitUnreadException unread)
+                {
+                    throw new InvalidOperationException($"The changes are in the stash list, as \"Before checkout {branch}\", and nothing was checked out: {unread.Message}", unread);
+                }
             }
             VcsOutcome switched = create ? await vcs.NewBranchAsync(branch) : await vcs.CheckoutAsync(branch);
             if (switched.Problem is { } failed)

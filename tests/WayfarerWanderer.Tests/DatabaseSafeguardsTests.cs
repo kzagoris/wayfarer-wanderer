@@ -13,6 +13,7 @@ using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Database;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.History;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Tables;
@@ -171,7 +172,7 @@ public sealed class DatabaseSafeguardsTests : IDisposable
     }
 
     [Fact]
-    public async Task DatabaseStateIsConsoleAndConsoleRecoveryEnforceCanonicalPathsAndLifecycle()
+    public async Task DatabaseStateIsConsoleAndUnsavedTextsEnforceCanonicalPathsAndLifecycle()
     {
         string kept = ProjectState.FolderOf(stateRoot, root);
         string validConsole = Path.Combine(kept, DatabaseState.ConsolesFolder, "Shop.sql");
@@ -184,18 +185,18 @@ public sealed class DatabaseSafeguardsTests : IDisposable
         File.WriteAllText(validConsole, "SELECT 1;\n");
 
         DateTimeOffset now = new(2026, 12, 29, 10, 30, 0, TimeSpan.Zero);
-        ConsoleRecovery writer = new(root, kept, processTag: "999999-12345", clock: () => now, processStarted: _ => null);
+        UnsavedTexts writer = new(root, kept, processTag: "999999-12345", clock: () => now, processStarted: _ => null);
         Assert.True(writer.Keep(validConsole, "SELECT 2;\n", "SELECT 1;\n"));
         // Nothing written inside the workspace folder.
         Assert.Empty(Directory.GetFiles(root, "*", SearchOption.AllDirectories));
 
         // While the owning process is reported alive, another process does not treat the draft as orphaned.
-        ConsoleRecovery aliveReader = new(root, kept, processTag: "888888-67890", clock: () => now, processStarted: pid => pid == 999999 ? 12345 : null);
+        UnsavedTexts aliveReader = new(root, kept, processTag: "888888-67890", clock: () => now, processStarted: pid => pid == 999999 ? 12345 : null);
         Assert.Empty(aliveReader.ReadOrphaned(Cancel));
 
         // Once the owning process has exited, the draft is offered.
-        ConsoleRecovery deadReader = new(root, kept, processTag: "888888-67890", clock: () => now, processStarted: _ => null);
-        UnsavedConsole recovered = Assert.Single(deadReader.ReadOrphaned(Cancel));
+        UnsavedTexts deadReader = new(root, kept, processTag: "888888-67890", clock: () => now, processStarted: _ => null);
+        UnsavedText recovered = Assert.Single(deadReader.ReadOrphaned(Cancel));
         Assert.Equal("SELECT 2;\n", recovered.Text);
         Assert.True(recovered.AsTyped);
 
@@ -206,24 +207,24 @@ public sealed class DatabaseSafeguardsTests : IDisposable
         // Corrupted JSON drafts (e.g. "{}" with null fields) are pruned without aborting recovery of valid sibling drafts.
         File.WriteAllText(validConsole, "SELECT 1;\n");
         Assert.True(writer.Keep(validConsole, "SELECT 3;\n", "SELECT 1;\n"));
-        string corruptFile = Path.Combine(kept, ConsoleRecovery.DraftsFolder, "corrupt.json");
+        string corruptFile = Path.Combine(kept, UnsavedTexts.DraftsFolder, "corrupt.json");
         File.WriteAllText(corruptFile, "{}");
-        UnsavedConsole valid = Assert.Single(deadReader.ReadOrphaned(Cancel));
+        UnsavedText valid = Assert.Single(deadReader.ReadOrphaned(Cancel));
         Assert.Equal("SELECT 3;\n", valid.Text);
         Assert.False(File.Exists(corruptFile));
 
         // Serialized KeepAsync / ForgetAsync queue: superseded writes never resurrect forgotten drafts or overwrite newer text.
-        ConsoleRecovery ordered = new(root, kept, processTag: "777777-111", clock: () => now, processStarted: _ => null);
+        UnsavedTexts ordered = new(root, kept, processTag: "777777-111", clock: () => now, processStarted: _ => null);
         Task<bool> first = ordered.KeepAsync(validConsole, "SELECT 'old';\n", "SELECT 1;\n");
         Task forget = ordered.ForgetAsync(validConsole);
         await Task.WhenAll(first, forget);
-        Assert.DoesNotContain(new ConsoleRecovery(root, kept, processTag: "888888-67890", clock: () => now, processStarted: _ => null)
+        Assert.DoesNotContain(new UnsavedTexts(root, kept, processTag: "888888-67890", clock: () => now, processStarted: _ => null)
             .ReadOrphaned(Cancel), u => u.Text.Contains("old", StringComparison.Ordinal));
 
         Task<bool> secondKeep = ordered.KeepAsync(validConsole, "SELECT 'newer';\n", "SELECT 1;\n");
         Task<bool> thirdKeep = ordered.KeepAsync(validConsole, "SELECT 'newest';\n", "SELECT 1;\n");
         await Task.WhenAll(secondKeep, thirdKeep);
-        ConsoleRecovery checkOrdered = new(root, kept, processTag: "888888-67890", clock: () => now, processStarted: _ => null);
+        UnsavedTexts checkOrdered = new(root, kept, processTag: "888888-67890", clock: () => now, processStarted: _ => null);
         Assert.Contains(checkOrdered.ReadOrphaned(Cancel), u => u.Text == "SELECT 'newest';\n");
         Task pending = ordered.ForgetAsync(validConsole);
         Assert.True(ordered.Keep(validConsole, "SELECT 'shutdown';", "SELECT 1;"));
@@ -530,7 +531,7 @@ public sealed class DatabaseSafeguardsTests : IDisposable
 
         string? consolePath = null;
         EditorWindow first = await OpenWindowAsync(
-            recoveryFactory: (f, k) => new ConsoleRecovery(f, k, processTag: "111111-100", clock: () => stamp, processStarted: _ => null));
+            recoveryFactory: (f, k) => new UnsavedTexts(f, k, processTag: "111111-100", clock: () => stamp, processStarted: _ => null));
         try
         {
             DatabaseNode conn = await OpenSingleConnectionAsync(first);
@@ -541,7 +542,7 @@ public sealed class DatabaseSafeguardsTests : IDisposable
             File.SetAttributes(consolePath, FileAttributes.ReadOnly);
 
             TypeInEditor(first, "SELECT 'recovered';\n");
-            await first.FlushConsoleRecoveryAsync();
+            await first.FlushUnsavedTextsAsync();
 
             // Console file on disk stayed untouched, and no workspace file received the unsaved draft.
             Assert.Equal("SELECT 1;\n", File.ReadAllText(consolePath));
@@ -559,23 +560,23 @@ public sealed class DatabaseSafeguardsTests : IDisposable
                 File.SetAttributes(consolePath!, FileAttributes.Normal);
             }
             string kept = ProjectState.FolderOf(stateRoot, root);
-            new ConsoleRecovery(root, kept, processTag: "111111-100", clock: () => stamp, processStarted: _ => null)
+            new UnsavedTexts(root, kept, processTag: "111111-100", clock: () => stamp, processStarted: _ => null)
                 .Keep(consolePath!, "SELECT 'recovered';\n", "SELECT 1;\n");
         }
 
         EditorWindow second = await OpenWindowAsync(
-            recoveryFactory: (f, k) => new ConsoleRecovery(f, k, processTag: "222222-200", clock: () => stamp, processStarted: _ => null));
+            recoveryFactory: (f, k) => new UnsavedTexts(f, k, processTag: "222222-200", clock: () => stamp, processStarted: _ => null));
         try
         {
-            // With no tab open yet, UnsavedConsoleBanner names the console by file name alone (never "consoles").
-            await Wait.UntilAsync(() => second.UnsavedConsoleSaid is not null, "window recovery banner");
-            Assert.Contains(Path.GetFileName(consolePath!), second.UnsavedConsoleSaid!, StringComparison.Ordinal);
-            Assert.DoesNotContain("consoles", second.UnsavedConsoleSaid!, StringComparison.Ordinal);
+            // With no tab open yet, UnsavedTextBanner names the console by file name alone (never "consoles").
+            await Wait.UntilAsync(() => second.UnsavedTextSaid is not null, "window recovery banner");
+            Assert.Contains(Path.GetFileName(consolePath!), second.UnsavedTextSaid!, StringComparison.Ordinal);
+            Assert.DoesNotContain("consoles", second.UnsavedTextSaid!, StringComparison.Ordinal);
 
             // Opening the console shows the per-editor RecoveryBanner; Put It Back restores the text as modified.
             second.OpenSource(consolePath!);
             await Wait.UntilAsync(() => second.Splits.Active.RecoveryBanner.Said is not null, "editor recovery banner");
-            Assert.Null(second.UnsavedConsoleSaid);
+            Assert.Null(second.UnsavedTextSaid);
             Button putBack = second.Splits.Active.RecoveryBanner.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PutUnsavedBackLink");
             putBack.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
@@ -600,13 +601,13 @@ public sealed class DatabaseSafeguardsTests : IDisposable
 
         // Next start sees no leftover recovery banner.
         EditorWindow third = await OpenWindowAsync(
-            recoveryFactory: (f, k) => new ConsoleRecovery(f, k, processTag: "333333-300", clock: () => stamp, processStarted: _ => null));
+            recoveryFactory: (f, k) => new UnsavedTexts(f, k, processTag: "333333-300", clock: () => stamp, processStarted: _ => null));
         try
         {
             await Wait.UntilAsync(() => third.Database is not null, "third window open");
             Dispatcher.UIThread.RunJobs();
-            Assert.Empty(third.RecoveredConsoles);
-            Assert.Null(third.UnsavedConsoleSaid);
+            Assert.Empty(third.RecoveredTexts);
+            Assert.Null(third.UnsavedTextSaid);
 
             // Reopening a closed console tab still tracks edits, and clean close with Don't Save removes this process's draft.
             third.OpenSource(consolePath!);
@@ -614,7 +615,7 @@ public sealed class DatabaseSafeguardsTests : IDisposable
             Assert.True(third.RunFromMenu(AppActions.ReopenClosedTab));
             await Wait.UntilAsync(() => third.EditorTabs.Active is { } reopened && PathNames.Same(reopened.Path, consolePath!), "reopened console tab");
             TypeInEditor(third, "SELECT 'discarded-on-dont-save';\n");
-            await third.FlushConsoleRecoveryAsync();
+            await third.FlushUnsavedTextsAsync();
             third.UnsavedChangesPromptRunner = _ => Task.FromResult(UnsavedChoice.DontSave);
         }
         finally
@@ -624,13 +625,13 @@ public sealed class DatabaseSafeguardsTests : IDisposable
 
         // Clean Don't Save exit left zero recovery drafts for the next start.
         EditorWindow fourth = await OpenWindowAsync(
-            recoveryFactory: (f, k) => new ConsoleRecovery(f, k, processTag: "444444-400", clock: () => stamp, processStarted: _ => null));
+            recoveryFactory: (f, k) => new UnsavedTexts(f, k, processTag: "444444-400", clock: () => stamp, processStarted: _ => null));
         try
         {
             await Wait.UntilAsync(() => fourth.Database is not null, "fourth window open");
             Dispatcher.UIThread.RunJobs();
-            Assert.Empty(fourth.RecoveredConsoles);
-            Assert.Null(fourth.UnsavedConsoleSaid);
+            Assert.Empty(fourth.RecoveredTexts);
+            Assert.Null(fourth.UnsavedTextSaid);
         }
         finally
         {
@@ -639,14 +640,14 @@ public sealed class DatabaseSafeguardsTests : IDisposable
 
         // If the console file changed on disk since the draft was captured (!AsTyped), Put It Back is hidden.
         string keptFinal = ProjectState.FolderOf(stateRoot, root);
-        new ConsoleRecovery(root, keptFinal, processTag: "555555-500", clock: () => stamp, processStarted: _ => null)
+        new UnsavedTexts(root, keptFinal, processTag: "555555-500", clock: () => stamp, processStarted: _ => null)
             .Keep(consolePath!, "SELECT 'draft';\n", "SELECT 'old-disk';\n");
         EditorWindow fifth = await OpenWindowAsync(
-            recoveryFactory: (f, k) => new ConsoleRecovery(f, k, processTag: "666666-600", clock: () => stamp, processStarted: _ => null));
+            recoveryFactory: (f, k) => new UnsavedTexts(f, k, processTag: "666666-600", clock: () => stamp, processStarted: _ => null));
         try
         {
-            await Wait.UntilAsync(() => fifth.RecoveredConsoles.Count == 1, "changed-on-disk draft loaded");
-            Assert.False(fifth.RecoveredConsoles[0].AsTyped);
+            await Wait.UntilAsync(() => fifth.RecoveredTexts.Count == 1, "changed-on-disk draft loaded");
+            Assert.False(fifth.RecoveredTexts[0].AsTyped);
             fifth.OpenSource(consolePath!);
             await Wait.UntilAsync(() => fifth.Splits.Active.RecoveryBanner.Said is not null, "changed-on-disk banner");
             Assert.Contains("changed on disk", fifth.Splits.Active.RecoveryBanner.Said!, StringComparison.Ordinal);
@@ -720,12 +721,12 @@ public sealed class DatabaseSafeguardsTests : IDisposable
         return dbPath;
     }
 
-    private async Task<EditorWindow> OpenWindowAsync(Func<string, string, ConsoleRecovery>? recoveryFactory = null)
+    private async Task<EditorWindow> OpenWindowAsync(Func<string, string, UnsavedTexts>? recoveryFactory = null)
     {
         WorkspaceTrust.Trust(root);
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.KeptStateRoot = stateRoot;
-        window.ConsoleRecoveryFactory = recoveryFactory;
+        window.UnsavedTextsFactory = recoveryFactory;
         window.Width = 1200;
         window.Height = 800;
         window.Show();

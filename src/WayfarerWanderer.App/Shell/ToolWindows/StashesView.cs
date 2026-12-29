@@ -260,12 +260,23 @@ public sealed class StashesView : DockPanel
     {
         int load = ++loads;
         stale = false;
-        IReadOnlyList<StashInfo> stashes = await vcs.StashesAsync();
-        List<StashNode> made = [.. stashes.Select(s => new StashNode(s))];
-        // Which are open is asked again after each read: the person opens and closes them meanwhile.
-        while (load == loads && made.FirstOrDefault(s => s.Files is null && IsOpen(s)) is { } stash)
+        IReadOnlyList<StashInfo> stashes = [];
+        List<StashNode> made = [];
+        string? unread = null;
+        try
         {
-            stash.Files = [.. (await vcs.StashFilesAsync(stash.Stash)).Select(f => new StashNode(stash.Stash, f))];
+            stashes = await vcs.StashesAsync();
+            made = [.. stashes.Select(s => new StashNode(s))];
+            // Which are open is asked again after each read: the person opens and closes them meanwhile.
+            while (load == loads && made.FirstOrDefault(s => s.Files is null && IsOpen(s)) is { } stash)
+            {
+                stash.Files = [.. (await vcs.StashFilesAsync(stash.Stash)).Select(f => new StashNode(stash.Stash, f))];
+            }
+        }
+        catch (GitUnreadException failed)
+        {
+            made = [];
+            unread = $"Git could not read this: {failed.Message}";
         }
         if (load != loads)
         {
@@ -280,8 +291,8 @@ public sealed class StashesView : DockPanel
         rows.Show([.. TreeRows<StashNode>.Shown(roots, r => r.IsExpanded ? r.Files : null)]);
         list.SelectedItem = rows.FirstOrDefault(r => r.Stash.Commit == chosen.Commit && r.File?.Path == chosen.File)
             ?? rows.FirstOrDefault(r => r.Stash.Commit == chosen.Commit) ?? rows.FirstOrDefault();
-        empty.Text = vcs.Repository is null ? vcs.NoRepository : "Nothing is stashed";
-        empty.Offer(vcs.Repository is null ? null : AppActions.Stash, "Stash Changes…");
+        empty.Text = vcs.Repository is null ? vcs.NoRepository : unread ?? "Nothing is stashed";
+        empty.Offer(vcs.Repository is null || unread is not null ? null : AppActions.Stash, "Stash Changes…");
         empty.IsVisible = roots.Count == 0;
         Lay();
 
@@ -311,7 +322,16 @@ public sealed class StashesView : DockPanel
     {
         opening.Add(node.Stash.Commit);
         list.SelectedItem = node;
-        node.Files ??= [.. (await vcs.StashFilesAsync(node.Stash)).Select(f => new StashNode(node.Stash, f))];
+        try
+        {
+            node.Files ??= [.. (await vcs.StashFilesAsync(node.Stash)).Select(f => new StashNode(node.Stash, f))];
+        }
+        catch (GitUnreadException unread)
+        {
+            opening.Remove(node.Stash.Commit);
+            vcs.Refuse(unread.Message);
+            return;
+        }
         if (!opening.Remove(node.Stash.Commit))
         {
             return;

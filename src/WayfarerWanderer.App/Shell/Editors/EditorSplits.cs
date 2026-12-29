@@ -79,8 +79,8 @@ public sealed class EditorGroup
     /// <summary>The find bar over the editor.</summary>
     public FindBar FindBar { get; } = new();
 
-    /// <summary>Banner over the editor offering unsaved SQL recovered after a crash or forced close.</summary>
-    public Banner RecoveryBanner { get; } = new() { Name = "ConsoleRecoveryBanner" };
+    /// <summary>Banner over the editor offering the text typed in its file that an ended Wayfarer never saved.</summary>
+    public Banner RecoveryBanner { get; } = new() { Name = "UnsavedTextEditorBanner" };
 
     /// <summary>The gutter's Git blame.</summary>
     public BlameColumn Blame { get; } = new();
