@@ -40,4 +40,19 @@ public sealed class ListedTable<T>(IReadOnlyList<TableColumn<T>> columns, IReadO
     public override string? RowTip(int row) => tip?.Invoke(items[row]);
 
     public override object? StandsFor(int row) => key?.Invoke(items[row]);
+
+    /// <summary>Where the rows stand for their items themselves the list finds its own, which one making its items as they are
+    /// asked for does without making them all.</summary>
+    public override int RowStandingFor(object kept)
+    {
+        if (key is null)
+        {
+            return -1;
+        }
+        if (kept is T item && items is System.Collections.IList list && Equals(key(item), kept))
+        {
+            return list.IndexOf(item) is var at and >= 0 && Equals(StandsFor(at), kept) ? at : -1;
+        }
+        return base.RowStandingFor(kept);
+    }
 }

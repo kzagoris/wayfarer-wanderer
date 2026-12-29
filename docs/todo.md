@@ -199,6 +199,9 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
 - `LinkedListTests.AnEntryThatChangedIsAnotherLink`, `LinkedWindowTests.NoClosedFileOfAnUnavailableBuildIsAskedAbout` and the standalone SIGTERM check in `McpPhase5Tests` each failed once.
 - `SelfUpdateTests.RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain` (0 where it expects 1) and `LinkedBuildsStateTests.ALinkThatDoesNotReadAndOneWhoseFolderIsGoneAreThere`
   (the link taken away was still listed) each failed once in a 34-minute affected run, and passed when their classes were run again.
+- `KotlinVariantImportTests.TheConfigurationCacheAndParallelProjectsChangeNothing` (`kotlin-multiplatform`) found the root project with "task :rootPackageJson: its configuration failed
+  (TaskCreationException)" in a 43-minute affected run and in one of two reruns with two other classes; alone, and on `main`, it passed. `SelfUpdateTests`' rate limit test above failed again in that long run, and
+  `GitCompletenessTests.GetFromBranchTakesTheBranchsVersionOnceAgreed` missed the file it had sent to the Trash; both passed when run again.
 - `KotlinCutoverTests.ProblemsThatWaitAreDroppedWithWhatTheyAreOf` (held, nothing) waits in vain for the problems it held. It failed in two worktrees that day, and once more in a rerun of eight classes.
 - `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone` (Maven, evaluating) saw the build write twice after its end, `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays`
   (`maven-layouts`) could not confirm the process as the JVM it started, and `ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName` had its tip placed another way.

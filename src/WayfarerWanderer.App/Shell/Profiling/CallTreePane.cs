@@ -53,7 +53,11 @@ internal sealed class CallTreePane
             Tip = node => node.Name,
             Open = row => Open(row.Node),
             Source = row => Open(row.Node),
-            Menu = node => [ListMenus.Source(() => Open(node), node.Method is null ? "This row is no method" : null)],
+            Menu = node => 
+            [
+                ListMenus.Source(() => Open(node), node.Method is null ? "This row is no method" : null),
+                ListMenus.Item("Copy Name", () => IdeErrors.Observe(ListMenus.CopyAsync(List, node.Name))),
+            ],
         });
     }
 
@@ -112,19 +116,7 @@ internal sealed class CallTreePane
         }
         else
         {
-            Queue<MeasuredRow<CallNode>> left = new([tree.Rows[0]]);
-            for (int open = 1; open < OpenRows && left.TryDequeue(out MeasuredRow<CallNode>? at);)
-            {
-                if (!at.IsExpanded && at.Expands)
-                {
-                    tree.Toggle(at);
-                }
-                foreach (MeasuredRow<CallNode> child in at.Below)
-                {
-                    left.Enqueue(child);
-                    open++;
-                }
-            }
+            tree.Expand(OpenRows);
         }
         tree.Choose(tree.Rows.Count > 0 ? tree.Rows[0] : null);
     }

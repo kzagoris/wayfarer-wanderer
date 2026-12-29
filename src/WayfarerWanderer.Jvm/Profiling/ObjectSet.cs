@@ -16,6 +16,15 @@ public sealed record HeapObject(ulong Address, string Type, long Bytes, long Ret
     public static string IdOf(ulong address) => "0x" + address.ToString("x", CultureInfo.InvariantCulture);
 }
 
+/// <summary>What a set's objects are listed by (<see cref="ObjectSet.Ordered"/>).</summary>
+public enum HeapObjectOrder
+{
+    Type,
+    Address,
+    Bytes,
+    Retained,
+}
+
 /// <summary>A step of the shortest paths to roots, merged across a set's objects: the set itself at the top, what holds
 /// its objects under it (a field of a type, an array's elements), down to the GC roots, each step counting the set's
 /// objects kept through it and the bytes they retain.</summary>
@@ -141,6 +150,42 @@ public sealed class ObjectSet
             }
         }
         return new Listing(graph, [.. held]);
+    }
+
+    /// <summary>These objects of the set (<see cref="Objects"/> or <see cref="ObjectsHolding"/>'s) in another order, made as a
+    /// list asks for them still: only their places are sorted. Types from A, addresses from the least, bytes from the most, or
+    /// the whole of it <paramref name="reversed"/>; <paramref name="cancel"/> ends the sort between comparisons.</summary>
+    public IReadOnlyList<HeapObject> Ordered(IReadOnlyList<HeapObject> objects, HeapObjectOrder by, bool reversed, CancellationToken cancel = default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        int[] sorted = [.. ((Listing)objects).Members];
+        int compared = 0;
+        try
+        {
+            Array.Sort(sorted, (a, b) =>
+            {
+                if ((++compared & 0xFFFF) == 0)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                }
+                int order = by switch
+                {
+                    HeapObjectOrder.Type => string.CompareOrdinal(graph.Types[graph.Type[a]].Label, graph.Types[graph.Type[b]].Label),
+                    HeapObjectOrder.Address => graph.Address[a].CompareTo(graph.Address[b]),
+                    HeapObjectOrder.Bytes => graph.Size[b].CompareTo(graph.Size[a]),
+                    _ => 0,
+                };
+                order = order != 0 ? order : graph.Retained[b].CompareTo(graph.Retained[a]);
+                order = order != 0 ? order : a.CompareTo(b);
+                return reversed ? -order : order;
+            });
+        }
+        catch (InvalidOperationException) when (cancel.IsCancellationRequested)
+        {
+            // What a comparison throws comes wrapped.
+            throw new OperationCanceledException(cancel);
+        }
+        return new Listing(graph, sorted);
     }
 
     private static bool Holds(string type, ReadOnlySpan<char> address, IReadOnlyList<string> words)
@@ -359,6 +404,8 @@ public sealed class ObjectSet
         }
 
         public int Count => members.Length;
+
+        public int[] Members => members;
 
         object? IList.this[int index]
         {

@@ -149,6 +149,9 @@ public sealed class MemoryView : DockPanel
     private readonly EmptyState waiting = new();
     private readonly EmptyState noTree = new() { IsVisible = false, Margin = new Thickness(0, ListRow.Height, 0, 0) };
     private readonly TreeRows<DominatorRow> biggestRows = [];
+
+    /// <summary>About how many rows Expand All opens the dominator tree to.</summary>
+    internal const int MostExpanded = 2000;
     private readonly TreeList biggest;
     private readonly CellGrid types;
     private readonly CellGrid deltas;
@@ -311,6 +314,7 @@ public sealed class MemoryView : DockPanel
         [
             ListMenus.Open("Show Objects", OpenType, Snapshot?.WhyNoObjects),
             SourceItem(type.BinaryName),
+            ListMenus.Item("Copy Name", () => Copy(types, type.Name)),
         ];
         snapshotTabs.Add(0, "Biggest Objects");
         snapshotTabs.Add(1, "Types");
@@ -344,6 +348,7 @@ public sealed class MemoryView : DockPanel
         [
             ListMenus.Open("Show Paths to Roots", OpenObject),
             SourceItem(item.BinaryName),
+            ListMenus.Item("Copy Object", () => Copy(objects, $"{item.Type} {item.Id}")),
         ];
 
         paths = new MeasuredTree<RetentionNode>(
@@ -432,13 +437,9 @@ public sealed class MemoryView : DockPanel
     public void Choose(object row)
     {
         CellGrid grid = row is TypeDelta ? deltas : row is HeapObject ? objects : types;
-        for (int at = 0; grid.Table is { } table && at < table.RowCount; at++)
+        if (grid.Table?.RowStandingFor(row) is { } at and >= 0)
         {
-            if (Equals(table.StandsFor(at), row))
-            {
-                grid.Choose((at, 0), (at, 0));
-                return;
-            }
+            grid.Choose((at, 0), (at, 0));
         }
     }
 
@@ -460,16 +461,23 @@ public sealed class MemoryView : DockPanel
         {
             paths.ExpandAll();
         }
-        else if (Current is SnapshotPage && SnapshotTab == 0)
+        else if (Current is SnapshotPage { Biggest: var top } && SnapshotTab == 0)
         {
-            for (int i = 0; i < biggestRows.Count; i++)
+            // The levels nearest the top first, as far as a tree is read: a heap's whole tree may be millions of rows.
+            Queue<DominatorRow> left = new(top);
+            for (int listed = top.Count; listed < MostExpanded && left.TryDequeue(out DominatorRow? row);)
             {
-                DominatorRow row = biggestRows[i];
-                if (row.Node is not null && row.Expands && !row.IsExpanded)
+                if (row.Expands)
                 {
-                    Toggle(row);
+                    row.IsExpanded = true;
+                    listed += row.Below.Count;
+                    foreach (DominatorRow under in row.Below)
+                    {
+                        left.Enqueue(under);
+                    }
                 }
             }
+            RelistBiggest(top, biggest.SelectedItem as DominatorRow);
         }
     }
 
@@ -479,17 +487,26 @@ public sealed class MemoryView : DockPanel
         {
             paths.CollapseAll();
         }
-        else if (Current is SnapshotPage && SnapshotTab == 0)
+        else if (Current is SnapshotPage { Biggest: var top } && SnapshotTab == 0)
         {
-            for (int i = biggestRows.Count - 1; i >= 0; i--)
+            DominatorRow? chosen = biggest.SelectedItem as DominatorRow;
+            while (chosen is not null && biggestRows.Holder(chosen) is { } over)
             {
-                DominatorRow row = biggestRows[i];
-                if (row.IsExpanded)
-                {
-                    Toggle(row);
-                }
+                chosen = over;
             }
+            foreach (DominatorRow row in biggestRows)
+            {
+                row.IsExpanded = false;
+            }
+            RelistBiggest(top, chosen);
         }
+    }
+
+    /// <summary>The dominator tree's rows listed again at once, as they are open now.</summary>
+    private void RelistBiggest(IReadOnlyList<DominatorRow> top, DominatorRow? chosen)
+    {
+        biggestRows.Show([.. TreeRows<DominatorRow>.Shown(top, row => row.Below)]);
+        biggest.SelectedItem = chosen;
     }
 
     /// <summary>The trail of what was opened, as its crumbs read: "Snapshot #2 › app.Item".</summary>
@@ -1000,7 +1017,7 @@ public sealed class MemoryView : DockPanel
         int sort = objectSort;
         if (words.Length == 0 && (sort == 0 || set.Count < AsyncListThreshold))
         {
-            ListObjects(set, OrderObjects(set.Objects, sort, CancellationToken.None), chooseFirst);
+            ListObjects(set, OrderObjects(set, set.Objects, sort, CancellationToken.None), chooseFirst);
             return;
         }
         if (!ReferenceEquals(objectsShown, set))
@@ -1009,7 +1026,7 @@ public sealed class MemoryView : DockPanel
             objects.Table = null;
             noneFits[objects].IsVisible = false;
         }
-        IdeErrors.Observe(filtering.Start(cancel => Task.Run(() => OrderObjects(words.Length == 0 ? set.Objects : set.ObjectsHolding(words, cancel), sort, cancel), cancel), rows =>
+        IdeErrors.Observe(filtering.Start(cancel => Task.Run(() => OrderObjects(set, words.Length == 0 ? set.Objects : set.ObjectsHolding(words, cancel), sort, cancel), cancel), rows =>
         {
             if (ReferenceEquals(listedSet, set))
             {
@@ -1018,24 +1035,9 @@ public sealed class MemoryView : DockPanel
         }));
     }
 
-    private static IReadOnlyList<HeapObject> OrderObjects(IReadOnlyList<HeapObject> source, int sort, CancellationToken cancel)
-    {
-        cancel.ThrowIfCancellationRequested();
-        if (sort == 0 || source.Count == 0)
-        {
-            return source;
-        }
-        int col = Math.Abs(sort) - 1;
-        bool reverse = sort < 0;
-        IEnumerable<HeapObject> sorted = col switch
-        {
-            0 => source.OrderBy(o => o.Type, StringComparer.Ordinal),
-            1 => source.OrderBy(o => o.Address),
-            2 => source.OrderByDescending(o => o.Bytes),
-            _ => source.OrderByDescending(o => o.RetainedBytes),
-        };
-        return [.. (reverse ? sorted.Reverse() : sorted)];
-    }
+    /// <summary>The set's objects by the column chosen (<see cref="objectSort"/>), still made as the table asks for them.</summary>
+    private static IReadOnlyList<HeapObject> OrderObjects(ObjectSet set, IReadOnlyList<HeapObject> source, int sort, CancellationToken cancel) =>
+        sort == 0 ? source : set.Ordered(source, (HeapObjectOrder)(Math.Abs(sort) - 1), reversed: sort < 0, cancel);
 
     private void ListObjects(ObjectSet set, IReadOnlyList<HeapObject> rows, bool chooseFirst)
     {

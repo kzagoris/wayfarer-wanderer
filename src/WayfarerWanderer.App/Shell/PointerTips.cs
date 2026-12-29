@@ -1,4 +1,6 @@
-// From Passenger 2077f1b6a src/Passenger.App/PointerTips.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 914d39e52 src/Passenger.App/PointerTips.cs, MIT (notices/Passenger/LICENSE), with the overlay
+// host's pointer moves heard too (Passenger's later PointerTips): a tip in an overlay host (Linux) is not under the
+// top level's own pointer moves, and would open at a stale place without them. Over is 2077f1b6a's.
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;

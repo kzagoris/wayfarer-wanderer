@@ -1,5 +1,5 @@
-// From Passenger 510ba4dcc src/Passenger.App/Settings/SettingsDialog.Keymap.cs, MIT (notices/Passenger/LICENSE):
-// English literals in place of SettingsWords/Words.
+// From Passenger 8a1df7e4 src/Passenger.App/Settings/SettingsDialog.Keymap.cs, MIT (notices/Passenger/LICENSE):
+// the actions listed in a ListBox as in 510ba4dcc. English literals in place of SettingsWords/Words.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -75,8 +75,10 @@ public sealed partial class SettingsDialog
     private Keymap Defaults => defaults.TryGetValue(Working.Keymap, out Keymap? made) ? made
         : defaults[Working.Keymap] = AppActions.Keymap(Working.Keymap, new Dictionary<string, string[]>());
 
-    /// <summary>The chosen keymap with the person's shortcuts over it, as the options now stand.</summary>
-    private Keymap Current => AppActions.Keymap(Working);
+    /// <summary>The chosen keymap with the person's shortcuts over it, as the options now stand, made once for each.</summary>
+    private Keymap Current => keymapNow is { } made && ReferenceEquals(made.Of, Working) ? made.Keymap : (keymapNow = (Working, AppActions.Keymap(Working))).Value.Keymap;
+
+    private (AppSettings Of, Keymap Keymap)? keymapNow;
 
     /// <summary>The list of the page's actions, whose menu is its chosen action's Edit Shortcuts.</summary>
     public ListBox KeymapList => keymapList;

@@ -88,8 +88,8 @@ public abstract class PagePreview : FilePreview
             {
                 return;
             }
-            ApplyPlaced(placed);
-            if (followedLine is not null)
+            // A page left as it was asks for no layout, whose restore would come with a later scroll of the person's own.
+            if (ApplyPlaced(placed) && followedLine is not null)
             {
                 RestoreScrollAfterLayout();
             }
@@ -116,8 +116,8 @@ public abstract class PagePreview : FilePreview
 
     /// <summary>Updates the page's top-level controls for <paramref name="placed"/>: unchanged blocks keep their control
     /// in place, changed blocks retake theirs where they can (a long paragraph's parts, a list's items, a quote's blocks),
-    /// and the rest are drawn anew.</summary>
-    private void ApplyPlaced(IReadOnlyList<Markdown.Placed> placed)
+    /// and the rest are drawn anew; false where every block was as drawn.</summary>
+    private bool ApplyPlaced(IReadOnlyList<Markdown.Placed> placed)
     {
         Dictionary<string, Queue<(int Index, Control Control)>> byLines = new(StringComparer.Ordinal);
         for (int i = 0; i < drawnPlaced.Count; i++)
@@ -140,6 +140,7 @@ public abstract class PagePreview : FilePreview
             }
         }
         List<(Markdown.Placed Placed, Control Control)> next = new(placed.Count);
+        bool changed = placed.Count != drawnPlaced.Count || kept.Any(k => k is null);
         int before = -1;
         for (int i = 0; i < placed.Count; i++)
         {
@@ -172,6 +173,7 @@ public abstract class PagePreview : FilePreview
         }
         drawnPlaced = next;
         SyncChildren(next);
+        return changed;
     }
 
     /// <summary>Brings <see cref="Page"/>'s children into <paramref name="next"/>'s order without detaching controls that

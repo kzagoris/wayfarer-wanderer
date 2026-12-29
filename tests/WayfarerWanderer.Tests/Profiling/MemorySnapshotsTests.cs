@@ -88,6 +88,15 @@ public sealed class MemorySnapshotsTests : IDisposable
             Settle(window);
             Assert.False(hub.IsExpanded);
             Assert.DoesNotContain(view.BiggestRows, row => row.Depth > 0);
+
+            // Expand All opens every level of a small tree in one listing; Collapse All leaves its top rows alone.
+            view.ExpandAll();
+            Settle(window);
+            Assert.True(view.BiggestRows.Count < MemoryView.MostExpanded);
+            Assert.All(view.BiggestRows, row => Assert.Equal(row.Expands, row.IsExpanded));
+            view.CollapseAll();
+            Settle(window);
+            Assert.All(view.BiggestRows, row => Assert.Equal((0, false), (row.Depth, row.IsExpanded)));
         }
         finally
         {
@@ -148,6 +157,19 @@ public sealed class MemorySnapshotsTests : IDisposable
             await view.Idle;
             Settle(window);
             Assert.NotEqual(firstAsc, view.TypeRows[0].Name);
+            Assert.Equal(view.TypeRows.Select(t => t.Label).OrderDescending(StringComparer.Ordinal), view.TypeRows.Select(t => t.Label));
+
+            // With the chosen row filtered out nothing is chosen, so Copy leaves the clipboard as it is.
+            view.TypesGrid.Choose((0, 0), (0, 0));
+            view.Filter = view.TypeRows[^1].Label;
+            await view.Idle;
+            Settle(window);
+            Assert.NotEmpty(view.TypeRows);
+            Assert.Empty(view.TypesGrid.ChosenText());
+            await Passenger.Editor.ClipboardText.CopyAsync(window, "kept");
+            view.TypesGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.C, KeyModifiers = Keystroke.Command });
+            Settle(window);
+            Assert.Equal("kept", await Passenger.Editor.ClipboardText.ReadAsync(window));
         }
         finally
         {
@@ -188,6 +210,7 @@ public sealed class MemorySnapshotsTests : IDisposable
             addressTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Settle(window);
             Assert.NotEqual(firstAddress, view.ObjectRows[0].Address);
+            Assert.Equal(view.ObjectRows.Select(o => o.Address).OrderDescending(), view.ObjectRows.Select(o => o.Address));
             Assert.Equal("Address, sorted descending", AutomationProperties.GetName(addressTitle));
 
             view.Filter = "0x";

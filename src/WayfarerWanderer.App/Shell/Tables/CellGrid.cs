@@ -400,17 +400,7 @@ public sealed partial class CellGrid : Control, IOwnKeys
     }
 
     /// <summary>The row of the table shown standing for <paramref name="kept"/>, -1 for none.</summary>
-    private int RowStandingFor(object? kept)
-    {
-        for (int row = 0; kept is not null && table is not null && row < table.RowCount; row++)
-        {
-            if (Equals(table.StandsFor(row), kept))
-            {
-                return row;
-            }
-        }
-        return -1;
-    }
+    private int RowStandingFor(object? kept) => kept is null ? -1 : table?.RowStandingFor(kept) ?? -1;
 
     /// <summary>Raised when the table shown is replaced (read again, another sheet, none).</summary>
     public event EventHandler? TableChanged;
@@ -485,7 +475,7 @@ public sealed partial class CellGrid : Control, IOwnKeys
     /// or a quote in quotes.</summary>
     public string ChosenText()
     {
-        if (table is null || table.RowCount == 0 || table.ColumnCount == 0)
+        if (table is null || table.RowCount == 0 || table.ColumnCount == 0 || (Lists && !rowChosen))
         {
             return string.Empty;
         }
@@ -585,7 +575,10 @@ public sealed partial class CellGrid : Control, IOwnKeys
 
     private async Task Copy(string? text = null)
     {
-        await ClipboardText.CopyAsync(this, text ?? ChosenText());
+        if ((text ?? ChosenText()) is { Length: > 0 } copied)
+        {
+            await ClipboardText.CopyAsync(this, copied);
+        }
     }
 
     /// <summary>The cells' area: the control less its header, side and scroll bars.</summary>

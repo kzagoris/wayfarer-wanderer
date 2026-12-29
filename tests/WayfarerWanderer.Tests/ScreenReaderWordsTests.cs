@@ -131,7 +131,7 @@ public sealed class ScreenReaderWordsTests : IDisposable
             window.GoRoundRegion(1);
             Settle(window);
             window.Announcer.FlushNow();
-            Assert.NotEmpty(heard);
+            Assert.Contains(heard, h => h.Live == AutomationLiveSetting.Polite && window.Regions().Any(r => r.Name == h.Words));
 
             // SearchPopup: announces choice politely once stood, and Down announces next choice assertively.
             File.WriteAllText(Path.Combine(folder, "Order.java"), "class Order {}\n");

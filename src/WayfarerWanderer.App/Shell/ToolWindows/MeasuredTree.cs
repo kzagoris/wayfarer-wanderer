@@ -106,6 +106,9 @@ public sealed record TreeLook<TNode>
 public sealed class MeasuredTree<TNode>
     where TNode : class
 {
+    /// <summary>The deepest level a row is set in for; those under it stand where it does.</summary>
+    private const int DeepestIndent = 40;
+
     private readonly IReadOnlyList<TableColumn<TNode>> columns;
     private readonly Func<TNode, IReadOnlyList<TNode>> children;
     private readonly TreeLook<TNode> look;
@@ -237,6 +240,22 @@ public sealed class MeasuredTree<TNode>
             foreach (MeasuredRow<TNode> under in row.Below)
             {
                 left.Push(under);
+            }
+        }
+        Relist();
+    }
+
+    /// <summary>The rows opened, the levels nearest the top first, to about <paramref name="most"/> of them.</summary>
+    public void Expand(int most)
+    {
+        Queue<MeasuredRow<TNode>> left = new(top);
+        for (int listed = top.Count; listed < most && left.TryDequeue(out MeasuredRow<TNode>? row);)
+        {
+            row.IsExpanded = row.Expands;
+            foreach (MeasuredRow<TNode> under in row.Below)
+            {
+                left.Enqueue(under);
+                listed++;
             }
         }
         Relist();
@@ -452,7 +471,8 @@ public sealed class MeasuredTree<TNode>
             TNode node = shown.Node;
             chevron.Expands = shown.Expands;
             chevron.IsOpen = shown.IsExpanded;
-            named.Margin = ListRow.Indent(shown.Depth);
+            // A deep recursion's rows keep room for their names.
+            named.Margin = ListRow.Indent(Math.Min(shown.Depth, DeepestIndent));
             string text = name.Text(node);
             int muted = Math.Clamp(name.MutedBefore?.Invoke(node) ?? 0, 0, text.Length);
             int strong = muted > 0 ? 0 : Math.Clamp(look.StrongBefore?.Invoke(node) ?? 0, 0, text.Length);
