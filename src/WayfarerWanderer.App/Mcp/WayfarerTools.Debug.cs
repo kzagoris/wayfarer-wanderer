@@ -73,11 +73,13 @@ public sealed partial class WayfarerTools
 
     [McpServerTool(Name = McpTools.DebugStart, Title = "Debug a configuration", Destructive = true), Description(
         "Builds and launches a main class under the JVM debugger (JDWP), saving modified files first, and waits up to " +
-        "waitSeconds for a breakpoint stop or program exit. Returns the debugger state, stopped location, frames and locals.")]
+        "waitSeconds for a breakpoint stop or program exit. Returns the debugger state, stopped location, frames and locals. " +
+        "anotherCopy debugs one more beside what runs, in a session of its own; debug_state lists the sessions by name.")]
     public Task<DebugSnapshot> DebugStart(
         string? configuration = null,
         string? arguments = null,
         int waitSeconds = 60, string? resource = null, bool? terminal = null,
+        bool anotherCopy = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         if (resource is not null)
@@ -89,7 +91,7 @@ public sealed partial class WayfarerTools
             throw new ArgumentException("terminal is not supported for JVM debug sessions");
         }
         ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, configuration), cancel);
-        if (session.IsRunning)
+        if (session.IsRunning && !anotherCopy)
         {
             throw new InvalidOperationException("A build, run or debug session is already under way: stop ends it");
         }
@@ -97,26 +99,36 @@ public sealed partial class WayfarerTools
             await window.ResolveAgentLaunchAsync(configuration, arguments, forDebug: true, cancel);
         await window.WaitForAgentLaunchPreparedAsync(cancel);
         EnsureCurrent(session, cancel);
-        if (session.IsRunning)
+        if (session.IsRunning && !anotherCopy)
         {
             throw new InvalidOperationException("A build, run or debug session is already under way: stop ends it");
         }
         EnsureAllSaved();
         window.EnsureAgentLaunchJdkReady(session, main!);
 
-        int beforeStops = session.DebugStopCount;
         TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600));
         AgentCall.Say($"Debugging {label}: waiting up to {Durations.Said(limit)} for a stop or program exit");
         try
         {
-            Task debugTask = window.StartDebugForAgentAsync(session, main!);
+            int beforeStops = session.MainDebug.StopCount;
+            DebugRun run = session.MainDebug;
+            Task debugTask;
+            if (anotherCopy)
+            {
+                (ProgramRun copy, debugTask) = window.StartCopyForAgent(session, main!, debug: true);
+                (run, beforeStops) = ((DebugRun)copy, 0);
+            }
+            else
+            {
+                debugTask = window.StartDebugForAgentAsync(session, main!);
+            }
             Shell.IdeErrors.Observe(debugTask);
-            await session.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
-            if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } error)
+            await run.WaitForStopOrEndAsync(beforeStops, limit, cancel);
+            if (run.Debugger is null && run.Error is { Length: > 0 } error)
             {
                 throw new InvalidOperationException(error);
             }
-            return BuildDebugSnapshot(session);
+            return BuildDebugSnapshot(session, run);
         }
         finally
         {
@@ -149,7 +161,8 @@ public sealed partial class WayfarerTools
         {
             throw new InvalidOperationException("A build, run or debug session is already under way: stop ends it");
         }
-        int beforeStops = session.DebugStopCount;
+        DebugRun run = session.MainDebug;
+        int beforeStops = run.StopCount;
         int clampedWait = Math.Clamp(waitSeconds, 1, 600);
         DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(clampedWait);
         int timeoutMs = Math.Clamp(clampedWait * 1000, 1000, 60000);
@@ -182,22 +195,22 @@ public sealed partial class WayfarerTools
             if (!attached)
             {
                 await attachTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-                string message = session.LastDebugError is { Length: > 0 } err ? err : $"Failed to attach debugger to {targetHost}:{port}";
+                string message = run.Error is { Length: > 0 } err ? err : $"Failed to attach debugger to {targetHost}:{port}";
                 throw new InvalidOperationException(message);
             }
             EnsureCurrent(session, cancel);
             TimeSpan remaining = deadline - DateTimeOffset.UtcNow;
-            if (session.IsDebugging && session.DebugStopCount == beforeStops && remaining > TimeSpan.Zero)
+            if (run.Debugger is not null && run.StopCount == beforeStops && remaining > TimeSpan.Zero)
             {
                 TimeSpan stopWait = remaining < TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2);
-                await session.WaitForDebugStopOrEndAsync(beforeStops, stopWait, cancel);
+                await run.WaitForStopOrEndAsync(beforeStops, stopWait, cancel);
             }
             EnsureCurrent(session, cancel);
-            if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } afterError)
+            if (run.Debugger is null && run.Error is { Length: > 0 } afterError)
             {
                 throw new InvalidOperationException(afterError);
             }
-            return BuildDebugSnapshot(session);
+            return BuildDebugSnapshot(session, run);
         }
         finally
         {
@@ -209,28 +222,28 @@ public sealed partial class WayfarerTools
         "The debugger's state and, while paused, the stop: reason, thread, frames and top frame's variables. With reference " +
         "(a variable's or debug_evaluate's reference > 0), expands that object's fields or array elements. With of breakpoints, " +
         "lists all breakpoint kinds, settings and binding status. With of stepInTargets, lists the calls on the stopped line " +
-        "Smart Step Into can step into, each by the targetId debug_step smart takes.")]
+        "Smart Step Into can step into, each by the targetId debug_step smart takes. Where several programs are debugged, sessions " +
+        "lists them; session names one of them, here and in the other debug tools (the paused one by default).")]
     public Task<object> GetDebugState(
         string? session = null,
         string? of = null,
         int? reference = null,
         CancellationToken cancel = default) => OnUi<object>(cancel, async () =>
     {
-        OneDebugSession(session);
         if (of is not null && reference is not null)
         {
             throw new ArgumentException("Give reference or of, not both");
         }
         if (reference is int refId)
         {
-            ProjectSession paused = RequirePausedSession();
+            DebugRun paused = RequirePaused(session);
             if (refId <= 0)
             {
                 throw new ArgumentException("reference must be a positive variable reference returned by debug_state or debug_evaluate");
             }
             try
             {
-                IReadOnlyList<JvmDebugVariable> children = await paused.VariablesAsync(refId);
+                IReadOnlyList<JvmDebugVariable> children = await paused.Debugger!.VariablesAsync(refId);
                 return (object)(IReadOnlyList<VariableInfo>)[.. children.Select(v => ToVariableInfo(v, null))];
             }
             catch (DapException error)
@@ -240,7 +253,7 @@ public sealed partial class WayfarerTools
         }
         if (of?.ToLowerInvariant() == "stepintargets")
         {
-            ProjectSession paused = RequirePausedSession();
+            DebugRun paused = RequirePaused(session);
             JvmDebugSession debugger = paused.Debugger!;
             if (!debugger.CanSmartStepInto)
             {
@@ -253,8 +266,8 @@ public sealed partial class WayfarerTools
         }
         return (of?.ToLowerInvariant()) switch
         {
-            null or "stop" => window.Session is { } session
-                ? BuildDebugSnapshot(session)
+            null or "stop" => window.Session is { } open
+                ? BuildDebugSnapshot(open, DebuggedAs(open, session))
                 : new DebugSnapshot("idle", "No workspace is open", null, null, null, [], [], null),
             "breakpoints" => AllBreakpoints(),
             _ => throw new ArgumentException($"No '{of}' to give; of takes stop (the default), breakpoints or stepInTargets"),
@@ -274,11 +287,10 @@ public sealed partial class WayfarerTools
         int? frame = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        OneDebugSession(session);
         string asked = kind.Trim().ToLowerInvariant();
         if (asked == "drop")
         {
-            ProjectSession paused = RequirePausedSession();
+            DebugRun paused = RequirePaused(session);
             JvmDebugPause pause = paused.LastPause ?? throw new InvalidOperationException("No paused stack frame is available");
             int frameIndex = frame ?? 0;
             if (frameIndex < 0 || frameIndex >= pause.Frames.Count)
@@ -293,15 +305,15 @@ public sealed partial class WayfarerTools
             {
                 throw new ArgumentException("The bottom frame cannot be dropped");
             }
-            int beforeStops = paused.DebugStopCount;
+            int beforeStops = paused.StopCount;
             TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600));
             AgentCall.Say($"Dropping frame {frameIndex}: waiting up to {Durations.Said(limit)} for the restart stop");
             try
             {
                 try { await paused.DropFrameAsync(pause.Frames[frameIndex].Id, throwOnError: true); }
                 catch (DapException error) { throw new InvalidOperationException(error.Reason); }
-                await paused.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
-                return BuildDebugSnapshot(paused);
+                await paused.WaitForStopOrEndAsync(beforeStops, limit, cancel);
+                return BuildDebugSnapshot(Open(), paused);
             }
             finally
             {
@@ -319,7 +331,7 @@ public sealed partial class WayfarerTools
                 : throw new ArgumentException("Smart Step Into takes targetId: debug_state of stepInTargets lists the calls on the line"),
             _ => throw new ArgumentException($"A step is over, into, out, forceInto, forceOver, smart or drop, not '{kind}'"),
         };
-        return await ResumeAndWaitAsync(command, $"Stepping {asked}", waitSeconds, cancel);
+        return await ResumeAndWaitAsync(command, $"Stepping {asked}", waitSeconds, session, cancel);
     });
 
     [McpServerTool(Name = McpTools.DebugContinue, Title = "Resume", Destructive = true), Description(
@@ -334,10 +346,9 @@ public sealed partial class WayfarerTools
         bool force = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        OneDebugSession(session);
         if (runToPath is null && runToLine is null && !force)
         {
-            return await ResumeAndWaitAsync(d => d.ContinueAsync(), "Resuming debugged program", waitSeconds, cancel);
+            return await ResumeAndWaitAsync(d => d.ContinueAsync(), "Resuming debugged program", waitSeconds, session, cancel);
         }
         if (runToPath is null || runToLine is null)
         {
@@ -347,19 +358,19 @@ public sealed partial class WayfarerTools
         {
             throw new ArgumentException($"Line {runToLine} is invalid: lines count from 1");
         }
-        ProjectSession paused = RequirePausedSession();
+        DebugRun paused = RequirePaused(session);
         string full = Resolve(Named(runToPath));
-        int beforeStops = paused.DebugStopCount;
+        int beforeStops = paused.StopCount;
         TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600));
         AgentCall.Say($"Running to {Relative(full)}:{runToLine}: waiting up to {Durations.Said(limit)} for a stop or exit");
         try
         {
-            if (await window.RunToCursorAsync(full, runToLine.Value - 1, force) is { } refusal)
+            if (await window.RunToCursorAsync(full, runToLine.Value - 1, force, paused) is { } refusal)
             {
                 throw new InvalidOperationException(refusal);
             }
-            await paused.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
-            return BuildDebugSnapshot(paused);
+            await paused.WaitForStopOrEndAsync(beforeStops, limit, cancel);
+            return BuildDebugSnapshot(Open(), paused);
         }
         finally
         {
@@ -374,20 +385,19 @@ public sealed partial class WayfarerTools
         string? session = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        OneDebugSession(session);
-        ProjectSession current = RequireDebugSession();
+        DebugRun current = RequireDebugged(session);
         if (current.IsPaused)
         {
-            return BuildDebugSnapshot(current);
+            return BuildDebugSnapshot(Open(), current);
         }
-        int beforeStops = current.DebugStopCount;
+        int beforeStops = current.StopCount;
         TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600));
         AgentCall.Say("Pausing debugged program");
         try
         {
             await current.PauseAsync();
-            await current.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
-            return BuildDebugSnapshot(current);
+            await current.WaitForStopOrEndAsync(beforeStops, limit, cancel);
+            return BuildDebugSnapshot(Open(), current);
         }
         finally
         {
@@ -406,12 +416,11 @@ public sealed partial class WayfarerTools
         string? session = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        OneDebugSession(session);
         if (string.IsNullOrWhiteSpace(expression))
         {
             throw new ArgumentException("expression names what to evaluate");
         }
-        ProjectSession paused = RequirePausedSession();
+        DebugRun paused = RequirePaused(session);
         JvmDebugPause pause = paused.LastPause ?? throw new InvalidOperationException("No paused stack frame is available");
         int frameIndex = frame ?? 0;
         if (frameIndex < 0 || frameIndex >= pause.Frames.Count)
@@ -422,8 +431,8 @@ public sealed partial class WayfarerTools
         try
         {
             JvmDebugVariable result = value is not null
-                ? await paused.SetVariableAsync(chosen.Id, expression.Trim(), value)
-                : await paused.EvaluateAsync(expression, chosen.Id, "repl");
+                ? await paused.Debugger!.SetVariableAsync(chosen.Id, expression.Trim(), value)
+                : await paused.Debugger!.EvaluateAsync(expression, chosen.Id, "repl");
             return ToVariableInfo(result, expression);
         }
         catch (DapException error)
@@ -440,24 +449,22 @@ public sealed partial class WayfarerTools
         string? session = null,
         CancellationToken cancel = default) => OnUi(cancel, () =>
     {
-        OneDebugSession(session);
-        RequireDebugSession();
-        window.DebugTool.Console.WriteInput(newline ? text + "\r" : text);
+        RequireDebugged(session).Window.Console.WriteInput(newline ? text + "\r" : text);
         return Task.FromResult("Sent");
     });
 
-    private async Task<DebugSnapshot> ResumeAndWaitAsync(Func<JvmDebugSession, Task> command, string doing, int waitSeconds, CancellationToken cancel)
+    private async Task<DebugSnapshot> ResumeAndWaitAsync(Func<JvmDebugSession, Task> command, string doing, int waitSeconds, string? session, CancellationToken cancel)
     {
-        ProjectSession session = RequirePausedSession();
-        int beforeStops = session.DebugStopCount;
+        DebugRun paused = RequirePaused(session);
+        int beforeStops = paused.StopCount;
         TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600));
         AgentCall.Say($"{doing}: waiting up to {Durations.Said(limit)} for a stop or exit");
         try
         {
-            try { await session.ResumeAsync(command, throwOnError: true); }
+            try { await paused.ResumeAsync(command, throwOnError: true); }
             catch (DapException error) { throw new InvalidOperationException(error.Reason); }
-            await session.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
-            return BuildDebugSnapshot(session);
+            await paused.WaitForStopOrEndAsync(beforeStops, limit, cancel);
+            return BuildDebugSnapshot(Open(), paused);
         }
         finally
         {
@@ -465,39 +472,51 @@ public sealed partial class WayfarerTools
         }
     }
 
-    private ProjectSession RequireDebugSession() =>
-        window.Session is { IsDebugging: true } session
-            ? session
+    private ProjectSession Open() => window.Session ?? throw new InvalidOperationException("The folder was closed meanwhile");
+
+    /// <summary>The debugged program an agent means: the one it names, else the one shown where that is paused or the only one, else the one paused.</summary>
+    private static DebugRun DebuggedAs(ProjectSession open, string? session)
+    {
+        IReadOnlyList<DebugRun> sessions = open.DebugSessions;
+        if (!string.IsNullOrWhiteSpace(session)) return EditorWindow.RunNamed(sessions, session);
+        return open.SelectedDebug.IsPaused ? open.SelectedDebug
+            : sessions.FirstOrDefault(run => run.IsPaused) ?? (open.SelectedDebug.IsActive ? open.SelectedDebug : sessions.FirstOrDefault() ?? open.SelectedDebug);
+    }
+
+    private DebugRun RequireDebugged(string? session) =>
+        window.Session is { } open && DebuggedAs(open, session) is { Debugger: not null } run
+            ? run
             : throw new InvalidOperationException("No program is being debugged: debug_start launches one under the debugger");
 
-    private ProjectSession RequirePausedSession()
+    private DebugRun RequirePaused(string? session)
     {
-        ProjectSession session = RequireDebugSession();
-        return session.IsPaused && session.Debugger is not null
-            ? session
+        DebugRun run = RequireDebugged(session);
+        return run.IsPaused
+            ? run
             : throw new InvalidOperationException("The debugged program is running, not paused: wait for a breakpoint or call debug_pause");
     }
 
-    private static void OneDebugSession(string? session)
+    /// <summary>How a debugged program stands, with the others beside it where there are several.</summary>
+    private DebugSnapshot BuildDebugSnapshot(ProjectSession session, DebugRun run)
     {
-        if (!string.IsNullOrEmpty(session))
-        {
-            throw new ArgumentException("Named debugger sessions are not supported here; omit session");
-        }
+        DebugSnapshot own = SnapshotOf(run);
+        IReadOnlyList<DebugRun> all = session.DebugSessions;
+        return all.Count == 0 || all is [{ } only] && only == run ? own
+            : own with { Session = run.Name, Sessions = [.. all.Select(one => $"{one.Name}: {one.Said}")] };
     }
 
-    private DebugSnapshot BuildDebugSnapshot(ProjectSession session)
+    private DebugSnapshot SnapshotOf(DebugRun run)
     {
-        if (!session.IsDebugging)
+        if (run.Debugger is null)
         {
-            string status = session.LastDebugExitCode is int code
+            string status = run.ExitCode is int code
                 ? $"Process finished with exit code {code}"
-                : window.DebugTool.Status is { Length: > 0 } shown ? shown : "Not debugging";
-            return new DebugSnapshot("idle", status, null, null, null, [], [], session.LastDebugExitCode);
+                : run.Window.Status is { Length: > 0 } shown ? shown : "Not debugging";
+            return new DebugSnapshot("idle", status, null, null, null, [], [], run.ExitCode);
         }
-        if (!session.IsPaused || session.LastPause is not { } pause)
+        if (!run.IsPaused || run.LastPause is not { } pause)
         {
-            return new DebugSnapshot("running", window.DebugTool.Status is { Length: > 0 } s ? s : "Running", null, null, null, [], [], null);
+            return new DebugSnapshot("running", run.Window.Status is { Length: > 0 } s ? s : "Running", null, null, null, [], [], null);
         }
         JvmDebugFrame? top = pause.Frames.FirstOrDefault(f => f.Path is not null) ?? pause.Frames.FirstOrDefault();
         string? location = top is null ? null
@@ -572,6 +591,12 @@ public sealed record DebugSnapshot(
     int? ExitCode)
 {
     public string? More { get; init; }
+
+    /// <summary>Which program this is of, where several are debugged: what session names.</summary>
+    public string? Session { get; init; }
+
+    /// <summary>All that are debugged and how each stands, where there are several.</summary>
+    public IReadOnlyList<string>? Sessions { get; init; }
 }
 
 /// <summary>One call on the stopped line, as debug_state of stepInTargets lists it: its id is debug_step smart's targetId.</summary>

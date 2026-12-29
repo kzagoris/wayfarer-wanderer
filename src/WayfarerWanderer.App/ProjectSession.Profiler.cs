@@ -36,17 +36,12 @@ public sealed partial class ProjectSession
     /// <summary>The jcmd to use, by the project and the module; a test gives its own.</summary>
     internal Func<WorkspaceSnapshot?, JvmModuleKey?, JcmdClient> ProfilerTool { get; set; } = (snapshot, module) => JcmdClient.Locate(snapshot, module);
 
-    /// <summary>The program Run started while it runs: its main class, and its JVM's process id where Run started the JVM
-    /// itself. A build tool's process id is never taken for it.</summary>
-    private (string MainClass, VerifiedJvmTarget? Target)? runningProgram;
+    internal void TrackProgram(string mainClass, IJvmProgram program, bool direct) => TrackProgram(MainRun, mainClass, program, direct);
 
-    internal void TrackProgram(string mainClass, IJvmProgram program, bool direct) =>
-        runningProgram = (mainClass, direct ? VerifiedJvmTarget.Direct(program, SimpleName(mainClass)) : null);
+    private static void TrackProgram(ProgramRun run, string mainClass, IJvmProgram program, bool direct) =>
+        run.Started = (mainClass, direct ? VerifiedJvmTarget.Direct(program, SimpleName(mainClass)) : null);
 
-    /// <summary>What a program or tests run of: the build, with the model they were started with, and what of it, where that is one thing.</summary>
-    private sealed record Worked(SelectedBuild Of, JvmTarget? Target);
-
-    /// <summary>What the program, debug session or tests under way are of; null while nothing runs.</summary>
+    /// <summary>What has the workspace's operation is of: Run's or Debug's program, or the tests under way; null while nothing has.</summary>
     private Worked? worked;
 
     /// <summary>What <see cref="Profiling"/> records was started of; null where that is not known.</summary>
@@ -62,7 +57,7 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>The jcmd for the program under way: of its own build's JDKs, where builds are linked.</summary>
-    private JcmdClient ProgramTool() => worked is { Of.Owner: not null } its ? ProfilerTool(its.Of.Snapshot, its.Target?.Module) : ProfilerTool(Snapshot, null);
+    private JcmdClient ProgramTool() => WorkedNow is { Of.Owner: not null } its ? ProfilerTool(its.Of.Snapshot, its.Target?.Module) : ProfilerTool(Snapshot, null);
 
     /// <summary>What a recording is told as: its class or test, with its build in brackets where another build has one that reads alike.</summary>
     private string RecordedAs(Worked? of, string name)
@@ -137,7 +132,7 @@ public sealed partial class ProjectSession
     {
         WorkspaceTrust.Check(Root);
         ProfilerReservation mine = ReserveProfiler(preset);
-        Task<ProcessResult> completion = Hold(WithReservationAsync(mine, () => RunAsync(configuration, mine, cancellationToken)));
+        Task<ProcessResult> completion = Hold(WithReservationAsync(mine, () => RunAsync(configuration, mine, null, cancellationToken)));
         return new(completion, mine.Published.Task);
     }
 
@@ -244,7 +239,7 @@ public sealed partial class ProjectSession
         {
             RefusePaused(process.Pid);
             using CancellationTokenSource starting = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-            Worked? its = WorkspaceTarget()?.ProcessId == process.Pid ? worked : null;
+            Worked? its = WorkspaceTarget()?.ProcessId == process.Pid ? WorkedNow : null;
             JvmProfilingSession attached = await JvmProfilingSession.AttachAsync(its is null ? ProfilerTool(Snapshot, null) : ProgramTool(), process.Pid,
                 $"{SimpleName(process.MainClass)} ({process.Pid})", preset, ProfilerState, starting.Token);
             if (lifetime.IsCancellationRequested)
@@ -278,7 +273,7 @@ public sealed partial class ProjectSession
             VerifiedJvmTarget target = WorkspaceTarget() ?? throw new ProfilerFailure(NoVerifiedTarget) { IsSafeForAgent = true };
             int processId = target.ProcessId;
             RefusePaused(processId);
-            Worked? its = worked;
+            Worked? its = WorkedNow;
             JvmProfilingSession attached = await JvmProfilingSession.AttachAsync(ProgramTool(), processId,
                 RecordedAs(its, target.Name), preset, ProfilerState, starting.Token);
             bool handedOff = false;
@@ -318,10 +313,10 @@ public sealed partial class ProjectSession
             // Do not fall back to Run's PID while this launch is settling or awaiting confirmation.
             return launch.VerifiedTarget;
         }
-        return VerifiedJvmTarget.Debugged(debugger) ?? (runningProgram?.Target is { IsAlive: true } direct ? direct : null);
+        return ProgramNow.Target;
     }
 
-    private string NoVerifiedTarget => runningProgram is not null || IsProfiling
+    private string NoVerifiedTarget => ProgramNow.Started is not null || IsProfiling
         ? "There is no verified workspace-owned process ID yet. Wait for the JVM or choose it in Attach Profiler"
         : "No Java program started in this workspace is running";
 
@@ -344,6 +339,10 @@ public sealed partial class ProjectSession
         }
     }
 
+    /// <summary>Whether a debugger, of whichever session, holds the JVM paused. One whose process is not known is any JVM's, where <paramref name="orUnknown"/> says so.</summary>
+    private bool HoldsPaused(int? processId, bool orUnknown) =>
+        Runs.OfType<DebugRun>().Any(run => run.IsPaused && (run.Debugger?.LocalProcessId is int held ? held == processId : orUnknown));
+
     // An explicitly attached JVM may be inspected from the window. An agent is bound to its own session.
     private VerifiedJvmTarget? LiveProgram() => IsProfiling ? Profiling?.VerifiedTarget : WorkspaceTarget();
 
@@ -352,7 +351,7 @@ public sealed partial class ProjectSession
         !IsTrusted ? Refusals.Untrusted
         : IsTakingMemorySnapshot ? "A memory snapshot is being taken already"
         : LiveProgram() is not { } program ? NoVerifiedTarget
-        : IsPaused && debugger?.LocalProcessId is var held && (held is null || held == program.ProcessId) ? "The debugger holds the program paused: resume it first"
+        : HoldsPaused(program.ProcessId, orUnknown: true) ? "The debugger holds the program paused: resume it first"
         : null;
 
     /// <summary>Takes a memory snapshot of the program running here. It collects all its garbage and stands still meanwhile.</summary>
@@ -363,7 +362,7 @@ public sealed partial class ProjectSession
         WorkspaceTrust.Check(Root);
         if (WhyNotMemorySnapshot is { } why)
         {
-            throw new ProfilerFailure(why + ".") { IsPaused = IsPaused && debugger?.LocalProcessId is var held && (held is null || held == LiveProgram()?.ProcessId) };
+            throw new ProfilerFailure(why + ".") { IsPaused = HoldsPaused(LiveProgram()?.ProcessId, orUnknown: true) };
         }
         VerifiedJvmTarget target = LiveProgram() ?? throw new ProfilerFailure(NoVerifiedTarget);
         return RunMemorySnapshotAsync(IsProfiling ? Profiling : null, target, policy, progress, cancellationToken);
@@ -483,7 +482,7 @@ public sealed partial class ProjectSession
     internal string? WhyNotRecordingAction(JvmRecordingAction action) =>
         !IsTrusted ? Refusals.Untrusted
         : Profiling is not { } live ? "No recording is active"
-        : action != JvmRecordingAction.StopProgram && IsPaused && debugger?.LocalProcessId == live.ProcessId
+        : action != JvmRecordingAction.StopProgram && HoldsPaused(live.ProcessId, orUnknown: live.ProcessId is null)
             ? "Resume the paused JVM first"
             : live.WhyNot(action);
 
@@ -512,7 +511,7 @@ public sealed partial class ProjectSession
     /// <summary>A JVM the debugger holds paused answers no jcmd.</summary>
     private void RefusePaused(int? processId, bool allowUnboundDebugger = false)
     {
-        if (processId is not null && IsPaused && (debugger?.LocalProcessId == processId || (allowUnboundDebugger && debugger?.LocalProcessId is null)))
+        if (processId is not null && HoldsPaused(processId, allowUnboundDebugger))
         {
             throw new ProfilerFailure("The debugger holds this program paused. Resume it first.") { IsPaused = true, IsSafeForAgent = true };
         }
@@ -520,13 +519,15 @@ public sealed partial class ProjectSession
 
     /// <summary>Starts a prepared program in Run's console and follows its recording until the program ends. Ended before
     /// that (Stop, or its folder closed), the recording is written first.</summary>
-    private async Task<ProcessResult> FollowProfiledAsync(JvmProfilingPlan plan, JcmdClient jcmd, JvmProfilingRecording recording,
+    private async Task<ProcessResult> FollowProfiledAsync(ProgramRun run, JvmProfilingPlan plan, JcmdClient jcmd, JvmProfilingRecording recording,
         SelectedBuild of, JvmLaunchConfiguration configuration, ProfilerReservation mine, Action ready, CancellationToken cancel)
     {
-        IJvmProgramHost host = RunWindow?.Console ?? (IJvmProgramHost)new PipedProgramHost(line => OnUi(() => BuildWindow.Append(line)));
+        IJvmProgramHost host = RunWindow?.Pages.Main.Console ?? (IJvmProgramHost)new PipedProgramHost(line => OnUi(() => BuildWindow.Append(line)));
         System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
         await using IJvmProgram program = await host.StartAsync(plan.Start, ready, cancel);
-        TrackProgram(configuration.MainClass, program, plan.Handoff is null);
+        TrackProgram(run, configuration.MainClass, program, plan.Handoff is null);
+        run.HasStarted = true;
+        TellRuns();
         JvmProfilingSession recorded = JvmProfilingSession.Launched(jcmd, recording, plan.Handoff is { } handoff
             ? JvmProfiledProgram.ThroughBuild(program.Exited, program.Stop, handoff) : JvmProfiledProgram.Direct(program), ProfilerLimits);
         try
@@ -536,6 +537,7 @@ public sealed partial class ProjectSession
             // A build tool's end is not the program's: one that its daemon runs on is waited for until it exits (even
             // after Stop Profiling ended its recording), or until Stop / Rerun cancels this operation.
             await recorded.ProgramExited.WaitAsync(cancel);
+            run.ExitCode = exitCode;
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
         finally

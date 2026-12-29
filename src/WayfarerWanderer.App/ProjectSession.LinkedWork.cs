@@ -19,9 +19,9 @@ public sealed partial class ProjectSession
     internal async Task<bool> CancelForRerunAsync()
     {
         Task? ending = operation is { } current && atWork.TryGetValue(current, out var work) ? work.Task : null;
-        await CancelAsync();
+        await CancelCommandAsync("Stop was pressed");
         if (ending is not null && !ending.IsCompleted && !await EndsAsync(ending, BuildStopLimit)) return false;
-        return !IsRunning;
+        return !IsMainRunning;
     }
 
     /// <summary>An operation, or a question to a build, begins. One that begins as the folder closes is cancelled already, and starts nothing.</summary>
@@ -43,7 +43,7 @@ public sealed partial class ProjectSession
     /// <summary>Follows the build an operation works on, from now until the operation ends (<see cref="LetGoOf"/>).</summary>
     private void FollowBuild(CancellationTokenSource running, SelectedBuild of, bool isQuestion)
     {
-        if (of.Owner is null || !isQuestion && !ReferenceEquals(operation, running)) return;
+        if (of.Owner is null || !isQuestion && !ReferenceEquals(operation, running) && !copies.Any(copy => copy.Operation == running)) return;
         atWork.TryAdd(running, new(TaskCreationOptions.RunContinuationsAsynchronously));
         LinkedWork work = new(this, of, running);
         linkedWork[running] = work;

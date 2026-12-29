@@ -53,6 +53,23 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         Assert.Equal(Path.Combine(root, "gui"), run.GetProperty("workingDir").GetString());
     }
 
+    /// <summary>A copy waits for the file the build makes as the program starts, so the build is told which; a program nothing waits for names none.</summary>
+    [Fact]
+    public void TheFileThatSaysAProgramStartedIsHandedToTheBuildOnlyWhenThereIsOne()
+    {
+        CreateGradleWrapper();
+        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 26, null);
+        JvmModule app = new("app", "app", Path.Combine(root, "app"), toolchain, toolchain, toolchain, ["classes"],
+            [new JvmMainClass("example.Main", Path.Combine(root, "app", "Main.java"))]) { Key = TestKeys.Module("app") };
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [app]);
+        JvmLaunchConfiguration config = new() { Name = "Main", Module = "app", MainClass = "example.Main" };
+        string started = Path.Combine(root, "started");
+
+        Assert.False(RunRequest(new WrapperJvmLaunchAdapter().Command(snapshot, config)).TryGetProperty("started", out _));
+        Assert.Equal(started, RunRequest(new WrapperJvmLaunchAdapter().Command(snapshot, config with { StartedFile = started })).GetProperty("started").GetString());
+        Assert.Contains("run.started", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Gradle", "run.gradle")), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void GradleConfiguredRunTaskNeverStartsAnotherMainClass()
     {

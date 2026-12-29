@@ -37,20 +37,26 @@ public sealed partial class ProjectSession
     {
         ArgumentNullException.ThrowIfNull(configuration);
         string mainClass = configuration.MainClass;
-        CancellationTokenSource running = BeginOperation(cancellationToken);
+        ProgramRun run = MainRun;
+        CancellationTokenSource running = Begin(run, configuration, ProgramOf(configuration), cancellationToken);
+        TaskCompletionSource work = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        run.Work = work.Task;
         using CancellationTokenSource ended = CancellationTokenSource.CreateLinkedTokenSource(running.Token);
         Stopwatch time = Stopwatch.StartNew();
         HotProgram? mine = null;
         try
         {
+            ProgramConsole? console = RunWindow?.Pages.Main.Console;
             SelectedBuild of = await BuildForWorkAsync(WorkSelection.Of(configuration), running);
             JvmTarget target = await JvmTarget.ResolveAsync(of.Snapshot, configuration with { BuildTask = string.Empty }, running.Token);
+            // It compiles as it starts, and at each change from then.
+            if (WhyNotCompile(run, target) is { } used) throw new InvalidOperationException(used + ".");
             string? javaHome = configuration.Jdk.Length > 0 ? JdkEnvironment.Current.ResolveLaunchHome(target.Of, configuration) : null;
             ProcessStartInfo start = ComposeHotReload.RunCommand(target, mainClass, configuration.Arguments, javaHome);
             void Ready()
             {
                 target.Check(of.Now, made: null, running.Token);
-                Starts(running, RunWindow is { } window ? window.Console.SayBelow : BuildWindow.Append);
+                Starts(running, console is null ? BuildWindow.Append : console.SayBelow);
             }
             OnUi(() =>
             {
@@ -60,13 +66,16 @@ public sealed partial class ProjectSession
                 BuildWindow.Append($"Running {mainClass[(mainClass.LastIndexOf('.') + 1)..]} with Compose Hot Reload…");
             });
             SayOlderModel(of, target.Module);
-            if (RunWindow is null)
+            if (console is null)
             {
                 return await build.Runner.RunAsync(start, Ready, output => OnUi(() => BuildWindow.Append(output.Line)), running.Token);
             }
-            await using IJvmProgram program = await RunWindow.Console.StartAsync(start, Ready, running.Token);
-            programStop = StopOf(() => Task.FromResult(program.AskToEnd()), RunWindow.Console.SayBelow, program.Exited);
+            await using IJvmProgram program = await console.StartAsync(start, Ready, running.Token);
+            run.Stop = StopOf(run, () => Task.FromResult(program.AskToEnd()), console.SayBelow, program.Exited);
+            run.HasStarted = true;
+            TellRuns();
             int exitCode = await program.Exited.WaitAsync(running.Token);
+            run.ExitCode = exitCode;
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
         catch (OperationCanceledException) when (EndedBefore(running) is { } why)
@@ -81,8 +90,8 @@ public sealed partial class ProjectSession
             {
                 await mine.Reloading;
             }
-            EndOperation(running);
-            EndStop();
+            End(run, running);
+            work.TrySetResult();
             OnUi(() =>
             {
                 if (mine is not null && hotProgram == mine)

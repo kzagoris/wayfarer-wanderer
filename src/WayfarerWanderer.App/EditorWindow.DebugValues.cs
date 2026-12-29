@@ -48,8 +48,15 @@ public sealed partial class EditorWindow
 
     private void AttachDebugValues(DebugToolWindow tool)
     {
-        tool.ValuesShown += ShowInlineValues;
-        tool.Cleared += ForgetDebugValues;
+        // Of the programs debugged, the editor shows the values of the one whose page is shown.
+        tool.ValuesShown += (frame, locals) =>
+        {
+            if (tool == debugTool) ShowInlineValues(frame, locals);
+        };
+        tool.Cleared += () =>
+        {
+            if (tool == debugTool) ForgetDebugValues();
+        };
     }
 
     private void FollowDebugValues()
@@ -141,6 +148,7 @@ public sealed partial class EditorWindow
     private async Task QuickEvaluateAsync()
     {
         if (DebugTool.Session is not { } session || DebugTool.SelectedFrame is not { } frame || ExpressionAtCaret() is not { } expression) return;
+        int? stop = Session?.SelectedDebug.StopCount;
         CodeEditor editor = Editor;
         TextSnapshot text = editor.Document.Snapshot;
         Selection primary = editor.Selections.Primary;
@@ -154,7 +162,9 @@ public sealed partial class EditorWindow
         {
             value = new JvmDebugVariable(expression, $"Cannot evaluate: {error.Message}", "", 0);
         }
-        if (editor != Editor || editor.Document.Snapshot != text || DebugTool.SelectedFrame != frame) return;
+        if (editor != Editor || editor.Document.Snapshot != text || DebugTool.Session != session || DebugTool.SelectedFrame != frame) return;
+        // Two copies may stand at equal frames, and one may stop at the same line again.
+        if (Session is not { IsPaused: true } shown || shown.SelectedDebug.StopCount != stop) return;
         ShowValue(session, expression, value, start, sticky: true);
     }
 
@@ -185,7 +195,7 @@ public sealed partial class EditorWindow
     private IReadOnlySet<string> ChangedAtStop(JvmDebugFrame frame, Dictionary<string, string> values)
     {
         JvmDebugSession? session = DebugTool.Session;
-        foreach (var key in stopValues.Keys.Where(k => k.Session != session).ToList()) stopValues.Remove(key);
+        foreach (var key in stopValues.Keys.Where(k => k.Session != session && Session?.Runs.OfType<DebugRun>().Any(run => run.Debugger == k.Session) != true).ToList()) stopValues.Remove(key);
         (JvmDebugSession?, string, string) method = (session, frame.Type, frame.Method);
         stopValues.TryGetValue(method, out var last);
         if (last.Values is { } before && before.Count == values.Count && before.All(p => values.TryGetValue(p.Key, out string? v) && v == p.Value))

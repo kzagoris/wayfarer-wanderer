@@ -666,7 +666,8 @@ public sealed partial class EditorWindow
         runUntilFailureCancel?.Cancel();
         if (Session is { } session)
         {
-            UnawaitedWork.Observe(session.CancelAsync());
+            // The copies of a program that run beside no test run on.
+            UnawaitedWork.Observe(session.CancelCommandAsync("Stop was pressed"));
         }
     }
 
@@ -908,7 +909,7 @@ public sealed partial class EditorWindow
         if (mode == LaunchMode.Debug)
         {
             ToolDock.ShowBehind(ToolWindowIds.Debug);
-            DebugTool.Console.Reset();
+            MainDebugPage().Console.Reset();
             lastOfBuild = configuration.Owner is null ? null : configuration;
             await session.DebugAsync(configuration);
         }

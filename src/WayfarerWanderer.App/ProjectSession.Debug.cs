@@ -6,24 +6,22 @@ namespace WayfarerWanderer.App;
 
 public sealed partial class ProjectSession
 {
-    private JvmDebugSession? debugger;
-
     /// <summary>The conversation with the debug adapter; its process, unless a test gives its own.</summary>
     internal IDapTransportFactory? DebugTransports { get; init; }
 
-    private Task? debugWork;
-    private TaskCompletionSource<bool>? debugStart;
+    // What is asked of "the debugger" is asked of the session the Debug window shows (SelectedDebug).
 
-    public bool IsPaused { get; private set; }
+    /// <summary>Whether the program shown is paused.</summary>
+    public bool IsPaused => SelectedDebug.IsPaused;
 
-    /// <summary>Whether a debug session runs now (paused or not), as against a build, test or run.</summary>
-    public bool IsDebugging => debugger is not null;
+    /// <summary>Whether the debug session shown runs now (paused or not), as against a build, test or run.</summary>
+    public bool IsDebugging => SelectedDebug.Debugger is not null;
 
-    /// <summary>Whether the active debug session is attached to a remote/external JVM over JDWP.</summary>
-    public bool IsAttachedDebug => debugger?.IsAttached == true;
+    /// <summary>Whether the debug session shown is attached to a remote/external JVM over JDWP.</summary>
+    public bool IsAttachedDebug => SelectedDebug.Debugger?.IsAttached == true;
 
-    /// <summary>Whether the active debug session has completed startup/attach and is ready.</summary>
-    internal bool IsDebugReady => debugger?.IsReady == true;
+    /// <summary>Whether the debug session shown has completed startup/attach and is ready.</summary>
+    internal bool IsDebugReady => SelectedDebug.Debugger?.IsReady == true;
 
     /// <summary>The host and port the last attach went to, kept across a detach so Reattach to Process can go there
     /// again; null before any attach in this folder's session.</summary>
@@ -32,81 +30,65 @@ public sealed partial class ProjectSession
     /// <summary>The build whose sources the last attach went by; null for the opened folder's own.</summary>
     internal JvmOwnerKey? LastAttachOwner { get; private set; }
 
-    /// <summary>Whether breakpoint sends from the model are held: Force Run to Cursor holds them while only its
+    /// <summary>Whether breakpoint sends from the model to the program shown are held: Force Run to Cursor holds them while only its
     /// temporary point is with the adapter, so a model change does not put the person's points back mid-run. The
     /// person's Mute toggle and enabled flags are untouched; the real points are sent again when the hold ends.</summary>
-    internal bool BreakpointsSyncHeld { get; set; }
+    internal bool BreakpointsSyncHeld => SelectedDebug.SyncHeld;
 
-    /// <summary>The active debug session while one runs.</summary>
-    internal JvmDebugSession? Debugger => debugger;
+    /// <summary>The debug session shown while it runs.</summary>
+    internal JvmDebugSession? Debugger => SelectedDebug.Debugger;
 
     /// <summary>Where the step filters and whether a condition's error stops are read as a session starts:
     /// the window's settings, set as the folder opens; null (a session no window started) leaves the
     /// adapter session's own defaults.</summary>
     internal Func<AppSettings>? DebuggerSettingsProvider { get; set; }
 
-    /// <summary>The step filters and whether a condition's error stops, put to the live session at once where
-    /// one runs (both wanted values set together, sent only once the session is connected, so a change while a
-    /// session is starting is what its start sends); a failure is said in the Debug window, as a breakpoint
-    /// resend's is.</summary>
+    /// <summary>The step filters and whether a condition's error stops, put to every live session at once (<see cref="DebugRun.ApplySettingsAsync"/>).</summary>
     internal void ApplyDebuggerSettings(AppSettings settings)
     {
-        if (debugger is not { } active || active.HasEnded || IsShuttingDown)
-        {
-            return;
-        }
-        _ = ApplyAsync(active, settings);
-
-        async Task ApplyAsync(JvmDebugSession session, AppSettings asked)
-        {
-            try
-            {
-                await session.SetDebuggerSettingsAsync(asked.StepFilters, asked.StopOnConditionError);
-            }
-            catch (Exception error) when (session == debugger)
-            {
-                DebugWindow.Status = error.Message;
-                DebugWindow.Console.Say(error.Message);
-            }
-            catch (Exception)
-            {
-                // The session ended under the change; nothing is left to tell.
-            }
-        }
+        foreach (DebugRun run in Runs.OfType<DebugRun>()) _ = run.ApplySettingsAsync(settings);
     }
 
-    /// <summary>The UI inspector agent attached to the currently debugged program, if any.</summary>
-    internal JvmUiInspector? ActiveDebugInspector { get; private set; }
+    /// <summary>The UI inspector agent attached to the debugged program shown, if any.</summary>
+    internal JvmUiInspector? ActiveDebugInspector => SelectedDebug.Inspector;
 
-    /// <summary>The latest pause snapshot while suspended, cleared when execution resumes or ends.</summary>
-    internal JvmDebugPause? LastPause { get; private set; }
+    /// <summary>The latest pause snapshot of the program shown while suspended, cleared when execution resumes or ends.</summary>
+    internal JvmDebugPause? LastPause => SelectedDebug.LastPause;
 
-    /// <summary>Monotonically incremented on every pause so callers waiting on a step or continue never miss a fast stop.</summary>
-    internal int DebugStopCount { get; private set; }
+    /// <summary>Counts the pauses of the program shown (<see cref="DebugRun.StopCount"/>).</summary>
+    internal int DebugStopCount => SelectedDebug.StopCount;
 
-    /// <summary>Exit code of the most recently ended debuggee, if it exited cleanly.</summary>
-    internal int? LastDebugExitCode { get; private set; }
+    /// <summary>Exit code of the debuggee shown, once it exited cleanly.</summary>
+    internal int? LastDebugExitCode => SelectedDebug.ExitCode;
 
-    /// <summary>Error message if the most recent debug session failed to launch or run.</summary>
-    internal string? LastDebugError { get; private set; }
+    /// <summary>Error message if the debug session shown failed to launch or run.</summary>
+    internal string? LastDebugError => SelectedDebug.Error;
+
+    // Of the program shown alone, but for DebugEnded: one that stops comes to be shown, unless the one that is stands paused itself.
 
     public event Action<JvmDebugFrame>? PausedAt;
 
     /// <summary>Raised on the UI thread with the full pause snapshot when the debugger suspends.</summary>
     internal event Action<JvmDebugPause>? Paused;
 
-    /// <summary>Raised on the UI thread when a debug session ends.</summary>
+    /// <summary>Raised on the UI thread when a debug session ends, whichever it is.</summary>
     internal event Action? DebugEnded;
 
     /// <summary>Raised on the window's thread as the target runs on after a stop, or the session ends.</summary>
     public event Action? Resumed;
 
-    public Task DebugAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]>? breakpoints = null, bool useGiven = false)
+    public Task DebugAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]>? breakpoints = null, bool useGiven = false) =>
+        DebugAsync(MainDebug, new DebugStart(false, configuration, useGiven, breakpoints));
+
+    /// <summary>Starts a debug session in a page of its own or in Debug's, whose operation a test debug may hold already.</summary>
+    private Task DebugAsync(DebugRun run, DebugStart start, CancellationTokenSource? reserved = null)
     {
         WorkspaceTrust.Check(Root);
-        if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
-        debugStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        return debugWork = DebugLoopAsync(new DebugStart(false, configuration, useGiven, breakpoints));
+        if (!run.IsBeside && reserved is null && IsMainRunning) throw new InvalidOperationException("Another workspace command is running.");
+        run.Start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task work = DebugLoopAsync(run, start, reserved);
+        run.Work = Task.WhenAny(work);
+        return work;
     }
 
     /// <summary>Attaches the interactive debugger to an external JVM listening for JDWP at <paramref name="host"/>:<paramref name="port"/>. What runs
@@ -118,8 +100,7 @@ public sealed partial class ProjectSession
         if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
         LastAttachTarget = (host.Trim(), port);
         LastAttachOwner = owner;
-        debugStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        return debugWork = DebugLoopAsync(new DebugStart(true, Breakpoints: breakpoints, Host: host, Port: port,
+        return DebugAsync(MainDebug, new DebugStart(true, Breakpoints: breakpoints, Host: host, Port: port,
             TimeoutMs: timeoutMs, StartupCancel: startupCancel, Owner: owner));
     }
 
@@ -140,14 +121,13 @@ public sealed partial class ProjectSession
         }
         LastAttachTarget = (host.Trim(), port);
         LastAttachOwner = of.IsLink ? of.Owner : null;
-        debugStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        return debugWork = DebugLoopAsync(new DebugStart(true, Host: host, Port: port,
+        return DebugAsync(MainDebug, new DebugStart(true, Host: host, Port: port,
             TimeoutMs: timeoutMs, StartupCancel: startupCancel, Of: of, Target: target), reservedOperation);
     }
 
     /// <summary>Waits until the debug session being started is ready (true) or has failed or ended (false).</summary>
     internal Task<bool> WaitForDebugStartAsync(CancellationToken cancel) =>
-        (debugStart?.Task ?? Task.FromResult(false)).WaitAsync(cancel);
+        (MainDebug.Start?.Task ?? Task.FromResult(false)).WaitAsync(cancel);
 
     /// <summary>What a debug loop starts: a launch of a configuration or an attach to a running JVM.</summary>
     private sealed record DebugStart(
@@ -174,49 +154,52 @@ public sealed partial class ProjectSession
     /// however it ends. Launch and attach differ only in the start call and the words shown. With
     /// <paramref name="reservedOperation"/> the loop runs inside a caller's reservation (a test debug's) and leaves
     /// ending it to that caller; without one it takes and ends its own operation.</summary>
-    private async Task DebugLoopAsync(DebugStart start, CancellationTokenSource? reservedOperation = null)
+    private async Task DebugLoopAsync(DebugRun run, DebugStart start, CancellationTokenSource? reservedOperation = null)
     {
-        CancellationTokenSource running = reservedOperation ?? BeginOperation(default);
+        CancellationTokenSource running = Begin(run, start.Configuration, start.Configuration is { } named ? ProgramOf(named) : $"{start.Host}:{start.Port}", default, reservedOperation);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var active = new JvmDebugSession(DebugWindow.Console, DebugTransports, build);
+        DebugToolWindow window = run.Window;
+        var active = new JvmDebugSession(window.Console, DebugTransports, build);
         if (DebuggerSettingsProvider is { } settingsNow)
         {
             AppSettings settings = settingsNow();
             active.StepFilters = settings.StepFilters;
             active.StopOnConditionError = settings.StopOnConditionError;
         }
-        debugger = active;
-        LastPause = null;
-        LastDebugExitCode = null;
-        LastDebugError = null;
-        DebugWindow.Attach(active);
+        run.Debugger = active;
+        window.Attach(active);
         void IfCurrent(Action update) => OnUi(() =>
         {
-            if (debugger == active && !running.IsCancellationRequested) update();
+            if (run.Debugger == active && !running.IsCancellationRequested) update();
         });
-        active.ConsoleOutput += text => IfCurrent(() => DebugWindow.Console.Say(text));
+        active.ConsoleOutput += text => IfCurrent(() => window.Console.Say(text));
         active.Binding += result => IfCurrent(() =>
         {
             var point = Breakpoints.All.FirstOrDefault(p => p.Key == result.Id);
             if (point == null || !point.Enabled || Breakpoints.Muted) return;
-            if (!result.Verified && result.Message != "Pending class load" && point.Binding?.Message != result.Message)
-                DebugWindow.Console.Say($"{point.Display}: {result.Message}");
-            Breakpoints.Report(result);
+            if (!result.Verified && result.Message != "Pending class load" && point.BindingIn(run)?.Message != result.Message)
+                window.Console.Say($"{point.Display}: {result.Message}");
+            Breakpoints.Report(run, result);
         });
         active.Hit += id => IfCurrent(() => Breakpoints.Hit(id));
         active.Output += line => IfCurrent(() => BuildWindow.Append(line));
         active.Ended += () => ended.TrySetResult();
         active.Paused += pause => IfCurrent(() =>
         {
-            IsPaused = true;
-            LastPause = pause;
-            DebugStopCount++;
-            DebugWindow.ShowPause(pause);
-            if (pause.Frames.FirstOrDefault(frame => frame.Path is not null) is { } top) PausedAt?.Invoke(top);
-            Paused?.Invoke(pause);
+            // One that stands paused is being looked at: this one's tab says that it stopped too.
+            if (SelectedDebug != run && !SelectedDebug.IsPaused) Select(run);
+            run.Pause(pause);
+            window.ShowPause(pause);
+            run.TellPaused(pause);
+            if (SelectedDebug == run)
+            {
+                if (pause.Frames.FirstOrDefault(frame => frame.Path is not null) is { } top) PausedAt?.Invoke(top);
+                Paused?.Invoke(pause);
+            }
+            RunsChanged?.Invoke();
         });
-        DebugWindow.Status = start.Starting;
-        BuildWindow.Reset();
+        window.Status = start.Starting;
+        if (!run.IsBeside) BuildWindow.Reset();
         string status = start.Finished;
         JvmUiInspector? inspector = null;
         bool ready = false;
@@ -226,21 +209,21 @@ public sealed partial class ProjectSession
             SelectedBuild of = start.Of ?? await BuildForWorkAsync(start.Configuration is { } asked ? WorkSelection.Of(asked) : WorkSelection.OfBuild(start.Owner), running, startup.Token);
             WorkspaceSnapshot snapshot = of.Snapshot;
             active.SourcesOfOthers = SourcesBeside(of);
-            active.ProgramStarts = () => Starts(running, DebugWindow.Console.SayBelow);
+            active.ProgramStarts = () => Starts(running, window.Console.SayBelow);
             var initial = start.Breakpoints;
             if (initial == null)
             {
                 initial = new Dictionary<string, int[]>();
-                await active.ConfigureAsync(Breakpoints.ForDebugger());
+                await active.ConfigureAsync(Breakpoints.ForDebugger(run));
             }
             if (start.Attached)
             {
-                worked = new(of, start.Target);
+                worked = run.Worked = new(of, start.Target);
                 // Tests that run go on without their link, but not without trust.
                 Action? look = !of.IsLink ? null : start.Of is null ? () => of.Now() : () => WorkspaceTrust.Check(Root);
-                if (start.Of is null && of.Owner is not null) OnUi(() => DebugWindow.Console.Say($"Sources are looked for in {of.Called}."));
+                if (start.Of is null && of.Owner is not null) OnUi(() => window.Console.Say($"Sources are looked for in {of.Called}."));
                 // It runs already. Of tests that are debugged their build tool said so.
-                if (start.Of is null) Starts(running, DebugWindow.Console.Say, isAttached: true);
+                if (start.Of is null) Starts(running, window.Console.Say, isAttached: true);
                 await active.AttachAsync(snapshot, start.Host, start.Port, initial, start.TimeoutMs, startup.Token, start.Target, look);
             }
             else
@@ -250,7 +233,26 @@ public sealed partial class ProjectSession
                     ? configuration
                     : JvmTarget.Saved(await launches.ListAsync(running.Token), snapshot, configuration, Linked) ?? configuration;
                 JvmTarget target = await JvmDebugSession.DebugTargetAsync(snapshot, effective, startup.Token);
-                worked = new(of, target);
+                run.Worked = new(of, target);
+                if (!run.IsBeside) worked = run.Worked;
+                if (Sibling(run, of, target) is { } sibling)
+                {
+                    active.AsBuilt = true;
+                    if (sibling is DebugRun like && start.Breakpoints is null)
+                    {
+                        // An edit since that one's build moved the points, and not the classes: their lines there are what that was told.
+                        Breakpoints.Report(run, null);
+                        await active.ConfigureAsync(Breakpoints.ForDebugger(run, like));
+                    }
+                }
+                else if (WhyNotCompile(run, target) is { } used)
+                {
+                    throw new InvalidOperationException(used + ".");
+                }
+                else if (run.IsBeside)
+                {
+                    BuildWindow.Reset();
+                }
                 SayOlderModel(of, target.Module);
                 // A Stop marks the operation at once, and tells what is linked to it, as the start is, a moment later.
                 WorkspaceSnapshot? Now()
@@ -263,33 +265,36 @@ public sealed partial class ProjectSession
                 {
                     inspector = preparedInspector.Inspector;
                     inspectorArg = preparedInspector.AgentArg;
-                    ActiveDebugInspector = inspector;
+                    run.Inspector = inspector;
                 }
                 await active.StartAsync(target, effective, initial, inspectorArg, Now, startup.Token);
             }
             start.StartupCancel.ThrowIfCancellationRequested();
             ready = true;
-            debugStart?.TrySetResult(true);
+            run.IsBuilt = !start.Attached;
+            run.HasStarted = true;
+            run.Start?.TrySetResult(true);
             if (active.TargetExited is { } exited)
             {
-                programStop = StopOf(() => AskDebuggedToEndAsync(active), said =>
+                run.Stop = StopOf(run, () => run.AskToEndAsync(active), said =>
                 {
-                    DebugWindow.Console.SayBelow(said);
-                    DebugWindow.Status = said;
+                    window.Console.SayBelow(said);
+                    window.Status = said;
                 }, exited);
             }
-            if (!IsPaused) DebugWindow.Status = start.Attached ? $"Attached to {start.Host}:{start.Port}" : "Running";
+            if (!run.IsPaused) window.Status = start.Attached ? $"Attached to {start.Host}:{start.Port}" : "Running";
+            TellRuns();
             await ended.Task.WaitAsync(running.Token);
         }
         catch (OperationCanceledException) when (start.StartupCancel.IsCancellationRequested && !ready)
         {
             status = start.Cancelled;
-            LastDebugError = status;
+            run.Error = status;
         }
         catch (OperationCanceledException) when (EndedBefore(running) is { } why)
         {
             status = why.Message;
-            LastDebugError = why.Message;
+            run.Error = why.Message;
             BuildWindow.AppendError(why.Message);
         }
         catch (OperationCanceledException) when (running.IsCancellationRequested)
@@ -299,43 +304,34 @@ public sealed partial class ProjectSession
         catch (Exception error)
         {
             status = error.Message;
-            LastDebugError = error.Message;
+            run.Error = error.Message;
             BuildWindow.AppendError(error.Message);
         }
         finally
         {
-            debugStart?.TrySetResult(false);
+            run.Start?.TrySetResult(false);
             try
             {
-                if (ReferenceEquals(ActiveDebugInspector, inspector))
-                {
-                    ActiveDebugInspector = null;
-                }
+                run.Inspector = null;
                 inspector?.Dispose();
             }
             catch (Exception)
             {
             }
-            debugger = null;
-            Breakpoints.Report(null);
-            IsPaused = false;
-            LastPause = null;
+            run.LetGo();
+            Breakpoints.Report(run, null);
             try { await active.DisposeAsync(); }
             finally
             {
-                DebugWindow.Detach(active);
-                LastDebugExitCode = active.ExitCode;
+                window.Detach(active);
+                run.ExitCode = active.ExitCode;
                 if (active.ExitCode is int code && status == start.Finished) status = $"Process finished with exit code {code}";
-                DebugWindow.Status = status;
-                if (reservedOperation is null)
-                {
-                    worked = null;
-                    EndOperation(running);
-                }
-                EndStop();
+                window.Status = status;
+                End(run, running, isReserved: reservedOperation is not null);
                 OnUi(() =>
                 {
-                    Resumed?.Invoke();
+                    if (SelectedDebug == run) Resumed?.Invoke();
+                    run.TellEnded();
                     DebugEnded?.Invoke();
                 });
             }
@@ -346,121 +342,39 @@ public sealed partial class ProjectSession
     private IReadOnlyList<string> SourcesBeside(SelectedBuild of) => of.Owner is null ? []
         : [.. linked.Builds.Where(build => !SelectionOwners.Same(build.Owner, of.Owner)).SelectMany(build => build.Snapshot.Modules).SelectMany(module => module.SourceRoots).Select(root => root.Path).Distinct(PathNames.Comparer)];
 
-    /// <summary>Has the debugger let the program go, from a stop too, and asks it to end; what was shown of the stop is gone.</summary>
-    private async Task<bool> AskDebuggedToEndAsync(JvmDebugSession active)
+    /// <summary>A program runs on after a stop: where it is the one shown, its mark goes from the editor.</summary>
+    internal void HasRunOn(DebugRun run)
     {
-        if (!await active.AskToEndAsync(async ask => await Shell.UiThread.InvokeAsync(ask)))
-        {
-            return false;
-        }
-        if (debugger == active && IsPaused)
-        {
-            IsPaused = false;
-            LastPause = null;
-            DebugWindow.ShowRunning();
-            Resumed?.Invoke();
-        }
-        return true;
+        if (SelectedDebug == run) Resumed?.Invoke();
+        TellRuns();
     }
 
-    internal Task SendingBreakpoints { get; private set; } = Task.CompletedTask;
-    private void SyncBreakpoints() => SendingBreakpoints = SendAsync();
+    /// <summary>The breakpoints on their way to the debuggers, all of them.</summary>
+    internal Task SendingBreakpoints => Task.WhenAll(Runs.OfType<DebugRun>().Select(run => run.SendingBreakpoints));
 
-    private async Task SendAsync()
+    private void SyncBreakpoints()
     {
-        if (BreakpointsSyncHeld || IsShuttingDown || debugger is not { } active) return;
-        try { await active.ConfigureAsync(Breakpoints.ForDebugger()); }
-        catch (Exception error) { if (active == debugger) DebugWindow.Status = error.Message; }
-    }
-
-    /// <summary>Ends a held breakpoint sync (Force Run to Cursor) and sends the real points again, as the
-    /// task <see cref="SendingBreakpoints"/> now is: the assignment stands before this returns, so any resume
-    /// begun after it awaits the restore rather than running on without the person's points. A failed
-    /// restore on a session still live is said in the Debug window's status and console, not swallowed.</summary>
-    internal Task RestoreBreakpointsAsync()
-    {
-        BreakpointsSyncHeld = false;
-        if (debugger is not { } active)
-        {
-            SendingBreakpoints = Task.CompletedTask;
-            return SendingBreakpoints;
-        }
-        SendingBreakpoints = RestoreAsync(active);
-        return SendingBreakpoints;
-    }
-
-    private async Task RestoreAsync(JvmDebugSession active)
-    {
-        try { await active.ConfigureAsync(Breakpoints.ForDebugger()); }
-        catch (Exception error) when (active == debugger)
-        {
-            string message = $"Cannot restore breakpoints: {error.Message}";
-            DebugWindow.Status = message;
-            DebugWindow.Console.Say(message);
-        }
-        catch (Exception)
-        {
-            // The session ended under the restore; nothing is left to send to.
-        }
+        foreach (DebugRun run in Runs.OfType<DebugRun>()) run.SyncBreakpoints();
     }
 
     /// <summary>Waits until a stop past <paramref name="beforeStops"/> or the session's end, at most <paramref name="limit"/>.
     /// An end is the whole operation's: the debugger goes first, then its cleanup and, for a test debug, the build writing
     /// its reports, and another command is refused until they are done.</summary>
-    internal async Task WaitForDebugStopOrEndAsync(int beforeStops, TimeSpan limit, CancellationToken cancel)
+    /// <param name="run">The program waited for; the one shown where none is given.</param>
+    internal async Task WaitForDebugStopOrEndAsync(int beforeStops, TimeSpan limit, CancellationToken cancel, DebugRun? run = null)
     {
+        run ??= SelectedDebug;
         long began = System.Diagnostics.Stopwatch.GetTimestamp();
-        await WaitForDebuggerAsync(beforeStops, limit, cancel);
+        await run.WaitForStopAsync(beforeStops, limit, cancel);
         TimeSpan left = limit - System.Diagnostics.Stopwatch.GetElapsedTime(began);
-        if (DebugStopCount > beforeStops || IsDebugging || left <= TimeSpan.Zero)
+        if (run.StopCount > beforeStops || run.Debugger is not null || left <= TimeSpan.Zero)
         {
             return;
         }
-        Task ending = Task.WhenAll(debugWork ?? Task.CompletedTask, testDebugEnded?.Task ?? Task.CompletedTask);
+        Task ending = Task.WhenAll(run.Work, run.IsBeside ? Task.CompletedTask : testDebugEnded?.Task ?? Task.CompletedTask);
         // How it ended is the snapshot's to say; only that it has is waited for.
         await Task.WhenAny(ending, Task.Delay(left, cancel));
         cancel.ThrowIfCancellationRequested();
-    }
-
-    private async Task WaitForDebuggerAsync(int beforeStops, TimeSpan limit, CancellationToken cancel)
-    {
-        if (DebugStopCount > beforeStops || !IsDebugging)
-        {
-            return;
-        }
-        TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnPaused(JvmDebugPause _)
-        {
-            if (DebugStopCount > beforeStops)
-            {
-                done.TrySetResult();
-            }
-        }
-        void OnEnded() => done.TrySetResult();
-        Paused += OnPaused;
-        DebugEnded += OnEnded;
-        try
-        {
-            if (DebugStopCount > beforeStops || !IsDebugging)
-            {
-                return;
-            }
-            using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            wait.CancelAfter(limit);
-            try
-            {
-                await done.Task.WaitAsync(wait.Token);
-            }
-            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
-            {
-                // Timed out while still running; caller reports running snapshot.
-            }
-        }
-        finally
-        {
-            Paused -= OnPaused;
-            DebugEnded -= OnEnded;
-        }
     }
 
     internal Task<IReadOnlyList<JvmDebugVariable>> VariablesAsync(int reference) =>
@@ -473,66 +387,21 @@ public sealed partial class ProjectSession
         RunningDebugger().SetVariableAsync(reference, name, value);
 
     private JvmDebugSession RunningDebugger() =>
-        debugger ?? throw new InvalidOperationException("No program is being debugged");
+        SelectedDebug.Debugger ?? throw new InvalidOperationException("No program is being debugged");
 
     internal Task ResumeAsync(Func<JvmDebugSession, Task> command) => ResumeAsync(command, throwOnError: false);
 
-    /// <summary>Resumes with <paramref name="command"/>; a rejected resume restores the pause it left and
-    /// says why in the Debug window, and with <paramref name="throwOnError"/> also throws, so a caller
-    /// waiting for the next stop (the MCP tools) hears the failure at once instead of timing out on the
-    /// unchanged pause.</summary>
-    internal async Task ResumeAsync(Func<JvmDebugSession, Task> command, bool throwOnError)
-    {
-        if (!IsPaused || debugger is not { } active) return;
-        JvmDebugPause? previous = LastPause;
-        IsPaused = false;
-        LastPause = null;
-        DebugWindow.ShowRunning();
-        Resumed?.Invoke();
-        try
-        {
-            await SendingBreakpoints;
-            await command(active);
-        }
-        catch (Exception error) when (active == debugger)
-        {
-            IsPaused = true;
-            LastPause = previous;
-            DebugWindow.Status = error.Message;
-            if (throwOnError) throw;
-        }
-    }
+    /// <summary>Has the program shown run on (<see cref="DebugRun.ResumeAsync"/>).</summary>
+    internal Task ResumeAsync(Func<JvmDebugSession, Task> command, bool throwOnError) => SelectedDebug.ResumeAsync(command, throwOnError);
 
-    /// <summary>Pause: suspends the target's threads; the stop shows as a breakpoint's does.</summary>
-    internal async Task PauseAsync()
-    {
-        if (IsPaused || debugger is not { IsReady: true } active) return;
-        try { await active.PauseAsync(); }
-        catch (Exception error) when (active == debugger) { DebugWindow.Status = error.Message; }
-    }
+    /// <summary>Pauses the program shown.</summary>
+    internal Task PauseAsync() => SelectedDebug.PauseAsync();
 
-    /// <summary>Detach: disconnects from an attached JVM leaving it running; the session ends as Stop's does, without
-    /// the target being stopped. The last attach target stays for Reattach to Process.</summary>
-    internal async Task DetachDebugAsync()
-    {
-        if (debugger is not { IsAttached: true } active) return;
-        try { await active.DetachAsync(); }
-        catch (Exception error) when (active == debugger) { DebugWindow.Status = error.Message; }
-    }
+    /// <summary>Detaches from the JVM shown, where it was attached to.</summary>
+    internal Task DetachDebugAsync() => SelectedDebug.DetachAsync();
 
-    /// <summary>Drop Frame (Reset Frame): execution rewinds to the chosen frame's call site; the adapter's
-    /// <c>restart</c> stop follows as any pause does. With <paramref name="throwOnError"/> a rejected pop
-    /// also throws, for callers waiting on the restart stop (the MCP tools).</summary>
+    /// <summary>Drops a frame of the program shown.</summary>
     internal Task DropFrameAsync(int frameId) => DropFrameAsync(frameId, throwOnError: false);
 
-    internal async Task DropFrameAsync(int frameId, bool throwOnError)
-    {
-        if (debugger is not { } active) return;
-        try { await active.DropFrameAsync(frameId); }
-        catch (Exception error) when (active == debugger)
-        {
-            DebugWindow.Status = error.Message;
-            if (throwOnError) throw;
-        }
-    }
+    internal Task DropFrameAsync(int frameId, bool throwOnError) => SelectedDebug.DropFrameAsync(frameId, throwOnError);
 }

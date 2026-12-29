@@ -48,6 +48,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         this.buildWindow = buildWindow;
         this.testWindow = testWindow;
         this.debugWindow = debugWindow;
+        MainRun = SelectedRun = CurrentRun = new ProgramRun(this, isBeside: false);
+        MainDebug = SelectedDebug = new DebugRun(this, isBeside: false, debugWindow);
         launches = new LaunchConfigurationStore(Path.Combine(Root, ".wayfarer", "launches"));
         // The last good model is kept in the IDE's state for this folder, never in the repository.
         string? cacheFile = cache ?? (EditorApplication.State is { } state
@@ -210,7 +212,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         // Stop ended the import it waited for, which may have left no model: what is told is that it was stopped, and no other import is begun.
         async Task StoppedAsync()
         {
-            if (Volatile.Read(ref stops) != before) await running.CancelAsync();
+            // A copy has a Stop of its own, and is not ended by another's.
+            if (Volatile.Read(ref stops) != before && !copies.Any(copy => copy.Operation == running)) await running.CancelAsync();
             cancel.ThrowIfCancellationRequested();
         }
     }
@@ -278,7 +281,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// button's state).</summary>
     internal JvmLaunchConfiguration? SavedLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted) => JvmTarget.Saved(launches.Kept(), snapshot, wanted, Linked);
 
-    public bool IsRunning => operation is not null;
+    /// <summary>Whether a program, a build or tests run: nothing but another copy of a program starts then.</summary>
+    public bool IsRunning => operation is not null || copies.Any(copy => copy.IsActive);
 
     public bool IsTrusted => WorkspaceTrust.Trusts(Root);
 
@@ -463,26 +467,33 @@ public sealed partial class ProjectSession : IAsyncDisposable
         CancellationToken cancellationToken = default) =>
         RunTestsAsync(selector, null, cancellationToken);
 
-    /// <summary>The UI inspector agent attached to the currently running program, if any.</summary>
-    internal JvmUiInspector? ActiveRunInspector { get; private set; }
+    /// <summary>The UI inspector agent attached to the program the Run window shows, if any.</summary>
+    internal JvmUiInspector? ActiveRunInspector => SelectedRun.Inspector;
 
     public Task<ProcessResult> RunAsync(
         JvmLaunchConfiguration configuration,
         CancellationToken cancellationToken = default) =>
-        RunAsync(configuration, null, cancellationToken);
+        RunAsync(configuration, null, null, cancellationToken);
 
-    /// <summary>Runs a configuration, with the profiler where <paramref name="profile"/> says how much it samples.</summary>
-    private async Task<ProcessResult> RunAsync(
-        JvmLaunchConfiguration configuration,
-        ProfilerReservation? profile,
-        CancellationToken cancellationToken)
+    /// <summary>Runs a configuration, with the profiler where <paramref name="profile"/> says how much it samples; or a <paramref name="copy"/> of it
+    /// beside what runs, in that one's own console, by <c>java</c> itself and on the classes there are where a program runs on them.</summary>
+    private Task<ProcessResult> RunAsync(JvmLaunchConfiguration configuration, ProfilerReservation? profile, ProgramRun? copy, CancellationToken cancellationToken)
     {
-        CancellationTokenSource running = BeginOperation(cancellationToken);
+        ProgramRun run = copy ?? MainRun;
+        CancellationTokenSource running = Begin(run, configuration, ProgramOf(configuration), cancellationToken);
+        Task<ProcessResult> work = RunAsync(run, running, configuration, profile);
+        run.Work = Task.WhenAny(work);
+        return work;
+    }
+
+    private async Task<ProcessResult> RunAsync(ProgramRun run, CancellationTokenSource running, JvmLaunchConfiguration configuration, ProfilerReservation? profile)
+    {
+        ProgramConsole? console = (run.Page ?? RunWindow?.Pages.Main)?.Console;
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         JvmUiInspector? inspector = null;
         // Until it is known what is started, what ends it is said in the Build window.
         bool usesBuildWindow = true, headed = false;
-        bool buildFinished = false;
+        bool buildFinished = false, asBuilt = false;
         try
         {
             WorkSelection selection = WorkSelection.Of(configuration);
@@ -494,9 +505,14 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 throw new ProfilerFailure(refused.TrimEnd('.') + ".");
             }
             JvmTarget launched = resolved ?? throw new InvalidDataException(whyNot);
-            worked = new(of, launched);
-            bool buildsFirst = JvmLaunch.IsDirect(launched, configuration);
-            usesBuildWindow = RunWindow is null || buildsFirst;
+            run.Worked = new(of, launched);
+            if (!run.IsBeside) worked = run.Worked;
+            // Run again beside its copies, the first is one of them: nothing is compiled under those.
+            asBuilt = (run.IsBeside || profile is null && configuration.BuildTask.Length == 0) && Sibling(run, of, launched) is not null;
+            if (!asBuilt && WhyNotCompile(run, launched) is { } used) throw new InvalidOperationException(used + ".");
+            bool isDirect = run.IsBeside || asBuilt || JvmLaunch.IsDirect(launched, configuration);
+            bool buildsFirst = isDirect && !asBuilt;
+            usesBuildWindow = console is null || buildsFirst;
             if (usesBuildWindow)
             {
                 string target = configuration.Module == "." ? NameOf(of) : of.Label(launched.Of.Name);
@@ -511,12 +527,12 @@ public sealed partial class ProjectSession : IAsyncDisposable
             SayOlderModel(of, launched.Module);
             elapsed.Restart();
             // Asked wherever something of it starts: the inspector's compiler, and the program.
-            Action ready = JvmLaunch.Ready(launched, configuration, buildsFirst, of.Now, running.Token);
+            Action ready = JvmLaunch.Ready(launched, configuration, isDirect, of.Now, running.Token);
             // The last look before the program itself, which runs on without its link from then.
             void Go()
             {
                 ready();
-                Starts(running, RunWindow is { } window ? window.Console.SayBelow : BuildWindow.Append);
+                Starts(running, console is null ? BuildWindow.Append : console.SayBelow);
             }
             JvmLaunchConfiguration effective = configuration;
             string? agent = null;
@@ -525,7 +541,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             {
                 inspector = preparedInspector.Inspector;
                 agent = preparedInspector.AgentArg;
-                ActiveRunInspector = inspector;
+                run.Inspector = inspector;
                 if (profile is null)
                 {
                     effective = configuration with { VmOptions = [agent, .. configuration.VmOptions] };
@@ -534,7 +550,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             if (profile is not null)
             {
                 JcmdClient jcmd = ProfilerTool(snapshot, launched.Module);
-                JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, RecordedAs(worked, SimpleName(configuration.MainClass)), profile.Preset);
+                JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, RecordedAs(run.Worked, SimpleName(configuration.MainClass)), profile.Preset);
                 JvmProfilingPlan plan = await WaitWithStopLimitAsync(
                     JvmProfilingLaunch.PrepareAsync(launched, configuration, recording, agent,
                         output => OnUi(() => BuildWindow.Append(output.Line)), build, of.Now, running.Token),
@@ -554,14 +570,15 @@ public sealed partial class ProjectSession : IAsyncDisposable
                             BuildEnded?.Invoke(true);
                         });
                     }
-                    return await FollowProfiledAsync(plan, jcmd, recording, of, configuration, profile, Go, running.Token);
+                    run.IsBuilt = plan.Handoff is null;
+                    return await FollowProfiledAsync(run, plan, jcmd, recording, of, configuration, profile, Go, running.Token);
                 }
                 finally
                 {
                     plan.Handoff?.Delete();
                 }
             }
-            if (RunWindow is null)
+            if (console is null)
             {
                 return await launch.RunAsync(
                     launched,
@@ -571,15 +588,20 @@ public sealed partial class ProjectSession : IAsyncDisposable
                     running.Token,
                     () => Starts(running, BuildWindow.Append));
             }
-            JvmPreparedLaunch prepared = await launch.PrepareAsync(
-                launched,
-                effective,
-                output => OnUi(() => BuildWindow.Append(output.Line)),
-                of.Now,
-                running.Token);
+            if (!isDirect && effective.BuildTask.Length == 0)
+            {
+                // The build tool compiles and then runs it, all in the console: a copy waits until the file is there.
+                run.StartedFile = NewStartedFile();
+                effective = effective with { StartedFile = run.StartedFile };
+            }
+            void Print(ProcessOutput output) => OnUi(() => BuildWindow.Append(output.Line));
+            JvmPreparedLaunch prepared = run.IsBeside || asBuilt
+                ? await launch.PrepareBesideAsync(launched, effective, asBuilt, Print, of.Now, running.Token)
+                : await launch.PrepareAsync(launched, effective, Print, of.Now, running.Token);
             if (prepared.Start is not { } start)
             {
                 ProcessResult failed = prepared.Failed!;
+                run.Error = "the build failed";
                 elapsed.Stop();
                 OnUi(() =>
                 {
@@ -601,14 +623,19 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 });
             }
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
-            await using IJvmProgram program = await RunWindow.Console.StartAsync(start, Go, running.Token);
-            TrackProgram(configuration.MainClass, program, buildsFirst);
-            programStop = StopOf(() => Task.FromResult(program.AskToEnd()), RunWindow.Console.SayBelow, program.Exited);
+            await using IJvmProgram program = await console.StartAsync(start, Go, running.Token);
+            TrackProgram(run, configuration.MainClass, program, isDirect);
+            run.Stop = StopOf(run, () => Task.FromResult(program.AskToEnd()), console.SayBelow, program.Exited);
+            run.IsBuilt = isDirect || run.StartedFile is not null;
+            run.HasStarted = true;
+            TellRuns();
             int exitCode = await program.Exited.WaitAsync(running.Token);
+            run.ExitCode = exitCode;
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
         catch (OperationCanceledException) when (EndedBefore(running) is UntrustedFolderException lost)
         {
+            run.Error = lost.Message;
             throw lost;
         }
         catch (OperationCanceledException) when (EndedBefore(running) is null)
@@ -649,6 +676,13 @@ public sealed partial class ProjectSession : IAsyncDisposable
         {
             elapsed.Stop();
             string said = EndedBefore(running)?.Message ?? error.Message;
+            run.Error = said;
+            if (console is not null && asBuilt && !usesBuildWindow)
+            {
+                // Nothing was built for it: its own console says why it did not start.
+                OnUi(() => console.Say(said));
+                return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, said)], elapsed.Elapsed);
+            }
             OnUi(() =>
             {
                 if (!headed)
@@ -662,14 +696,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         finally
         {
-            runningProgram = null;
-            worked = null;
             try
             {
-                if (ReferenceEquals(ActiveRunInspector, inspector))
-                {
-                    ActiveRunInspector = null;
-                }
+                run.Inspector = null;
                 inspector?.Dispose();
             }
             catch (Exception)
@@ -677,8 +706,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             }
             finally
             {
-                EndOperation(running);
-                EndStop();
+                End(run, running);
             }
         }
     }
@@ -715,40 +743,54 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>Why an import ended as its window let its folder go.</summary>
     public const string FolderClosed = WorkspaceImportSession.Closed;
 
-    private ProgramStop? programStop;
+    /// <summary>Whether the program that Stop is of was asked to end and shuts down, or is being ended.</summary>
+    internal bool IsShuttingDown => StopTarget is { IsShuttingDown: true };
 
-    /// <summary>Whether the program that runs was asked to end and shuts down, or is being ended.</summary>
-    internal bool IsShuttingDown => programStop is { Way: not null };
+    /// <summary>The Stop of the program that it ends (<see cref="StopTarget"/>), while that runs.</summary>
+    internal ProgramStop? RunningStop => StopTarget?.Stop;
 
-    /// <summary>The Stop of the program that runs or is debugged, while one does.</summary>
-    internal ProgramStop? RunningStop => programStop;
+    /// <summary>The Stop of what Run or Debug started, whichever has the workspace's operation.</summary>
+    internal ProgramStop? MainStop => MainRun.Stop ?? MainDebug.Stop;
 
     /// <summary>How long a program asked to end is given; a test sets its own.</summary>
     internal TimeSpan? StopLimit { get; set; }
 
-    /// <summary>Stop, as a person presses it: a program that runs or is debugged is asked to end, and ended at the next press
+    /// <summary>Stop, as a person presses it: the current program is asked to end, and ended at the next press
     /// or once its time is up (<see cref="ProgramStop"/>); anything else (a build, a test run, an import, a profiled
-    /// program) is ended at once.</summary>
-    internal Task StopAsync(string saying = ProgramStop.Stopping) => programStop is { } stop ? stop.PressAsync(saying) : CancelAsync();
+    /// program) is ended at once. The other programs run on, and where only they run nothing is ended.</summary>
+    internal Task StopAsync(string saying = ProgramStop.Stopping) =>
+        StopTarget is { } run ? StopRunAsync(run, saying)
+        : IsCommandRunning || ActiveRuns.Count == 0 ? CancelCommandAsync("Stop was pressed")
+        : IsImporting ? linked.CancelAsync("Stop was pressed") : Task.CompletedTask;
 
-    private ProgramStop StopOf(Func<Task<bool>> ask, Action<string> say, Task<int> exited) =>
-        StopLimit is { } limit ? new(ask, CancelAsync, say, exited) { Limit = limit } : new(ask, CancelAsync, say, exited);
+    /// <summary>Stop of what Run or Debug started, or of any other command, whichever program is the current one.</summary>
+    internal Task StopMainAsync(string saying) => MainStop is { } stop ? stop.PressAsync(saying) : CancelCommandAsync("Stop was pressed");
 
-    /// <summary>The command that ran a program has ended, and its Stop with it.</summary>
-    private void EndStop()
+    private ProgramStop StopOf(ProgramRun run, Func<Task<bool>> ask, Action<string> say, Task<int> exited)
     {
-        ProgramStop? stop = programStop;
-        programStop = null;
-        stop?.Finish();
+        Func<Task> end = run.IsBeside ? () => CancelRunAsync(run) : () => CancelCommandAsync("Stop was pressed");
+        return StopLimit is { } limit ? new(ask, end, say, exited) { Limit = limit } : new(ask, end, say, exited);
     }
 
-    /// <summary>Ends whatever runs, at once.</summary>
+    /// <summary>Ends whatever runs, the copies too, at once.</summary>
     public async Task CancelAsync() => await CancelAsync("Stop was pressed");
 
     private async Task CancelAsync(string why)
     {
+        Task copiesGone = Task.WhenAll(copies.Where(copy => copy.IsActive).Select(CancelRunAsync));
+        await CancelCommandAsync(why, withImports: true);
+        if (!await EndsAsync(copiesGone, BuildStopLimit))
+        {
+            OnUi(() => BuildWindow.AppendError("A copy of the program did not stop in time, and may still be running."));
+        }
+    }
+
+    /// <summary>Ends the workspace's one operation, and the imports it may wait for: the copies run on. An import that a copy being started waits
+    /// for goes on too.</summary>
+    internal async Task CancelCommandAsync(string why, bool withImports = false)
+    {
         Interlocked.Increment(ref stops);
-        await linked.CancelAsync(why);
+        if (withImports || !copies.Any(copy => copy is { IsActive: true, HasStarted: false })) await linked.CancelAsync(why);
         CancellationTokenSource? current = operation;
         if (current is not null)
         {
@@ -760,7 +802,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         {
             pending.Cancel();
         }
-        if (debugWork is { } cleanup) await cleanup;
+        await MainDebug.Work;
         // A profiled program's recording is written before the program is ended. Wait slightly past ProfileStopLimit so
         // an abandoned preparation releases its operation and reservation slots before Stop returns.
         if (profileWork is { } profiled && !await EndsAsync(profiled, ProfileStopLimit + TimeSpan.FromMilliseconds(200)))
@@ -768,6 +810,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
             if (current is not null)
             {
                 Interlocked.CompareExchange(ref operation, null, current);
+                if (MainRun.Operation == current)
+                {
+                    MainRun.End();
+                    MainRun.Work = Task.CompletedTask;
+                }
             }
             AbandonPendingProfilerReservation();
             OnUi(() => BuildWindow.AppendError("The profiled program did not stop in time, and may still be running."));
@@ -815,6 +862,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
         await linked.LeaveAsync();
         await lifetime.CancelAsync();
         await CancelAsync(FolderClosed);
+        // No program is left behind, nor a file it holds: its console has let go of it by then.
+        if (!await EndsAsync(MainRun.Work, within))
+        {
+            OnUi(() => BuildWindow.AppendError("The program did not stop in time, and may still be running."));
+        }
         // Of a folder with links nothing runs on, nor holds a file, once this returns.
         // What a cancelled command started is killed at once, with all it started: only its own clearing up can last.
         if (!atWork.IsEmpty && !await EndsAsync(Task.WhenAll(atWork.Values.Select(work => work.Task)), within))
@@ -836,11 +888,17 @@ public sealed partial class ProjectSession : IAsyncDisposable
         lifetime.Dispose();
     }
 
-    private CancellationTokenSource BeginOperation(CancellationToken cancellationToken)
+    /// <param name="besideCopies">Whether it goes on beside the copies that run: Run's and Debug's own start does. A build or tests, which write what the copies run on,
+    /// do not.</param>
+    private CancellationTokenSource BeginOperation(CancellationToken cancellationToken, bool besideCopies = false)
     {
         if (lifetime.IsCancellationRequested)
         {
             throw new ObjectDisposedException(nameof(ProjectSession));
+        }
+        if (copies.Any(copy => copy.IsActive && !(besideCopies && copy.HasStarted)))
+        {
+            throw new InvalidOperationException("Another workspace command is running.");
         }
         CancellationTokenSource next = CancellationTokenSource.CreateLinkedTokenSource(
             lifetime.Token, cancellationToken);

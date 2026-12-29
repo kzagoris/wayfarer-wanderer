@@ -2,7 +2,8 @@
 // project, as IntelliJ IDEA's "Build and run using: Gradle" does. The project's own run or bootRun is never used for
 // it: Gradle's task-name abbreviation could pick another task (runHot), and a configured run starts its own main.
 // Everything comes in one system property, wayfarer.run: URL-safe Base64 of a JSON object with project (its path in
-// the build tree), main, sourceSet, args, jvmArgs, env and workingDir, so no value needs quoting through the wrapper.
+// the build tree), main, sourceSet, args, jvmArgs, env, workingDir and started (a file to make as the program starts, or
+// none), so no value needs quoting through the wrapper.
 // The JavaExec takes the project's Java toolchain, as the java plugin gives every JavaExec.
 import groovy.json.JsonSlurper
 
@@ -28,6 +29,9 @@ if (encoded) {
                 if (run.env) t.environment(run.env)
                 if (run.workingDir) t.workingDir = run.workingDir
                 t.standardInput = System.in
+                // Everything the program needs is compiled by now: a copy beside it can be started on the same classes.
+                // That it could not be made is no reason to keep the program from running.
+                if (run.started) t.doFirst { try { new File(run.started).createNewFile() } catch (IOException failed) { logger.info("Not made: ${run.started}", failed) } }
             }
         }
     }

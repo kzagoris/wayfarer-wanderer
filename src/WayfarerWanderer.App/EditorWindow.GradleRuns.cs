@@ -46,7 +46,7 @@ public sealed partial class EditorWindow
 
     private IReadOnlyList<object?> RunConfigurationMenu()
     {
-        List<object?> items = [EditorActions.Run, EditorActions.Debug, null, EditorActions.ChooseRunJdk, EditorActions.EditVmOptions];
+        List<object?> items = [EditorActions.Run, EditorActions.Debug, AppActions.RunAnotherCopy, AppActions.DebugAnotherCopy, null, EditorActions.ChooseRunJdk, EditorActions.EditVmOptions];
         if (Session is not { } session || !HasGradleRuns(session))
         {
             return items;

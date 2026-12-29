@@ -1,5 +1,5 @@
 // From Passenger bf8e6c201 src/Passenger.App/Debugging/Breakpoints.cs, MIT (notices/Passenger/LICENSE)
-// Adapted to one active JVM per folder and the editor's AnchoredLine.
+// Adapted to JVMs, several debugged at once in a folder, and the editor's AnchoredLine.
 using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Text;
@@ -19,7 +19,36 @@ public abstract class Breakpoint
     public string? Condition { get; set; }
     public string? HitCondition { get; set; }
     public string? LogMessage { get; set; }
-    internal JvmBinding? Binding { get; set; }
+    /// <summary>What each program that is debugged said of the point, the first to say first.</summary>
+    private readonly List<(object Of, JvmBinding Binding)> bindings = [];
+
+    /// <summary>How the point stands: bound where any program debugged has it bound, else what the last one said of it. Null, and set to it, for one that
+    /// nothing said anything of.</summary>
+    internal JvmBinding? Binding
+    {
+        get => bindings.Find(one => one.Binding.Verified).Binding ?? bindings.LastOrDefault().Binding;
+        set
+        {
+            if (value is not null) throw new ArgumentException("A program debugged says how a point is bound", nameof(value));
+            bindings.Clear();
+        }
+    }
+
+    /// <summary>What one program debugged said of the point; null for nothing.</summary>
+    internal JvmBinding? BindingIn(object of) => bindings.Find(one => ReferenceEquals(one.Of, of)).Binding;
+
+    internal void Bound(object of, JvmBinding binding)
+    {
+        int index = bindings.FindIndex(one => ReferenceEquals(one.Of, of));
+        if (index < 0) bindings.Add((of, binding));
+        else bindings[index] = (of, binding);
+    }
+
+    /// <summary>The program that has the point bound at a line, and how; null for none.</summary>
+    protected (object Of, JvmBinding Binding)? ShownBy() => bindings.Find(one => one.Binding.Verified) is { Of: not null, Binding.Line: > 0 } by ? by : null;
+
+    /// <summary>A program debugged has ended: how the point was in it is forgotten.</summary>
+    internal virtual void Leave(object of) => bindings.RemoveAll(one => ReferenceEquals(one.Of, of));
     internal bool Muted { get; set; }
     public string Status => !Enabled ? "Off" : Muted ? "Muted" : Binding switch
     {
@@ -53,10 +82,32 @@ public sealed class LineBreakpoint(string path, int line) : Breakpoint
     internal AnchoredLine At { get; } = new(line);
     public string Path { get; } = path;
     public int Line => At.Line;
-    internal int? CompiledLine { get; set; }
-    public int Shown => Binding is { Verified: true, Line: > 0 } b
-        ? Math.Max(0, Line + b.Line - 1 - (CompiledLine ?? Line)) : Line;
+
+    /// <summary>The line the point has in the classes each program debugged runs: an edit moves the point, and not those.</summary>
+    private readonly List<(object Of, int Line)> compiled = [];
+
+    /// <summary>The point's line in the classes that program <paramref name="of"/> runs; where it is now for one that has not been told of it.</summary>
+    internal int CompiledIn(object of) => compiled.FindIndex(one => ReferenceEquals(one.Of, of)) is int index and >= 0 ? compiled[index].Line : Line;
+
+    /// <summary>Program <paramref name="of"/> is told of the point: its line there stands from now on. It is that of a program that runs the same classes
+    /// (<paramref name="like"/>), where that was told of it before.</summary>
+    internal void Compile(object of, object? like)
+    {
+        if (!compiled.Exists(one => ReferenceEquals(one.Of, of))) compiled.Add((of, like is null ? Line : CompiledIn(like)));
+    }
+
+    internal override void Leave(object of)
+    {
+        base.Leave(of);
+        compiled.RemoveAll(one => ReferenceEquals(one.Of, of));
+    }
+
+    public int Shown => ShownBy() is { } b
+        ? Math.Max(0, Line + b.Binding.Line - 1 - CompiledIn(b.Of)) : Line;
     public bool Temporary { get; set; }
+
+    /// <summary>The one program debugged that the point is for (Run to Cursor's); null for every one.</summary>
+    internal object? Only { get; init; }
     internal override JvmBreakpoint Location() => new(Key, Path, Line + 1, Temporary: Temporary);
 }
 
@@ -118,11 +169,13 @@ public sealed class Breakpoints
     internal JvmBreakpoint[] Capture() => [.. points.Select(p => p.Capture())];
 
     // Edits move the editor anchor, but the running JVM still has the launch build's line table.
-    internal JvmBreakpoint[] ForDebugger()
+    /// <summary>The points as the program debugged <paramref name="of"/> takes them, one that is another's alone left out.</summary>
+    /// <param name="like">A program debugged before it on the same classes, whose lines they have; null for one on classes of its own.</param>
+    internal JvmBreakpoint[] ForDebugger(object of, object? like = null)
     {
-        foreach (var line in points.OfType<LineBreakpoint>()) line.CompiledLine ??= line.Line;
-        return Muted ? [] : [.. points.Select(p => p is LineBreakpoint { CompiledLine: int line }
-            ? p.Capture() with { Line = line + 1 } : p.Capture())];
+        foreach (var line in points.OfType<LineBreakpoint>()) line.Compile(of, like);
+        return Muted ? [] : [.. points.Where(p => p is not LineBreakpoint { Only: { } only } || ReferenceEquals(only, of))
+            .Select(p => p is LineBreakpoint line ? p.Capture() with { Line = line.CompiledIn(of) + 1 } : p.Capture())];
     }
 
     internal void Restore(JvmBreakpoint[] items)
@@ -187,21 +240,18 @@ public sealed class Breakpoints
         if (points.Find(p => p.Key == id) is LineBreakpoint { Temporary: true } line) Remove(line);
     }
 
-    internal void Report(JvmBinding? binding)
+    /// <summary>What the program debugged <paramref name="of"/> said of a point; null as it ends, which leaves what others said.</summary>
+    internal void Report(object of, JvmBinding? binding)
     {
         if (binding == null)
         {
-            foreach (var point in points)
-            {
-                point.Binding = null;
-                if (point is LineBreakpoint line) line.CompiledLine = null;
-            }
+            foreach (var each in points) each.Leave(of);
         }
         else
         {
             var point = points.Find(p => p.Key == binding.Id);
-            if (point == null || !point.Enabled || Muted || point.Binding == binding) return;
-            point.Binding = binding;
+            if (point == null || !point.Enabled || Muted || point.BindingIn(of) == binding) return;
+            point.Bound(of, binding);
         }
         Redraw?.Invoke();
     }

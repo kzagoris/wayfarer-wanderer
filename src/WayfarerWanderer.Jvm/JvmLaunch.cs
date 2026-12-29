@@ -76,6 +76,11 @@ public sealed record JvmLaunchConfiguration
     public string BuildTask { get; init; } = string.Empty;
 
     public IReadOnlyList<string> BuildArguments { get; init; } = [];
+
+    /// <summary>A file that <see cref="WrapperJvmLaunchAdapter.GradleRunTask"/> makes as its program starts, with everything it needs compiled by then:
+    /// the build tool's process says nothing of it. Null, as in every configuration kept, for none.</summary>
+    [JsonIgnore]
+    public string? StartedFile { get; init; }
 }
 
 public interface IJvmLaunchAdapter
@@ -148,22 +153,28 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
     }
 
     /// <summary>Compiles the main class's source set with the project's build (its classes and those it depends on), then
-    /// launches the main class directly on the runtime classpath and JDK the snapshot holds.</summary>
+    /// launches the main class directly on the runtime classpath and JDK the snapshot holds. With <paramref name="asBuilt"/> nothing is
+    /// compiled: the classes are those a program that runs already was started on, which are not changed under it.</summary>
     public static async Task<ProcessStartInfo> ResolvedCommandAsync(
         JvmTarget target,
         JvmLaunchConfiguration configuration,
         CancellationToken cancellationToken = default,
         JvmBuild? build = null,
         Action<ProcessOutput>? output = null,
-        Func<WorkspaceSnapshot?>? now = null)
+        Func<WorkspaceSnapshot?>? now = null,
+        bool asBuilt = false)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(configuration);
-        ProcessResult compiled = await (build ?? new JvmBuild()).RunAsync(
-            target.Snapshot, JvmBuildRequest.Of(target), output, cancellationToken, now).ConfigureAwait(false);
-        if (compiled.ExitCode != 0)
+        WorkspaceTrust.Check(target.Snapshot.Root);
+        if (!asBuilt)
         {
-            throw new InvalidOperationException(string.Join(Environment.NewLine, compiled.Output.TakeLast(16).Select(line => line.Line)));
+            ProcessResult compiled = await (build ?? new JvmBuild()).RunAsync(
+                target.Snapshot, JvmBuildRequest.Of(target), output, cancellationToken, now).ConfigureAwait(false);
+            if (compiled.ExitCode != 0)
+            {
+                throw new InvalidOperationException(string.Join(Environment.NewLine, compiled.Output.TakeLast(16).Select(line => line.Line)));
+            }
         }
         CheckRuntimeClasspath(target);
         // What it was compiled for may be gone by now: the command is not even made then.
@@ -428,7 +439,8 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
             configuration.Arguments,
             jvmArgs,
             configuration.Environment,
-            target.WorkingDirectory);
+            target.WorkingDirectory,
+            configuration.StartedFile);
         string encoded = System.Buffers.Text.Base64Url.EncodeToString(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(run, RunJson)));
         string script = Path.Combine(AppContext.BaseDirectory, "Gradle", "run.gradle");
         List<string> arguments = [.. configuration.BuildArguments, "-I", script, "-Dwayfarer.run=" + encoded, "--no-configuration-cache"];
@@ -453,7 +465,8 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         IReadOnlyList<string> Args,
         IReadOnlyList<string> JvmArgs,
         IReadOnlyDictionary<string, string> Env,
-        string WorkingDir);
+        string WorkingDir,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Started);
 }
 
 public sealed class JvmLaunch
@@ -560,6 +573,31 @@ public sealed class JvmLaunch
             environment.ResolveLaunchHome(target.Of, configuration);
         }
         return await adapter.PrepareAsync(build, target, configuration, output, now, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>What a copy beside programs that run starts: always Wayfarer's own <c>java</c>, as Debug's program is, so that no second run of the build
+    /// tool goes on beside the first one's. It is compiled first, or with <paramref name="asBuilt"/> started on the classes there are.</summary>
+    public async Task<JvmPreparedLaunch> PrepareBesideAsync(JvmTarget target, JvmLaunchConfiguration configuration, bool asBuilt, Action<ProcessOutput>? output,
+        Func<WorkspaceSnapshot?>? now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(configuration);
+        WorkspaceTrust.Check(target.Snapshot.Root);
+        if (configuration.Jdk.Length > 0)
+        {
+            environment.ResolveLaunchHome(target.Of, configuration);
+        }
+        if (!asBuilt)
+        {
+            ProcessResult compiled = await build.RunAsync(target.Snapshot, JvmBuildRequest.Of(target), output, cancellationToken, now).ConfigureAwait(false);
+            if (compiled.ExitCode != 0)
+            {
+                return new JvmPreparedLaunch(null, compiled);
+            }
+        }
+        if (target.Snapshot.BuildSystem != JvmBuildSystem.Idea) DirectJvmLaunchAdapter.CheckRuntimeClasspath(target);
+        Ready(target, configuration, direct: true, now, cancellationToken, environment)();
+        return new JvmPreparedLaunch(new DirectJvmLaunchAdapter { Jdks = environment }.Command(target, configuration), null);
     }
 }
 

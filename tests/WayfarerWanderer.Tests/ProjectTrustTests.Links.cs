@@ -550,7 +550,7 @@ public sealed partial class ProjectTrustTests
         Assert.Equal(["ProjectSession.cs"], Naming("WayfarerWanderer.App", @"\b(LinkedImports|LinkedWorkspace|WorkspaceSlice|ProjectHostImporter|WorkspaceImportSession|WorkspaceModelCache)\b"));
         // The one way to a linked build's model: whoever has it looks again by it just before a process starts.
         Assert.Equal(["EditorWindow.AgentBuild.cs", "EditorWindow.AgentCode.cs", "EditorWindow.BuildMenu.cs", "EditorWindow.Builds.cs", "EditorWindow.Compose.cs", "EditorWindow.ConsoleLinks.cs", "EditorWindow.Debug.cs", "EditorWindow.Explorer.cs", "EditorWindow.FileOwners.cs", "EditorWindow.GeneratedSources.cs", "EditorWindow.GradleRuns.cs", "EditorWindow.HotReload.cs", "EditorWindow.Jdks.cs", "EditorWindow.LaunchJdks.cs", "EditorWindow.LinkedBuildCommands.cs",
-            "EditorWindow.Profiler.cs", "EditorWindow.RunAnything.cs", "EditorWindow.RunConsole.cs", "EditorWindow.Tests.cs", "EditorWindow.Toolbar.cs", "ProjectSession.Debug.cs", "ProjectSession.HotReload.cs", "ProjectSession.LinkedWork.cs", "ProjectSession.Profiler.cs", "ProjectSession.Tests.cs", "ProjectSession.cs", "WayfarerTools.Build.cs", "WayfarerTools.Project.cs", "WayfarerTools.cs"], Naming("WayfarerWanderer.App", @"\b(SelectedBuild|WorkSelection)\b"));
+            "EditorWindow.Profiler.cs", "EditorWindow.RunAnything.cs", "EditorWindow.RunConsole.cs", "EditorWindow.Tests.cs", "EditorWindow.Toolbar.cs", "ProgramRun.cs", "ProjectSession.Debug.cs", "ProjectSession.HotReload.cs", "ProjectSession.LinkedWork.cs", "ProjectSession.Profiler.cs", "ProjectSession.Runs.cs", "ProjectSession.Tests.cs", "ProjectSession.cs", "WayfarerTools.Build.cs", "WayfarerTools.Project.cs", "WayfarerTools.cs"], Naming("WayfarerWanderer.App", @"\b(SelectedBuild|WorkSelection)\b"));
         // JvmTarget chooses among kept configurations by it, SelectionOwners says whose a selection is, OwnerName what an owner is called, and KotlinModelRoute whether the server is given a model: none starts anything, nor gives the window a model.
         Assert.Equal(["ImportTurns.cs", "JvmTarget.cs", "KotlinModelRoute.cs", "LinkedImports.cs", "LinkedWorkspace.cs", "OwnerName.cs", "SelectedBuild.cs", "SelectionOwners.cs"], Naming("WayfarerWanderer.Jvm", @"\b(LinkedWorkspace|WorkspaceSlice|TurnedImporter)\b"));
 
@@ -699,6 +699,7 @@ public sealed partial class ProjectTrustTests
         "JvmLanguageSession.ReloadKotlinAsync",
         "JvmLanguageSession.SignatureHelpAsync",
         "JvmLaunch.PrepareAsync",
+        "JvmLaunch.PrepareBesideAsync",
         "JvmLaunch.RunAsync",
         "JvmProfilingLaunch.PrepareAsync",
         "JvmTarget.ForLaunchAsync",

@@ -31,6 +31,25 @@ public static class ActionButtons
     /// <summary>The buttons bound to each window's actions (<see cref="Bind"/>), which <see cref="Follow"/> greys.</summary>
     private static readonly ConditionalWeakTable<ActionRegistry, List<(Button Button, string Id)>> Bound = [];
 
+    /// <summary>What each button hears of the actions' work by, for <see cref="Forget"/> to take away.</summary>
+    private static readonly ConditionalWeakTable<Button, EventHandler<WorkChange>> Followed = [];
+
+    /// <summary>Lets go of the buttons in a page that is taken away for good: the actions, which outlive it, neither grey them nor hold them any more.</summary>
+    public static void Forget(Avalonia.LogicalTree.ILogical within, ActionRegistry actions)
+    {
+        HashSet<Button> gone = [.. Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(within).OfType<Button>()];
+        if (Bound.TryGetValue(actions, out List<(Button Button, string Id)>? bound)) bound.RemoveAll(one => gone.Contains(one.Button));
+        foreach (Button button in gone)
+        {
+            if (!Followed.TryGetValue(button, out EventHandler<WorkChange>? heard)) continue;
+            actions.Work.Changed -= heard;
+            Followed.Remove(button);
+        }
+    }
+
+    /// <summary>The buttons there are to grey, for a test of what is let go of.</summary>
+    internal static int CountOf(ActionRegistry actions) => Bound.TryGetValue(actions, out var bound) ? bound.Count : 0;
+
     /// <summary>Makes the button run the action through <paramref name="request"/> (the window's, which says why one cannot
     /// run) and show its work, its tip naming the action's keys (<see cref="ActionTips"/>).</summary>
     public static void Bind(Button button, string id, ActionRegistry actions, Func<string, bool> request)
@@ -117,13 +136,16 @@ public static class ActionButtons
                 Grey(button, id, actions, actions.Context());
             }
         }
-        actions.Work.Changed += (_, change) =>
+        void Heard(object? sender, WorkChange change)
         {
             if (change.Work.Id == (actions[id]?.WorkId ?? id))
             {
                 Show();
             }
-        };
+        }
+        actions.Work.Changed += Heard;
+        // A button marked again hears twice, as it did: both go with it.
+        Followed.AddOrUpdate(button, Followed.TryGetValue(button, out EventHandler<WorkChange>? before) ? before + Heard : Heard);
         if (actions.Work.Of(actions[id]?.WorkId ?? id) is not null)
         {
             Show();

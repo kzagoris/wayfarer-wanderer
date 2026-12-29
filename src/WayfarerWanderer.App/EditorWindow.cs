@@ -33,13 +33,11 @@ public sealed partial class EditorWindow : Window
     public EditorActions Actions { get; }
     private BuildToolWindow? buildTool;
     private TestToolWindow? testsTool;
-    private DebugToolWindow? debugTool;
     private ProblemsToolWindow? problemsTool;
     private FindToolWindow? findTool;
 
     public BuildToolWindow BuildTool => buildTool ?? (BuildToolWindow)ToolDock[ToolWindowIds.Build].Content;
     public TestToolWindow TestsTool => testsTool ?? (TestToolWindow)ToolDock[ToolWindowIds.Tests].Content;
-    public DebugToolWindow DebugTool => debugTool ?? (DebugToolWindow)ToolDock[ToolWindowIds.Debug].Content;
     public ProblemsToolWindow ProblemsTool => problemsTool ?? (ProblemsToolWindow)ToolDock[ToolWindowIds.Problems].Content;
     public FindToolWindow FindTool => findTool ?? (FindToolWindow)ToolDock[ToolWindowIds.Find].Content;
     /// <summary>The open folder's files, its modules and source roots marked: the Project tool window, at the left.</summary>
@@ -352,7 +350,7 @@ public sealed partial class EditorWindow : Window
         CloseInlineDiff();
         lastLaunch = null;
         lastOfBuild = null;
-        ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool, evaluates: WorkspaceImporter, cache: WorkspaceCache);
+        ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugPages.Main, () => RunTool, evaluates: WorkspaceImporter, cache: WorkspaceCache) { NewDebugPage = name => DebugPages.Add(name) };
         opened.DebuggerSettingsProvider = () => SettingsKept.Value;
         Session = opened;
         Commands.Clear();
@@ -388,6 +386,7 @@ public sealed partial class EditorWindow : Window
         Explorer.Load(root, opened.Snapshot);
         FollowInExplorer();
         FollowDebugSession(opened);
+        FollowRuns(opened);
         FollowProfiling(opened);
         BindSoundCues(opened);
         FollowFxmlBuilds(opened);
@@ -416,9 +415,7 @@ public sealed partial class EditorWindow : Window
             await previous.DisposeAsync();
         }
         if (request != workspaceRequest || closing) return;
-        debugTool?.Reset();
-        runTool?.Console.Reset();
-        debugTool?.Console.Reset();
+        ResetRunPages();
         ForgetConsoleLinks();
         // Git reads the folder while it is imported; the folder is open once both are done.
         Task git = OpenVcsAsync(root);
@@ -498,7 +495,7 @@ public sealed partial class EditorWindow : Window
         });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Build, "Build", IconKeys.Build, MakeBuildTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowBuild, ActionTitle = "Build Tool Window" });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Tests, "Tests", IconKeys.Tests, MakeTestsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowTests, ActionTitle = "Tests Tool Window" });
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Debug, "Debug", IconKeys.Debug, MakeDebugTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowDebug, ActionTitle = "Debug Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Debug, "Debug", IconKeys.Debug, MakeDebugTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowDebug, ActionTitle = "Debug Tool Window", Tools = () => DebugPages.Tabs });
         AddRunAndDebugTools();
         AddTerminal();
         AddVcsToolWindows();
@@ -738,7 +735,7 @@ public sealed partial class EditorWindow : Window
         {
             WhyNot = () => SelectedGradleRun() is null ? WhyNotRunOfBuild() : "Gradle task configurations support Run",
         });
-        bool CanStop() => TrashWork is not null || Session is { IsRunning: true } or { IsImporting: true };
+        bool CanStop() => TrashWork is not null || Session is { IsRunning: true } or { IsImporting: true } && Session.WhyNotStop() is null;
         Actions.Add(new EditorAction(EditorActions.Stop, "Stop", CanStop, () =>
         {
             if (TrashWork is { } copy)
@@ -751,10 +748,12 @@ public sealed partial class EditorWindow : Window
             }
         })
         {
-            WhyNot = () => CanStop() ? null : "No run, import or Trash move is in progress",
+            WhyNot = () => CanStop() ? null : Session?.WhyNotStop() ?? NothingToStop,
+            TitleNow = () => Session is { ActiveRuns.Count: > 1, StopTarget: { } target } ? $"Stop '{target.Name}'" : "Stop",
         });
         AddDebugAndFileActions();
         AddRunAndDebugActions();
+        AddCopyActions();
         Actions.Add(new EditorAction(EditorActions.NewProject, "New Project…", () => true, () =>
             UnawaitedWork.Observe(new NewProjectAction().RunAsync(this))));
         Actions.Add(new EditorAction(EditorActions.ProjectStructure, "Project Structure…", () => Session is not null, () =>

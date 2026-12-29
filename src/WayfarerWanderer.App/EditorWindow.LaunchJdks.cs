@@ -81,7 +81,7 @@ public sealed partial class EditorWindow
         {
             lastOfBuild = configuration.Owner is null ? null : configuration;
             ToolDock.ShowBehind(ToolWindowIds.Debug);
-            DebugTool.Console.Reset();
+            MainDebugPage().Console.Reset();
             await session.DebugAsync(configuration);
             return;
         }
@@ -119,7 +119,7 @@ public sealed partial class EditorWindow
         {
             if (refused is not null)
             {
-                DebugTool.Status = refused;
+                MainDebugPage().Status = refused;
             }
             return;
         }
