@@ -43,7 +43,8 @@ public static class CodeFonts
 
     /// <summary>The installed families whose characters all take one width, by name in order, the carried font's left out;
     /// found on the thread pool once for the process, the caller's wait held as background work.</summary>
-    public static Task<IReadOnlyList<string>> InstalledAsync() => BackgroundWork.Run(() => Found.Value);
+    public static Task<IReadOnlyList<string>> InstalledAsync(CancellationToken cancel = default) =>
+        BackgroundWork.Run(() => Found.Value.WaitAsync(cancel), cancel);
 
     /// <summary>The family a name gives: the carried font, or an installed family whose characters take one width; null for
     /// none, or a name that is neither (<see cref="WhyNot"/>).</summary>

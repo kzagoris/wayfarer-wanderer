@@ -29,7 +29,8 @@ public static class WindowFonts
     /// <summary>The installed families a person may choose, by name in order, those Skia cannot read left out
     /// (<see cref="PlatformWidths.Readable"/>), found on the thread pool once for the process, the caller's wait held as
     /// background work.</summary>
-    public static Task<IReadOnlyList<string>> InstalledAsync() => BackgroundWork.Run(() => Found.Value);
+    public static Task<IReadOnlyList<string>> InstalledAsync(CancellationToken cancel = default) =>
+        BackgroundWork.Run(() => Found.Value.WaitAsync(cancel), cancel);
 
     /// <summary>What a setting's name comes to here.</summary>
     public static WindowFontChoice Choice(string? name)

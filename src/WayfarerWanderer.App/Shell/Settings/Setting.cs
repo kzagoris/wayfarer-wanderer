@@ -609,10 +609,33 @@ public sealed class FontSetting(string property, Func<AppSettings, string?> get,
                 change(s => set(s, choice.Name));
             }
         };
-        IdeErrors.Observe(FillAsync());
+        // Settings builds editors for other pages too. Only a displayed editor waits on the shared scan.
+        CancellationTokenSource? loading = null;
+        bool filled = false;
+        box.AttachedToVisualTree += (_, _) =>
+        {
+            if (!filled) IdeErrors.Observe(FillAsync());
+        };
+        box.DetachedFromVisualTree += (_, _) => loading?.Cancel();
         return box;
 
-        async Task FillAsync() => Fill(await fonts.InstalledAsync());
+        async Task FillAsync()
+        {
+            using CancellationTokenSource wait = new();
+            loading = wait;
+            try
+            {
+                IReadOnlyList<string> installed = await fonts.InstalledAsync(wait.Token);
+                if (wait.IsCancellationRequested) return;
+                Fill(installed);
+                filled = true;
+            }
+            catch (OperationCanceledException) when (wait.IsCancellationRequested) { }
+            finally
+            {
+                if (loading == wait) loading = null;
+            }
+        }
 
         // Before the installed fonts are found, the list holds the first choice, the fonts' own and the one in force.
         void Fill(IReadOnlyList<string>? installed)
@@ -681,7 +704,7 @@ public abstract class FontChoices
     public virtual IReadOnlyList<(string Name, string Shown, FontFamily Face)> Own() => [];
 
     /// <summary>The installed families it takes, by name in order.</summary>
-    public abstract Task<IReadOnlyList<string>> InstalledAsync();
+    public abstract Task<IReadOnlyList<string>> InstalledAsync(CancellationToken cancel = default);
 
     /// <summary>The family a name gives, or null for one it refuses.</summary>
     public abstract FontFamily? Named(string name);
@@ -698,7 +721,7 @@ public abstract class FontChoices
 
         public override FontFamily Face => CodeEditor.CodeFont;
 
-        public override Task<IReadOnlyList<string>> InstalledAsync() => CodeFonts.InstalledAsync();
+        public override Task<IReadOnlyList<string>> InstalledAsync(CancellationToken cancel = default) => CodeFonts.InstalledAsync(cancel);
 
         public override FontFamily? Named(string name) => CodeFonts.Named(name);
 
@@ -717,7 +740,7 @@ public abstract class FontChoices
         public override IReadOnlyList<(string Name, string Shown, FontFamily Face)> Own() =>
             [(WindowFontNames.SystemUi, WindowFonts.SystemShown(), WindowFonts.Named(WindowFontNames.SystemUi) ?? FontFamily.Default)];
 
-        public override Task<IReadOnlyList<string>> InstalledAsync() => WindowFonts.InstalledAsync();
+        public override Task<IReadOnlyList<string>> InstalledAsync(CancellationToken cancel = default) => WindowFonts.InstalledAsync(cancel);
 
         public override FontFamily? Named(string name) => WindowFonts.Named(name);
 

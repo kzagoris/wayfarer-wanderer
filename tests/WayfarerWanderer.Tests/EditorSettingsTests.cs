@@ -13,6 +13,48 @@ namespace WayfarerWanderer.Tests;
 
 public sealed class EditorSettingsTests
 {
+    private sealed class HeldFonts : FontChoices
+    {
+        public readonly TaskCompletionSource<IReadOnlyList<string>> Scan = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken Waiting { get; private set; }
+        public override string Carried => CodeFonts.Carried;
+        public override Avalonia.Media.FontFamily Face => CodeEditor.CodeFont;
+        public override Task<IReadOnlyList<string>> InstalledAsync(CancellationToken cancel = default)
+        {
+            Waiting = cancel;
+            return Scan.Task.WaitAsync(cancel);
+        }
+        public override Avalonia.Media.FontFamily? Named(string name) => null;
+        public override string? WhyNot(string name) => null;
+        public override string Unusable(string name) => throw new InvalidOperationException();
+    }
+
+    [AvaloniaFact]
+    public async Task OnlyAnAttachedFontPickerWaitsForTheSharedScan()
+    {
+        HeldFonts fonts = new();
+        FontSetting setting = new(nameof(AppSettings.EditorFontFamily), s => s.EditorFontFamily,
+            (s, name) => s with { EditorFontFamily = name }, null, fonts, new("Editor", "Font family", ""));
+        FormDropDown picker = Assert.IsType<FormDropDown>(setting.Editor(new(), _ => Assert.Fail("Filling the list changed the setting.")));
+        Assert.False(fonts.Waiting.CanBeCanceled);
+        Avalonia.Controls.Window window = new() { Content = picker };
+        window.Show();
+        try
+        {
+            CancellationToken first = fonts.Waiting;
+            Assert.True(first.CanBeCanceled);
+            window.Content = null;
+            Assert.True(first.IsCancellationRequested);
+            Assert.False(fonts.Scan.Task.IsCompleted);
+            window.Content = picker;
+            Assert.NotEqual(first, fonts.Waiting);
+            fonts.Scan.SetResult(["Another"]);
+            await Wait.UntilAsync(() => picker.ItemCount == 2);
+            Assert.Equal(0, picker.SelectedIndex);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task GuidesFollowTheFileAndTheEditorSettings()
     {
