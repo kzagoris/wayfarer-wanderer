@@ -2,6 +2,22 @@
 
 Work left for later, each with what it needs.
 
+## CSV / TSV table viewer: what was left out (2026-12-29)
+
+CSV and TSV files open as read-only tables (`TableFile`, `TableViewer`, `TableSearch`, `FilteredTable`) with
+Table/Text switching, header row toggle, delimiter detection, sorting, row filtering, cell search and bounded
+background reading. Left out:
+
+- **Excel workbooks (`.xlsx` and other spreadsheet formats).** Upstream's `Workbook.cs` and `CellFormat.cs` (sheet
+  switching and Excel number/date formatting) are not ported.
+- **Resource tables (`.resx`, `.xlf`).** Upstream's `ResourceTable.cs` and resource-file cell editing are not ported.
+- **Editing cells in the table.** The table view is strictly read-only; editing happens in the Text view, which the
+  table follows on edits and disk reloads.
+- **Side-by-side Table and Text split.** Table and Text toggle in place rather than displaying side-by-side in one split
+  (the file can still be opened in two editor splits).
+- **Oversized files (> 10 MB).** Files larger than `CsvBounds.Default.MaxChars` stream only a bounded leading prefix as a
+  read-only table and do not open in Text view.
+
 ## Editor display options (2026-12-19)
 
 The editor now supports indentation guides and the line-length ruler (`24ddc10d3`).
