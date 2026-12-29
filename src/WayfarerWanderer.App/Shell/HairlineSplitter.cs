@@ -1,5 +1,6 @@
 // From Passenger 018932bc src/Passenger.App/HairlineSplitter.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 
 namespace WayfarerWanderer.App.Shell;
@@ -8,6 +9,8 @@ namespace WayfarerWanderer.App.Shell;
 /// where a GridSplitter looks only to its own parent.</summary>
 public sealed class HairlineSplitter : GridSplitter
 {
+    public HairlineSplitter() => AutomationProperties.SetName(this, "Divider");
+
     protected override Type StyleKeyOverride => typeof(GridSplitter);
 
     protected override Grid? GetParentGrid() => Holder() is { Parent: Grid grid } ? grid : base.GetParentGrid();

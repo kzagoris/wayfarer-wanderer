@@ -5,8 +5,8 @@ Work left for later, each with what it needs.
 ## Editor display options (2026-12-19)
 
 The editor now supports indentation guides and the line-length ruler (`24ddc10d3`).
-Relative line numbers (`61b20c4f3`) still need a setting and window wiring. The existing
-Show line numbers toggle switches between On and Off.
+Relative line numbers (`61b20c4f3`) are done: a setting in Settings › Editor. How many lines a
+wheel notch scrolls and the Markdown text size are settings there too.
 
 ## Type Declaration, Base and Derived Symbols: what Item 4 left out (2026-12-18)
 
@@ -722,8 +722,9 @@ Left to do, roughly in order of use:
 
 ## Step 7d: what it left out (2026-12-12)
 
-- **Next and Previous Region tell no screen reader which region was entered.** Upstream announces it; Wayfarer
-  has no announcer yet, so the keys move silently, as they did before the actions existed.
+- **Next and Previous Region's announcement has not been heard in a real screen reader.** The region entered, banners, a
+  search's choice and a dialog's refusal are told through each window's `Announcer`; tests cover what it tells, not what
+  Orca, NVDA, Narrator or VoiceOver say of it.
 
 ## Concurrent runs: what a copy cannot do (2026-12-29)
 

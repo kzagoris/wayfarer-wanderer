@@ -1,5 +1,6 @@
 // From Passenger 873631443 src/Passenger.App/ColumnTitles.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -28,6 +29,12 @@ public sealed class ColumnTitles : Border
     private string columns;
     private readonly FrozenCells grid;
     private readonly TextBlock[] titles;
+
+    /// <summary>What stands in each column's place: its title, or the button a pressed title is (<see cref="Pressing"/>).</summary>
+    private readonly Control[] cells;
+
+    /// <summary>Each sorting title's arrow, shown on the column the rows are sorted by (<see cref="SortedBy"/>).</summary>
+    private readonly RowIcon?[] marks;
 
     /// <summary>Each column's width as given, the least a column of a fixed width fits its title from; null while the
     /// titles keep the widths given.</summary>
@@ -73,6 +80,8 @@ public sealed class ColumnTitles : Border
         numbered = [.. Enumerable.Range(0, grid.ColumnDefinitions.Count).Select(numbers)];
         room = [.. numbered.Select(number => number ? (0.0, cell) : (cell, cell))];
         titles = new TextBlock[named.Count];
+        cells = new Control[named.Count];
+        marks = new RowIcon?[named.Count];
         for (int i = 0; i < named.Count; i++)
         {
             bool number = numbers(i);
@@ -83,6 +92,7 @@ public sealed class ColumnTitles : Border
             Grid.SetColumn(title, i);
             grid.Children.Add(title);
             titles[i] = title;
+            cells[i] = title;
         }
         DockPanel.SetDock(this, Dock.Top);
         BorderThickness = Hairlines.Below;
@@ -270,7 +280,7 @@ public sealed class ColumnTitles : Border
             room[i] = (i == 0 || wordsAfterNumbers ? Math.Max(left, RowWordsInset - OverList) : left, i == last || numbersBeforeWords ? Math.Max(right, RowWordsInset - OverList) : right);
             if (i < titles.Length)
             {
-                Control title = titles[i].Parent as Button ?? (Control)titles[i];
+                Control title = cells[i];
                 title.Margin = new Thickness(numbered[i] ? title.Margin.Left : room[i].Left, 0, room[i].Right, 0);
             }
         }
@@ -424,7 +434,7 @@ public sealed class ColumnTitles : Border
                     continue;
                 }
                 // A pressed title's margin is its button's.
-                Control title = titles[i].Parent as Button ?? (Control)titles[i];
+                Control title = cells[i];
                 title.Measure(Size.Infinity);
                 // A number's title widening its column keeps a cell's room from the number's title before it, which it would meet.
                 double apart = i > 0 && numbered[i] && numbered[i - 1] ? Gaps.Normal : 0;
@@ -454,12 +464,31 @@ public sealed class ColumnTitles : Border
         var pixels => pixels.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
     };
 
-    /// <summary>Each title a button that sorts the table by its column, its tip (<see cref="Tips"/>) going with it.</summary>
-    public ColumnTitles Sorting(Action<int> sort) => Pressing(sort);
+    /// <summary>Each title a button that sorts the table by its column, its tip (<see cref="Tips"/>) going with it, and an
+    /// arrow beside its words, toward the column's own side, while the rows are sorted by it (<see cref="SortedBy"/>).</summary>
+    public ColumnTitles Sorting(Action<int> sort) => Pressed(sort, null, sorts: true);
+
+    /// <summary>Marks the title of the column the rows are sorted by with its arrow, down where the most comes first, up where
+    /// the least does, and names it so to a screen reader; none for a column of none (the rows' own order).</summary>
+    public void SortedBy(int column, bool descending)
+    {
+        for (int i = 0; i < marks.Length; i++)
+        {
+            if (marks[i] is { } mark)
+            {
+                mark.IsVisible = i == column;
+                mark.DataKey = descending ? IconKeys.ArrowDown : IconKeys.ArrowUp;
+                string title = titles[i].Text ?? string.Empty;
+                AutomationProperties.SetName(cells[i], i == column ? SortedSaid(title, descending) : title);
+            }
+        }
+    }
 
     /// <summary>Each title <paramref name="pressable"/> takes (every one without it) a button that does what its column
     /// offers (sorts by it), its tip (<see cref="Tips"/>) going with it.</summary>
-    public ColumnTitles Pressing(Action<int> press, Func<int, bool>? pressable = null)
+    public ColumnTitles Pressing(Action<int> press, Func<int, bool>? pressable = null) => Pressed(press, pressable, sorts: false);
+
+    private ColumnTitles Pressed(Action<int> press, Func<int, bool>? pressable, bool sorts)
     {
         for (int i = 0; i < titles.Length; i++)
         {
@@ -470,13 +499,26 @@ public sealed class ColumnTitles : Border
             TextBlock title = titles[i];
             int column = i;
             grid.Children.Remove(title);
-            Button button = new() { Classes = { StyleClasses.Crumb }, Content = title, Padding = new Thickness(0), HorizontalAlignment = title.HorizontalAlignment,
+            Control content = title;
+            if (sorts)
+            {
+                // The arrow stays whole as the words give way, on the side away from the column's edge its words keep to.
+                RowIcon mark = RowIcon.Glyph(IconKeys.ArrowDown);
+                mark.IsVisible = false;
+                mark.VerticalAlignment = VerticalAlignment.Center;
+                ShrinkingRow.SetKeepsWidth(mark, true);
+                content = new ShrinkingRow { Spacing = Gaps.Hair, HorizontalAlignment = title.HorizontalAlignment, Children = { numbered[i] ? mark : title, numbered[i] ? title : mark } };
+                marks[i] = mark;
+            }
+            Button button = new() { Classes = { StyleClasses.Crumb }, Content = content, Padding = new Thickness(0), HorizontalAlignment = title.HorizontalAlignment,
                 VerticalAlignment = VerticalAlignment.Center };
             button.Margin = title.Margin;
             title.Margin = default;
             button.Click += (_, _) => press(column);
             Grid.SetColumn(button, column);
             grid.Children.Add(button);
+            cells[i] = button;
+            AutomationProperties.SetName(button, title.Text);
             if (ToolTip.GetTip(title) is string tip)
             {
                 title.ClearValue(ToolTip.TipProperty);
@@ -496,7 +538,7 @@ public sealed class ColumnTitles : Border
         {
             if (tipForColumn(i) is { } tip)
             {
-                Tip(titles[i].Parent as Button ?? (Control)titles[i], tip);
+                Tip(cells[i], tip);
             }
         }
         return this;
@@ -526,10 +568,20 @@ public sealed class ColumnTitles : Border
         return row;
     }
 
+    /// <summary>A sorted column's title as a screen reader hears it, its arrow in words.</summary>
+    public static string SortedSaid(string title, bool descending) => descending ? $"{title}, sorted descending" : $"{title}, sorted ascending";
+
     /// <summary>A row of a table edited in place (<see cref="EditableTable"/>): its cells in the titles' columns, at least a
-    /// row high and as tall as its fields, over a rule as the titles are.</summary>
+    /// row high and as tall as its fields, over a rule as the titles are, each field named by the title over it.</summary>
     public Border Ruled(params Control[] cells)
     {
+        for (int i = 0; i < Math.Min(cells.Length, titles.Length); i++)
+        {
+            if (titles[i].Text is { Length: > 0 } && (FormRows.TakesValue(cells[i]) || cells[i] is Panel))
+            {
+                FormRows.Label(cells[i], titles[i]);
+            }
+        }
         Grid row = Cells(cells);
         row.MinHeight = ListRow.Height;
         Border ruled = new() { Child = row, BorderThickness = Hairlines.Below };

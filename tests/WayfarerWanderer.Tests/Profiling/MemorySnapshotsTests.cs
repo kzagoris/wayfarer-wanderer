@@ -138,11 +138,12 @@ public sealed class MemorySnapshotsTests : IDisposable
 
             // Clicking the Type title sorts Types ascending then descending.
             ColumnTitles typeTitles = view.TypesGrid.FindAncestorOfType<ScrollViewer>()!.GetVisualDescendants().OfType<ColumnTitles>().Single();
-            Button typeTitle = Assert.IsType<Button>(typeTitles.Titles[0].Parent);
+            Button typeTitle = Assert.IsType<Button>(typeTitles.Titles[0].FindAncestorOfType<Button>());
             typeTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await view.Idle;
             Settle(window);
             string firstAsc = view.TypeRows[0].Name;
+            Assert.Equal("Type, sorted ascending", AutomationProperties.GetName(typeTitle));
             typeTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await view.Idle;
             Settle(window);
@@ -181,12 +182,13 @@ public sealed class MemorySnapshotsTests : IDisposable
             Assert.Equal("Address", view.ObjectsGrid.Table!.Header(1));
             ulong firstAddress = view.ObjectRows[0].Address;
             ColumnTitles objectTitles = view.ObjectsGrid.FindAncestorOfType<ScrollViewer>()!.GetVisualDescendants().OfType<ColumnTitles>().Single();
-            Button addressTitle = Assert.IsType<Button>(objectTitles.Titles[1].Parent);
+            Button addressTitle = Assert.IsType<Button>(objectTitles.Titles[1].FindAncestorOfType<Button>());
             addressTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Settle(window);
             addressTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Settle(window);
             Assert.NotEqual(firstAddress, view.ObjectRows[0].Address);
+            Assert.Equal("Address, sorted descending", AutomationProperties.GetName(addressTitle));
 
             view.Filter = "0x";
             Settle(window);
@@ -1107,7 +1109,7 @@ public sealed class MemorySnapshotsTests : IDisposable
     private static Point CentreOf(Control control, Visual root) =>
         control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), root) ?? throw new InvalidOperationException("Control is off the window");
 
-    private static Control TitleOf(ColumnTitles titles, int column) => (Control?)(titles.Titles[column].Parent as Button) ?? titles.Titles[column];
+    private static Control TitleOf(ColumnTitles titles, int column) => (Control?)titles.Titles[column].FindAncestorOfType<Button>() ?? titles.Titles[column];
 
     private static Rect Drawn(CellGrid grid, int row, int column, Visual view) =>
         grid.WordsAt(row, column) is { } words && grid.TranslatePoint(words.TopLeft, view) is { } at ? new Rect(at, words.Size) : default;

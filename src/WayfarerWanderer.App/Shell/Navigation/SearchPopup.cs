@@ -41,7 +41,7 @@ public abstract class SearchPopup<T> : UserControl, IAnswers<T?>, IOwnKeys
         this.title = new TextBlock { Classes = { StyleClasses.PaneTitle }, Text = title, VerticalAlignment = VerticalAlignment.Center };
         query = SearchBox.InPopup(title, placeholder);
         query.Text = initialQuery ?? string.Empty;
-        results = new ListBox
+        results = new RowList
         {
             Classes = { StyleClasses.Tree },
             MaxHeight = listHeight,
@@ -190,6 +190,16 @@ public abstract class SearchPopup<T> : UserControl, IAnswers<T?>, IOwnKeys
         }
         empty.Text = none;
         empty.IsVisible = found.Count == 0;
+        TellFound();
+    }
+
+    /// <summary>Tells a screen reader what the query found once it has stood: what it says over the list, and the row chosen
+    /// with how many there are, which the keys, left in the field, never reach.</summary>
+    private void TellFound()
+    {
+        Announcer? announcer = Announcer.Of(TopLevel.GetTopLevel(this));
+        announcer?.TellOnceStood(() => empty.IsVisible ? empty.Text : null, empty);
+        announcer?.TellOnceStood(() => ListKeys.ChosenSaid(results), results);
     }
 
     /// <summary>Says why nothing could be listed (a search that failed), over the list.</summary>
@@ -197,6 +207,7 @@ public abstract class SearchPopup<T> : UserControl, IAnswers<T?>, IOwnKeys
     {
         empty.Text = why;
         empty.IsVisible = true;
+        TellFound();
     }
 
     /// <summary>What it says under its rows, or null.</summary>

@@ -136,9 +136,11 @@ public static class DiffLines
         return ToolBars.OverEditor(row);
     }
 
-    /// <summary>What a pane shows, over it in its column, ending in an ellipsis where it has no room.</summary>
-    public static Control Title(string text, int column)
+    /// <summary>What a pane shows, over it in its column, ending in an ellipsis where it has no room, which the pane is named
+    /// by to a screen reader.</summary>
+    public static Control Title(string text, int column, CodeEditor pane)
     {
+        Avalonia.Automation.AutomationProperties.SetName(pane, text);
         TextBlock label = new() { Classes = { StyleClasses.Caption }, Text = text, Margin = new Thickness(Gaps.Wide, Gaps.Tight), TextTrimming = TextTrimming.CharacterEllipsis };
         label.Classes.Add(StyleClasses.Muted);
         Grid.SetColumn(label, column);

@@ -141,6 +141,7 @@ public sealed class MeasuredTree<TNode>
             .Tips(column => columns[column].Tip).Sorting(Sort);
         // Titles widen to their words only where the table scrolls sideways; held to its place, the name keeps the room.
         Titles = this.look.NameLeast > 0 ? titles.Fitting(Widened) : titles;
+        Titles.SortedBy(Order.Column, Order.Descending);
         ReusedRows.Use(List, MakeRow);
         // Rows fill the list's width, so their columns line up under the titles.
         List.Styles.Add(new Style(x => x.OfType<ListBoxItem>())
@@ -207,10 +208,12 @@ public sealed class MeasuredTree<TNode>
         ListAgain();
     }
 
-    /// <summary>Orders the rows by a column, as its title's click does, the least first: again by the same one the other way.</summary>
+    /// <summary>Orders the rows by a column, as its title's click does: a number's the most first, a name's from A;
+    /// again by the same one the other way. Its title shows the arrow.</summary>
     public void Sort(int column)
     {
-        Order = (column, Order.Column == column && !Order.Descending);
+        Order = Order.Column == column ? (column, !Order.Descending) : (column, columns[column].Number);
+        Titles.SortedBy(Order.Column, Order.Descending);
         ListAgain();
     }
 

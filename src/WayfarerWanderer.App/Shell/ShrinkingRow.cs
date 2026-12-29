@@ -1,8 +1,7 @@
-// From Passenger fc8d8897 src/Passenger.App/ShrinkingRow.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger fc8d8897 src/Passenger.App/ShrinkingRow.cs, MIT (notices/Passenger/LICENSE): a PartsRow since ebf34a257.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
 using Avalonia.VisualTree;
 
 namespace WayfarerWanderer.App.Shell;
@@ -17,7 +16,7 @@ namespace WayfarerWanderer.App.Shell;
 /// one in a row of tabs where it cannot hold each whole (<see cref="HoldsTabs"/>), and <see cref="Lister"/> then shows at
 /// its end. A child that grows
 /// lays the row out again, full or measured with no bound (<see cref="RoomGiven"/>).</summary>
-public sealed class ShrinkingRow : Panel
+public sealed class ShrinkingRow : PartsRow
 {
     private double[] widths = [];
 
@@ -494,9 +493,9 @@ public sealed class ShrinkingRow : Panel
                 x = Math.Max(x, finalSize.Width - EndWidth(i));
             }
             // A tab may go whole then open, so stay, in a row of tabs.
-            if (holdsTabs || MarkedGoing(child))
+            if (i != cut && (holdsTabs || MarkedGoing(child)))
             {
-                Show(child, !Gone(i) || i == cut);
+                Show(child, !Gone(i));
             }
             if (holdsTabs)
             {
@@ -519,8 +518,7 @@ public sealed class ShrinkingRow : Panel
             // Laid out whole after the others and drawn as far as the room goes, so its start shows there are more.
             Control cutTab = Children[cut];
             double drawn = listerAt - Spacing - x - cutTab.Margin.Left;
-            Show(cutTab, drawn > 0);
-            KeyboardNavigation.SetIsTabStop(cutTab, false);
+            Show(cutTab, drawn > 0, cut: true);
             cutTab.Arrange(drawn > 0 ? new Rect(x, 0, cutTab.DesiredSize.Width, finalSize.Height) : default);
             cutTab.Clip = drawn > 0 ? new Avalonia.Media.RectangleGeometry(new Rect(0, 0, drawn, finalSize.Height)) : null;
         }
@@ -550,22 +548,6 @@ public sealed class ShrinkingRow : Panel
             }
         }
         return width;
-    }
-
-    /// <summary>A child that goes whole shown, or laid out to nothing unseen (a MinWidth keeps its bounds, so it is hidden
-    /// by its opacity).</summary>
-    private static void Show(Control child, bool shown)
-    {
-        if (shown)
-        {
-            child.ClearValue(OpacityProperty);
-            child.ClearValue(IsHitTestVisibleProperty);
-            child.ClearValue(KeyboardNavigation.IsTabStopProperty);
-            return;
-        }
-        child.Opacity = 0;
-        child.IsHitTestVisible = false;
-        KeyboardNavigation.SetIsTabStop(child, false);
     }
 }
 

@@ -57,23 +57,25 @@ public sealed class ListTable : EditableTable
     private void Add(string name, string? keptWhy)
     {
         TextBlock said = new() { Text = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0), TextTrimming = PathTrimming.LastNames };
-        Button remove = ToolButtons.Glyph(IconKeys.Close, removeTip);
-        remove.VerticalAlignment = VerticalAlignment.Center;
-        Border view = Ruled(said, remove);
-        Row row = new(name, remove, keptWhy is not null, view);
-        rows.Add(row);
-        Table.Children.Add(view);
+        Button remove = Remover(removeTip);
         if (keptWhy is not null)
         {
             remove.IsEnabled = false;
             ToolTip.SetShowOnDisabled(remove, true);
             ToolTip.SetTip(remove, keptWhy);
+        }
+        Border view = Ruled(said, remove);
+        Row row = new(name, remove, keptWhy is not null, view);
+        rows.Add(row);
+        Table.Children.Add(view);
+        if (row.Kept)
+        {
             return;
         }
         remove.Click += (_, _) =>
         {
             rows.Remove(row);
-            Table.Children.Remove(view);
+            TakeOut(view);
             SayInstead(rows.Count == 0 ? none : null);
             Tell();
         };

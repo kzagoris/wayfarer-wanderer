@@ -25,6 +25,9 @@ public sealed partial class CellGrid
     /// <summary>The titles the rows stand under, null for a sheet with a header of its own.</summary>
     private ColumnTitles? titled;
 
+    /// <summary>The titles the rows stand under, null for a sheet with a header of its own.</summary>
+    internal ColumnTitles? Titled => titled;
+
     /// <summary>The row under the pointer, lit; -1 for none.</summary>
     private int hovered = -1;
 

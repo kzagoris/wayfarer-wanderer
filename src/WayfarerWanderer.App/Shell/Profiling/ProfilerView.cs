@@ -776,6 +776,7 @@ public sealed class ProfilerView : DockPanel
     private void SortHotSpots(int column)
     {
         hotSpotsSort = ToggleSort(hotSpotsSort, column, defaultDescending: column > 0);
+        Mark(hotSpots, hotSpotsSort);
         if (shown is not null)
         {
             FillHotSpots();
@@ -852,6 +853,7 @@ public sealed class ProfilerView : DockPanel
     private void SortAllocations(int column)
     {
         allocationsSort = ToggleSort(allocationsSort, column, defaultDescending: column > 0);
+        Mark(allocations, allocationsSort);
         if (shown is not null)
         {
             FillAllocations();
@@ -890,6 +892,7 @@ public sealed class ProfilerView : DockPanel
     private void SortCollections(int column)
     {
         collectionsSort = ToggleSort(collectionsSort, column, defaultDescending: column is 2 or 3 or 4 or 5);
+        Mark(collections, collectionsSort);
         if (shown is not null)
         {
             FillGc();
@@ -931,6 +934,7 @@ public sealed class ProfilerView : DockPanel
     private void SortPhases(int column)
     {
         phasesSort = ToggleSort(phasesSort, column, defaultDescending: column == 1);
+        Mark(phases, phasesSort);
         if (shown is not null)
         {
             FillPhases(force: true);
@@ -963,6 +967,7 @@ public sealed class ProfilerView : DockPanel
     private void SortEventTypes(int column)
     {
         eventTypesSort = ToggleSort(eventTypesSort, column, defaultDescending: column == 1);
+        Mark(eventTypes, eventTypesSort);
         if (shown is not null)
         {
             FillEvents();
@@ -991,6 +996,7 @@ public sealed class ProfilerView : DockPanel
     private void SortEventRows(int column)
     {
         eventRowsSort = ToggleSort(eventRowsSort, column, defaultDescending: column == 1);
+        Mark(eventRows, eventRowsSort);
         if (shown is not null)
         {
             FillEventRows(force: true);
@@ -1029,6 +1035,7 @@ public sealed class ProfilerView : DockPanel
     private void SortSnapshots(int column)
     {
         snapshotsSort = ToggleSort(snapshotsSort, column, defaultDescending: column > 0);
+        Mark(snapshots, snapshotsSort);
         ShowSnapshots(snapshotFiles);
     }
 
@@ -1110,6 +1117,8 @@ public sealed class ProfilerView : DockPanel
 
     private static T? ChosenValueIn<T>(CellGrid grid)
         where T : struct => grid.ChosenRows.Count > 0 && RowsOf<T>(grid) is { } rows && grid.Caret.Row < rows.Count ? rows[grid.Caret.Row] : null;
+
+    private static void Mark(CellGrid grid, (int Column, bool Descending)? sort) => grid.Titled?.SortedBy(sort?.Column ?? -1, sort?.Descending == true);
 
     private static (int Column, bool Descending) ToggleSort((int Column, bool Descending)? current, int column, bool defaultDescending) =>
         current is { Column: var col, Descending: var desc } && col == column ? (column, !desc) : (column, defaultDescending);

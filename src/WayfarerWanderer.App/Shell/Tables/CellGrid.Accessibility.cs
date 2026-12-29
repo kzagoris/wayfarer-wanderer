@@ -237,7 +237,7 @@ public sealed partial class CellGrid
                         text.Append('\t');
                     }
                     string title = CellGrid.Shown(read(-1, column));
-                    Cut(text, shown.Sort is { } sort && sort.Column == column ? sort.Descending ? $"{title}, sorted descending" : $"{title}, sorted ascending" : title);
+                    Cut(text, shown.Sort is { } sort && sort.Column == column ? ColumnTitles.SortedSaid(title, sort.Descending) : title);
                 }
                 for (int row = first; row < end; row++)
                 {

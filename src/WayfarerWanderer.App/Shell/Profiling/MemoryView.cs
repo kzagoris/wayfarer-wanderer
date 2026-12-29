@@ -795,6 +795,7 @@ public sealed class MemoryView : DockPanel
                 biggestRows.InsertRange(0, TreeRows<DominatorRow>.Shown(shown.Biggest, row => row.Below));
                 biggest.SelectedIndex = biggestRows.Count > 0 ? 0 : -1;
                 typeSort = 0;
+                Mark(types, typeSort);
                 typeOrder = snapshot.Types;
                 AutomationProperties.SetName(types, snapshot.Name);
                 Narrow(types, typeOrder, (type, word) => Has(type.Label, word), typesFilter);
@@ -812,6 +813,7 @@ public sealed class MemoryView : DockPanel
                     + (comparison.HasDuplicates && comparison.Matching == ClassMatching.ByLoader ? " Classes of one name are matched by the order their class loaders loaded them in." : string.Empty);
                 lacks = comparison.Inexact;
                 deltaSort = 0;
+                Mark(deltas, deltaSort);
                 deltaOrder = comparison.Types;
                 AutomationProperties.SetName(deltas, $"{comparison.Older.Name} to {comparison.Newer.Name}");
                 Narrow(deltas, deltaOrder, (type, word) => Has(type.Name, word), typesFilter);
@@ -839,6 +841,8 @@ public sealed class MemoryView : DockPanel
                 listedSet = set.Set;
                 objectSort = 0;
                 keyPathSort = 0;
+                Mark(objects, objectSort);
+                Mark(keyPaths, keyPathSort);
                 AutomationProperties.SetName(objects, set.Set.Title);
                 NarrowObjects(set.ObjectsFilter, chooseFirst: true);
                 if (set.Paths is { } existingPaths)
@@ -993,9 +997,10 @@ public sealed class MemoryView : DockPanel
             return;
         }
         string[] words = Split(typed);
-        if (words.Length == 0)
+        int sort = objectSort;
+        if (words.Length == 0 && (sort == 0 || set.Count < AsyncListThreshold))
         {
-            ListObjects(set, OrderObjects(set.Objects), chooseFirst);
+            ListObjects(set, OrderObjects(set.Objects, sort, CancellationToken.None), chooseFirst);
             return;
         }
         if (!ReferenceEquals(objectsShown, set))
@@ -1004,7 +1009,7 @@ public sealed class MemoryView : DockPanel
             objects.Table = null;
             noneFits[objects].IsVisible = false;
         }
-        IdeErrors.Observe(filtering.Start(cancel => Task.Run(() => OrderObjects(set.ObjectsHolding(words, cancel)), cancel), rows =>
+        IdeErrors.Observe(filtering.Start(cancel => Task.Run(() => OrderObjects(words.Length == 0 ? set.Objects : set.ObjectsHolding(words, cancel), sort, cancel), cancel), rows =>
         {
             if (ReferenceEquals(listedSet, set))
             {
@@ -1013,14 +1018,15 @@ public sealed class MemoryView : DockPanel
         }));
     }
 
-    private IReadOnlyList<HeapObject> OrderObjects(IReadOnlyList<HeapObject> source)
+    private static IReadOnlyList<HeapObject> OrderObjects(IReadOnlyList<HeapObject> source, int sort, CancellationToken cancel)
     {
-        if (objectSort == 0 || source.Count == 0)
+        cancel.ThrowIfCancellationRequested();
+        if (sort == 0 || source.Count == 0)
         {
             return source;
         }
-        int col = Math.Abs(objectSort) - 1;
-        bool reverse = objectSort < 0;
+        int col = Math.Abs(sort) - 1;
+        bool reverse = sort < 0;
         IEnumerable<HeapObject> sorted = col switch
         {
             0 => source.OrderBy(o => o.Type, StringComparer.Ordinal),
@@ -1399,6 +1405,7 @@ public sealed class MemoryView : DockPanel
         sorting.Cancel();
         filtering.Cancel();
         int sort = typeSort = typeSort == column + 1 ? -(column + 1) : column + 1;
+        Mark(types, sort);
         IReadOnlyList<HeapType> source = snapshot.Types;
         if (source.Count < AsyncListThreshold)
         {
@@ -1441,6 +1448,7 @@ public sealed class MemoryView : DockPanel
         sorting.Cancel();
         filtering.Cancel();
         int sort = deltaSort = deltaSort == column + 1 ? -(column + 1) : column + 1;
+        Mark(deltas, sort);
         IReadOnlyList<TypeDelta> source = comparison.Types;
         if (source.Count < AsyncListThreshold)
         {
@@ -1478,6 +1486,14 @@ public sealed class MemoryView : DockPanel
         return result;
     }
 
+    /// <summary>Marks a table's title by the order chosen: a column counted from 1, less than 0 the other way round, 0 for the
+    /// rows' own order; the first <paramref name="fromLeast"/> columns list the least first, the rest the most.</summary>
+    private static void Mark(CellGrid grid, int sort, int fromLeast = 1)
+    {
+        int column = Math.Abs(sort) - 1;
+        grid.Titled?.SortedBy(column, column < fromLeast ? sort < 0 : sort > 0);
+    }
+
     private void SortObjects(int column)
     {
         if (Current is not SetPage set)
@@ -1485,6 +1501,8 @@ public sealed class MemoryView : DockPanel
             return;
         }
         objectSort = objectSort == column + 1 ? -(column + 1) : column + 1;
+        // Its addresses are listed from the least, as names are from A.
+        Mark(objects, objectSort, fromLeast: 2);
         NarrowObjects(set.ObjectsFilter);
     }
 
@@ -1495,6 +1513,7 @@ public sealed class MemoryView : DockPanel
             return;
         }
         keyPathSort = keyPathSort == column + 1 ? -(column + 1) : column + 1;
+        Mark(keyPaths, keyPathSort);
         bool reverse = keyPathSort < 0;
         IEnumerable<RetentionPath> sorted = column switch
         {

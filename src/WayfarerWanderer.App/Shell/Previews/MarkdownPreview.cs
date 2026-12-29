@@ -3,6 +3,7 @@
 // the same way (HtmlPreview.cs, read by Markdown.Page.cs). Taken from 72f86ac48: a Markdown page's scroll following the editor's top line, and the editor following the page's scroll back
 // (each block kept with the source lines it was read from, for the sync). English literals.
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -42,9 +43,11 @@ public abstract class PagePreview : FilePreview
         scroll = new ScrollViewer
         {
             Classes = { StyleClasses.MarkdownPreview },
+            Focusable = true,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = Page,
         };
+        AutomationProperties.SetName(scroll, "Markdown preview");
         scroll.ScrollChanged += (_, _) => Scrolled?.Invoke(this, EventArgs.Empty);
         Child = scroll;
     }

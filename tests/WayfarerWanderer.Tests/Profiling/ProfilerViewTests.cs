@@ -943,11 +943,14 @@ public sealed class ProfilerViewTests
             string[] ascWorkers = [.. view.Calls.Rows.Where(r => r.Depth == 1).Select(r => r.Node.Name)];
             Assert.Equal("worker-01", ascWorkers[0]);
             Assert.Equal("worker-12", ascWorkers[^1]);
+            Assert.Equal("Method, sorted ascending", Avalonia.Automation.AutomationProperties.GetName(callMethodTitle));
+            Assert.True(callMethodTitle.GetVisualDescendants().OfType<RowIcon>().Single().IsVisible);
             callMethodTitle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             await SettleAsync(view, window);
             string[] descWorkers = [.. view.Calls.Rows.Where(r => r.Depth == 1).Select(r => r.Node.Name)];
             Assert.Equal("worker-12", descWorkers[0]);
             Assert.Equal("worker-01", descWorkers[^1]);
+            Assert.Equal("Method, sorted descending", Avalonia.Automation.AutomationProperties.GetName(callMethodTitle));
 
             // Copy on the focused Call Tree writes the chosen row's cells separated by tabs.
             view.Calls.List.SelectedIndex = 0;
@@ -1000,7 +1003,7 @@ public sealed class ProfilerViewTests
         [.. Enumerable.Range(0, table.RowCount).SelectMany(r => Enumerable.Range(0, table.ColumnCount).Select(c => table.Cell(r, c)))];
 
     private static Button TitleButton(ColumnTitles titles, int column) =>
-        Assert.IsType<Button>(titles.Titles[column].Parent);
+        Assert.IsType<Button>(titles.Titles[column].FindAncestorOfType<Button>());
 
     private static ProfilerView View(JvmProfileSnapshot snapshot)
     {
