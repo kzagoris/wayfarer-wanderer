@@ -289,11 +289,13 @@ public sealed partial class EditorWindow
         if (document.IsReleaseNotes)
         {
             HideDatabase(group);
+            HideTable(group);
             ShowReleaseNotes(group, document);
         }
         else if (document.DatabaseTab is not null)
         {
             HideReleaseNotes(group);
+            HideTable(group);
             ShowDatabaseTab(group, document);
         }
         else
@@ -306,6 +308,7 @@ public sealed partial class EditorWindow
                 ShowDocument(editor, document.Path, document.Document, selections, scroll);
             }
             editor.IsVisible = true;
+            ShowTable(group, document);
         }
         group.Tabs.Show(document);
         group.Blame.Show(document.HoldsText ? document : null);
@@ -398,6 +401,7 @@ public sealed partial class EditorWindow
         foreach (EditorGroup group in splits.Groups.Where(g => g != splits.Active && g.Tabs.Has(document)).ToList())
         {
             group.Tabs.Keep(group.Editor);
+            ForgetTable(group, document);
             bool showing = group.Tabs.Active == document;
             OpenDocument? next = group.Tabs.Remove(document);
             if (next is null)

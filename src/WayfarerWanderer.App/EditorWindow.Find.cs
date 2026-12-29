@@ -198,22 +198,26 @@ public sealed partial class EditorWindow
         FilterOf(context) is not null || ConsoleFind(context) is not null || DiffViewAt(context) is not null ? null : WhyNoFindBar();
 
     /// <summary>Why Find Word at Caret and Find in Selection go nowhere: as the find bar's other actions, or the keys are
-    /// in a terminal, whose Find looks for what is typed in it.</summary>
+    /// in a terminal or table, whose Find looks for what is typed in it.</summary>
     private string? WhyNotFindFromCaret(ActionContext context) =>
-        ConsoleFind(context) is { SearchesTerminal: true } ? "The Terminal's Find looks for what is typed in it" : WhyFindGoesNowhere(context);
+        ConsoleFind(context) is { SearchesTerminal: true } ? "The Terminal's Find looks for what is typed in it"
+        : splits.Active.ShowsTable && FilterOf(context) is null && ConsoleFind(context) is null && DiffViewAt(context) is null ? "Show Text to search at the caret or in selection"
+        : WhyFindGoesNowhere(context);
 
     /// <summary>Why Replace greys: the keys are in a console or the Terminal, whose text only its program writes, or in a
-    /// tool window whose Find filters its list, or in a diff's read-only side, or no file is shown, or the file is read-only.</summary>
+    /// tool window whose Find filters its list, or in a diff's read-only side, or no file is shown, or the table is shown,
+    /// or the file is read-only.</summary>
     private string? WhyNotReplace(ActionContext context) =>
         ConsoleFind(context) is not null ? "The output is read-only"
         : FilterOf(context) is not null ? $"{ToolWindowWithKeys(context)!.Title} has nothing to replace: Find filters its list"
         : DiffViewAt(context) is { } diff ? (diff.KeyedSide.IsReadOnly ? diff.KeyedSide.ReadOnlyWhy?.Shown ?? "The diff's side is read-only" : null)
-        : WhyNoFindBar() ?? (Editor.IsReadOnly ? Editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
+        : WhyNoFindBar() ?? (splits.Active.ShowsTable ? "Show Text to replace"
+            : Editor.IsReadOnly ? Editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
 
-    /// <summary>The bar, following the text shown: a window made on a text alone shows it without a file's showing.</summary>
+    /// <summary>The bar, following the text or table shown: a window made on a text alone shows it without a file's showing.</summary>
     private FindBar Following()
     {
-        if (FindBar.Attached != Editor.Document)
+        if (FindBar.Attached != Editor.Document || !ReferenceEquals(FindBar.Table, splits.Active.Table))
         {
             FollowFindBar(splits.Active);
         }
@@ -223,14 +227,14 @@ public sealed partial class EditorWindow
     /// <summary>Why the bar finds in nothing: no file is shown.</summary>
     private string? WhyNoFindBar() => Editor.IsVisible ? null : Refusals.NoFile;
 
-    /// <summary>A group's bar follows the file its editor shows, its replace row greyed where the file is read-only; with none
-    /// shown it closes.</summary>
+    /// <summary>A group's bar follows the file or table its editor shows, its replace row greyed where the file is read-only
+    /// or shown as a table; with none shown it closes.</summary>
     private static void FollowFindBar(EditorGroup group)
     {
         CodeEditor editor = group.Editor;
         if (editor.IsVisible)
         {
-            group.FindBar.Attach(editor, editor.IsReadOnly ? editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
+            group.FindBar.Attach(editor, group.Table, editor.IsReadOnly ? editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
         }
         else
         {

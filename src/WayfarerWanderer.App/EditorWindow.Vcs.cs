@@ -96,6 +96,7 @@ public sealed partial class EditorWindow
             }
             IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: overflow, paths, lost: overflow));
             DatabaseFilesChanged(paths);
+            TableFilesChanged(paths);
             if (languageClients.GetValueOrDefault("java") is { HasExited: false } java)
             {
                 UnawaitedWork.Observe(java.FilesChangedAsync(paths, sentSources.ContainsKey, semanticLifetime.Token));

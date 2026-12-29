@@ -1,6 +1,6 @@
-// From Passenger 7a4897f9 tests/Passenger.Tests/CellMaskingTests.cs, MIT (notices/Passenger/LICENSE): without the table
-// viewer's search, which Wayfarer doesn't have.
+// From Passenger 7a4897f9 tests/Passenger.Tests/CellMaskingTests.cs, MIT (notices/Passenger/LICENSE).
 using System.Collections.Immutable;
+using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Database;
 using WayfarerWanderer.App.Shell.Tables;
@@ -24,7 +24,7 @@ public sealed class CellMaskingTests
             [42, new byte[] { 1, 2 }],
         ]);
         PendingTable written = new(set, new PendingEdits { Added = [new AddedRow(1, ImmutableDictionary<int, string?>.Empty.Add(0, $"typed {known}").Add(1, null))] }, true);
-        foreach (Table table in (Table[])[set, TableSort.By(set, 0, descending: true), written])
+        foreach (Table table in (Table[])[set, TableSort.By(set, 0, descending: true, TestContext.Current.CancellationToken), written])
         {
             Func<int, int, string> cells = table.Cells();
             for (int column = 0; column < table.ColumnCount; column++)
@@ -42,6 +42,7 @@ public sealed class CellMaskingTests
         Assert.Equal(0, set.Holding(known).RowCount);
         Assert.Equal(0, set.Holding("winter-apples").RowCount);
         Assert.Equal(["Elm"], set.Holding("ELM").Rows.Select(r => r[0]));
+        Assert.Empty(TableSearch.Find(set, new SearchQuery(known), TestContext.Current.CancellationToken).Matches);
 
         // Each pass begins with the secrets as they are then.
         Assert.Equal(1, set.Holding(later).RowCount);

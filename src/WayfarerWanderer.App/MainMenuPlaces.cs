@@ -80,6 +80,7 @@ public static class MainMenuPlaces
         [AppActions.MarkdownPreview] = [new("View", 2, 1)],
         [AppActions.SvgPreview] = [new("View", 2, 2)],
         [AppActions.HtmlPreview] = [new("View", 2, 3)],
+        [AppActions.TableView] = [new("View", 2, 4)],
         // View's tool windows (3) and Appearance (4, 0): the whole window's scale, Full Screen.
         [AppActions.HideSideWindows] = [new("View", 3, 0)],
         [AppActions.HideAllToolWindows] = [new("View", 3, 1)],

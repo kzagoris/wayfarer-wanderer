@@ -791,6 +791,9 @@ public static class AppActions
     // preview's keys for it (KeysIn), as an SVG does.
     public const string HtmlPreview = "app.editor.htmlPreview";
 
+    // A CSV or TSV file's read-only table view toggled against its text view, under View and in Find Action.
+    public const string TableView = "app.editor.tableView";
+
     // A previewed file's layouts, Markdown's, an SVG's and an HTML file's alike, on the tab strip's segments: IntelliJ's
     // TextEditorWithPreview.Layout actions. Only the VS Code keymaps give any keys, Preview Only's Ctrl+Shift+V (Cmd+Shift+V
     // on macOS); Editor and Preview's are the Markdown toggle's above, which each other kind's toggle takes for its own files.

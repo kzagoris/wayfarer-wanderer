@@ -95,8 +95,8 @@ public sealed partial class EditorWindow
                 WhyNot = context => redo is { } again
                     ? InExplorer(context) ? WhyNotUndoInExplorer(context, again)
                         : context.Focused is not (TextBox or CodeEditor or Passenger.Terminal.TerminalView) && ShownFile?.DatabaseTable is { } table ? table.WhyNotStep(again)
-                        : WhyNotEditText(context) ?? NothingToStep(again, context)
-                    : WhyNotEditText(context)
+                        : WhyNotEditText(context, id) ?? NothingToStep(again, context)
+                    : WhyNotEditText(context, id)
                         ?? (FxmlDesignShown && context.Focused is not TextBox ? "Design has no text to select here" : null),
                 InEditor = true,
             });
@@ -193,6 +193,22 @@ public sealed partial class EditorWindow
             inBox(box);
             return;
         }
+        if (context.Focused is Shell.Tables.CellGrid grid)
+        {
+            if (id is EditorKeys.Copy or EditorKeys.SelectAll)
+            {
+                grid.Execute(id);
+            }
+            return;
+        }
+        if (splits.Active.ShowsTable)
+        {
+            if (id is EditorKeys.Copy or EditorKeys.SelectAll && splits.Active.Table is { } activeGrid)
+            {
+                activeGrid.Execute(id);
+            }
+            return;
+        }
         if (FxmlDesignShown || FormDesignShown)
         {
             // The designer edits the hidden editor's text: undo and redo reach it there, the keys staying with the designer.
@@ -206,10 +222,18 @@ public sealed partial class EditorWindow
         Editor.TryExecute(id);
     }
 
-    private string? WhyNotEditText(ActionContext context) =>
+    private string? WhyNotEditText(ActionContext context, string? id = null) =>
         context.Focused is TextBox ? null
+        : context.Focused is Shell.Tables.CellGrid grid
+            ? (id is EditorKeys.Copy or EditorKeys.SelectAll
+                ? (grid.Table is { RowCount: > 0, ColumnCount: > 0 } ? null : Refusals.NoCells)
+                : "The table is read-only")
         : context.Focused is Passenger.Terminal.TerminalView ? "The terminal has the keys"
         : context.Focused is CodeEditor other && other != Editor ? (other.IsReadOnly ? other.ReadOnlyWhy?.Shown ?? "The text is read-only" : null)
+        : splits.Active.ShowsTable
+            ? (id is EditorKeys.Copy or EditorKeys.SelectAll
+                ? (splits.Active.Table is { Table: { RowCount: > 0, ColumnCount: > 0 } } ? null : Refusals.NoCells)
+                : "Show Text to edit")
         : Editor.IsVisible || FxmlDesignShown || FormDesignShown ? null
         : "No file is open";
 
