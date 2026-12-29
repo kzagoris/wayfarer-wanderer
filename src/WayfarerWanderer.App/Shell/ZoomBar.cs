@@ -48,6 +48,9 @@ public static class ZoomBar
     /// <summary>The zoom of the last step, the most any zoomed view enlarges.</summary>
     internal static double Most => Steps[^1];
 
+    /// <summary>The zoom of the first step, the most any zoomed view is reduced by a step.</summary>
+    internal static double Least => Steps[0];
+
     /// <summary>The keys of Zoom In, Zoom Out and Actual Size, which their tips name.</summary>
     internal static readonly Keystroke ZoomInKey = new(Key.OemPlus, Keystroke.Command);
 

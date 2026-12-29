@@ -101,20 +101,21 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             await Wait.UntilAsync(() => window.SvgPreview.Picture is not null);
             Assert.False(window.MarkdownPreview.IsVisible);
             Assert.True(window.SvgPreview.IsVisible);
-            Assert.Equal((40d, 20d), (window.SvgPreview.Picture!.Width, window.SvgPreview.Picture.Height));
+            Assert.Equal((40d, 20d), (window.SvgPreview.Picture!.Size.Width, window.SvgPreview.Picture.Size.Height));
             Assert.NotNull(window.SvgPreview.Shown);
             text = window.Editor.Document;
-            text.Edit([new TextEdit(0, text.Snapshot.Length, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><text>hi</text><path d=\"M0 0 L10 10\" stroke=\"black\"/></svg>")],
+            text.Edit([new TextEdit(0, text.Snapshot.Length, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><image href=\"https://example.com/a.png\" width=\"9\" height=\"9\"/><path d=\"M0 0 L10 10\" stroke=\"black\"/></svg>")],
                 SelectionSet.Single(0), SelectionSet.Single(0));
             await Wait.UntilAsync(() => window.SvgPreview.LeftOut is not null);
-            Assert.Equal("Not drawn here: <text>.", window.SvgPreview.LeftOut);
-            Assert.Equal((10d, 10d), (window.SvgPreview.Picture!.Width, window.SvgPreview.Picture.Height));
+            Assert.Equal("Not drawn: https://example.com/a.png, on the web", window.SvgPreview.LeftOut);
+            Assert.Equal((10d, 10d), (window.SvgPreview.Picture!.Size.Width, window.SvgPreview.Picture.Size.Height));
             text.Edit([new TextEdit(0, text.Snapshot.Length, "<svg")], SelectionSet.Single(0), SelectionSet.Single(0));
             await Wait.UntilAsync(() => window.SvgPreview.Said is not null);
-            Assert.StartsWith("The picture cannot be drawn", window.SvgPreview.Said, StringComparison.Ordinal);
+            Assert.StartsWith("The SVG's XML does not read", window.SvgPreview.Said, StringComparison.Ordinal);
             Assert.NotNull(window.SvgPreview.Shown);
 
-            // An HTML file opens with its editor alone; its preview turned on draws its text and structure, never its script.
+            // An HTML file opens with its editor alone; its preview turned on, in a folder not trusted, draws its text and
+            // structure, never its script.
             window.OpenSource(page);
             Assert.False(window.HtmlPreview.IsVisible);
             Assert.Equal(PaneView.Editor, window.PreviewLayouts.Choice);
@@ -200,7 +201,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
     }
 
     [Fact]
-    public void AnHtmlPageIsReadForItsTextAndStructureAndAnSvgForItsShapes()
+    public void AnHtmlPageIsReadForItsTextAndStructureAndAThemesIconForItsShapes()
     {
         IReadOnlyList<Markdown.Block> blocks = Markdown.HtmlPage("<html><head><script>alert('<b>x</b>')</script></head><body><nav><a href=\"a.html\">Home</a></nav>"
             + "<section><h2 align=\"center\">Title</h2><ol start=\"3\"><li>Three</li><li><p>Four</p></li></ol><pre><code class=\"language-java\">int a = 1 &lt; 2;</code></pre>"
@@ -217,12 +218,12 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         Assert.Equal("a*b", Markdown.Plain(Markdown.Inlines(((Markdown.Table)blocks[4]).Rows[0][0])));
         Assert.Null(Markdown.HtmlTitle("<p>no title</p>"));
 
-        (SvgPicture? svg, string? why) = SvgPicture.Read("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 12\"><g transform=\"translate(2 2)\"><rect width=\"4\" height=\"4\"/></g><image href=\"http://example.com/a.png\"/></svg>");
+        (SvgDrawing? svg, string? why) = SvgDrawing.Read("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 12\"><g transform=\"translate(2 2)\"><rect width=\"4\" height=\"4\"/></g><image href=\"http://example.com/a.png\"/></svg>");
         Assert.Null(why);
         Assert.Equal((24d, 12d), (svg!.Width, svg.Height));
-        Assert.Equal("The file is not an SVG document: its root element is not svg", SvgPicture.Read("<html/>").Why);
+        Assert.Equal("The file is not an SVG document: its root element is not svg", SvgDrawing.Read("<html/>").Why);
         // A DTD's entities are never read.
-        Assert.NotNull(SvgPicture.Read("<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg>&x;</svg>").Why);
+        Assert.NotNull(SvgDrawing.Read("<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg>&x;</svg>").Why);
     }
 
     [AvaloniaFact]
@@ -746,7 +747,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
     [AvaloniaFact]
     public void AnSvgsRootPaintIsItsChildrensAndNestedUsesAreBounded()
     {
-        (SvgPicture? stroked, _) = SvgPicture.Read("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" stroke=\"red\"><line x1=\"0\" y1=\"0\" x2=\"10\" y2=\"10\"/></svg>");
+        (SvgDrawing? stroked, _) = SvgDrawing.Read("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" stroke=\"red\"><line x1=\"0\" y1=\"0\" x2=\"10\" y2=\"10\"/></svg>");
         Avalonia.Media.DrawingGroup drawn = stroked!.Draw();
         Assert.Contains(Flattened(drawn), d => d is Avalonia.Media.GeometryDrawing { Pen: not null });
 
@@ -762,7 +763,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             svg.Append("</g>");
         }
         svg.Append("</defs><use xlink:href=\"#l10\"/></svg>");
-        (SvgPicture? bomb, _) = SvgPicture.Read(svg.ToString());
+        (SvgDrawing? bomb, _) = SvgDrawing.Read(svg.ToString());
         bomb!.Draw();
         Assert.Contains("elements past 20,000", bomb.LeftOut);
 

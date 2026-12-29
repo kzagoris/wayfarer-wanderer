@@ -135,7 +135,7 @@ public sealed class IconPicture : StreamGeometry
         if (!drawn.TryGetValue(colour, out (DrawingImage Image, double Width, double Height)? picture))
         {
             string text = Encoding.UTF8.GetString(svg).Replace("currentColor", $"#{(colour & 0xFFFFFF):X6}", StringComparison.OrdinalIgnoreCase);
-            (SvgPicture? read, string? problem) = SvgPicture.Read(text);
+            (SvgDrawing? read, string? problem) = SvgDrawing.Read(text);
             if (problem is not null)
             {
                 IdeErrors.Write($"Themes: the icon {Name} is not drawn: {problem}");
