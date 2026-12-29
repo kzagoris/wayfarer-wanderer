@@ -160,7 +160,61 @@ public sealed class HttpClientTests : IDisposable
         Assert.Equal(ContainerSecrets.Masked, next.Headers[0].Shown);
     }
 
+    [Fact]
+    public void AnEditorsTextIsNoWayRoundWhereItsFileIs()
+    {
+        string inside = Write("http-client.env.json", """{ "dev": { "a": "disk" } }""");
+        HttpFile file = HttpFile.Parse(Path.Combine(root, "api.http"), "GET http://localhost");
+        Dictionary<string, string> typed = new() { [inside] = """{ "dev": { "a": "typed" } }""" };
+        Assert.Equal("typed", HttpVariables.For(file, "dev", root, typed).Values["a"].Value);
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        File.Delete(inside);
+        File.WriteAllText(Path.Combine(outside, "real.json"), "{}");
+        File.CreateSymbolicLink(inside, Path.Combine(outside, "real.json"));
+        HttpVariableSet refused = HttpVariables.For(file, "dev", root, typed);
+        Assert.Empty(refused.Values);
+        Assert.Single(refused.Problems);
+        // A folder reached through a link is still the folder.
+        File.Delete(inside);
+        Write("http-client.env.json", """{ "dev": { "a": "disk" } }""");
+        string linked = Path.Combine(outside, "linked");
+        Directory.CreateSymbolicLink(linked, root);
+        Assert.Equal(["dev"], HttpVariables.Environments(Path.Combine(linked, "api.http"), root));
+    }
+
     // Secrets.
+
+    [Fact]
+    public void ASecretTakenFromARequestSentStaysOne()
+    {
+        HttpCall first = Call("GET http://localhost") with { Headers = [new HttpCallHeader("X-Who", "pr1vate", ContainerSecrets.Masked)] };
+        HttpCall next = Prepare("# @name first\nGET http://localhost\n\n###\nGET http://localhost/{{first.request.headers.X-Who}}", request: 1,
+            sent: new Dictionary<string, SentExchange> { ["first"] = new(first, new HttpAnswer { Status = 200 }) }).Call!;
+        Assert.EndsWith("/pr1vate", next.Url.AbsoluteUri, StringComparison.Ordinal);
+        Assert.DoesNotContain("pr1vate", next.ShownUrl + next.Title, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("password", null, "l0velace")]
+    [InlineData("host", "example", null)]
+    [InlineData("own", "http-client.private.env.json", "pr1vate")]
+    [InlineData("$env.HOME", "asked", null)]
+    public async Task TheHoverSaysWhereAVariableIsSetAndNoSecret(string name, string? says, string? never)
+    {
+        Write("http-client.private.env.json", """{ "dev": { "own": "pr1vate" } }""");
+        HttpAssist assist = new(() => root, _ => FileRequests.None.Sent, () => new Dictionary<string, string>());
+        string text = $"@password = l0velace\n@host = example\nGET http://x/{{{{{name}}}}}";
+        string? card = await assist.HoverAsync(Path.Combine(root, "api.http"), TextSnapshot.From(text), false, text.Length - 4, Cancel);
+        Assert.Contains($"`{name}`", card, StringComparison.Ordinal);
+        Assert.Contains(says ?? string.Empty, card, StringComparison.Ordinal);
+        if (never is not null)
+        {
+            Assert.DoesNotContain(never, card, StringComparison.Ordinal);
+        }
+    }
 
     [Fact]
     public void ASecretIsSentButNeverShown()
@@ -337,7 +391,39 @@ public sealed class HttpClientTests : IDisposable
         Assert.Equal(picture, await File.ReadAllBytesAsync(saved, Cancel));
     }
 
+    [Fact]
+    public async Task XmlIsIndentedUnlessItIsTooDeep()
+    {
+        string deep = string.Concat(Enumerable.Repeat("<a>", 30_000)) + string.Concat(Enumerable.Repeat("</a>", 30_000));
+        await using LoopbackHttp server = new(r => LoopbackHttp.Answer(r.Path == "/deep" ? deep : "<a><b>1</b></a>", headers: "Content-Type: application/xml"));
+        HttpAnswer answer = await SendAsync($"GET {server.Url}/");
+        Assert.Equal("<a>\n  <b>1</b>\n</a>", answer.Pretty.ReplaceLineEndings("\n"));
+        Assert.Equal("body.xml", answer.PrettyAs);
+        Assert.Equal(deep, (await SendAsync($"GET {server.Url}/deep")).Pretty);
+    }
+
     // Redirects.
+
+    [Fact]
+    public async Task ARedirectNeverLeavesHttps()
+    {
+        await using LoopbackHttp plain = new(r => LoopbackHttp.Answer("never"));
+        await using LoopbackHttp secure = new(r => LoopbackHttp.Answer("", "302 Found", $"Location: {plain.Url}/"), tls: true);
+        HttpAnswer answer = await HttpSender.SendAsync(Call($"GET {secure.Url}"), (_, _) => true, Cancel);
+        Assert.Equal(302, answer.Status);
+        Assert.Contains("leaves HTTPS", Assert.Single(answer.Notes), StringComparison.Ordinal);
+        Assert.Empty(plain.Requests);
+    }
+
+    [Fact]
+    public async Task ARedirectThatDropsTheBodyDropsItsHeaders()
+    {
+        await using LoopbackHttp server = new(r => r.Method == "POST" ? LoopbackHttp.Answer("", "303 See Other", "Location: /seen") : LoopbackHttp.Answer("ok"));
+        await SendAsync($"POST {server.Url}/\nContent-Type: text/plain\nX-Tenant: one\n\nhello");
+        LoopbackRequest seen = server.Requests.Last();
+        Assert.Equal("one", seen.Headers["X-Tenant"]);
+        Assert.False(seen.Headers.ContainsKey("Content-Type"));
+    }
 
     [Fact]
     public async Task ARedirectTakesNoHeadersToAnotherServerNorBack()
@@ -453,6 +539,13 @@ public sealed class HttpClientTests : IDisposable
             Assert.Empty(server.Requests);
         }
     }
+
+    [Theory]
+    [InlineData("@file =\nPOST http://localhost\n\n< {{file}}", "is no path")]
+    [InlineData("POST http://localhost\n\n< {{$processEnv WAYFARER_NEVER_SET}}", "is no path")]
+    [InlineData("POST http://localhost\n\n<@ ./a.json", "<@")]
+    [InlineData("POST http://localhost\nContent-Type: multipart/form-data; boundary=X\n\n--X\n\n<@ ./a.json\n--X--", "<@")]
+    public void ABodysFileThatCannotBeNamedSaysSo(string text, string why) => Assert.Contains(why, Prepare(text).Problem, StringComparison.Ordinal);
 
     // What is kept.
 

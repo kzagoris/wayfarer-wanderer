@@ -11,7 +11,11 @@ namespace WayfarerWanderer.App.Shell.Http;
 public sealed record HttpCallHeader(string Name, string Value, string Shown);
 
 /// <summary>A piece of a body: text, or a file of the folder read as the request is sent.</summary>
-public sealed record HttpBodyPiece(string Text, string? File = null);
+public sealed record HttpBodyPiece(string Text, string? File = null)
+{
+    /// <summary>The file as the request names it, any secret in it masked.</summary>
+    public string Shown { get; init; } = string.Empty;
+}
 
 /// <summary>A request ready to send: every variable filled in, what it takes from the person's environment, and its words
 /// for a list or the log, each secret in them dots.</summary>
@@ -105,7 +109,7 @@ public sealed partial record HttpCall
         {
             return (null, $"No value for {unsent}: send {before} first");
         }
-        if (request.Body.TrimStart().StartsWith("<@", StringComparison.Ordinal))
+        if (FilledFileLine().Match(request.Body) is { Success: true } filled && (multipart || filled.Index == request.Body.Length - request.Body.TrimStart().Length))
         {
             return (null, "Variables inside a body's file (<@) are not filled in: write < before its path to send it as it is");
         }
@@ -153,12 +157,17 @@ public sealed partial record HttpCall
         {
             if (i > 0)
             {
-                string path = Path.GetFullPath(named[i - 1].Value, folder);
+                string fileName = named[i - 1].Value;
+                if (fileName.Trim().Length == 0 || fileName.Contains('\0'))
+                {
+                    return (null, $"The body's file \"{named[i - 1].Shown}\" is no path");
+                }
+                string path = Path.GetFullPath(fileName, folder);
                 if (!PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(root)))
                 {
                     return (null, $"The body's file {named[i - 1].Shown} is outside the open folder, so it is not sent");
                 }
-                pieces.Add(new HttpBodyPiece(string.Empty, path));
+                pieces.Add(new HttpBodyPiece(string.Empty, path) { Shown = named[i - 1].Shown });
             }
             if (texts[i].Length > 0 && (multipart || files.Count == 0))
             {
@@ -205,6 +214,10 @@ public sealed partial record HttpCall
     /// <summary>A line of a body that is a file: <c>&lt; ./picture.png</c>.</summary>
     [GeneratedRegex(@"^[ \t]*<[ \t]+(?<path>[^\r\n]+)", RegexOptions.Multiline)]
     private static partial Regex FileLine();
+
+    /// <summary>A line of a body that is a file with variables of its own to fill in: <c>&lt;@ ./order.json</c>.</summary>
+    [GeneratedRegex(@"^[ \t]*<@", RegexOptions.Multiline)]
+    private static partial Regex FilledFileLine();
 
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9+.\-]*://")]
     private static partial Regex Scheme();

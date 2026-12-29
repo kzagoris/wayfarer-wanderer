@@ -135,11 +135,26 @@ public sealed record HttpAnswer
         }
     }
 
+    /// <summary>The deepest XML indented, as deep as JSON is read: writing it goes a call deeper for each level, and an
+    /// answer's levels are the server's to choose.</summary>
+    private const int DeepestXml = 64;
+
     private static string? Xml(string body)
     {
         try
         {
-            using XmlReader reader = XmlReader.Create(new StringReader(body), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            using (XmlReader levels = XmlReader.Create(new StringReader(body), settings))
+            {
+                while (levels.Read())
+                {
+                    if (levels.Depth > DeepestXml)
+                    {
+                        return null;
+                    }
+                }
+            }
+            using XmlReader reader = XmlReader.Create(new StringReader(body), settings);
             XDocument document = XDocument.Load(reader);
             return document.Declaration is { } declared ? $"{declared}\n{document}" : document.ToString();
         }

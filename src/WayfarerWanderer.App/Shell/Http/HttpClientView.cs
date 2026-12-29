@@ -58,7 +58,9 @@ public sealed class HttpClientView : DockPanel
         ReusedRows.Use(list, Row);
         list.SelectionChanged += (_, _) => ShowChosen();
         ListKeys.Act(list, new ListActs { Open = GoToSource, Source = GoToSource });
-        ListMenus.Attach(list, () => Chosen is null ? [] : [parts.Item(AppActions.HttpSendAgain), parts.Item(AppActions.HttpSaveBody), new Separator(), ListMenus.Source(GoToSource)]);
+        Action remake = ListMenus.Attach(list, () => Chosen is null ? [] : [parts.Item(AppActions.HttpSendAgain), parts.Item(AppActions.HttpSaveBody), new Separator(), ListMenus.Source(GoToSource)]);
+        // What a row offers changes under it as its answer comes, so its menu is made as it is asked for.
+        list.AddHandler(ContextRequestedEvent, (_, _) => remake(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
         nothingSent.Offer(AppActions.TestEndpoint, parts.Title(AppActions.TestEndpoint));
         nothingSent.ActionRequested += (_, action) => parts.Request(action);
         ((System.Collections.Specialized.INotifyCollectionChanged)sent).CollectionChanged += (_, _) => nothingSent.IsVisible = sent.Count == 0;

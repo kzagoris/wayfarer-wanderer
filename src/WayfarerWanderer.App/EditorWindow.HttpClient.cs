@@ -80,8 +80,8 @@ public sealed partial class EditorWindow
     {
         HttpClientView view = httpClientView = new HttpClientView(httpSent.Entries, new HttpClientParts(
             id => Actions.Registry[id]!.Title,
-            id => Actions.TryExecute(id),
-            id => Shell.ToolWindows.ListMenus.Keyed(Actions.Registry[id]!.Title, id, () => Actions.TryExecute(id),
+            id => RunFromMenu(id),
+            id => Shell.ToolWindows.ListMenus.Keyed(Actions.Registry[id]!.Title, id, () => RunFromMenu(id),
                 Actions.Registry.WhyNot(id, new ActionContext(Editor, null, ToolDock[ToolWindowIds.Endpoints]))),
             TakeLookOfCode,
             () =>
@@ -137,7 +137,7 @@ public sealed partial class EditorWindow
     /// <summary>The file shown changed: an .http file's environments are the ones offered from now on.</summary>
     private void HttpFollowsFile()
     {
-        if (SourcePath is { } path && HttpFile.Is(path) && httpFileShown != path)
+        if (SourcePath is { } path && HttpFile.Is(path))
         {
             httpFileShown = path;
             RefreshHttpEnvironments();
@@ -176,9 +176,12 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The open environment files' unsaved text, which goes before the disk's.</summary>
+    /// <summary>The open environment files' unsaved text, which goes before the disk's, each by its name in its folder as the
+    /// disk has that.</summary>
     private Dictionary<string, string> TypedHttpEnvironments() =>
-        documents.Values.Where(d => d.IsModified && HttpVariables.IsEnvFile(d.Path)).ToDictionary(d => d.Path, d => d.Document.Snapshot.ToString(), PathNames.Comparer);
+        documents.Values.Where(d => d.IsModified && HttpVariables.IsEnvFile(d.Path))
+            .GroupBy(d => Path.Combine(PathNames.Canonical(Path.GetDirectoryName(d.Path)!), Path.GetFileName(d.Path)), PathNames.Comparer)
+            .ToDictionary(g => g.Key, g => g.First().Document.Snapshot.ToString(), PathNames.Comparer);
 
     /// <summary>The shown .http file's requests, read once for each text it has.</summary>
     private HttpFile ShownHttp(string path)
@@ -266,6 +269,7 @@ public sealed partial class EditorWindow
             return;
         }
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(working.Stopping, httpLifetime.Token);
+        ToolDock.Show(ToolWindowIds.Endpoints);
         await ExchangeAsync(Session!, entry.Call, working, stop.Token);
     }
 
@@ -278,7 +282,7 @@ public sealed partial class EditorWindow
         if (asks.Length > 0)
         {
             string names = string.Join(", ", asks);
-            bool agreed = await AskOfHttpAsync("Send Environment Variables", $"{call.Title} sends {names} from your own environment to {call.Origin}. Send {(asks.Length == 1 ? "it" : "them")} there until this folder closes?", "Send");
+            bool agreed = await AskOfHttpAsync("Send Environment Variables", $"{call.Title} sends {names} from your own environment to {call.Origin}. Send {(asks.Length == 1 ? "it" : "them")} there until this folder closes?", "Send", stop);
             if (!StillSends(session, stop))
             {
                 return;
@@ -321,10 +325,21 @@ public sealed partial class EditorWindow
         working.Tell(answer.Error is null, said);
     }
 
-    private async Task<bool> AskOfHttpAsync(string title, string question, string yes)
+    /// <summary>Asks the person, the question closing unanswered as what it is about ends.</summary>
+    private async Task<bool> AskOfHttpAsync(string title, string question, string yes, CancellationToken ends)
     {
         ConfirmDialog asked = AskedOfHttp = new ConfirmDialog(title, question, yes) { EnterAgrees = false, PersonsAlone = Refusals.HttpByThePerson };
-        return await asked.ShowDialog<bool>(this);
+        Task<bool> answered = asked.ShowDialog<bool>(this);
+        using (ends.Register(() => UiThread.Post(() =>
+        {
+            if (!answered.IsCompleted)
+            {
+                asked.Close(false);
+            }
+        })))
+        {
+            return await answered;
+        }
     }
 
     /// <summary>Trusts the certificate an exchange was refused for, that one and for that server alone, once the person says
@@ -341,10 +356,11 @@ public sealed partial class EditorWindow
             return;
         }
         ProjectSession session = Session!;
+        CancellationToken ends = httpLifetime.Token;
         bool agreed = await AskOfHttpAsync("Trust Certificate",
             $"The certificate of {certificate.Origin} is not trusted: {certificate.Why}.\n\nFor: {certificate.Subject}\nGiven by: {certificate.Issuer}\nSHA-256: {certificate.Fingerprint}\n\n"
-            + "Someone between you and the server could read and change what is sent. Trust this certificate for this server until the folder closes?", "Trust and Send");
-        if (agreed && StillSends(session, CancellationToken.None))
+            + "Someone between you and the server could read and change what is sent. Trust this certificate for this server until the folder closes?", "Trust and Send", ends);
+        if (agreed && StillSends(session, ends))
         {
             httpCertificates = httpCertificates.Add((certificate.Origin, certificate.Fingerprint));
             await SendHttpAgainAsync(entry);
@@ -362,6 +378,10 @@ public sealed partial class EditorWindow
         try
         {
             await SaveHttpBodyAsync(answer, path);
+            if (closing)
+            {
+                return;
+            }
             StatusText = $"Saved {Sizes.Said(answer.Size)} to {path}";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

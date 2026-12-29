@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -171,6 +172,7 @@ public sealed class HttpClientWindowTests : IDisposable
     [AvaloniaTheory]
     [InlineData("cancel")]
     [InlineData("folder")]
+    [InlineData("another folder")]
     [InlineData("window")]
     [InlineData("trust")]
     public async Task WhatIsUnderWayEnds(string by)
@@ -199,6 +201,9 @@ public sealed class HttpClientWindowTests : IDisposable
                 case "folder":
                     await window.CloseProjectAsync();
                     break;
+                case "another folder":
+                    await window.OpenWorkspaceAsync(Directory.CreateDirectory(Path.Combine(root, "other")).FullName, Cancel);
+                    break;
                 case "window":
                     window.Close();
                     closed = true;
@@ -209,7 +214,7 @@ public sealed class HttpClientWindowTests : IDisposable
             }
             await Wait.UntilAsync(() => ended.Task.IsCompleted, "the connection to end");
             await Wait.UntilAsync(() => window.Actions.Registry.Work.Of(AppActions.TestEndpoint) is null, "the work to end");
-            if (by == "folder")
+            if (by is "folder" or "another folder")
             {
                 Assert.Empty(window.HttpSent.Entries);
             }
@@ -250,6 +255,54 @@ public sealed class HttpClientWindowTests : IDisposable
         finally
         {
             Environment.SetEnvironmentVariable("WAYFARER_HTTP_WINDOW", null);
+            await CloseAsync(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AQuestionClosesWithWhatItIsAbout()
+    {
+        await using LoopbackHttp server = new(r => LoopbackHttp.Answer("never"));
+        Environment.SetEnvironmentVariable("WAYFARER_HTTP_ASKED", "from-env");
+        EditorWindow window = await OpenAsync($"GET {server.Url}\nX-Env: {{{{$processEnv WAYFARER_HTTP_ASKED}}}}\n");
+        try
+        {
+            Task sending = window.SendHttpAsync(file, 0);
+            await Wait.UntilAsync(() => window.AskedOfHttp is { IsVisible: true }, "the question");
+            WorkspaceTrust.TakeBack(project);
+            await Wait.UntilAsync(() => sending.IsCompleted, "the send to end");
+            Assert.False(window.AskedOfHttp!.IsVisible);
+            Assert.Null(window.Actions.Registry.Work.Of(AppActions.TestEndpoint));
+            Assert.Empty(server.Requests);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("WAYFARER_HTTP_ASKED", null);
+            await CloseAsync(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheMarksMenuSendsItsRequest()
+    {
+        await using LoopbackHttp server = new(r => LoopbackHttp.Answer("ok"));
+        EditorWindow window = await OpenAsync($"GET {server.Url}/one\n\n###\nGET {server.Url}/two\n");
+        try
+        {
+            Point at = window.Editor.TranslatePoint(window.Editor.GutterColumnPoint(window.RunMarks, 3), window)!.Value;
+            window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+            window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+            Settle(window);
+            MenuItem send = Assert.Single(window.RunMarkMenu!.Items.OfType<MenuItem>());
+            Assert.True(send.IsEnabled);
+            send.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            window.RunMarkMenu?.Close();
+            await Wait.UntilAsync(() => window.HttpSent.Entries.Count == 1, "the request");
+            await AnswerAsync(window);
+            Assert.Equal("/two", server.Requests.Single().Path);
+        }
+        finally
+        {
             await CloseAsync(window);
         }
     }
@@ -309,7 +362,15 @@ public sealed class HttpClientWindowTests : IDisposable
             Assert.Equal(Refusals.HttpByThePerson, window.StatusText);
             Assert.Empty(window.HttpSent.Entries);
             Assert.Empty(server.Requests);
-            Assert.Null(WhyNot(window, AppActions.TestEndpoint));
+
+            // Nor again what the person sent, nor its body saved.
+            await window.SendHttpAsync(file, 0);
+            await AnswerAsync(window);
+            foreach (string action in new[] { AppActions.HttpSendAgain, AppActions.HttpSaveBody })
+            {
+                Assert.True((await agent.CallToolAsync("ide_action", new Dictionary<string, object?> { ["action"] = action }, cancellationToken: Cancel)).IsError);
+            }
+            Assert.Single(server.Requests);
         }
         finally
         {

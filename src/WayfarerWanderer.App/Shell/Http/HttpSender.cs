@@ -87,12 +87,12 @@ public static class HttpSender
             };
             using HttpClient client = new(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
             string method = call.Method;
-            bool withHeaders = true;
+            IReadOnlyList<HttpCallHeader> headers = call.Headers;
             List<string> notes = [];
             HttpResponseMessage response;
             for (int redirects = 0; ; redirects++)
             {
-                using (HttpRequestMessage message = Message(method, at, withHeaders ? call.Headers : [], body, out string? unsent))
+                using (HttpRequestMessage message = Message(method, at, headers, body, out string? unsent))
                 {
                     if (unsent is not null)
                     {
@@ -118,16 +118,18 @@ public static class HttpSender
                     notes.Add(stop);
                     break;
                 }
-                if (!sameOrigin && withHeaders && call.Headers.Count > 0)
+                if (!sameOrigin && headers.Count > 0)
                 {
                     // For good: an origin that sends it back again is not given them either.
                     notes.Add($"Redirected to {HttpCall.OriginOf(next)}, another server, without the request's headers");
-                    withHeaders = false;
+                    headers = [];
                 }
                 if (asGet)
                 {
                     method = "GET";
                     body = [];
+                    // They were the body's.
+                    headers = [.. headers.Where(h => !ContentHeaders.Contains(h.Name))];
                 }
                 response.Dispose();
                 at = next;
@@ -204,7 +206,7 @@ public static class HttpSender
                 (bytes, string? why) = await BackgroundWork.UnheldThread(() => ContainedFile.Read(file, call.Root, MostSent)).WaitAsync(cancel).ConfigureAwait(false);
                 if (bytes is null)
                 {
-                    return (null, $"The body's file {PathNames.Shown(file, call.Root)} was not read: {why}");
+                    return (null, $"The body's file {piece.Shown} was not read: {why}");
                 }
             }
             if (body.Length + bytes.Length > MostSent)
@@ -247,7 +249,7 @@ public static class HttpSender
     /// none.</summary>
     private static Uri? Redirect(HttpResponseMessage response, Uri from) =>
         (int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location
-            && (location.IsAbsoluteUri ? location : new Uri(from, location)) is { Scheme: "http" or "https" } next
+            && Uri.TryCreate(from, location, out Uri? next) && next.Scheme is ("http" or "https")
             ? next.UserInfo.Length == 0 ? next : new UriBuilder(next) { UserName = string.Empty, Password = string.Empty }.Uri
             : null;
 

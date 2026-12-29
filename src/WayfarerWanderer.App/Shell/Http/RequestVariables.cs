@@ -114,8 +114,12 @@ public static partial class RequestVariables
             filling.Unread.Add((written, why!));
             return null;
         }
-        return reference.IsSecret ? HttpVariables.Hidden(value) : Filled.Plain(value);
+        return reference.IsSecret || TakesMasked(reference, exchange.Call) ? HttpVariables.Hidden(value) : Filled.Plain(value);
     }
+
+    /// <summary>Whether what it takes of a request sent held a secret there: one stays a secret wherever it goes on to.</summary>
+    private static bool TakesMasked(Reference reference, HttpCall sent) => !reference.Response && (reference.Body ? sent.ShownBody != sent.WrittenBody
+        : sent.Headers.Any(h => h.Name.Equals(reference.Part, StringComparison.OrdinalIgnoreCase) && h.Shown != h.Value));
 
     /// <summary>The paths of a JSON body's top members as a request variable writes them (<c>$.token</c>, <c>$["a.b"]</c>);
     /// none for a body that is no JSON object.</summary>

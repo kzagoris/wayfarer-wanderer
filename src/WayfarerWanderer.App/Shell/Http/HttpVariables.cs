@@ -47,8 +47,9 @@ public static partial class HttpVariables
     /// in the person's folders (<see cref="FoldersUp"/>), the public first and the private ones over it. Reads the disk.</summary>
     public static IReadOnlyList<string> FilesFor(string httpFile, string root)
     {
-        string top = Path.TrimEndingDirectorySeparator(root);
-        foreach (string folder in Path.GetDirectoryName(httpFile) is { } start && PathNames.Within(start, top) ? FoldersUp.From(start) : [])
+        // Canonical both, so a folder reached through a link still holds its files.
+        string top = Path.TrimEndingDirectorySeparator(PathNames.Canonical(root));
+        foreach (string folder in Path.GetDirectoryName(PathNames.Canonical(httpFile)) is { } start && PathNames.Within(start, top) ? FoldersUp.From(start) : [])
         {
             string[] found = [.. EnvFiles.Select(n => FoldersUp.Found(folder, n)).OfType<string>().Where(File.Exists)];
             if (found.Length > 0)
@@ -71,7 +72,7 @@ public static partial class HttpVariables
     /// <summary>The names of the variables the environment files of an .http file set, in any environment, in the order first
     /// written, each with the files it is in; never their values. Reads the disk.</summary>
     public static IReadOnlyList<(string Name, string File)> EnvironmentNames(string httpFile, string root, IReadOnlyDictionary<string, string>? typed = null) =>
-        [.. FilesFor(httpFile, root).SelectMany(f => Read(f, root, typed, null).Values.SelectMany(v => v.Keys).Select(n => (Name: n, File: Path.GetFileName(f)))).DistinctBy(n => n.Name, StringComparer.Ordinal)];
+        [.. FilesFor(httpFile, root).SelectMany(f => Read(f, root, typed, null).Values.SelectMany(v => v.Keys).Select(n => (Name: n, File: Path.GetFileName(f)))).Distinct()];
 
     /// <summary>Every variable a request of this file sees in an environment: <c>$shared</c>'s, then the environment's, which
     /// win over any file's <c>$shared</c>, the private files' winning over the public's in each, then the file's own
@@ -102,7 +103,8 @@ public static partial class HttpVariables
     private static Dictionary<string, Dictionary<string, string>> Read(string envFile, string root, IReadOnlyDictionary<string, string>? typed, List<string>? problems)
     {
         Dictionary<string, Dictionary<string, string>> environments = new(StringComparer.Ordinal);
-        string? text = typed?.GetValueOrDefault(envFile);
+        // An editor's text is no way round where the file is: one that leads out of the folder is refused below.
+        string? text = typed?.GetValueOrDefault(envFile) is { Length: <= MostOfFile } open && PathNames.IsUnder(PathNames.Canonical(envFile), PathNames.Canonical(root)) ? open : null;
         if (text is null)
         {
             (byte[]? bytes, string? why) = ContainedFile.Read(envFile, root, MostOfFile);

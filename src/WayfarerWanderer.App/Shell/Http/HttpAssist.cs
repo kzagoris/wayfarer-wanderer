@@ -189,7 +189,8 @@ internal sealed class HttpAssist(Func<string?> folder, Func<string, IReadOnlyDic
             {
                 return $"`{name}`, set by the environments of {string.Join(" and ", set)}";
             }
-            return Made.FirstOrDefault(m => name.StartsWith(m.Name, StringComparison.Ordinal)) is { Name: not null } made ? $"`{name}`: {made.Said}"
+            string known = name.StartsWith("$env.", StringComparison.Ordinal) ? "$processEnv " : name is "$guid" or "$random.uuid" ? "$uuid" : name;
+            return Made.FirstOrDefault(m => known.StartsWith(m.Name, StringComparison.Ordinal)) is { Name: not null } made ? $"`{name}`: {made.Said}"
                 : RequestVariables.Read(name, [.. file.Requests.Select(r => r.Name).Where(n => n.Length > 0)]) is { } reference
                     ? $"`{name}`: taken from what `{reference.Request}` {(reference.Response ? "was last answered" : "last sent")}" : null;
         }, cancel);
@@ -210,7 +211,8 @@ internal sealed class HttpAssist(Func<string?> folder, Func<string, IReadOnlyDic
         {
             cancel.ThrowIfCancellationRequested();
             string line = LineOf(i);
-            if (line.StartsWith('@') && line.IndexOf('=') is > 1 and var equals && RequestSecrets.WrittenOut(line[1..equals].Trim(), line[(equals + 1)..].Trim()))
+            if (line.TrimStart().StartsWith('@') && line.IndexOf('=') is > 1 and var equals && line[..equals].Trim()[1..].Trim() is var variable
+                && file.Variables.ContainsKey(variable) && RequestSecrets.WrittenOut(variable, line[(equals + 1)..].Trim()))
             {
                 Mark(i, line, equals + 1);
             }
