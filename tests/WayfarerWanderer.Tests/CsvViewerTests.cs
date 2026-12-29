@@ -475,10 +475,11 @@ public sealed class CsvViewerTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task OversizedFileStreamsBoundedPrefixReadOnlyAndExplicitEncodingSurvivesDiskReload()
+    public async Task OversizedFileOpensEditableInTextSavesWholeFileAndExplicitEncodingSurvivesDiskReload()
     {
         string bigPath = Path.Combine(folder, "huge.csv");
-        File.WriteAllText(bigPath, "A,B\n" + string.Join('\n', Enumerable.Range(1, 200).Select(i => $"row{i},val{i}")) + "\n");
+        string originalBig = "A,B\n" + string.Join('\n', Enumerable.Range(1, 200).Select(i => $"row{i},val{i}")) + "\nTAIL_PAST_BOUND,999\n";
+        File.WriteAllText(bigPath, originalBig);
 
         string cp1252Path = Path.Combine(folder, "win1252.csv");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -491,15 +492,35 @@ public sealed class CsvViewerTests : IDisposable
         window.Show();
         try
         {
-            // Temporarily lower MaxChars so bigPath triggers disk-bounded read-only streaming
+            // Temporarily lower MaxChars so bigPath exceeds the bound: opens in Text with its whole text editable
             TableFile.DefaultBounds = new CsvBounds(MaxChars: 128);
             window.OpenSource(bigPath);
             TableViewer viewer = window.ActiveTableViewer!;
-            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: > 0 } && viewer.Notice.IsVisible, "disk-bounded table and notice to load");
-            Assert.True(viewer.File!.IsDiskBounded);
-            Assert.True(window.ShownFile!.IsReadOnly);
-            Assert.Equal("This file is too large to edit in Text view", window.Actions.Registry.WhyNot(A.TableView, window.Actions.Registry.Context()));
-            Assert.Contains("too large to edit in Text view", viewer.Notice.Said, StringComparison.Ordinal);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(viewer.ShowsTable);
+            Assert.True(window.Editor.IsVisible);
+            Assert.False(window.ShownFile!.IsReadOnly);
+            Assert.Equal(originalBig, window.ShownFile.Text.Snapshot.ToString());
+            Assert.Null(window.Actions.Registry.WhyNot(A.TableView, window.Actions.Registry.Context()));
+
+            // Editing and saving writes every byte including what lies past MaxChars
+            string editedBig = originalBig.Replace("row1,val1", "row1,edited", StringComparison.Ordinal) + "AFTER_EDIT,1000\n";
+            window.ShownFile.Text.SetText(editedBig, SelectionSet.Single(0));
+            Assert.True(window.Actions.TryExecute(A.Save));
+            Assert.Equal(editedBig, File.ReadAllText(bigPath));
+
+            // Switching to Table shows the bounded prefix with the partial notice; switching back keeps the edit
+            Assert.True(window.Actions.TryExecute(A.TableView));
+            await Wait.UntilAsync(() => viewer.ShowsTable && viewer.View.Table is { RowCount: > 0 } && viewer.Notice.IsVisible,
+                "oversized CSV to show bounded table and notice on request");
+            Assert.Equal("edited", viewer.View.Table!.Cell(0, 1));
+            Assert.Contains("Showing only part of the file", viewer.Notice.Said, StringComparison.Ordinal);
+
+            Assert.True(window.Actions.TryExecute(A.TableView));
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(viewer.ShowsTable);
+            Assert.True(window.Editor.IsVisible);
+            Assert.Equal(editedBig, window.ShownFile.Text.Snapshot.ToString());
 
             // Restore default bounds and verify explicitly chosen Windows-1252 encoding survives an external disk rewrite
             TableFile.DefaultBounds = previous;

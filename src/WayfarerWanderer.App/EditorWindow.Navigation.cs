@@ -667,11 +667,6 @@ public sealed partial class EditorWindow
         }
         if (splits.Active.ShowsTable && ShownTableFile is { } tableFile)
         {
-            if (tableFile.IsDiskBounded)
-            {
-                FocusTable(NavigationMethod.Unspecified);
-                return;
-            }
             tableFile.ShowTable(false);
         }
         Editor.GoTo(position);

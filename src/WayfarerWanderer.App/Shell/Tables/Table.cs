@@ -168,17 +168,15 @@ public sealed class CsvTable : Table
     private readonly int columns;
     private readonly int first;
     private readonly CsvBounds bounds;
-    private readonly bool diskBounded;
 
     private CsvTable(string text, int[] fields, int[] records, int columns, bool header, char separator,
-        CsvBounds bounds, bool truncatedSize, bool truncatedRows, bool truncatedColumns, bool truncatedCells, bool diskBounded)
+        CsvBounds bounds, bool truncatedSize, bool truncatedRows, bool truncatedColumns, bool truncatedCells)
     {
         this.text = text;
         this.fields = fields;
         this.records = records;
         this.columns = columns;
         this.bounds = bounds;
-        this.diskBounded = diskBounded;
         Separator = separator;
         HasHeaderRow = header;
         TruncatedSize = truncatedSize;
@@ -219,9 +217,7 @@ public sealed class CsvTable : Table
             List<string> parts = [];
             if (TruncatedSize)
             {
-                parts.Add(diskBounded
-                    ? $"first {FormatBytes(bounds.MaxChars)} of the file"
-                    : string.Create(CultureInfo.InvariantCulture, $"first {bounds.MaxChars:N0} characters of the file"));
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"first {bounds.MaxChars:N0} characters of the file"));
             }
             if (TruncatedRows)
             {
@@ -235,10 +231,7 @@ public sealed class CsvTable : Table
             {
                 parts.Add(string.Create(CultureInfo.InvariantCulture, $"long cells shortened to {bounds.MaxCellLength:N0} characters"));
             }
-            string tail = diskBounded
-                ? "This file is too large to edit in Text view."
-                : "Switch to Text to view the full file.";
-            return $"Showing only part of the file ({string.Join("; ", parts)}). {tail}";
+            return $"Showing only part of the file ({string.Join("; ", parts)}). Switch to Text to view the full file.";
         }
     }
 
@@ -345,11 +338,11 @@ public sealed class CsvTable : Table
 
     /// <summary>Reads a text's records in one pass with default bounds; with <paramref name="header"/>, the first is the columns' names.</summary>
     public static CsvTable Parse(string text, char separator, bool header) =>
-        Parse(text, separator, header, CsvBounds.Default, CancellationToken.None, sourceTruncated: false, diskBounded: false);
+        Parse(text, separator, header, CsvBounds.Default, CancellationToken.None, sourceTruncated: false);
 
     /// <summary>Reads a text's records in one pass within <paramref name="bounds"/>, checking <paramref name="cancel"/>
     /// throughout so large or malformed files cancel promptly and stay bounded in memory.</summary>
-    public static CsvTable Parse(string text, char separator, bool header, CsvBounds? bounds, CancellationToken cancel = default, bool sourceTruncated = false, bool diskBounded = false)
+    public static CsvTable Parse(string text, char separator, bool header, CsvBounds? bounds, CancellationToken cancel = default, bool sourceTruncated = false)
     {
         CsvBounds raw = bounds ?? CsvBounds.Default;
         CsvBounds limit = new(
@@ -466,7 +459,7 @@ public sealed class CsvTable : Table
         }
         records.Add(fields.Count / 2);
         return new CsvTable(text, [.. fields], [.. records], columns, header, separator, limit,
-            truncatedSize, truncatedRows, truncatedColumns, truncatedCells, diskBounded);
+            truncatedSize, truncatedRows, truncatedColumns, truncatedCells);
     }
 
     /// <summary>Skips past the remaining fields of a record once the column budget is reached, honouring RFC 4180
@@ -576,11 +569,6 @@ public sealed class CsvTable : Table
         }
         return false;
     }
-
-    private static string FormatBytes(int bytes) =>
-        bytes >= 1024 * 1024 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.#} MB")
-        : bytes >= 1024 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.#} KB")
-        : string.Create(CultureInfo.InvariantCulture, $"{bytes:N0} bytes");
 
     private ReadOnlySpan<char> Span(int record, int column)
     {

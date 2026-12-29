@@ -14,8 +14,9 @@ using A = WayfarerWanderer.App.Shell.AppActions;
 namespace WayfarerWanderer.App;
 
 /// <summary>CSV and TSV read-only table viewer in each editor split: opens <c>.csv</c> and <c>.tsv</c> files as a table
-/// over their text editor, switches cleanly between Table and Text, follows live edits and disk changes (in-workspace and
-/// standalone) off the UI thread, bounds oversized files without loading gigabytes, and cancels in-flight work on close.</summary>
+/// over their text editor (files over <see cref="CsvBounds.MaxChars"/> open in Text with Table available on request),
+/// switches cleanly between Table and Text, follows live edits and disk changes (in-workspace and standalone) off the UI
+/// thread, and cancels in-flight work on close.</summary>
 public sealed partial class EditorWindow
 {
     private readonly Dictionary<OpenDocument, WatchedFile> tableWatches = new(ReferenceEqualityComparer.Instance);
@@ -40,8 +41,7 @@ public sealed partial class EditorWindow
         })
         {
             WhyNot = _ => ShownFile is null ? Refusals.NoFile
-                : ShownTableFile is not { } file ? "Table View is for CSV and TSV files"
-                : file.IsDiskBounded ? "This file is too large to edit in Text view" : null,
+                : ShownTableFile is null ? "Table View is for CSV and TSV files" : null,
             IsChecked = _ => ShownTableFile is { ShowsTable: true },
             Words = ["CSV Table", "CSV Viewer", "Show Table", "Show Text", "Toggle Table View"],
         });
@@ -62,33 +62,6 @@ public sealed partial class EditorWindow
         });
 
         Closed += (_, _) => DisposeAllTables();
-    }
-
-    /// <summary>Opens an oversized CSV/TSV file as a read-only disk-bounded document so the UI thread never loads gigabytes
-    /// into a mutable <see cref="TextDocument"/> and a partial view can never be saved over the original file.</summary>
-    private static OpenDocument? TryOpenBoundedTable(string path)
-    {
-        if (!TableFile.IsTable(path))
-        {
-            return null;
-        }
-        try
-        {
-            FileInfo info = new(path);
-            if (!info.Exists || info.Length <= TableFile.DefaultBounds.MaxChars)
-            {
-                return null;
-            }
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-        TextDocument placeholder = new(string.Empty) { IsReadOnly = true };
-        OpenDocument bounded = new(path, placeholder, new FileText(string.Empty, new UTF8Encoding(false), false));
-        TableFile table = TableFile.For(bounded)!;
-        table.IsDiskBounded = true;
-        return bounded;
     }
 
     private void ShowTable(EditorGroup group, OpenDocument document)
@@ -308,11 +281,6 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        if (TableFile.Existing(document) is { IsDiskBounded: true } bounded)
-        {
-            bounded.RefreshFromSource();
-            return;
-        }
         int generation = tableReloads.TryGetValue(document, out (int Generation, CancellationTokenSource Cancel) prev)
             ? prev.Generation + 1 : 1;
         CancelTableReload(document);
@@ -321,29 +289,19 @@ public sealed partial class EditorWindow
         tableReloads[document] = (generation, cts);
         string path = document.Path;
         Encoding chosen = document.Encoding;
-        int maxBytes = TableFile.Existing(document)?.Bounds.MaxChars ?? TableFile.DefaultBounds.MaxChars;
         TextSnapshot before = document.Text.Snapshot;
         try
         {
-            (FileText? Read, bool TooLarge) result = await BackgroundWork.Run(() =>
+            FileText? read = await BackgroundWork.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
                 try
                 {
-                    FileInfo info = new(path);
-                    if (!info.Exists)
-                    {
-                        return ((FileText?)null, false);
-                    }
-                    if (info.Length > maxBytes)
-                    {
-                        return (null, true);
-                    }
-                    return (FileText.Load(path, chosen), false);
+                    return File.Exists(path) ? FileText.Load(path, chosen) : null;
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
-                    return (null, false);
+                    return null;
                 }
             });
             if (closing || token.IsCancellationRequested
@@ -352,22 +310,8 @@ public sealed partial class EditorWindow
                 || !documents.Values.Contains(document)
                 || !PathNames.Same(document.Path, path)
                 || document.IsModified
-                || !ReferenceEquals(document.Text.Snapshot, before))
-            {
-                return;
-            }
-            if (result.TooLarge)
-            {
-                if (TableFile.For(document) is { } oversized)
-                {
-                    document.Text.IsReadOnly = true;
-                    oversized.IsDiskBounded = true;
-                    oversized.ShowTable(true);
-                    oversized.RefreshFromSource();
-                }
-                return;
-            }
-            if (result.Read is not { } read)
+                || !ReferenceEquals(document.Text.Snapshot, before)
+                || read is null)
             {
                 return;
             }

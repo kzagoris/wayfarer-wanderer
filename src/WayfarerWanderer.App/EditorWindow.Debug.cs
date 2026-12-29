@@ -42,17 +42,9 @@ public sealed partial class EditorWindow
         bool opened = !documents.TryGetValue(path, out var source);
         if (opened)
         {
-            if (TryOpenBoundedTable(path) is { } bounded)
-            {
-                Leaving(path);
-                documents[path] = source = bounded;
-            }
-            else
-            {
-                FileText file = FileText.Load(path) ?? throw new InvalidDataException($"Cannot open binary file '{path}'.");
-                Leaving(path);
-                documents[path] = source = new OpenDocument(path, new TextDocument(file.Text), file);
-            }
+            FileText file = FileText.Load(path) ?? throw new InvalidDataException($"Cannot open binary file '{path}'.");
+            Leaving(path);
+            documents[path] = source = new OpenDocument(path, new TextDocument(file.Text), file);
             FileOpened(source);
             if (source.HoldsText)
             {
@@ -101,10 +93,6 @@ public sealed partial class EditorWindow
     /// here and throws. The caller refreshes Kotlin classes where its own saves do.</summary>
     private void WriteDocument(OpenDocument source)
     {
-        if (Shell.Tables.TableFile.Existing(source) is { IsDiskBounded: true })
-        {
-            throw new IOException("Cannot overwrite an oversized file from a partial table view.");
-        }
         ApplyFinalLineBreak(source);
         var (document, _) = source;
         if (source.Landing.IsCompleted)

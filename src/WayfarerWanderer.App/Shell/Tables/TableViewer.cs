@@ -246,7 +246,6 @@ public sealed class TableViewer
             View.Table = file.Table;
         }
         choices.Choice = file.ShowsTable ? 0 : 1;
-        choices.IsVisible = !file.IsDiskBounded;
         header.IsVisible = file.ShowsTable;
         header.IsChecked = file.HeaderRow;
         filter.IsVisible = file.ShowsTable;

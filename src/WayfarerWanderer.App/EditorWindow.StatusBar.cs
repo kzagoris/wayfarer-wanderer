@@ -199,8 +199,7 @@ public sealed partial class EditorWindow
     /// <summary>A file read from disk: the bar follows how it is stored, and it opens read-only when its file is.</summary>
     private void FileOpened(OpenDocument document)
     {
-        document.Text.IsReadOnly = !document.HoldsText || FileText.IsReadOnly(document.Path) || IsContainerCopy(document.Path)
-            || Shell.Tables.TableFile.Existing(document) is { IsDiskBounded: true };
+        document.Text.IsReadOnly = !document.HoldsText || FileText.IsReadOnly(document.Path) || IsContainerCopy(document.Path);
         document.StorageChanged += (_, _) => FollowInGroups(document);
         document.WriteFailed += (_, why) => StatusText = why;
         // An .editorconfig saved here: every open file reads what it says again.
@@ -437,11 +436,6 @@ public sealed partial class EditorWindow
         if (IsContainerCopy(document.Path))
         {
             StatusText = $"{document.Name} is a copy from the container engine: changing it would not change the container";
-            return;
-        }
-        if (Shell.Tables.TableFile.Existing(document) is { IsDiskBounded: true })
-        {
-            StatusText = $"{document.Name} is shown as a partial read-only table because it is too large to edit in Text view";
             return;
         }
         if (!await new ConfirmDialog("Make File Writable", $"{document.Name} is read-only on disk. Make it writable?", "Make Writable").ShowDialog<bool>(this))

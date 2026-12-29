@@ -15,8 +15,8 @@ background reading. Left out:
   table follows on edits and disk reloads.
 - **Side-by-side Table and Text split.** Table and Text toggle in place rather than displaying side-by-side in one split
   (the file can still be opened in two editor splits).
-- **Oversized files (> 10 MB).** Files larger than `CsvBounds.Default.MaxChars` stream only a bounded leading prefix as a
-  read-only table and do not open in Text view.
+- **Oversized files (> 10M characters).** Files larger than `CsvBounds.Default.MaxChars` open in Text view with their
+  full editable text; switching to Table parses only the first `MaxChars` characters and displays a partial-file notice.
 
 ## Editor display options (2026-12-19)
 
