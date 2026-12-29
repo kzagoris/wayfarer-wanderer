@@ -153,7 +153,7 @@ public sealed partial class EditorWindow
             return null;
         }
         string full = PathNames.Canonical(path);
-        if (!PathNames.Within(full, PathNames.Canonical(session.Root)))
+        if (!PathNames.Within(full, PathNames.Canonical(session.Root)) && !history.KeepsUnsaved(full))
         {
             StatusText = $"{Path.GetFileName(full)} is outside the open folder";
             return null;

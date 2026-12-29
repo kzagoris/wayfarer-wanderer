@@ -31,18 +31,18 @@ public sealed partial class WayfarerTools
         DatabaseController controller = window.Database;
         AgentCall.Say("Finding the folder's database connections");
         await window.DatabasesFoundAsync().WaitAsync(cancel);
-        // Connections of one name are each listed, and found, by a name told apart from the others'.
         IReadOnlyList<DatabaseSource> sources = controller.Sources;
-        string[] names = [.. DatabaseController.NamesApart(sources)];
         if (connection is null)
         {
-            return new DatabaseConnections([.. sources.Select((s, at) => new DatabaseConnectionInfo(ContainerSecrets.InSaid(names[at]), s.Engine.Title, ContainerSecrets.InSaid(s.Database),
+            return new DatabaseConnections([.. sources.Select(s => new DatabaseConnectionInfo(ContainerSecrets.InSaid(s.Named), s.Engine.Title, ContainerSecrets.InSaid(s.Database),
                 s.Found ?? "made by hand", s.Mark == DatabaseMark.None ? null : s.Mark.ToString()))]);
         }
-        int chosen = Array.IndexOf(names, connection) is >= 0 and int exact ? exact : Array.FindIndex(names, n => n.Equals(connection, StringComparison.OrdinalIgnoreCase));
-        DatabaseSource named = chosen >= 0 ? sources[chosen]
-            : sources.Where(s => s.Name == connection).ToArray() is [var only] ? only
-            : throw new InvalidOperationException($"No connection {connection} in DB Deck: {McpTools.Database} with no connection lists them, each by a name of its own");
+        DatabaseSource named = ConnectionNames.By(sources, connection) switch
+        {
+            [var only] => only,
+            [] => throw new InvalidOperationException($"No connection {connection} in DB Deck: {McpTools.Database} with no connection lists them, each by a name of its own"),
+            var several => throw new InvalidOperationException($"Several connections of DB Deck are named {connection}: {string.Join("; ", several.Select(s => ContainerSecrets.InSaid(s.Named)))}. Give one of these names whole"),
+        };
         if (window.WhyNotOpened(named) is { } why)
         {
             throw new InvalidOperationException(why);
@@ -57,7 +57,7 @@ public sealed partial class WayfarerTools
         DatabaseSource reading = (database is { Length: > 0 } other ? named.In(other) : named) with { Mark = DatabaseMark.ReadOnly };
         string folder = session.Root;
         Func<string, string> mask = said => ContainerSecrets.InSaid(said, folder);
-        AgentCall.Say($"Reading {named.Name}");
+        AgentCall.Say($"Reading {named.Named}");
         controller.Hold(named);
         // Not held: the agent's answer, which its call waits for; nothing drawn changes.
         return sql is not null ? await BackgroundWork.Unheld(() => QueryAsync(reading, sql, Math.Clamp(rows, 1, MostRows), mask, folder, cancel), cancel)

@@ -465,6 +465,13 @@ public sealed class LocalHistory
         PathNames.IsUnder(path, Folder) && !PathNames.Within(path, stateFolder) && !FileText.IsSaving(path)
         && !PathNames.IsSystemFile(Path.GetFileName(path.AsSpan())) && !InPassedOver(path) && !FreedesktopTrash.InDriveTrash(path);
 
+    /// <summary>Whether text typed in a file and not saved is kept: a file the history keeps, and a DB Deck console, whose
+    /// saves it keeps nothing of.</summary>
+    public bool KeepsUnsaved(string path) => Keeps(path) || IsConsole(path);
+
+    /// <summary>Whether a file is a DB Deck console of the folder's (<see cref="Database.DatabaseState.IsConsole"/>).</summary>
+    public bool IsConsole(string path) => Database.DatabaseState.IsConsole(path, Folder, Path.GetDirectoryName(Root)!);
+
     /// <summary>Whether a path lies in a folder the history passes over, from the open folder down.</summary>
     private bool InPassedOver(string path)
     {

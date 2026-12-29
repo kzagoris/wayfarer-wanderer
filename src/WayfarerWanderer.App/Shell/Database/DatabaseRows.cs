@@ -7,7 +7,9 @@ using Passenger.Core;
 namespace WayfarerWanderer.App.Shell.Database;
 
 /// <summary>A database connection: found in the folder's settings, run environments or running services
-/// (<see cref="Found"/> says where), or made by hand and kept for the folder.</summary>
+/// (<see cref="Found"/> says where), or made by hand and kept for the folder. It is meant by its <see cref="Id"/>: several
+/// may have its Name, so what names it to a person or an agent says <see cref="Named"/>, and one asked for by a name is
+/// looked for by <see cref="ConnectionNames.By"/> alone.</summary>
 public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folder)
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -25,6 +27,25 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     /// <summary>Where it was found in English, as what is kept of it is keyed (<see cref="FoundKey"/>); null for one made by hand.</summary>
     public string? Found => FoundWhere;
 
+    /// <summary>Where an earlier Wayfarer said it was found, for what it kept of it (<see cref="SharedKey"/>); null
+    /// where that is <see cref="Found"/>.</summary>
+    internal string? FoundBefore { get; init; }
+
+    /// <summary>Its project's folder from the open folder's root, which tells it from one found by the same name
+    /// in another project of the same name; null until the controller lists it, and for one made by hand.</summary>
+    internal string? Place { get; init; }
+
+    /// <summary>What tells it apart from the others listed by its name (<see cref="DatabaseController.Sources"/>): where it was
+    /// found, its project's folder, what it opens; null while no other has its name.</summary>
+    internal string? Apart { get; init; }
+
+    /// <summary>The name the folder's files give a found connection the person named anew, by which what is kept of it goes;
+    /// null while it goes by that name.</summary>
+    internal string? NameThere { get; init; }
+
+    /// <summary>The name it was found by in the folder's files.</summary>
+    internal string NameFound => NameThere ?? Name;
+
     /// <summary>Its connection string as the files it was found in gave it, with those files; null for one made by hand or a
     /// database file of the folder. One an agent's call wrote there anew an agent connects only once the person has
     /// (<see cref="Mcp.AgentReach.WroteAnew"/>).</summary>
@@ -38,7 +59,7 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
 
     /// <summary>Whether it is the DuckDB in memory that reads the open folder's Parquet and CSV files, named
     /// <see cref="DuckDbFiles.Schema"/> in English, as agents and what is kept name it.</summary>
-    public bool IsFolderFiles => Engine.ReadsFolderFiles && Name == DuckDbFiles.Schema && Found == InFolderFiles;
+    public bool IsFolderFiles => Engine.ReadsFolderFiles && NameFound == DuckDbFiles.Schema && Found == InFolderFiles;
 
     /// <summary>Whether it is a database file the open folder holds, found by its header (<see cref="DatabaseFiles"/>), which
     /// gives way to another connection opening the same file.</summary>
@@ -49,8 +70,19 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     internal string? FileOpened => Kind.Engine.IsFile && Kind.Engine.FileOf(ConnectionString) is { Length: > 0 } file && file != ":memory:"
         && !file.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? Path.GetFullPath(file) : null;
 
-    /// <summary>Its name as a person reads it: the folder's files' in their words, any other its own.</summary>
-    public string Named => IsFolderFiles ? "Folder files" : Name;
+    /// <summary>Its name as it is said wherever it is named, its secrets masked: the folder's files' in their words, any other
+    /// its own, with what tells it apart from another of its name, so nothing said of a run names another than it runs in.</summary>
+    public string Named
+    {
+        get
+        {
+            string name = IsFolderFiles && NameThere is null ? "Folder files" : ContainerSecrets.InSaid(Name);
+            return Apart is { } apart ? $"{name} ({apart})" : name;
+        }
+    }
+
+    /// <summary>Its row in every list a connection is chosen from: its name, told apart, and its engine.</summary>
+    public string Choice => DatabaseText.Apart(Named, Engine.Title);
 
     /// <summary>Whether its secret parts are kept in the system's credential store under <see cref="Account"/>, its
     /// connection string holding the rest; a found connection's string is whole.</summary>
@@ -60,8 +92,8 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     public string Account => Id.ToString("D", CultureInfo.InvariantCulture);
 
     /// <summary>The account its own settings' secrets are kept under, the same each time: a found connection's by its
-    /// folder and <see cref="FoundKey"/>, as its id is new each time the folder's files are read.</summary>
-    public string SettingsAccount => Found is null ? Account : "found-" + Passenger.Core.FileNames.Hash(Folder + "\n" + FoundKey, 32);
+    /// folder, kind, place and name, as its id is new each time the folder's files are read.</summary>
+    public string SettingsAccount => Found is null ? Account : "found-" + Passenger.Core.FileNames.Hash($"{Folder}\n{Kind}|{Found}|{NameFound}", 32);
 
     /// <summary>The account the system's credential store keeps its SSH tunnel's password or key passphrase under.</summary>
     public string TunnelAccount => SettingsAccount + ".ssh";
@@ -87,8 +119,11 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     /// and it is put in the system's credential store (<see cref="TunnelAccount"/>); never kept here.</summary>
     internal string? TunnelSecret { get; init; }
 
-    /// <summary>What a found connection's mark is kept by, the same each time the folder's files name it.</summary>
-    public string FoundKey => $"{Kind}|{Found}|{Name}";
+    /// <summary>What a found connection's mark is kept by, the same each time the folder's files name it and no other's.</summary>
+    public string FoundKey => $"{Kind}|{Found}|{NameFound}{(Place is null ? string.Empty : $"|{Place}")}";
+
+    /// <summary>What an earlier Wayfarer kept of a found connection by, which connections of one name in projects of one name share.</summary>
+    internal string SharedKey => $"{Kind}|{FoundBefore ?? Found}|{NameFound}";
 
     /// <summary>What its history is kept by: a found connection's <see cref="FoundKey"/>, one made by hand its id.</summary>
     public string HistoryKey => Found is null ? Account : FoundKey;
@@ -121,13 +156,38 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     public bool GoesAs(DatabaseSource other) => Kind == other.Kind && ConnectionString == other.ConnectionString && Over == other.Over
         && Tunnel == other.Tunnel && SignIn == other.SignIn;
 
+    /// <summary>Whether it opens the database another names by its connection string.</summary>
+    internal bool Opens(DatabaseSource named) => Kind == named.Kind && ConnectionString == named.ConnectionString && (!LedAway && !named.LedAway || Tunnel == named.Tunnel);
+
+    /// <summary>Whether its string names this machine while its tunnel makes that another: a database of the same address is
+    /// not the one it opens.</summary>
+    internal bool LedAway
+    {
+        get
+        {
+            if (Tunnel is null)
+            {
+                return false;
+            }
+            try
+            {
+                return Engine.Endpoint(ConnectionString).Host is var host && (host.Length == 0 || DatabaseKinds.IsHere(host));
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
+        }
+    }
+
     /// <summary>The same connection opening another database of its server.</summary>
     public DatabaseSource In(string database) => database == Database || Kind.Engine.IsFile ? this : this with
     {
         ConnectionString = Engine.InDatabase(ConnectionString, database),
     };
 
-    public override string ToString() => ContainerSecrets.InSaid($"{Name} · {Kind.Engine.Title}");
+    /// <summary>Its row's words, which typing over a list finds it by.</summary>
+    public override string ToString() => Choice;
 }
 
 /// <summary>A found connection's string as written where it was read, before Wayfarer read it into its own, and the files

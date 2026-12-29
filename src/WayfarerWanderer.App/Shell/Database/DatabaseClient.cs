@@ -291,6 +291,15 @@ internal static partial class DatabaseClient
         return Convert.ToInt64(result.Rows[0][0], CultureInfo.InvariantCulture);
     }
 
+    /// <summary>How many rows a table holds, named as a statement on the connection names it.</summary>
+    internal static async Task<long> CountAsync(DatabaseSource source, string table, CancellationToken cancel)
+    {
+        await using DbConnection connection = await OpenAsync(source, cancel);
+        using CancellationTokenRegistration interrupt = Interrupt(connection, cancel);
+        DatabaseRows result = await ReadAsync(connection, $"SELECT {source.Sql.CountAll} FROM {table}", [], cancel, limit: 1);
+        return Convert.ToInt64(result.Rows[0][0], CultureInfo.InvariantCulture);
+    }
+
     private static (string From, List<(string Name, object? Value)> Parameters) Filtered(DatabaseSource source, DatabaseSchema schema, DatabaseFilter? filter)
     {
         DatabaseKind kind = source.Kind;
@@ -653,7 +662,7 @@ internal static partial class DatabaseClient
                 : $"INSERT INTO {table} ({string.Join(", ", given.Select(g => Quote(source.Kind, g.Column)))}) VALUES ({string.Join(", ", given.Select((_, i) => string.Create(CultureInfo.InvariantCulture, $"@v{i}")))})");
             for (int i = 0; i < given.Length; i++)
             {
-                Written(command, string.Create(CultureInfo.InvariantCulture, $"@v{i}"), given[i].Read, given[i].Text);
+                Written(command, string.Create(CultureInfo.InvariantCulture, $"@v{i}"), given[i]);
             }
             Place(command);
             await command.ExecuteNonQueryAsync(cancel);
@@ -718,7 +727,7 @@ internal static partial class DatabaseClient
             await using DbCommand command = Command(sql);
             for (int i = 0; i < set.Length; i++)
             {
-                Written(command, string.Create(CultureInfo.InvariantCulture, $"@v{i}"), set[i].Read, set[i].Text);
+                Written(command, string.Create(CultureInfo.InvariantCulture, $"@v{i}"), set[i]);
             }
             Keyed(command, key);
             Place(command);
@@ -736,11 +745,12 @@ internal static partial class DatabaseClient
         string? Sent(int column, string? text) => text is not null && source.Engine.SpeaksPostgres && column < page.Types.Length && PostgresValues.IsMoment(page.Types[column])
             ? PostgresValues.Moment(text, zone ?? TimeZoneInfo.Local) : text;
 
-        void Written(DbCommand command, string name, object? like, string? text)
+        void Written(DbCommand command, string name, (string Column, object? Like, string? Text) cell)
         {
+            string? text = cell.Text;
             DbParameter parameter = command.CreateParameter();
             parameter.ParameterName = name;
-            parameter.Value = text is null ? DBNull.Value : Typed(like, text);
+            parameter.Value = text is null ? DBNull.Value : Typed(cell.Column, cell.Like, text);
             if (parameter is NpgsqlParameter literal && text is not null)
             {
                 // PostgreSQL reads the text as it reads a literal of the column's type.
@@ -749,17 +759,17 @@ internal static partial class DatabaseClient
             command.Parameters.Add(parameter);
         }
 
-        object Typed(object? like, string text) => source.Engine.SpeaksPostgres ? text : like switch
+        // The value a text is for its column, as an import gives it; the text itself where it is none, for the database to judge.
+        object Typed(string column, object? like, string text)
         {
-            bool => text.Trim() switch
+            if (source.Engine.SpeaksPostgres)
             {
-                "1" => true,
-                "0" => false,
-                string word => bool.TryParse(word, out bool truth) ? truth : throw new StatementRefusedException(Refusals.NotTrueOrFalse(text)),
-            },
-            IConvertible and not string => Convert.ChangeType(text, like.GetType(), CultureInfo.InvariantCulture),
-            _ => text,
-        };
+                return text;
+            }
+            string type = schema.Columns.FirstOrDefault(c => c.Name == column)?.Type ?? string.Empty;
+            Type? bound = source.Engine.Takes(type) == ColumnTakes.TrueOrFalse ? typeof(bool) : like is IConvertible and not string ? like.GetType() : null;
+            return bound is not null && new ColumnFit(source.Kind, column, type).Fits(text) && ImportTypes.TryConvert(text, bound, out object value) ? value : text;
+        }
     }
 
     /// <summary>A statement's rows, at most <paramref name="limit"/>, its server given <paramref name="seconds"/> to answer

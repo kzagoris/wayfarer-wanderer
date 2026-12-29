@@ -591,6 +591,28 @@ public static class Refusals
     public static string TooManyItemChanges(int changes, int most) =>
         string.Create(CultureInfo.InvariantCulture, $"DynamoDB writes at most {most} changes in one transaction, and these are {changes}: submit them in parts, so none is written apart from the rest");
 
-    /// <summary>A file's cell its column's type does not read.</summary>
+    /// <summary>A DynamoDB attribute of bytes written with text that is no Base64.</summary>
     public static string NotAValue(string text, string kind, string column) => $"'{TextCuts.To(text, 61)}' is no {kind} for {column}";
+
+    /// <summary>Why a value doesn't fit a database column, the tip of its marked cell: Height is a number (REAL), not 'tall'.</summary>
+    public static string UnfitValue(string column, string takes, string type, bool empty, string text) =>
+        $"{column} is {takes} ({type}), not {(empty ? "empty text: NULL stands for no value" : $"'{text}'")}";
+
+    /// <summary>A cell of a database table written with a value that doesn't fit its column, said in the status bar.</summary>
+    public static string UnfitAt(long row, string why) => $"Row {Numbers.Said(row)}: {why}";
+
+    /// <summary>As <see cref="UnfitAt"/>, of a row not on the page shown.</summary>
+    public static string UnfitAtKey(string key, string why) => $"The row {key}, on another page: {why}";
+
+    /// <summary>A character typed, Enter or F2 in a table with whole rows, whole columns or all of it chosen.</summary>
+    public const string OneCellToWrite = "Choose one cell to write in it";
+
+    /// <summary>The Delete or Backspace key in a table with whole rows or all of it chosen.</summary>
+    public static string DeleteClearsOneCell(string title) =>
+        $"Delete clears one cell. To delete the rows, choose {title} in the cells' menu";
+
+    /// <summary>A query console's run stopped because its connection opens another database, or is marked otherwise, than as
+    /// the run was asked.</summary>
+    public static string ConnectionMoved(string connection) =>
+        $"Nothing ran: {connection} changed since this was asked. Check it, then run again";
 }

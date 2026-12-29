@@ -51,7 +51,7 @@ public sealed class SchemaDiagramTab : IDatabaseTab
     /// <summary>Its view, once made.</summary>
     public DiagramCanvas? Shown { get; private set; }
 
-    public string Title => $"{ContainerSecrets.InSaid(Schema.Schema.Length > 0 ? Schema.Schema : Database)} diagram · {ContainerSecrets.InSaid(connection.Named)}";
+    public string Title => $"{ContainerSecrets.InSaid(Schema.Schema.Length > 0 ? Schema.Schema : Database)} diagram · {connection.Named}";
 
     public string ShownAs => "a database schema's diagram";
 

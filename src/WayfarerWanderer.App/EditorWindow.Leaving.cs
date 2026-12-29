@@ -451,6 +451,10 @@ public sealed partial class EditorWindow
         ProjectSession? session = Session;
         foreach (OpenDocument document in documents.Values.Where(d => d.IsModified).ToList())
         {
+            if (KeepUnsavedConsolesAtShutdown(document))
+            {
+                continue;
+            }
             string? why = null;
             if (!CanAutosave(document, session))
             {

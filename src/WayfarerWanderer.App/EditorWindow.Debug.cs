@@ -235,12 +235,12 @@ public sealed partial class EditorWindow
             () => UnawaitedWork.Observe(PickWorkspaceAsync())) { KeepsMenuOrder = true, Words = ["Open Folder", "Open Project"] });
         Actions.Add(new EditorAction(EditorActions.OpenSource, "Open File…", () => true,
             () => UnawaitedWork.Observe(PickSourceAsync())) { KeepsMenuOrder = true });
-        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => ShownFile is { HoldsText: true } || inlineDiff?.File is not null,
+        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => ShownFile is { HoldsText: true } || inlineDiff?.File is not null || HasTypedCell(),
             () => UnawaitedWork.Observe(SaveExplicitlyAsync(all: false))));
         Actions.Registry.Add(new Shell.IdeAction(Shell.AppActions.SaveAll, "Save All", "File", _ =>
             UnawaitedWork.Observe(SaveExplicitlyAsync(all: true)))
         {
-            WhyNot = _ => documents.Values.Any(d => d.IsModified) ? null : "No modified files to save",
+            WhyNot = _ => documents.Values.Any(d => d.IsModified) || HasTypedCell() ? null : "No modified files to save",
         });
     }
 
@@ -571,6 +571,7 @@ public sealed partial class EditorWindow
     /// inline does, else the editor's; or every file with changes.</summary>
     private async Task SaveExplicitlyAsync(bool all, OpenDocument? diffed = null)
     {
+        TakeTyped();
         OpenDocument? one = diffed ?? inlineDiff?.File ?? ShownFile;
         if (!SettingsKept.Value.ReformatOnSave)
         {

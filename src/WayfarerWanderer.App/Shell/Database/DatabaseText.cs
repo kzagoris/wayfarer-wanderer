@@ -152,4 +152,32 @@ internal static class DatabaseText
 
     /// <summary>What one statement came to, and then the next.</summary>
     public static string Then(string first, string then) => $"{first}; {then}";
+
+    /// <summary>The title of the question before a query console's UPDATE or DELETE with no WHERE runs.</summary>
+    public static string EveryRowTitle(bool deletes) => deletes ? "Delete Every Row" : "Change Every Row";
+
+    /// <summary>The question before a statement reaching every row of a table runs.</summary>
+    public static string EveryRowAsked(string said) => $"{said} Once run, it can't be taken back.";
+
+    /// <summary>A statement's place in a console's output where it changed rows in manual commit and its transaction is still open.</summary>
+    public static string OutputRollsBack(string ran) => $"{ran}. Until it is committed, Roll Back takes it back";
+
+    /// <summary>Asked before a table's changes are submitted to a database that keeps any value in any column (SQLite).</summary>
+    public static string SubmitUnfitAsked(int count, string first, string database) =>
+        $"{(count == 1 ? first : $"{Numbers.Said(count)} values don't fit their columns. The first: {first}")}. {database} would keep {(count == 1 ? "it" : "them")} as text, which may break what reads the column.";
+
+    /// <summary>What Import Data came to where it left out rows holding values that don't fit their columns.</summary>
+    public static string ImportedLeavingOut(string imported, long rows) =>
+        $"{imported}, {Plural.Of(rows, "row")} left out";
+
+    /// <summary>Asked before an import holding values that don't fit their columns.</summary>
+    public static string ImportUnfitAsked(long rows, string file, bool keeps, string database) =>
+        $"{(rows == 1 ? $"1 row of {file} holds" : $"{Numbers.Said(rows)} rows of {file} hold")} a value that doesn't fit its column. "
+        + (keeps
+            ? $"{(rows == 1 ? $"Written as it is, {database} keeps such a value" : $"Written as they are, {database} keeps such values")} as text, which may break what reads the column."
+            : $"{(rows == 1 ? $"Written as it is, such a value is for {database} to judge: where it refuses it, nothing is written." : $"Written as they are, such values are for {database} to judge: where it refuses one, nothing is written.")}");
+
+    public static string LeaveRowsOut(long rows) => rows == 1 ? "Leave This Row Out" : "Leave These Rows Out";
+
+    public static string WriteAsTheyAre(long rows) => rows == 1 ? "Write It as It Is" : "Write Them as They Are";
 }

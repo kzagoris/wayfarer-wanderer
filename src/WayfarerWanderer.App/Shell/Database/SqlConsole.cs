@@ -26,6 +26,9 @@ public sealed class SqlConsole(string path)
     /// <summary>The connection it runs against, by id.</summary>
     public Guid? Connection { get; internal set; }
 
+    /// <summary>The connection the results shown were read on: the console may run on another since.</summary>
+    public DatabaseSource? RanOn { get; internal set; }
+
     /// <summary>What the last run's statements came to, in turn.</summary>
     public IReadOnlyList<SqlResult> Results { get; internal set; } = [];
 
@@ -50,12 +53,28 @@ public sealed class SqlConsole(string path)
     /// <summary>Whether it runs in manual commit: its statements in a transaction left open until Commit or Rollback.</summary>
     public bool Manual { get; internal set; }
 
+    /// <summary>Whether a console's file is called as its connection is, whatever its number.</summary>
+    public static bool IsNamedFor(string path, DatabaseSource source) => System.IO.Path.GetFileNameWithoutExtension(path) is var stem && FileNames.Safe(source.Name) is var name
+        && (stem == name || stem.StartsWith(name + " ", StringComparison.Ordinal) && !stem.AsSpan(name.Length + 1).ContainsAnyExceptInRange('0', '9'));
+
+    /// <summary>Whether a file may run against a connection: MongoDB's shell runs on MongoDB alone, Redis's commands on Redis
+    /// alone, and SQL on every other.</summary>
+    public static bool RunsOn(string path, DatabaseKind kind) => Languages.Language.ForPath(path) == LanguageOf(kind);
+
+    /// <summary>Whether the person agreed that its statements reaching every row of a table run unasked, until its file closes.</summary>
+    public bool ReachesEveryRow { get; internal set; }
+
     /// <summary>Its connection held open in manual commit, with the transaction open on it; null in automatic commit and
     /// until its first statement runs.</summary>
     internal SqlSession? Session { get; set; }
 
     /// <summary>Whether a transaction its statements began is open.</summary>
     public bool InTransaction => Session is { InTransaction: true };
+
+    /// <summary>The place among the last run's statements of the first its open transaction still holds: past the last that ended
+    /// one, as a schema change does where its database commits by it; past them all while none is open.</summary>
+    internal int FirstOpen(DatabaseKind kind) => !InTransaction ? Results.Count
+        : 1 + Results.ToList().FindLastIndex(r => SqlText.TransactionOf(r.Statement, kind) is not null || SqlText.Commits(r.Statement, kind));
 
     public event EventHandler? Changed;
 
@@ -170,9 +189,6 @@ public sealed class SqlConsoleView : DockPanel
     private SqlConsole? shown;
     private bool showing;
 
-    /// <summary>What each connection listed goes by, one named as another told apart from it (<see cref="DatabaseController.NamesApart"/>).</summary>
-    private Dictionary<Guid, string> names = [];
-
     /// <summary>The tabs past the result sets': the run's output and the connection's history.</summary>
     public const int OutputTab = 0;
 
@@ -203,7 +219,7 @@ public sealed class SqlConsoleView : DockPanel
         ReusedRows.Use(connections, () =>
         {
             TextBlock text = new();
-            return text.Showing<DatabaseSource>(row => text.Text = ContainerSecrets.InSaid(names.GetValueOrDefault(row.Id) ?? row.Name));
+            return text.Showing<DatabaseSource>(row => text.Text = row.Choice);
         });
         connections.SelectionChanged += (_, _) =>
         {
@@ -390,6 +406,9 @@ public sealed class SqlConsoleView : DockPanel
         }
     }
 
+    /// <summary>Whether its connection drop-down says the connection the console shown runs on, as it must.</summary>
+    public bool SaysConnection => (connections.SelectedItem as DatabaseSource)?.Id == shown?.Connection;
+
     /// <summary>Shows a console, following it as it runs; null lets go of the one shown.</summary>
     public void Show(SqlConsole? console)
     {
@@ -422,11 +441,16 @@ public sealed class SqlConsoleView : DockPanel
         showing = true;
         try
         {
-            IReadOnlyList<DatabaseSource> listed = sources();
-            names = listed.Zip(DatabaseController.NamesApart(listed)).ToDictionary(n => n.First.Id, n => $"{n.Second} · {n.First.Engine.Title}");
-            connections.ItemsSource = listed;
+            // Those its file's language runs on, and the one it has, whatever that is.
+            DatabaseSource[] listed = [.. sources().Where(s => s.Id == shown?.Connection || shown is not null && SqlConsole.RunsOn(shown.Path, s.Kind))];
+            if (connections.ItemsSource is not DatabaseSource[] offered || !offered.SequenceEqual(listed))
+            {
+                connections.ItemsSource = listed;
+            }
             DatabaseSource? source = listed.FirstOrDefault(s => s.Id == shown?.Connection);
             connections.SelectedItem = source;
+            // Two names may be cut alike in the closed box, so its tip begins with the whole.
+            connections.SetValue(ToolTip.TipProperty, source is null ? "The database this file's SQL runs against" : $"{source.Choice}\nThe database this file's SQL runs against");
             bool manual = shown?.Manual == true;
             commits.SelectedIndex = manual ? 1 : 0;
             commit.IsVisible = manual;
@@ -437,8 +461,8 @@ public sealed class SqlConsoleView : DockPanel
             transaction.IsVisible = shown?.InTransaction == true;
             marked.Say(source?.Mark switch
             {
-                DatabaseMark.Production => $"{ContainerSecrets.InSaid(source.Name)} is marked production: a statement that changes data or schema asks before it runs",
-                DatabaseMark.ReadOnly => Refusals.ReadOnlyConnection(ContainerSecrets.InSaid(source.Name)),
+                DatabaseMark.Production => $"{source.Named} is marked production: a statement that changes data or schema asks before it runs",
+                DatabaseMark.ReadOnly => Refusals.ReadOnlyConnection(source.Named),
                 _ => null,
             });
             // What a run came to is the status bar's to say; before anything ran, the Output tab says what fills it.
@@ -465,7 +489,7 @@ public sealed class SqlConsoleView : DockPanel
             }
             tabs.Choice = planned ? PlanTab : keepTab && tabs.Keys.Contains(before) ? before
                 : sets.Count > 0 && shown?.Results is not [.., { Error: not null }] ? 1 : OutputTab;
-            output.SetValue(TextBlock.TextProperty, Output());
+            output.SetValue(TextBlock.TextProperty, Output(source));
         }
         finally
         {
@@ -507,8 +531,26 @@ public sealed class SqlConsoleView : DockPanel
         }
     }
 
-    /// <summary>Each statement run, with what it came to and how long it took.</summary>
-    private string Output() => shown is not { Results.Count: > 0 } console ? string.Empty : console.Results.Select(r => r.Error is null
-        ? $"{ContainerSecrets.InSaid(r.Statement)}\n-- {SqlConsole.Outcome(r)} in {Durations.Said(r.Took)}" : $"{ContainerSecrets.InSaid(r.Statement)}\n-- {SqlConsole.Outcome(r)}")
-        .Aggregate(DatabaseText.Paragraphs);
+    /// <summary>Each statement run, with what it came to and how long it took, one whose changed rows a rollback still gives
+    /// back saying so.</summary>
+    private string Output(DatabaseSource? source)
+    {
+        if (shown is not { Results.Count: > 0 } console)
+        {
+            return string.Empty;
+        }
+        int open = source is null ? console.Results.Count : console.FirstOpen(source.Kind);
+        return console.Results.Select((result, at) => Came(result, rollsBack: at >= open && result.Affected > 0)).Aggregate(DatabaseText.Paragraphs);
+
+        static string Came(SqlResult result, bool rollsBack)
+        {
+            string statement = ContainerSecrets.InSaid(result.Statement);
+            if (result.Error is not null)
+            {
+                return $"{statement}\n-- {SqlConsole.Outcome(result)}";
+            }
+            string ran = $"{statement}\n-- {SqlConsole.Outcome(result)} in {Durations.Said(result.Took)}";
+            return rollsBack ? DatabaseText.OutputRollsBack(ran) : ran;
+        }
+    }
 }

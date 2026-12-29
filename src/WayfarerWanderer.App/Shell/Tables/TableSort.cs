@@ -118,6 +118,8 @@ public sealed class SortedTable(Table source, int by, bool descending, int[] ord
 
     public override CellMark MarkOf(int row, int column) => source.MarkOf(order[row], column);
 
+    public override string? WhyUnfit(int row, int column) => source.WhyUnfit(order[row], column);
+
     public override CellMark RowMark(int row) => source.RowMark(order[row]);
 
     public override bool IsMuted(int row, int column) => source.IsMuted(order[row], column);

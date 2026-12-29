@@ -84,13 +84,17 @@ internal sealed class SqlAssist(Language language, Func<string, (DatabaseKind Ki
 
     public async Task<IReadOnlyList<Marker>> MarksAsync(string path, TextSnapshot text, CancellationToken cancel)
     {
-        if (language != Language.Sql || live(path) is not { } known || await known.Catalog.WaitAsync(cancel) is not { } catalog)
+        if (language != Language.Sql || live(path) is not { } known)
         {
             return [];
         }
+        SqlCatalog? catalog = await known.Catalog.WaitAsync(cancel);
         string written = text.ToString();
-        List<SqlProblem> problems = await BackgroundWork.Run(() => SqlChecks.Of(written, known.Kind, catalog), cancel);
-        return [.. problems.Select(p => new Marker(TextRange.FromBounds(p.Start, p.End), MarkerKind.Error, p.Message))];
+        return await BackgroundWork.Run<IReadOnlyList<Marker>>(() =>
+        [
+            .. (catalog is null ? [] : SqlChecks.Of(written, known.Kind, catalog)).Select(p => new Marker(TextRange.FromBounds(p.Start, p.End), MarkerKind.Error, p.Message)),
+            .. SqlWholeTables.Of(written, known.Kind).Select(w => new Marker(TextRange.FromBounds(w.Start, w.End), MarkerKind.Info, w.Said(rows: null))),
+        ], cancel);
     }
 
     /// <summary>The edit that lays out a file's statements, those <paramref name="within"/> touches alone where it is given,

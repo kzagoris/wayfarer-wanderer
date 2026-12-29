@@ -16,7 +16,8 @@ public sealed class ConfirmDialog : IdeWindow
     private readonly Button cancel;
     private readonly CheckBox? notAgain;
 
-    public ConfirmDialog(string title, string text, string yes, string no = "Cancel", Control? detail = null, bool offersNotAgain = false, bool lasting = true)
+    /// <param name="notAgainHere">Don't ask again's words where the answer holds for less than Settings keeps (a console).</param>
+    public ConfirmDialog(string title, string text, string yes, string no = "Cancel", Control? detail = null, bool offersNotAgain = false, bool lasting = true, string? notAgainHere = null)
     {
         Text = text;
         confirm = DialogFooter.Default(yes);
@@ -38,7 +39,7 @@ public sealed class ConfirmDialog : IdeWindow
             }
         }, RoutingStrategies.Tunnel);
         confirm.Click += (_, _) => Answer(true);
-        notAgain = offersNotAgain ? DialogFooter.DontAskAgain() : null;
+        notAgain = offersNotAgain || notAgainHere is not null ? DialogFooter.DontAskAgain(notAgainHere) : null;
         TextBlock words = DialogFooter.Paragraph(text);
         if (detail is TextBox box)
         {

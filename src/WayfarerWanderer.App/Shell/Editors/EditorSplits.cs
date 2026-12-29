@@ -45,6 +45,7 @@ public sealed class EditorGroup
         Layout.Area.Children.Add(ReleaseNotes);
         DockPanel.SetDock(NavigationBar.Bar, Avalonia.Controls.Dock.Top);
         DockPanel.SetDock(FindBar, Avalonia.Controls.Dock.Top);
+        DockPanel.SetDock(RecoveryBanner, Avalonia.Controls.Dock.Top);
         Grid.SetColumn(DatabasePlace, 2);
         Layout.Area.Children.Add(DatabasePlace);
         Grid.SetRow(consoleDivider, 1);
@@ -53,7 +54,7 @@ public sealed class EditorGroup
         overConsole.Children.Add(consoleDivider);
         overConsole.Children.Add(consolePlace);
         Body.Children.Add(overConsole);
-        Dock = new EditorDock(tabs) { Children = { tabs.TabStrip, NavigationBar.Bar, FindBar, Body } };
+        Dock = new EditorDock(tabs) { Children = { tabs.TabStrip, NavigationBar.Bar, FindBar, RecoveryBanner, Body } };
     }
 
     /// <summary>The group's tab strip, which keeps each tab's carets and scroll.</summary>
@@ -76,6 +77,9 @@ public sealed class EditorGroup
 
     /// <summary>The find bar over the editor.</summary>
     public FindBar FindBar { get; } = new();
+
+    /// <summary>Banner over the editor offering unsaved SQL recovered after a crash or forced close.</summary>
+    public Banner RecoveryBanner { get; } = new() { Name = "ConsoleRecoveryBanner" };
 
     /// <summary>The gutter's Git blame.</summary>
     public BlameColumn Blame { get; } = new();

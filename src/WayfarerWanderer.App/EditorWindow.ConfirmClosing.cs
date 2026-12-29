@@ -32,6 +32,10 @@ public sealed partial class EditorWindow
 
     private bool askingClose;
 
+    /// <summary>Whether the window closed due to OS shutdown or <see cref="SystemEnd"/>, where unsaved console recovery
+    /// drafts are preserved on disk instead of discarded.</summary>
+    private bool closedForShutdown;
+
     /// <summary>Whether the person is asked before Wayfarer quits from this window.</summary>
     internal bool ConfirmsQuit => Confirms(ConfirmClosing.WhenQuitting, ConfirmClosing.EveryWindow);
 
@@ -73,7 +77,9 @@ public sealed partial class EditorWindow
             base.OnClosing(e);
             return;
         }
+        TakeTyped();
         bool shutdown = SystemEnd.Asked || e.CloseReason == WindowCloseReason.OSShutdown;
+        closedForShutdown = shutdown;
         if (shutdown)
         {
             SaveForShutdown();

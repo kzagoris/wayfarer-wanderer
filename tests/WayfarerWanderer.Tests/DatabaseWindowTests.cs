@@ -241,7 +241,10 @@ public sealed class DatabaseWindowTests : IDisposable
                 ByAgent = () => console.Running ? throw new NotSupportedException("a value no driver reads") : false,
             };
             DatabaseSource source = new("shop", DatabaseKind.Sqlite, root) { ConnectionString = $"Data Source={Path.Combine(root, "shop.db")};Pooling=False" };
-            await controller.RunAsync(console, source, ["select 1"]);
+            controller.Add(source);
+            DatabaseSource added = controller.Find(source.Id)!;
+            console = controller.Bind(console.Path, added)!;
+            await controller.RunAsync(console, added, ["select 1"]);
             Assert.False(console.Running);
             Assert.Contains("a value no driver reads", console.Said, StringComparison.Ordinal);
             controller.Stop();
@@ -456,7 +459,7 @@ public sealed class DatabaseWindowTests : IDisposable
         {
             await window.DatabasesFoundAsync();
             DatabaseSource far = window.Database.Sources.Single(s => s.Kind == DatabaseKind.Postgres);
-            string name = DatabaseController.NamesApart(window.Database.Sources)[window.Database.Sources.ToList().IndexOf(far)];
+            string name = far.Named;
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
             string listed = McpWindowTests.Text(await agent.CallToolAsync(McpTools.Database, new Dictionary<string, object?>(), cancellationToken: Cancel));
             Assert.DoesNotContain("a-made-up-secret", listed, StringComparison.Ordinal);

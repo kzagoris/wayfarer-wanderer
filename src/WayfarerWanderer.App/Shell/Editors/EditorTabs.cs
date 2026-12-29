@@ -142,6 +142,9 @@ public sealed class EditorTabs
     /// <summary>The mark of the database connection a tab works on (a table's data, a console), which its tab shows.</summary>
     public Func<OpenDocument, Database.DatabaseMark>? MarkOf { get; set; }
 
+    /// <summary>What tells which database connection a console's file runs on where its name alone doesn't; null for any other.</summary>
+    public Func<OpenDocument, string?>? ConnectionOf { get; set; }
+
     /// <summary>The strip docked over (or beside) the editor.</summary>
     public Border TabStrip => tabBar;
 
@@ -423,6 +426,7 @@ public sealed class EditorTabs
     {
         RowIcon icon = new();
         TextBlock name = new() { Classes = { StyleClasses.TabName }, VerticalAlignment = VerticalAlignment.Center };
+        TextBlock told = ListRow.BesideText();
         Ellipse modified = new() { Classes = { StyleClasses.Modified }, Width = 7, Height = 7 };
         Button close = ToolButtons.Small(IconKeys.Close, "Close");
         close.Classes.Add(StyleClasses.TabClose);
@@ -440,7 +444,7 @@ public sealed class EditorTabs
                 Children =
                 {
                     Docked(icon, Dock.Left, 0), Docked(ends, Dock.Right, 6), Docked(pin, Dock.Right, 6), Docked(production, Dock.Right, 6),
-                    Docked(readOnly, Dock.Right, 6), Docked(name, Dock.Left, 6),
+                    Docked(readOnly, Dock.Right, 6), Docked(name, Dock.Left, 6), Docked(told, Dock.Left, 6),
                 },
             }
             : new StackPanel
@@ -448,7 +452,7 @@ public sealed class EditorTabs
                 Orientation = Orientation.Horizontal,
                 Spacing = Gaps.Small,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { icon, name, production, readOnly, pin, ends },
+                Children = { icon, name, told, production, readOnly, pin, ends },
             });
         OpenDocument? Shown() => (border.DataContext as EditorTab)?.Document;
         close.Click += (_, e) =>
@@ -471,6 +475,9 @@ public sealed class EditorTabs
         {
             OpenDocument document = tab.Document;
             name.Text = document.Title;
+            string? beside = ConnectionOf?.Invoke(document);
+            told.Text = beside;
+            told.IsVisible = beside is not null;
             if (document.DatabaseTab is null)
             {
                 icon.DataKey = null;

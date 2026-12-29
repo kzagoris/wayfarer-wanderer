@@ -79,7 +79,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
     public Guid Connection => connection.Id;
     public DatabaseTable Table { get; }
     public string Database { get; }
-    public string Title => ContainerSecrets.InSaid($"{Table.Name} · {Now.Name}");
+    public string Title => DatabaseText.Apart(ContainerSecrets.InSaid(Table.Name), Now.Named);
 
     public string ShownAs => "a database table";
 
@@ -135,18 +135,19 @@ public sealed class DatabaseTableTab : IDatabaseTab
     private DatabaseSource Now => (owner.Find(connection.Id) ?? connection).In(Database);
 
     public bool Matches(DatabaseSource chosen, string database, DatabaseTable table) => connection.Id == chosen.Id && Database == database && Table == table;
-    private bool Valid => !disposed && owner.Find(connection.Id) is { } now && now.Kind == connection.Kind && now.ConnectionString == connection.ConnectionString;
+    private bool Valid => !disposed && owner.Find(connection.Id) is { } now && now.GoesAs(connection);
     private event EventHandler? Changed;
 
     /// <summary>Why the table takes no change: its connection marked read-only, or no primary key to find a row again by.</summary>
-    public string? WhyNotEdited => Now.Mark == DatabaseMark.ReadOnly ? Refusals.ReadOnlyConnection(Now.Name)
+    public string? WhyNotEdited => Now.Mark == DatabaseMark.ReadOnly ? Refusals.ReadOnlyConnection(Now.Named)
         : !Now.Engine.EditsRows ? Refusals.NoRowEdits(Now.Engine.Title)
         : schema is not null && !schema.Columns.Any(c => c.Primary) ? Refusals.NoPrimaryKey(Table.ToString()) : null;
 
     private string? Busy => operation is not null || !Valid ? Refusals.DatabaseBusy : null;
 
-    public string? WhyNotSubmit => Busy ?? (edits.IsEmpty ? Refusals.NoPendingChanges : WhyNotEdited);
-    public string? WhyNotRevert => Busy ?? (edits.IsEmpty ? Refusals.NoPendingChanges : null);
+    private bool NoEdits => edits.IsEmpty && grid?.HasTypedChange != true;
+    public string? WhyNotSubmit => Busy ?? (NoEdits ? Refusals.NoPendingChanges : WhyNotEdited);
+    public string? WhyNotRevert => Busy ?? (NoEdits ? Refusals.NoPendingChanges : null);
     public string? WhyNotAddRow => Busy ?? WhyNotEdited ?? (schema is { RowsFixed: true } ? Refusals.RowsFixed : shown is null ? Refusals.DatabaseBusy : null);
     public string? WhyNotDeleteRows => Busy ?? WhyNotEdited ?? (schema is { RowsFixed: true } ? Refusals.RowsFixed : ChosenRows().Count == 0 ? Refusals.NoRowChosen : null);
     /// <summary>Why a file's rows may not be imported into the table: its connection marked read-only, or its columns not read yet.</summary>
@@ -328,10 +329,10 @@ public sealed class DatabaseTableTab : IDatabaseTab
     };
 
     /// <summary>The rows an export of the tab writes, every one of its table's as its filter and sort read them; null until
-    /// its columns are read.</summary>
+    /// its columns are read, and where its connection opens another database since.</summary>
     public ExportSource? Exported()
     {
-        if (schema is not { } read)
+        if (schema is not { } read || !Valid)
         {
             return null;
         }
@@ -354,7 +355,23 @@ public sealed class DatabaseTableTab : IDatabaseTab
         };
     }
 
-    /// <summary>Writes the changes in one transaction, asking first on a connection marked production, then reads the page again.</summary>
+    /// <summary>The first value written that doesn't fit its column: its cell, null where that is on another page, and why with
+    /// its place, and how many there are; null where all fit.</summary>
+    private ((int Row, int Column)? Cell, string Why, int Count)? FirstUnfit(PendingEdits writing)
+    {
+        if (shown is not { } table || writing.Unfit(table.Fits) is not { Count: > 0 } unfit)
+        {
+            return null;
+        }
+        (int Row, int Column)? cell = table.FirstUnfit();
+        string why = cell is { } at ? Refusals.UnfitAt(table.RowNumber(at.Row), table.WhyUnfit(at.Row, at.Column)!)
+            : unfit[0].Key is { } key ? Refusals.UnfitAtKey(key.ToString(), unfit[0].Why) : unfit[0].Why;
+        return (cell, why, unfit.Count);
+    }
+
+    /// <summary>Writes the changes in one transaction, then reads the page again, asking first on a connection marked production.
+    /// A value that doesn't fit its column stops it there, gone to and told, as its database would refuse it; one that would
+    /// keep it asks the person first.</summary>
     public async Task SubmitAsync()
     {
         UiThread.Check();
@@ -365,10 +382,50 @@ public sealed class DatabaseTableTab : IDatabaseTab
         }
         DatabaseSource source = Now;
         PendingEdits writing = edits;
-        if (source.Mark == DatabaseMark.Production && !await ask("Submit to Production",
-            $"{source.Named} is marked production. Write {writing.Counted(Noun)} to {Table.ToString()}?", "Submit"))
+        if (FirstUnfit(writing) is { } unfit)
         {
-            return;
+            if (!source.Engine.KeepsUnfitValues
+                || !await ask("Values That Don't Fit", DatabaseText.SubmitUnfitAsked(unfit.Count, unfit.Why, source.Engine.Title), "Submit Anyway"))
+            {
+                if (unfit.Cell is { } cell)
+                {
+                    grid?.Focus();
+                    grid?.Choose(cell, cell);
+                }
+                ActionWork.Tell(false, unfit.Why);
+                Say(unfit.Why);
+                return;
+            }
+            if (!Valid || !Now.OpensAs(source) || WhyNotSubmit is not null)
+            {
+                string moved = Refusals.ConnectionMoved(source.Named);
+                ActionWork.Tell(false, moved);
+                Say(moved);
+                return;
+            }
+            if (!ReferenceEquals(writing, edits))
+            {
+                return;
+            }
+        }
+        if (source.Mark == DatabaseMark.Production)
+        {
+            if (!await ask("Submit to Production",
+                $"{source.Named} is marked production. Write {writing.Counted(Noun)} to {Table.ToString()}?", "Submit"))
+            {
+                return;
+            }
+            if (!Valid || !Now.OpensAs(source) || WhyNotSubmit is not null)
+            {
+                string moved = Refusals.ConnectionMoved(source.Named);
+                ActionWork.Tell(false, moved);
+                Say(moved);
+                return;
+            }
+            if (!ReferenceEquals(writing, edits))
+            {
+                return;
+            }
         }
         DatabaseSchema read = schema!;
         DatabaseRows page = rows!;
@@ -528,7 +585,17 @@ public sealed class DatabaseTableTab : IDatabaseTab
             // A field the document lacks is written whatever is written in it, NULL adding it as null.
             Edit(edits.Write(key, read, write.Column, text, read[write.Column] is not AbsentField && text == (read[write.Column] is null ? null : table.Page.Text(row, write.Column))));
         }
+        bool toldBefore = unfitTold;
+        unfitTold = table.WhyUnfit(row, write.Column) is not null;
+        if (unfitTold || toldBefore)
+        {
+            said = table.WhyUnfit(row, write.Column) is { } why ? Refusals.UnfitAt(table.RowNumber(row), why) : EditsSaid;
+            tell(said);
+        }
     }
+
+    /// <summary>Whether the status bar was last told a value written doesn't fit, which the next that does takes back.</summary>
+    private bool unfitTold;
 
     /// <summary>A change made, a step Undo takes back.</summary>
     private void Edit(PendingEdits next)
@@ -555,7 +622,11 @@ public sealed class DatabaseTableTab : IDatabaseTab
     private void Show(DatabaseRows page)
     {
         rows = page;
-        shown = new PendingTable(page, edits, editable: WhyNotEdited is null) { Noun = Noun };
+        shown = new PendingTable(page, edits, editable: WhyNotEdited is null)
+        {
+            Noun = Noun,
+            Fits = [.. page.Columns.Select(name => new ColumnFit(connection.Kind, name, page.Schema?.Columns.FirstOrDefault(c => c.Name == name)?.Type ?? string.Empty))],
+        };
     }
 
     private void Follow()
@@ -567,6 +638,10 @@ public sealed class DatabaseTableTab : IDatabaseTab
         }
         Document.PendingChanged();
         Changed?.Invoke(this, EventArgs.Empty);
+        if (edits.IsEmpty)
+        {
+            owner.TakeHeldBack();
+        }
     }
 
     private async Task RunAsync(string action, string stage, Func<CancellationToken, Task> run)
@@ -669,6 +744,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
                 e.Handled = true;
             }
         };
+        cells.WritingChanged += (_, _) => PaintEditButtons();
         cells.CellWritten += (_, write) => Write(write);
         cells.RowsDeleted += (_, write) => Delete([.. write.Rows]);
         cells.WriteRefused += (_, why) => Say(WhyNotEdited ?? why ?? Refusals.CellNotWritten);
@@ -840,6 +916,12 @@ public sealed class DatabaseTableTab : IDatabaseTab
             return menu;
         }
 
+        void PaintEditButtons()
+        {
+            ToolButtons.Grey(submit, WhyNotSubmit, ActionTips.Of(submit));
+            ToolButtons.Grey(revert, WhyNotRevert, ActionTips.Of(revert));
+        }
+
         void Paint()
         {
             bool idle = operation is null && Valid;
@@ -862,15 +944,14 @@ public sealed class DatabaseTableTab : IDatabaseTab
             ToolButtons.Grey(clear, WhyNotFilter, ActionTips.Of(clear));
             ToolButtons.Grey(add, WhyNotAddRow, ActionTips.Of(add));
             ToolButtons.Grey(delete, Busy ?? WhyNotEdited, ActionTips.Of(delete));
-            ToolButtons.Grey(submit, WhyNotSubmit, ActionTips.Of(submit));
-            ToolButtons.Grey(revert, WhyNotRevert, ActionTips.Of(revert));
+            PaintEditButtons();
             cells.Table = shown;
             place.Show(shown is not null, Said);
             DatabaseSource now = Now;
             marked.Say(now.Mark switch
             {
-                DatabaseMark.Production => $"{now.Name} is marked production: Submit asks before it writes",
-                DatabaseMark.ReadOnly => Refusals.ReadOnlyConnection(now.Name),
+                DatabaseMark.Production => $"{now.Named} is marked production: Submit asks before it writes",
+                DatabaseMark.ReadOnly => Refusals.ReadOnlyConnection(now.Named),
                 _ => null,
             });
             MutedText.Say(summary, Summary);
@@ -1020,5 +1101,6 @@ public sealed class DatabaseTableTab : IDatabaseTab
         disposed = true;
         lifetime.Cancel();
         owner.Changed -= OnOwnerChanged;
+        owner.TakeHeldBack();
     }
 }

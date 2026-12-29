@@ -66,7 +66,7 @@ public sealed class DatabaseServerTests
             }
             ImportFile csv = ImportFile.Of(file, ',');
             ImportPreview preview = await RowImport.PreviewAsync(csv, 10, Cancel);
-            Assert.Equal(2, await RowImport.RunAsync(source, new ImportChoice(csv, new DatabaseTable(schema, "back"), false, [.. preview.Columns.Select(c => new ImportColumn(c, c, ""))]), _ => { }, Cancel));
+            Assert.Equal(new ImportedRows(2, 0), await RowImport.RunAsync(source, new ImportChoice(csv, new DatabaseTable(schema, "back"), false, [.. preview.Columns.Select(c => new ImportColumn(c, c, ""))]), _ => { }, Cancel));
             string rows = await ScalarAsync(source, $"SELECT string_agg(k::text, ' ' ORDER BY id) FROM {schema}.kinds k");
             string back = await ScalarAsync(source, $"SELECT string_agg(k::text, ' ' ORDER BY id) FROM {schema}.back k");
             Assert.Equal(rows, back);

@@ -21,7 +21,7 @@ public sealed class SchemaCompareDialog : IdeWindow
     {
         Title = "Compare Schemas";
         DialogWidths.Fix(this, DialogWidths.Form);
-        target.ItemsSource = targets.Select(t => t.ToString()).ToList();
+        target.ItemsSource = DropDown.Choices(targets.Select(t => t.Choice));
         StackPanel fields = new() { Spacing = FormRows.Between };
         FormRows.Scope(fields);
         string from = sourceSchema.Length > 0 && sourceSchema != sourceDatabase ? $"{ContainerSecrets.InSaid(sourceDatabase)} · {sourceSchema}"

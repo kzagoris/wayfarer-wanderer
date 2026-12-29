@@ -13,6 +13,20 @@ namespace WayfarerWanderer.App.Shell.Database;
 /// <see cref="DatabaseSecrets"/>), and the connection each console runs against.</summary>
 public sealed record DatabaseState : IStateDocument<DatabaseState>
 {
+    /// <summary>The folder a folder's consoles are kept in, beside its connections.</summary>
+    public const string ConsolesFolder = "consoles";
+
+    /// <summary>Whether a file is a console of an open folder's, kept in what the state folder keeps of it
+    /// (<paramref name="kept"/>). Read off the canonical path alone.</summary>
+    public static bool IsConsole(string path, string folder, string kept)
+    {
+        if (Path.GetDirectoryName(path) is not { } consoles || Path.GetFileName(consoles) != ConsolesFolder || Path.GetDirectoryName(consoles) is not { } place)
+        {
+            return false;
+        }
+        return PathNames.Same(place, kept);
+    }
+
     public List<KeptConnection> Connections { get; init; } = [];
 
     /// <summary>The most consoles kept for a folder.</summary>
@@ -28,10 +42,11 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
     /// <summary>The consoles that run in manual commit, by their files.</summary>
     public List<string> ManualCommit { get; init; } = [];
 
-    /// <summary>The marks of connections the folder's files name, by <see cref="DatabaseSource.FoundKey"/>.</summary>
+    /// <summary>The marks of connections the folder's files name, by <see cref="DatabaseSource.FoundKey"/>: none kept too, where
+    /// another kept by the same name has one (<see cref="MarkOf"/>).</summary>
     public Dictionary<string, DatabaseMark> FoundMarks { get; init; } = [];
 
-    /// <summary>The SSL and tunnels given connections the folder's files name, by <see cref="DatabaseSource.FoundKey"/>.</summary>
+    /// <summary>The SSL, tunnels and names given connections the folder's files name, by <see cref="DatabaseSource.FoundKey"/>.</summary>
     public Dictionary<string, FoundSetting> FoundSettings { get; init; } = [];
 
     /// <summary>The server each connection's cloud sign-in belongs to, by <see cref="DatabaseSource.SettingsAccount"/>.</summary>
@@ -53,6 +68,18 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
 
     public static IReadOnlyList<Action<JsonObject>> Upgrades { get; } = [StateStore.Unversioned];
 
+    /// <summary>The mark kept for a found connection: its own, else the strictest kept for one found by the same name in a project
+    /// of the same name, as one an earlier Wayfarer kept or whose project moved, so none goes unsaid.</summary>
+    public DatabaseMark MarkOf(DatabaseSource source) => FoundMarks.TryGetValue(source.FoundKey, out DatabaseMark own) ? own
+        : FoundMarks.Where(m => Shares(m.Key, source)).Select(m => m.Value).DefaultIfEmpty(DatabaseMark.None).Max();
+
+    /// <summary>Whether something is kept by a key another connection of <paramref name="source"/>'s name may have.</summary>
+    public static bool Shares(string key, DatabaseSource source) => key == source.SharedKey || key.StartsWith(source.SharedKey + "|", StringComparison.Ordinal);
+
+    /// <summary>What is kept of a connection by its key, else what an earlier Wayfarer kept of it; null for nothing.</summary>
+    public static T? KeptOf<T>(Dictionary<string, T> kept, DatabaseSource source, string after = "")
+        where T : class => kept.GetValueOrDefault(source.HistoryKey + after) ?? (source.Found is null ? null : kept.GetValueOrDefault(source.SharedKey + after));
+
     /// <summary>Whether a kept tunnel names a host, a port in range (0 for ssh's configuration's) and its keys.</summary>
     private static bool Usable(SshTunnel? tunnel) => tunnel is { Host.Length: > 0, Port: >= 0 and < 65536, User: not null, HostKeys: not null };
 
@@ -66,15 +93,16 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
         RecentConsoles = [.. (RecentConsoles ?? []).Where(c => c is { File.Length: > 0, Connection.Length: > 0 } && FileNames.Safe(c.File) == c.File)
             .DistinctBy(c => c.File, PathNames.Comparer).Take(MostConsoles)],
         ManualCommit = [.. (ManualCommit ?? []).Where(p => p is { Length: > 0 }).Distinct().Take(MostConsoles)],
-        FoundMarks = (FoundMarks ?? []).Where(m => m.Key.Length > 0 && m.Value != DatabaseMark.None && Enum.IsDefined(m.Value)).Take(500).ToDictionary(),
+        FoundMarks = (FoundMarks ?? []).Where(m => m.Key.Length > 0 && Enum.IsDefined(m.Value)).Take(500).ToDictionary(),
         FoundSettings = (FoundSettings ?? []).Where(f => f.Key.Length > 0 && f.Value is not null)
             .Select(f => KeyValuePair.Create(f.Key, f.Value with
             {
                 Over = f.Value.Over ?? string.Empty,
                 Tunnel = Usable(f.Value.Tunnel) ? f.Value.Tunnel : null,
                 SignIn = CloudSignIns.Usable(f.Value.SignIn) ? f.Value.SignIn : null,
+                Name = f.Value.Name is { Length: > 0 } named ? named.Trim() : null,
             }))
-            .Where(f => f.Value.Over.Length > 0 || f.Value.Tunnel is not null || f.Value.SignIn is not null).Take(500).ToDictionary(),
+            .Where(f => f.Value.Over.Length > 0 || f.Value.Tunnel is not null || f.Value.SignIn is not null || f.Value.Name is not null).Take(500).ToDictionary(),
         SignInServers = (SignInServers ?? []).Where(s => s.Key.Length > 0 && s.Value is { Server: not null, Through: not null }).Take(500).ToDictionary(),
         Diagrams = (Diagrams ?? []).Where(d => d.Key.Length > 0 && d.Value is not null).Take(200)
             .ToDictionary(d => d.Key, d => d.Value.Where(s => s.Key.Length > 0 && s.Value is { X: var x, Y: var y } && double.IsFinite(x) && double.IsFinite(y)).Take(1000).ToDictionary()),
@@ -88,8 +116,8 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
 public sealed record ConsoleUse(string File, string Connection);
 
 /// <summary>A connection the folder's files name given SSL settings of its own (connection string keys laid over its own,
-/// without their secrets), a tunnel and a cloud sign-in.</summary>
-public sealed record FoundSetting(string Over, SshTunnel? Tunnel, CloudSignIn? SignIn = null);
+/// without their secrets), a tunnel, a cloud sign-in, and a custom name.</summary>
+public sealed record FoundSetting(string Over, SshTunnel? Tunnel, CloudSignIn? SignIn = null, string? Name = null);
 
 /// <summary>Where the person left a table's box in a diagram, in the diagram's units.</summary>
 public sealed record DiagramSpot(double X, double Y);

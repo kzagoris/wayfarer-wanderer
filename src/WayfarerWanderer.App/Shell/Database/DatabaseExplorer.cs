@@ -51,8 +51,10 @@ public sealed class DatabaseNode(DatabaseNodeKind kind, string title, int depth,
     /// is their English.</summary>
     public string? Said { get; init; }
 
-    /// <summary>string shown muted after its title: a column's type, a routine's kind.</summary>
-    public string Detail { get; init; } = string.Empty;
+    /// <summary>string shown muted after its title: a column's type, a routine's kind, where a connection was found and its engine.</summary>
+    public string Detail { get => detail; set => Set(ref detail, value); }
+
+    private string detail = string.Empty;
 
     /// <summary>A column's, index's or trigger's own name, and a column's type.</summary>
     public string Member { get; init; } = string.Empty;
@@ -532,6 +534,9 @@ public sealed class DatabaseExplorer : DockPanel
         {
             items.Add(item(AppActions.DatabaseNewConsole));
             items.Add(new Separator());
+            items.Add(item(AppActions.DatabaseConnect));
+            items.Add(item(AppActions.DatabaseRefresh));
+            items.Add(new Separator());
             items.Add(item(AppActions.DatabaseReadOnly));
             items.Add(item(AppActions.DatabaseProduction));
             items.Add(new Separator());
@@ -553,20 +558,16 @@ public sealed class DatabaseExplorer : DockPanel
 
     private void Show()
     {
-        List<DatabaseNode> wanted = [.. controller.Sources.Select(s => roots.FirstOrDefault(r => r.Source with { Mark = s.Mark } == s)
-            ?? new DatabaseNode(DatabaseNodeKind.Connection, s.Name, 0, s)
-            {
-                Said = s.IsFolderFiles ? s.Named : null, Database = s.Database, Detail = s.SignIn is not null ? $"{Kind(s)} · {SignInServers.Of(s).Shown}"
-                    : s.Tunnel is { } tunnel ? $"{Kind(s)} · through {tunnel.Host}"
-                    : Kind(s),
-            })];
+        List<DatabaseNode> wanted = [.. controller.Sources.Select(s => roots.FirstOrDefault(r => r.Source with { Mark = s.Mark, Apart = s.Apart } == s)
+            ?? new DatabaseNode(DatabaseNodeKind.Connection, s.Name, 0, s) { Said = s.IsFolderFiles ? s.Named : null, Database = s.Database })];
         foreach ((DatabaseNode root, DatabaseSource source) in wanted.Zip(controller.Sources))
         {
             root.Mark = source.Mark;
             root.Waits = waits(source);
-            if (root.Source.Mark != source.Mark)
+            root.Detail = DetailOf(source);
+            if (root.Source.Mark != source.Mark || root.Source.Apart != source.Apart)
             {
-                Remark(root, source.Mark);
+                Follow(root, source);
             }
         }
         if (!wanted.SequenceEqual(roots))
@@ -576,9 +577,15 @@ public sealed class DatabaseExplorer : DockPanel
         }
         GreyStop();
         SayEmpty();
+    }
 
-        // Its kind first, which a narrow window keeps: one settings file may name several databases.
-        static string Kind(DatabaseSource source) => source.FoundWhere is { } where ? $"{source.Engine.Title} · {where}" : source.Engine.Title;
+    /// <summary>What a connection's row says after its name: what tells it from another of its name, else where it was found,
+    /// then its engine, and the server its cloud sign-in goes to or the host it is reached through.</summary>
+    private static string DetailOf(DatabaseSource source)
+    {
+        string where = (source.Apart ?? source.FoundWhere) is { } told ? DatabaseText.Apart(told, source.Engine.Title) : source.Engine.Title;
+        return source.SignIn is not null ? $"{where} · {SignInServers.Of(source).Shown}"
+            : source.Tunnel is { } tunnel ? $"{where} · through {tunnel.Host}" : where;
     }
 
     /// <summary>What the tree says in place of rows: that the filter leaves none, else that there is no connection yet.</summary>
@@ -590,13 +597,13 @@ public sealed class DatabaseExplorer : DockPanel
         empty.IsVisible = roots.Count == 0 || narrowed;
     }
 
-    /// <summary>A connection's rows read since marked otherwise read through it as it is marked now, a read-only one's held so.</summary>
-    private static void Remark(DatabaseNode node, DatabaseMark mark)
+    /// <summary>A connection's rows read through it as it is marked and told apart now, a read-only one's held so.</summary>
+    private static void Follow(DatabaseNode node, DatabaseSource now)
     {
-        node.Source = node.Source with { Mark = mark };
+        node.Source = node.Source with { Mark = now.Mark, Apart = now.Apart };
         foreach (DatabaseNode under in node.Children ?? [])
         {
-            Remark(under, mark);
+            Follow(under, now);
         }
     }
 
@@ -646,7 +653,7 @@ public sealed class DatabaseExplorer : DockPanel
         }
 
         // A group's name as its row shows it, a table's as it is.
-        static string Named(DatabaseNode node) => node.Said ?? node.Title;
+        static string Named(DatabaseNode node) => node is { Kind: DatabaseNodeKind.Connection, Source.Apart: not null } ? node.Source.Named : node.Said ?? node.Title;
     }
 
     private Control Row()
@@ -684,7 +691,7 @@ public sealed class DatabaseExplorer : DockPanel
             text.Classes.Set(StyleClasses.Muted, waiting is not null);
             line.SetValue(ToolTip.TipProperty, waiting);
             detail.SetValue(TextBlock.TextProperty, ContainerSecrets.InSaid(node.Detail));
-            detail.TextTrimming = ListRow.CutOf(inMiddle: node.Kind == DatabaseNodeKind.Connection);
+            detail.TextTrimming = ListRow.CutOf(inMiddle: node is { Kind: DatabaseNodeKind.Connection, Source: { SignIn: not null } or { Tunnel: not null } });
             detail.IsVisible = node.Detail.Length > 0;
             production.IsVisible = node.Kind == DatabaseNodeKind.Connection && node.Mark == DatabaseMark.Production;
             readOnly.IsVisible = node.Kind == DatabaseNodeKind.Connection && node.Mark == DatabaseMark.ReadOnly;

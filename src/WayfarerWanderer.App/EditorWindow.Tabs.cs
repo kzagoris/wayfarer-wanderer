@@ -183,6 +183,7 @@ public sealed partial class EditorWindow
 
     private bool CloseTab(EditorGroup group, OpenDocument document, bool remembered)
     {
+        TakeTyped();
         EditorTabs tabs = group.Tabs;
         if (!tabs.Has(document))
         {

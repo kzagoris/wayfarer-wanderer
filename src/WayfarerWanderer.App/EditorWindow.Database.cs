@@ -34,6 +34,27 @@ public sealed partial class EditorWindow
     /// <summary>The folder whose state the window holds for its connections; null where it keeps none.</summary>
     private string? databaseHeld;
 
+    /// <summary>Crash recovery store for unsaved DB Deck query consoles of the open folder.</summary>
+    private ConsoleRecovery? consoleRecovery;
+    private CancellationTokenSource? consoleRecoveryCts;
+    private IReadOnlyList<UnsavedConsole> recoveredConsoles = [];
+    private readonly Dictionary<OpenDocument, (EventHandler<DocumentChangedEventArgs> Changed, EventHandler Saved)> trackedConsoles =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<OpenDocument> dirtyConsoles = new(ReferenceEqualityComparer.Instance);
+    private Avalonia.Threading.DispatcherTimer? consoleRecoveryTimer;
+
+    /// <summary>Optional test hook to supply a <see cref="ConsoleRecovery"/> with a deterministic process tag or clock.</summary>
+    internal Func<string, string, ConsoleRecovery>? ConsoleRecoveryFactory { get; set; }
+
+    /// <summary>Banner over the editors announcing an unsaved DB Deck console not currently open in any tab.</summary>
+    public Banner UnsavedConsoleBanner { get; } = new() { Name = "UnsavedConsoleBanner" };
+
+    /// <summary>What <see cref="UnsavedConsoleBanner"/> currently says, or null when hidden.</summary>
+    public string? UnsavedConsoleSaid => UnsavedConsoleBanner.Said;
+
+    /// <summary>Orphaned unsaved console drafts currently loaded for the open folder.</summary>
+    public IReadOnlyList<UnsavedConsole> RecoveredConsoles => recoveredConsoles;
+
     public DatabaseController Database => database!;
     public DatabaseExplorer DatabaseExplorer => databaseExplorer ?? (DatabaseExplorer)ToolDock[ToolWindowIds.Database].Content;
 
@@ -46,6 +67,7 @@ public sealed partial class EditorWindow
         DatabaseController controller = database = new DatabaseController(Actions.Registry.Work, said => StatusText = said, Refuse)
         {
             ByAgent = () => AgentActs,
+            HoldsEdits = id => documents.Values.Any(d => d.DatabaseTable is { Edits.IsEmpty: false } t && t.Connection == id),
             AskServer = AskSignInServerAsync,
             SignInToEntra = AskForDatabaseTokenAsync,
         };
@@ -62,7 +84,26 @@ public sealed partial class EditorWindow
             ActionTitle = "DB Deck Tool Window",
         };
         ToolDock.Add(shown);
-        splits.ForEachGroup(group => group.Tabs.MarkOf = MarkOf);
+        UnsavedConsoleBanner.Link("Hide", () => DismissRecoveredConsole(UnshownRecoveredConsole));
+        UnsavedConsoleBanner.Link("Compare", () => CompareRecoveredConsole(UnshownRecoveredConsole));
+        UnsavedConsoleBanner.Link("Open", () => OpenRecoveredConsole(UnshownRecoveredConsole));
+        splits.ForEachGroup(group =>
+        {
+            group.Tabs.MarkOf = MarkOf;
+            group.Tabs.ConnectionOf = document => ConsoleNames(controller, document);
+            Button hide = group.RecoveryBanner.Link("Hide", () => DismissRecoveredConsole(RecoveredFor(group)));
+            hide.Name = "HideUnsavedLink";
+            Button compare = group.RecoveryBanner.Link("Compare", () => CompareRecoveredConsole(RecoveredFor(group)));
+            compare.Name = "CompareUnsavedLink";
+            Button putBack = group.RecoveryBanner.Link("Put It Back", () => PutRecoveredConsoleBack(group, RecoveredFor(group)));
+            putBack.Name = "PutUnsavedBackLink";
+        });
+        consoleRecoveryTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        consoleRecoveryTimer.Tick += (_, _) =>
+        {
+            consoleRecoveryTimer.Stop();
+            IdeErrors.Observe(FlushConsoleRecoveryAsync());
+        };
         controller.Changed += (_, _) =>
         {
             foreach (EditorGroup group in splits.Groups)
@@ -84,6 +125,7 @@ public sealed partial class EditorWindow
         };
         Closed += (_, _) =>
         {
+            UnbindConsoleRecovery(keepDrafts: closedForShutdown);
             controller.Stop();
             LetGoOfDatabaseState();
         };
@@ -248,6 +290,7 @@ public sealed partial class EditorWindow
         {
             Actions.Registry.Add(new IdeAction(id, title, DatabaseGroup, _ =>
             {
+                TakeTyped();
                 if (ShownFile?.DatabaseTable is { } table)
                 {
                     run(table);
@@ -263,6 +306,7 @@ public sealed partial class EditorWindow
         {
             Actions.Registry.Add(new IdeAction(id, title, DatabaseGroup, _ =>
             {
+                TakeTyped();
                 if (ShownFile?.DatabaseTable is { } table)
                 {
                     run(table);
@@ -546,6 +590,26 @@ public sealed partial class EditorWindow
     private bool FocusDatabase(NavigationMethod method) => splits.Active.DatabasePlace.Content is Control view
         && (view.GetVisualDescendants().OfType<CellGrid>().FirstOrDefault(g => g.IsVisible) is { } cells ? cells.Focus(method) : view.Focus(method));
 
+    /// <summary>What a console DB Deck made says of its connection beside its file's name: what tells that apart from another of
+    /// its name, or its name where the file is called otherwise, as one renamed since; null where the file's name says it.</summary>
+    private static string? ConsoleNames(DatabaseController controller, OpenDocument document) =>
+        SqlConsole.Speaks(Shell.Languages.Language.ForPath(document.Path)) && controller.IsOwnConsole(document.Path)
+        && controller.ConsoleOf(document.Path)?.Connection is { } id && controller.Find(id) is { } source
+            ? source.Apart ?? (SqlConsole.IsNamedFor(document.Path, source) ? null : source.Named) : null;
+
+    /// <summary>Whether the person is currently typing in a table cell.</summary>
+    internal bool HasTypedCell() =>
+        !AgentActs && (FocusManager?.GetFocusedElement() as Avalonia.Visual)?.FindAncestorOfType<CellGrid>(includeSelf: true)?.Writing is not null;
+
+    /// <summary>Commits any table cell currently being typed, for a person's Save, Build, Run, Submit or close; never for an agent.</summary>
+    internal void TakeTyped()
+    {
+        if (!AgentActs && (FocusManager?.GetFocusedElement() as Avalonia.Visual)?.FindAncestorOfType<CellGrid>(includeSelf: true) is { } cells)
+        {
+            cells.TakeTyped();
+        }
+    }
+
     /// <summary>The mark of the connection a tab works on: a table's, or a console's.</summary>
     private DatabaseMark MarkOf(OpenDocument document) =>
         (document.DatabaseTab?.Connection ?? database?.ConsoleOf(document.Path)?.Connection) is { } id ? database?.Find(id)?.Mark ?? DatabaseMark.None : DatabaseMark.None;
@@ -553,6 +617,7 @@ public sealed partial class EditorWindow
     /// <summary>A group's results follow its file: a console's under its SQL, none under any other.</summary>
     private void FollowConsole(EditorGroup group)
     {
+        ShowConsoleRecoveryBanners();
         if (database is not { } controller)
         {
             return;
@@ -923,7 +988,7 @@ public sealed partial class EditorWindow
         }
         string key = DatabaseController.DiagramKey(source, within, shape.Schema);
         SchemaDiagramTab tab = new(source, within, shape, read, table => IdeErrors.Observe(OpenTableAsync(source, within, new DatabaseTable(shape.Schema, table.Name))),
-            () => controller.DiagramPlaces(key), places => controller.KeepDiagramPlaces(key, places), action => RequestDatabase(action));
+            () => controller.DiagramPlaces(source, within, shape.Schema), places => controller.KeepDiagramPlaces(key, places), action => RequestDatabase(action));
         OpenDatabaseTab(tab.Document);
     }
 
@@ -957,8 +1022,8 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        string from = schema.Length > 0 && schema != within ? $"{within}.{schema} of {source.Name}" : $"{within} of {source.Name}";
-        string to = answer.Schema.Length > 0 && answer.Schema != answer.Database ? $"{answer.Database}.{answer.Schema} of {answer.Target.Name}" : $"{answer.Database} of {answer.Target.Name}";
+        string from = $"{(schema.Length > 0 && schema != within ? $"{within}.{schema}" : within)} of {source.Named}";
+        string to = $"{(answer.Schema.Length > 0 && answer.Schema != answer.Database ? $"{answer.Database}.{answer.Schema}" : answer.Database)} of {answer.Target.Named}";
         await IntoConsoleAsync(answer.Target, answer.Database, SchemaCompare.Script(source.Kind, differences, from, to, answer.Schema));
     }
 
@@ -994,6 +1059,14 @@ public sealed partial class EditorWindow
             Refuse(Refusals.NoSqlStatement);
             return;
         }
+        if (splits.Groups.Select(g => g.Console).OfType<SqlConsoleView>().FirstOrDefault(v => v.Console == console && !v.SaysConnection) is { } another)
+        {
+            another.Refresh();
+            string why = Refusals.ConnectionMoved(source.Named);
+            console.Ran(console.Results, why);
+            Refuse(why);
+            return;
+        }
         // A read-only MySQL connection's text is read in the usual mode, its session held to it as it runs (DatabaseClient.RunOnAsync).
         bool usual = source is { Engine: SqlEngine { HasSqlModes: true }, Mark: DatabaseMark.ReadOnly };
         string[] changing = [.. runs.Where(r => SqlText.EffectOf(r, source.Kind, usual) >= SqlEffect.ChangesData)];
@@ -1003,8 +1076,19 @@ public sealed partial class EditorWindow
             Refuse(Refusals.ReadOnlyConnection(source.Named));
             return;
         }
-        if (changing.Length > 0 && source.Mark == DatabaseMark.Production && !await AskProductionAsync("Run on Production",
-            DatabaseText.RunOnProductionAsked(source.Named, changing.Length, string.Join("\n\n", changing.Select(Shortened))), "Run"))
+        bool manual = console.Manual;
+        bool production = source.Mark == DatabaseMark.Production;
+        (string Said, bool Deletes)? every = changing.Length > 0 && (production || !console.ReachesEveryRow) ? await EveryRowSaidAsync(console, source, controller, runs) : null;
+        if (changing.Length > 0 && production)
+        {
+            string asked = DatabaseText.RunOnProductionAsked(source.Named, changing.Length, string.Join("\n\n", changing.Select(Shortened)));
+            if (!await AskProductionAsync("Run on Production", every is null ? asked : $"{asked}\n\n{every.Value.Said}", "Run"))
+            {
+                console.Ran(console.Results, "Not run.");
+                return;
+            }
+        }
+        else if (every is { } reached && !await AskEveryRowAsync(console, source, controller, reached.Said, reached.Deletes))
         {
             console.Ran(console.Results, "Not run.");
             return;
@@ -1014,9 +1098,52 @@ public sealed partial class EditorWindow
             console.Ran(console.Results, "Not run.");
             return;
         }
+        if (console.Connection != source.Id || controller.Find(source.Id) is not { } now || !now.OpensAs(source)
+            || manual && !console.Manual && changing.Length > 0)
+        {
+            string moved = Refusals.ConnectionMoved(source.Named);
+            console.Ran(console.Results, moved);
+            Refuse(moved);
+            return;
+        }
         await controller.RunAsync(console, source, runs, values.Count == 0 ? null : values);
 
         static string Shortened(string statement) => ContainerSecrets.InSaid(TextCuts.To(statement, 401));
+    }
+
+    /// <summary>The most tables a question names whose every row a run reaches.</summary>
+    private const int MostTablesNamed = 5;
+
+    /// <summary>What of a run's statements reaches every row of a table and lasts as it runs, a line each, with the number of
+    /// rows where one alone is asked about and it is known at once; null for none: a table with no rows, or a console in manual
+    /// commit whose run doesn't commit, which Roll Back takes back.</summary>
+    private async Task<(string Said, bool Deletes)?> EveryRowSaidAsync(SqlConsole console, DatabaseSource source, DatabaseController controller, IReadOnlyList<string> runs)
+    {
+        if (console.Manual && !runs.Any(run => SqlText.Commits(run, source.Kind)))
+        {
+            return null;
+        }
+        SqlWholeTable[] whole = [.. runs.SelectMany(run => SqlWholeTables.Of(run, source.Kind))];
+        // What runs before a statement may change its table, or which one its name means.
+        long? rows = whole is [{ Alone: true } one] && runs.Count == 1 && !console.InTransaction ? await controller.RowsAtOnceAsync(source, one.Named) : null;
+        return whole.Length == 0 || rows == 0 ? null : (string.Join("\n", whole.Take(MostTablesNamed).Select(w => w.Said(rows))), whole.All(w => w.Deletes));
+    }
+
+    /// <summary>Asks before a console's run reaches every row of a table, Cancel the default; never for an agent. An answer that
+    /// is to hold does for the console only if its connection did not change while the dialog stood.</summary>
+    private async Task<bool> AskEveryRowAsync(SqlConsole console, DatabaseSource source, DatabaseController controller, string said, bool deletes)
+    {
+        if (AgentActs)
+        {
+            return false;
+        }
+        ConfirmDialog dialog = new(DatabaseText.EveryRowTitle(deletes), DatabaseText.EveryRowAsked(said), "Run", lasting: true, notAgainHere: "Don't ask again in this console");
+        bool agreed = await dialog.ShowDialog<bool>(this);
+        if (agreed && dialog.NotAgain && console.Connection == source.Id && controller.Find(source.Id) is { } now && now.OpensAs(source))
+        {
+            console.ReachesEveryRow = true;
+        }
+        return agreed;
     }
 
     /// <summary>The SQL file Run SQL File runs where it is asked: the Explorer's row (its menu's, or the row chosen while it
@@ -1071,10 +1198,9 @@ public sealed partial class EditorWindow
     private async Task<IReadOnlyDictionary<string, string>?> ValuesAsync(SqlConsole console, IReadOnlyList<string> runs, DatabaseKind kind) =>
         SqlParameters.Asked(SqlParameters.Of(runs, kind)) is { Count: > 0 } asked ? await AskParametersAsync(console, asked, runs.Count) : new Dictionary<string, string>();
 
-    /// <summary>Why a file may not run against a connection: MongoDB's shell runs on MongoDB alone, Redis's commands on Redis
-    /// alone, and SQL on every other.</summary>
+    /// <summary>Why a file may not run against a connection (<see cref="SqlConsole.RunsOn"/>).</summary>
     private static string? WhyNotConsoleOf(string path, DatabaseSource source) =>
-        Shell.Languages.Language.ForPath(path) == SqlConsole.LanguageOf(source.Kind) ? null
+        SqlConsole.RunsOn(path, source.Kind) ? null
             : Refusals.ConsoleOfAnother(Shell.Languages.Language.ForPath(path).Name, source.Engine.Title);
 
     /// <summary>The SQL file shown as a console and its connection, asking which connection where it has none yet, with the
@@ -1094,10 +1220,25 @@ public sealed partial class EditorWindow
                 Refuse(Refusals.NoDatabaseConnection);
                 return null;
             }
-            // Each choice is told apart by where its connection was found, and found again by its place, never its words.
-            string[] labels = [.. DatabaseController.NamesApart(sources).Select((name, at) => $"{name} · {sources[at].Engine.Title}")];
+            string[] labels = [.. sources.Select(s => s.Choice)];
+            TextSnapshot before = file.Text.Snapshot;
+            Selection selection = Editor.Selections.Primary;
             string? name = await new ChoiceDialog("Run Statement", $"Which database does {file.Name} run against?", labels, null).ShowDialog<string?>(this);
-            if (name is null || Array.IndexOf(labels, name) is not (>= 0 and int at) || controller.Bind(file.Path, sources[at]) is not { } picked)
+            if (closing || closed || database != controller || ShownSql != file ||
+                file.Text.Snapshot != before || !selection.Equals(Editor.Selections.Primary))
+            {
+                return null;
+            }
+            if (name is null || Array.IndexOf(labels, name) is not (>= 0 and int at))
+            {
+                return null;
+            }
+            if (controller.Find(sources[at].Id) is not { } chosen || !chosen.GoesAs(sources[at]))
+            {
+                Refuse(Refusals.ConnectionMoved(sources[at].Named));
+                return null;
+            }
+            if (controller.Bind(file.Path, chosen) is not { } picked)
             {
                 return null;
             }
@@ -1161,7 +1302,7 @@ public sealed partial class EditorWindow
         {
             return new ExportFrom(null, table, null);
         }
-        if (ShownSql is not null && splits.Active.Console is { ChosenResult: not null, Console.Connection: not null } console)
+        if (ShownSql is not null && splits.Active.Console is { ChosenResult: not null, Console.RanOn: not null } console)
         {
             return new ExportFrom(null, null, console);
         }
@@ -1175,7 +1316,7 @@ public sealed partial class EditorWindow
             : table.Exported() is null ? Refusals.DatabaseBusy : null,
         { Node: { } node } => !node.Source.Engine.SpeaksSql ? Refusals.NotSql(node.Source.Engine.Title)
             : WhyNotOpened(node.Source) ?? (database?.Busy == true ? Refusals.DatabaseBusy : null),
-        { Console.Console.Connection: { } id } => database?.Find(id) is { } source ? WhyNotOpened(source) : Refusals.NoDatabaseConnection,
+        { Console.Console.RanOn: { } ranOn } => database?.Find(ranOn.Id) is { } source ? WhyNotOpened(source) : Refusals.NoDatabaseConnection,
         _ => null,
     };
 
@@ -1183,6 +1324,7 @@ public sealed partial class EditorWindow
     /// then written there row by row (<see cref="DatabaseController.ExportAsync"/>), once the file may be written.</summary>
     private async Task ExportDataAsync(ActionContext context)
     {
+        TakeTyped();
         if (ExportOf(context) is not { } from || database is not { } controller || Session?.Root is not { } folder)
         {
             return;
@@ -1201,7 +1343,7 @@ public sealed partial class EditorWindow
             {
                 Sql = sql,
                 Parameters = parameters,
-                Said = $"Writes every row of {table.ToString()} to a file, reading them from {within.Name} a row at a time.",
+                Said = $"Writes every row of {table.ToString()} to a file, reading them from {within.Named} a row at a time.",
             };
             stem = table.Name;
         }
@@ -1210,9 +1352,9 @@ public sealed partial class EditorWindow
             source = shown.Exported();
             stem = shown.Table.Name;
         }
-        else if (from.Console is { ChosenResult: { } result, Console: { Connection: { } id } console } && controller.Find(id) is { } connection)
+        else if (from.Console is { ChosenResult: { } result, Console: { RanOn: { } ranOn } console })
         {
-            source = Exported(console, connection, result.Result, result.Rows, result.Title);
+            source = Exported(console, ranOn, result.Result, result.Rows, result.Title);
             stem = source.Into.Table == "result" ? "result" : string.Concat(source.Into.Table.Where(c => c is not ('"' or '`' or '[' or ']')));
         }
         if (source is null)
@@ -1235,10 +1377,11 @@ public sealed partial class EditorWindow
             return null;
         });
 
-        // A result read whole is written as held; one cut short is run again where its statement only reads.
+        // A result read whole is written as held; one cut short is run again where its statement only reads and its connection opens what it did.
         ExportSource Exported(SqlConsole console, DatabaseSource connection, SqlResult run, DatabaseRows rows, string title)
         {
-            bool again = rows.More && SqlText.EffectOf(run.Statement, connection.Kind) == SqlEffect.Reads;
+            bool again = rows.More && SqlText.EffectOf(run.Statement, connection.Kind) == SqlEffect.Reads
+                && controller.Find(connection.Id) is { } now && now.GoesAs(connection);
             bool asks = SqlParameters.Of([run.Statement], connection.Kind)[0].Count > 0;
             string said = !rows.More ? $"Writes the {Plural.Of(rows.RowCount, "row")} of {title} to a file."
                 : again ? $"Writes every row its statement returns to a file, running it again on {connection.Named}: {ContainerSecrets.InSaid(Shortened(run.Statement))}"
@@ -1554,8 +1697,24 @@ public sealed partial class EditorWindow
             e.Handled = AppActions.Presses(AppActions.DatabaseRun, e) && Actions.TryExecute(AppActions.DatabaseRun);
             return;
         }
-        if (ShownFile?.DatabaseTable is not { } table || FocusManager?.GetFocusedElement() is not CellGrid)
+        if (ShownFile?.DatabaseTable is not { } table)
         {
+            return;
+        }
+        IInputElement? focused = FocusManager?.GetFocusedElement();
+        if ((focused as Avalonia.Visual)?.FindAncestorOfType<CellGrid>(includeSelf: true) is not { } cells)
+        {
+            return;
+        }
+        if (cells != focused)
+        {
+            // A cell being written takes Submit's keys alone, committing what was typed before submitting.
+            if (AppActions.Presses(AppActions.DatabaseSubmit, e))
+            {
+                cells.TakeTyped();
+                RequestDatabase(AppActions.DatabaseSubmit);
+                e.Handled = true;
+            }
             return;
         }
         foreach (string action in (string[])[AppActions.DatabaseSubmit, AppActions.DatabaseAddRow, AppActions.DatabaseDeleteRows])
@@ -1607,22 +1766,323 @@ public sealed partial class EditorWindow
     private void BindDatabase(ProjectSession next)
     {
         LetGoOfDatabaseState();
-        database?.Bind(next, KeptStateRoot ?? StateStore.DefaultRoot);
+        string stateRoot = KeptStateRoot ?? StateStore.DefaultRoot;
+        database?.Bind(next, stateRoot);
         databasesMoved = false;
         if (EditorApplication.State is { } state)
         {
             databaseHeld = next.Root;
             database?.Keep(state.Hold(next.Root).Database);
         }
+        BindConsoleRecovery(next, ProjectState.FolderOf(stateRoot, next.Root));
         UiThread.Post(DiscoverDatabasesIfShown);
     }
 
     /// <summary>DB Deck lists no connection: the folder closed.</summary>
     private void UnbindDatabase()
     {
+        UnbindConsoleRecovery();
         LetGoOfDatabaseState();
         database?.Unbind();
         databasesMoved = false;
+    }
+
+    private void BindConsoleRecovery(ProjectSession next, string keptFolder)
+    {
+        UnbindConsoleRecovery();
+        ConsoleRecovery recovery = consoleRecovery = ConsoleRecoveryFactory?.Invoke(next.Root, keptFolder) ?? new ConsoleRecovery(next.Root, keptFolder);
+        CancellationTokenSource cts = consoleRecoveryCts = new CancellationTokenSource();
+        CancellationToken cancel = cts.Token;
+        foreach (OpenDocument open in documents.Values.ToList())
+        {
+            TrackConsoleForRecovery(open);
+        }
+        IdeErrors.Observe(LoadRecoveredConsolesAsync(next, recovery, cancel));
+    }
+
+    private void UnbindConsoleRecovery(bool keepDrafts = false)
+    {
+        consoleRecoveryTimer?.Stop();
+        consoleRecoveryCts?.Cancel();
+        consoleRecoveryCts?.Dispose();
+        consoleRecoveryCts = null;
+        ConsoleRecovery? previous = consoleRecovery;
+        consoleRecovery = null;
+        recoveredConsoles = [];
+        foreach ((OpenDocument doc, (EventHandler<DocumentChangedEventArgs> changed, EventHandler saved)) in trackedConsoles.ToList())
+        {
+            doc.Text.Changed -= changed;
+            doc.Saved -= saved;
+        }
+        trackedConsoles.Clear();
+        dirtyConsoles.Clear();
+        if (previous is not null && !keepDrafts)
+        {
+            // Finish before the next binding can write drafts with this process's name.
+            previous.ForgetAll();
+        }
+        ShowConsoleRecoveryBanners();
+    }
+
+    private async Task LoadRecoveredConsolesAsync(ProjectSession opened, ConsoleRecovery recovery, CancellationToken cancel)
+    {
+        IReadOnlyList<UnsavedConsole> found;
+        try
+        {
+            found = await BackgroundWork.Run(() => recovery.ReadOrphaned(cancel), cancel);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (closing || closed || Session != opened || !ReferenceEquals(consoleRecovery, recovery) || cancel.IsCancellationRequested)
+        {
+            return;
+        }
+        recoveredConsoles = found;
+        ShowConsoleRecoveryBanners();
+    }
+
+    /// <summary>Begins tracking an opened document for crash recovery if it is a DB Deck console of the open folder.</summary>
+    private void TrackConsoleForRecovery(OpenDocument document)
+    {
+        if (consoleRecovery is not { } recovery || !document.HoldsText || !recovery.IsConsole(document.Path) || trackedConsoles.ContainsKey(document))
+        {
+            return;
+        }
+        EventHandler<DocumentChangedEventArgs> onChanged = (_, _) =>
+        {
+            if (!ReferenceEquals(consoleRecovery, recovery) || !documents.ContainsValue(document))
+            {
+                return;
+            }
+            if (!document.IsModified)
+            {
+                dirtyConsoles.Remove(document);
+                IdeErrors.Observe(recovery.ForgetAsync(document.Path));
+            }
+            else
+            {
+                dirtyConsoles.Add(document);
+                consoleRecoveryTimer?.Stop();
+                consoleRecoveryTimer?.Start();
+            }
+            ShowConsoleRecoveryBanners();
+        };
+        EventHandler onSaved = (_, _) =>
+        {
+            if (!ReferenceEquals(consoleRecovery, recovery))
+            {
+                return;
+            }
+            dirtyConsoles.Remove(document);
+            IdeErrors.Observe(recovery.ForgetAsync(document.Path));
+            ShowConsoleRecoveryBanners();
+        };
+        trackedConsoles[document] = (onChanged, onSaved);
+        document.Text.Changed += onChanged;
+        document.Saved += onSaved;
+        ShowConsoleRecoveryBanners();
+    }
+
+    /// <summary>Detaches crash-recovery event handlers when a document is closed.</summary>
+    private void UntrackConsoleForRecovery(OpenDocument document)
+    {
+        if (trackedConsoles.Remove(document, out (EventHandler<DocumentChangedEventArgs> Changed, EventHandler Saved) handlers))
+        {
+            document.Text.Changed -= handlers.Changed;
+            document.Saved -= handlers.Saved;
+        }
+        dirtyConsoles.Remove(document);
+        ShowConsoleRecoveryBanners();
+    }
+
+    /// <summary>Flushes any pending unsaved DB Deck console edits through the serialized recovery queue and awaits completion.</summary>
+    public async Task FlushConsoleRecoveryAsync()
+    {
+        if (consoleRecovery is not { } recovery)
+        {
+            return;
+        }
+        consoleRecoveryTimer?.Stop();
+        List<Task> queued = [];
+        foreach (OpenDocument doc in dirtyConsoles.ToList())
+        {
+            if (documents.ContainsValue(doc) && doc.IsModified)
+            {
+                queued.Add(recovery.KeepAsync(doc.Path, doc.Text.Snapshot.ToString(), doc.File.Text));
+            }
+        }
+        dirtyConsoles.Clear();
+        if (queued.Count > 0)
+        {
+            await Task.WhenAll(queued);
+        }
+        await recovery.DrainAsync();
+    }
+
+    /// <summary>Synchronous flush of modified DB Deck consoles on system shutdown / SIGTERM (<see cref="SaveForShutdown"/>),
+    /// keeping the console file on disk untouched when it cannot be saved directly.</summary>
+    private bool KeepUnsavedConsolesAtShutdown(OpenDocument document)
+    {
+        if (consoleRecovery is not { } recovery || !recovery.IsConsole(document.Path))
+        {
+            return false;
+        }
+        return recovery.Keep(document.Path, document.Text.Snapshot.ToString(), document.File.Text);
+    }
+
+    /// <summary>Clears any recovery draft when a console tab closes cleanly without unsaved changes (or after Don't Save).</summary>
+    private void ForgetConsoleRecovery(OpenDocument document)
+    {
+        UntrackConsoleForRecovery(document);
+        if (!closedForShutdown && consoleRecovery is { } recovery && recovery.IsConsole(document.Path))
+        {
+            IdeErrors.Observe(recovery.ForgetAsync(document.Path));
+        }
+        ShowConsoleRecoveryBanners();
+    }
+
+    private UnsavedConsole? UnshownRecoveredConsole =>
+        recoveredConsoles.FirstOrDefault(r => !documents.Values.Any(d => PathNames.Same(d.Path, r.Path) && HasTab(d)));
+
+    private UnsavedConsole? RecoveredFor(EditorGroup group) =>
+        group.Tabs.Active is { HoldsText: true } doc
+            ? recoveredConsoles.FirstOrDefault(r => PathNames.Same(r.Path, doc.Path))
+            : null;
+
+    private void ShowConsoleRecoveryBanners()
+    {
+        foreach (EditorGroup group in splits.Groups)
+        {
+            UnsavedConsole? draft = RecoveredFor(group);
+            group.RecoveryBanner.Say(draft is null ? null
+                : draft.AsTyped ? $"Text typed here at {Moments.Words(draft.Time).Shown} was not saved"
+                : $"Text typed here at {Moments.Words(draft.Time).Shown} was not saved (the file changed on disk since)");
+            if (draft is not null && group.Tabs.Active is { } doc)
+            {
+                Button? putBack = group.RecoveryBanner.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "PutUnsavedBackLink");
+                if (putBack is not null)
+                {
+                    putBack.IsVisible = draft.AsTyped && !doc.IsModified && !doc.Document.IsReadOnly;
+                }
+            }
+        }
+        UnsavedConsoleBanner.Say(UnshownRecoveredConsole is { } unshown
+            ? $"Text typed in {Path.GetFileName(unshown.Path)} at {Moments.Words(unshown.Time).Shown} was not saved"
+            : null);
+    }
+
+    private void OpenRecoveredConsole(UnsavedConsole? draft)
+    {
+        if (draft is null)
+        {
+            return;
+        }
+        if (OpenSqlFile(draft.Path) is { } failed)
+        {
+            Refuse(failed);
+            return;
+        }
+        FollowConsole(splits.Active);
+    }
+
+    private void PutRecoveredConsoleBack(EditorGroup group, UnsavedConsole? draft)
+    {
+        if (draft is null || !draft.AsTyped || consoleRecovery is not { } recovery || group.Tabs.Active is not { HoldsText: true } doc
+            || !PathNames.Same(doc.Path, draft.Path) || doc.IsModified || doc.Document.IsReadOnly)
+        {
+            return;
+        }
+        TextSnapshot now = doc.Text.Snapshot;
+        group.Editor.ApplyEdits([new TextEdit(0, now.Length, draft.Text)], SelectionSet.Single(new Selection(draft.Text.Length, draft.Text.Length)));
+        IdeErrors.Observe(recovery.DismissAsync(draft));
+        recoveredConsoles = [.. recoveredConsoles.Where(r => r != draft)];
+        dirtyConsoles.Add(doc);
+        IdeErrors.Observe(FlushConsoleRecoveryAsync());
+        ShowConsoleRecoveryBanners();
+        group.Editor.Focus();
+    }
+
+    private void CompareRecoveredConsole(UnsavedConsole? draft)
+    {
+        if (draft is null)
+        {
+            return;
+        }
+        IdeErrors.Observe(CompareRecoveredConsoleAsync(draft));
+    }
+
+    private async Task CompareRecoveredConsoleAsync(UnsavedConsole draft)
+    {
+        ProjectSession? opened = Session;
+        ConsoleRecovery? recovery = consoleRecovery;
+        CancellationToken cancel = consoleRecoveryCts?.Token ?? CancellationToken.None;
+        string full = Path.GetFullPath(draft.Path);
+        string? current;
+        try
+        {
+            if (documents.TryGetValue(full, out OpenDocument? existing))
+            {
+                current = existing.Text.Snapshot.Length > FileText.KeptLimit ? null : existing.Text.Snapshot.ToString();
+            }
+            else
+            {
+                current = await BackgroundWork.Run(() =>
+                {
+                    FileInfo info = new(draft.Path);
+                    if (!info.Exists)
+                    {
+                        return string.Empty;
+                    }
+                    if (info.Length > FileText.KeptLimit)
+                    {
+                        return null;
+                    }
+                    return FileText.Load(draft.Path)?.Text ?? string.Empty;
+                }, cancel);
+            }
+            if (closing || closed || Session != opened || recovery != consoleRecovery || cancel.IsCancellationRequested)
+            {
+                return;
+            }
+            if (current is null)
+            {
+                Refuse($"{Path.GetFileName(draft.Path)} is too large to compare");
+                return;
+            }
+            Passenger.Vcs.FileDiff diff = await BackgroundWork.Run(() => Passenger.Vcs.FileDiff.Compare(draft.Text, TextSnapshot.From(current)), cancel);
+            if (closing || closed || Session != opened || !ReferenceEquals(consoleRecovery, recovery) || cancel.IsCancellationRequested)
+            {
+                return;
+            }
+            OpenDocument? open = documents.GetValueOrDefault(full);
+            TextDocument mine = open?.Document ?? new TextDocument(current) { IsReadOnly = true };
+            ShowLocalDiff(draft.Path, open, mine, diff, $"Unsaved ({Moments.Words(draft.Time).Shown})");
+        }
+        catch (OperationCanceledException)
+        {
+            // Workspace closed or switched while preparing the diff.
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (!closing && !closed && Session == opened && recovery == consoleRecovery)
+            {
+                Refuse($"Could not compare {Path.GetFileName(draft.Path)}. {error.Message}");
+            }
+        }
+    }
+
+    private void DismissRecoveredConsole(UnsavedConsole? draft)
+    {
+        if (draft is null || consoleRecovery is not { } recovery)
+        {
+            return;
+        }
+        IdeErrors.Observe(recovery.DismissAsync(draft));
+        recoveredConsoles = [.. recoveredConsoles.Where(r => r != draft)];
+        ShowConsoleRecoveryBanners();
+        FocusEditor();
     }
 
     private void LetGoOfDatabaseState()
