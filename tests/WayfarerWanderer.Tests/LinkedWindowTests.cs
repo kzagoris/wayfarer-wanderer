@@ -116,7 +116,9 @@ public sealed partial class LinkedWindowTests : IDisposable
         }
         Write("settings.gradle", "include 'core'\n");
         Write("gradlew.bat", "@echo ran^|%CD%^|%*>> \"%~dp0ran.txt\"\r\n");
-        Write("gradlew", "#!/bin/sh\necho \"ran|$PWD|$*\" >> \"$(dirname \"$0\")/ran.txt\"\n");
+        // A Unix wrapper gets the JDK table before the task. Strip that one argument before logging the task.
+        Write("gradlew", $"#!/bin/sh\ncase \"$1\" in {BuildJdks.GradleArgument("*")}) shift;; esac\n" +
+            "echo \"ran|$PWD|$*\" >> \"$(dirname \"$0\")/ran.txt\"\n");
         TestFolders.MakeExecutable(In(folder, "gradlew"));
         foreach (string type in new[] { "Main", "Only" + name })
             Write($"core/src/main/java/example/{type}.java", $"package example;\n\npublic class {type} {{\n    public static void main(String[] args) {{\n    }}\n}}\n");

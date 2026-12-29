@@ -87,7 +87,11 @@ internal sealed class KotlinStandIn
             if (FolderIn(options) is { } folder)
             {
                 using JsonDocument file = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(folder, "workspace.json"), cancel));
-                has = string.Join(',', file.RootElement.GetProperty("libraries").EnumerateArray().Select(library => library.GetProperty("name").GetString()!.Split(':')[1]));
+                has = string.Join(',', file.RootElement.GetProperty("libraries").EnumerateArray().Select(library =>
+                {
+                    string name = library.GetProperty("name").GetString()!;
+                    return name.Split(':', 3) is [_, var artifact, ..] ? artifact : name;
+                }));
                 Read?.Invoke(has);
             }
             bool isRefused = has != "own" && Refuses(has);
