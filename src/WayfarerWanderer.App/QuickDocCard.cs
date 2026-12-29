@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Passenger.Editor;
@@ -27,7 +28,8 @@ namespace WayfarerWanderer.App;
 /// its checker's code, above the documentation (or alone where there is none), as IntelliJ IDEA's and VS Code's hovers show
 /// them, and once the language server says how to fix them, the first fix under them and More actions… for the rest.
 /// Interactive on hover so the pointer can enter to scroll, select text or click links; sticky when opened via Quick
-/// Documentation (<c>Ctrl+Q</c>) until Escape or a click outside.</summary>
+/// Documentation (<c>Ctrl+Q</c>) until Escape or a click outside. Beside a completion list it documents the suggestion chosen
+/// there: it stands and goes with the list, has no footer and never takes the keys.</summary>
 public sealed class QuickDocCard
 {
     private const double MinCardWidth = 260;
@@ -47,6 +49,9 @@ public sealed class QuickDocCard
     private static Cursor? handCursor;
 
     private readonly CodeEditor editor;
+
+    /// <summary>The completion list the card stands beside; null for a card at a line of the code.</summary>
+    private readonly CompletionPopup? list;
     private readonly Border frame;
     private readonly DockPanel layout = new();
     private readonly ScrollViewer scroller;
@@ -74,9 +79,10 @@ public sealed class QuickDocCard
 
     private const string FixesRowName = "fixes";
 
-    public QuickDocCard(CodeEditor editor)
+    public QuickDocCard(CodeEditor editor, CompletionPopup? list = null)
     {
         this.editor = editor;
+        this.list = list;
         scroller = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -102,12 +108,17 @@ public sealed class QuickDocCard
             MaxWidth = PopupFrame.Medium,
             Padding = new Thickness(0),
             Child = layout,
-            Focusable = true,
+            Focusable = list is null,
             IsHitTestVisible = true,
             IsVisible = false,
             ClipToBounds = false,
         };
-        AutomationProperties.SetName(frame, "Quick Documentation");
+        AutomationProperties.SetName(frame, list is null ? "Quick Documentation" : "Documentation");
+        if (list is not null)
+        {
+            // The keys stay with the editor, whose typing narrows the list, also as the card's words are clicked.
+            frame.Styles.Add(new Style(x => x.Is<InputElement>()) { Setters = { new Setter(InputElement.FocusableProperty, false) } });
+        }
         // Placed again as its size changes after it shows (its fixes or links landing), so it stays inside the editor.
         frame.SizeChanged += (_, e) => FollowSize(e.NewSize);
 
@@ -239,7 +250,7 @@ public sealed class QuickDocCard
             problemsList = BuildProblems(problems, problemsNote);
             content.Children.Insert(0, problemsList);
         }
-        if (!doc.IsEmpty)
+        if (!doc.IsEmpty && list is null)
         {
             BuildFooter(doc, footer, canGoToDeclaration);
         }
@@ -255,7 +266,10 @@ public sealed class QuickDocCard
             (frame.Parent as Panel)?.Children.Remove(frame);
             layer.Children.Add(frame);
         }
-        Watch();
+        if (list is null)
+        {
+            Watch();
+        }
         scroller.Offset = default;
         frame.IsVisible = true;
         placedAt = (below, lineTop);
@@ -265,11 +279,95 @@ public sealed class QuickDocCard
         }
     }
 
+    /// <summary>Shows a suggestion's documentation beside the list it is chosen in.</summary>
+    internal void ShowBesideList(QuickDoc doc) => Show(doc, default, 0);
+
+    /// <summary>The list moved or took another size: the card is placed beside it again, also one that had no room there.</summary>
+    internal void Follow()
+    {
+        if (current is not null && !Place())
+        {
+            Close();
+        }
+    }
+
+    /// <summary>Puts the card beside the list, their tops level, on the list's side of its line, so it covers neither the
+    /// line nor what stands on the line's other side (Parameter Info): right of it where it fits, else on the side with more
+    /// room, narrowed; past the list's end where neither side has room for its least width. Taller than its room, its words
+    /// scroll. With no room anywhere it waits unseen.</summary>
+    private bool PlaceBeside(CompletionPopup popup)
+    {
+        if (popup.Standing is not var (at, lineTop, lineBottom) || OverlayLayer.GetOverlayLayer(editor) is not { } layer)
+        {
+            return false;
+        }
+        Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
+        double scale = InterfaceScale.Overlaid(frame);
+        (double editorTop, double editorBottom) = EditorRows(layer, room);
+        bool under = at.Y >= lineTop;
+        double top = under ? lineBottom : editorTop, bottom = under ? editorBottom : lineTop;
+        double toRight = room.Width - Gaps.Normal - (at.Right + Gaps.Tight), toLeft = at.X - Gaps.Tight - Gaps.Normal;
+
+        double width = Hold(PopupFrame.Medium, double.PositiveInfinity).Width * scale;
+        bool right = width <= toRight || (width > toLeft && toRight >= toLeft);
+        double side = right ? toRight : toLeft;
+        Point place;
+        Size size;
+        if (side >= MinCardWidth * scale)
+        {
+            size = Hold(side / scale, (bottom - top) / scale) * scale;
+            place = new Point(right ? at.Right + Gaps.Tight : at.X - Gaps.Tight - size.Width, Math.Max(top, Math.Min(at.Y, bottom - size.Height)));
+        }
+        else
+        {
+            (top, bottom) = under ? (at.Bottom + Gaps.Tight, bottom) : (top, at.Y - Gaps.Tight);
+            size = Hold((room.Width - (Gaps.Normal * 2)) / scale, (bottom - top) / scale) * scale;
+            place = new Point(Math.Max(Gaps.Normal, Math.Min(at.X, room.Width - size.Width - Gaps.Normal)), under ? top : bottom - size.Height);
+        }
+        frame.IsVisible = size.Height <= bottom - top + 0.5;
+        Canvas.SetLeft(frame, place.X);
+        Canvas.SetTop(frame, place.Y);
+        placedSize = frame.DesiredSize;
+        return true;
+    }
+
+    /// <summary>The card's size held to a width and a height, its words scrolling where they are taller, though never in
+    /// fewer than three lines.</summary>
+    private Size Hold(double width, double height)
+    {
+        // Hidden, it would measure as nothing.
+        frame.IsVisible = true;
+        frame.MaxWidth = Math.Min(width, PopupFrame.Medium);
+        Size size = Measured(tallest);
+        return size.Height <= height ? size : Measured(Math.Max(3 * DocLineHeight, scroller.DesiredSize.Height - (size.Height - height)));
+
+        Size Measured(double words)
+        {
+            scroller.MaxHeight = words;
+            // Measured from the words up, since a measure of the frame alone keeps the size it had.
+            scroller.InvalidateMeasure();
+            layout.InvalidateMeasure();
+            frame.InvalidateMeasure();
+            frame.Measure(Size.Infinity);
+            return frame.DesiredSize;
+        }
+    }
+
+    /// <summary>The top and foot of the editor's own rows in the overlay, which bound its cards, not the window's: a short
+    /// editor's card stays clear of the tool window under it.</summary>
+    private (double Top, double Bottom) EditorRows(OverlayLayer layer, Size room) =>
+        (Math.Max(0, editor.TranslatePoint(default, layer)?.Y ?? 0),
+            Math.Min(room.Height, editor.TranslatePoint(new Point(0, editor.Bounds.Height), layer)?.Y ?? room.Height));
+
     /// <summary>Puts the open card under where it was asked to go, or above the line when it does not fit below and there
     /// is more room above, inside the editor: a card taller than the side it goes to is held to that room, its words
     /// scrolling (a short editor over a tool window, long documentation); whether it could.</summary>
     private bool Place()
     {
+        if (list is not null)
+        {
+            return PlaceBeside(list);
+        }
         (Point below, double lineTop) = placedAt;
         if (OverlayLayer.GetOverlayLayer(editor) is not { } layer
             || editor.TranslatePoint(below, layer) is not { } place
@@ -283,9 +381,7 @@ public sealed class QuickDocCard
         frame.Measure(new Size(frame.MaxWidth, Math.Max(120, (room.Height / scale) - Gaps.Group)));
         Size size = frame.DesiredSize * scale;
         double left = Math.Max(Gaps.Normal, Math.Min(place.X, room.Width - size.Width - Gaps.Normal));
-        // The editor's own rows bound it, not the window's: a short editor's card stays clear of the tool window under it.
-        double editorTop = Math.Max(0, editor.TranslatePoint(default, layer)?.Y ?? 0);
-        double editorBottom = Math.Min(room.Height, editor.TranslatePoint(new Point(0, editor.Bounds.Height), layer)?.Y ?? room.Height);
+        (double editorTop, double editorBottom) = EditorRows(layer, room);
         double belowRoom = editorBottom - place.Y - Gaps.Tight;
         double aboveRoom = top.Y - editorTop - Gaps.Tight;
         bool under = size.Height <= belowRoom || belowRoom >= aboveRoom;
@@ -594,7 +690,7 @@ public sealed class QuickDocCard
     /// <summary>Schedules closing the card after <paramref name="delay"/> unless it is sticky, hovered, or focused.</summary>
     public void ScheduleClose(TimeSpan delay)
     {
-        if (!IsOpen || IsSticky)
+        if (!IsOpen || IsSticky || list is not null)
         {
             return;
         }

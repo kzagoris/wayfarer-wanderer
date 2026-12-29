@@ -256,7 +256,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         capabilities = new { workspace = new { configuration = true, workspaceFolders = true, applyEdit = true,
                 workspaceEdit = new { documentChanges = true, resourceOperations = new[] { "create", "rename", "delete" } },
                 inlayHint = new { refreshSupport = true } },
-            textDocument = new { completion = new { completionItem = new { snippetSupport = true } },
+            textDocument = new { // JDT LS documents a suggestion only for a client that says documentation may wait to be resolved. Nothing
+                // else may: an item is put in as it was listed, without waiting for the server.
+                completion = new { completionItem = new { snippetSupport = true, documentationFormat = new[] { "markdown", "plaintext" },
+                    resolveSupport = new { properties = new[] { "documentation" } } } },
                 publishDiagnostics = new { relatedInformation = true, versionSupport = true },
                 hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                 documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
