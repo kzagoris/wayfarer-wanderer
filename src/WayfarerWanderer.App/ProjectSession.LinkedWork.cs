@@ -14,6 +14,16 @@ public sealed partial class ProjectSession
     /// <summary>What a close waits for, by its operation: all that began while builds are linked, from before it knows its build; none of a folder with no links.</summary>
     private readonly ConcurrentDictionary<CancellationTokenSource, TaskCompletionSource> atWork = new();
 
+    /// <summary>Cancellation signals the wrapper before its build releases the operation slot.
+    /// Rerun must wait for that specific operation, without waiting on a replacement.</summary>
+    internal async Task<bool> CancelForRerunAsync()
+    {
+        Task? ending = operation is { } current && atWork.TryGetValue(current, out var work) ? work.Task : null;
+        await CancelAsync();
+        if (ending is not null && !ending.IsCompleted && !await EndsAsync(ending, BuildStopLimit)) return false;
+        return !IsRunning;
+    }
+
     /// <summary>An operation, or a question to a build, begins. One that begins as the folder closes is cancelled already, and starts nothing.</summary>
     private void Begun(CancellationTokenSource running)
     {

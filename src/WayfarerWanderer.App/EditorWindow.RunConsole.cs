@@ -180,6 +180,24 @@ public sealed partial class EditorWindow
                 if (rerunWaits == mine) rerunWaits = null;
             }
         }
+        else if (session.IsRunning && task is not null)
+        {
+            object mine = rerunWaits = new();
+            try
+            {
+                bool stopped = await session.CancelForRerunAsync();
+                if (Session != session || rerunWaits != mine || closing || closed) return;
+                if (!stopped)
+                {
+                    StatusText = "A workspace command is still running. The Gradle task was not restarted.";
+                    return;
+                }
+            }
+            finally
+            {
+                if (rerunWaits == mine) rerunWaits = null;
+            }
+        }
         else if (session.IsRunning) await session.CancelAsync();
         if (Session != session) return;
         if (session.IsProfiledWorkRunning)

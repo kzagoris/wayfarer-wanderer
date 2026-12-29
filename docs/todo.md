@@ -197,6 +197,7 @@ On 2026-12-29 these also failed in a parallel run and passed on the same code in
 - Font discovery outlived window teardown in the settings tests in `EditorSettingsTests`, `WelcomeTests`, `AgentConnectTests` and `Passenger054PortTests`.
 - `KotlinCutoverTests` (older model actions, another route, failed start), `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands` and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` saw an unexpected publication or cancellation state.
 - `LinkedBuildsStateTests` (link cancellation and reload), `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder`, `LinkedWorkTests.ABuildThatWaitedForAStoppedImportBeginsNoOther` and `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords` disagreed with the observed order of events or missed the host's last output.
+- A second parallel run also saw font discovery outlive settings tests in `AccessibilityTests`, `WindowFeaturesTests` and `RegionsAndRelatedTests`. `RepeatedWorkTests.APreviewerIsBehindByItsModelOrItsClasses`, `LinkedListTests.AnEntryThatChangedIsAnotherLink` and the standalone SIGTERM check in `McpPhase5Tests` failed once and passed in the unchanged rerun.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
