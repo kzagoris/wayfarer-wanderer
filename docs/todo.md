@@ -686,12 +686,22 @@ Left to do, roughly in order of use:
 
 ## Step 7d: what it left out (2026-12-12)
 
-- **Run Another Copy, Debug Another Copy and Stop All** (`RunAnotherCopy`, `DebugAnotherCopy`, `StopAll`) are
-  not registered. The Run window holds one console and `ProjectSession` one program at a time, so a second
-  copy running beside the first, and stopping every copy at once, have nothing to mean yet. They stay out
-  until the Run window takes several runs at once.
 - **Next and Previous Region tell no screen reader which region was entered.** Upstream announces it; Wayfarer
   has no announcer yet, so the keys move silently, as they did before the actions existed.
+
+## Concurrent runs: what a copy cannot do (2026-12-29)
+
+Run Another Copy and Debug Another Copy start a further copy beside the programs running (`ProjectSession.Runs.cs`), 16 at
+most; Stop All ends them all. The workspace's one operation is still the ordinary Run, Debug, build and test's alone.
+
+- **A copy cannot be started where two would be one another's trouble**, and the action says so: the build's own task
+  (`bootRun`, a Gradle task configuration), a module Hot Reload holds, and VM options with a debug port of their own.
+  Giving each copy a port, or a daemon, of its own would let them in.
+- **An ordinary Run, a build, tests, profiling and attaching to a program are refused while any program runs**, a copy
+  included: each may rewrite the classes the programs run on, or needs the main debugger. A copy's Rerun starts it again
+  on the classes there are.
+- **A copy starts on the build already made** when a program of the same configuration runs, so an edit since is not in it.
+- **The profiler and the inspectors look at one program**, the one selected in the Run or Debug window.
 
 ## Saving and closing: unsaved changes still discarded or overwritten without asking (2026-12-12)
 
