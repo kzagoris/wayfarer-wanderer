@@ -357,6 +357,10 @@ public sealed partial class EditorWindow
             edit.AddRange([new Separator(), Item(E.Delete), Item(A.Rename)]);
         }
         items.Add(Sub("Edit", [.. edit]));
+        if (node.Path is { } java && (node.Kind == NodeKind.Folder || Language(java) == "java"))
+        {
+            items.Add(Sub("Refactor", [Item(A.Move), .. node.Kind == NodeKind.Folder ? Array.Empty<Control>() : [Item(A.SafeDelete)]]));
+        }
         if (node is { Kind: NodeKind.File, Path: { } sql } && Shell.Database.SqlConsole.Speaks(Shell.Languages.Language.ForPath(sql)))
         {
             items.AddRange([Item(A.DatabaseRunFile), new Separator()]);
@@ -1457,6 +1461,8 @@ public sealed partial class EditorWindow
         CaptureForHistory(source);
         try
         {
+            // A package moved to a new name has no folder yet, and one emptied by a move is gone when that is undone.
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(target))!);
             if (Directory.Exists(source))
             {
                 Directory.Move(source, target);

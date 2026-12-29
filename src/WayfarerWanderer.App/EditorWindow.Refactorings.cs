@@ -445,6 +445,7 @@ public sealed partial class EditorWindow
         int caret = selection.Caret;
         TextRange range = TextRange.FromBounds(Math.Min(selection.Anchor, selection.Caret), Math.Max(selection.Anchor, selection.Caret));
         List<RefactorCandidate> candidates;
+        IReadOnlyList<RefactorChoice> asking;
         try
         {
             JvmAnswerMark mark = await (await LanguageClientAsync(path, semanticLifetime.Token)).MarkAsync(isNewest: true, semanticLifetime.Token);
@@ -457,6 +458,11 @@ public sealed partial class EditorWindow
                 snapshot.GetPosition(range.Start).Line, snapshot.GetPosition(range.Start).Column,
                 snapshot.GetPosition(range.End).Line, snapshot.GetPosition(range.End).Column,
                 ServerDiagnostics(path, snapshot, ProblemsAt(caret)), ["refactor"], semanticLifetime.Token);
+            if (SourcePath != path || !Shows(editor, document) || !ReferenceEquals(document.Snapshot, snapshot))
+            {
+                return;
+            }
+            asking = await DialogRefactoringsAtAsync(path, caret, mark, semanticLifetime.Token);
             if (SourcePath != path || !Shows(editor, document) || !ReferenceEquals(document.Snapshot, snapshot))
             {
                 return;
@@ -476,6 +482,7 @@ public sealed partial class EditorWindow
         }
         choices.AddRange(candidates.Select(c => new RefactorChoice(c.Title, c.Kind,
             () => ApplyRefactorCandidateAsync(c, RefactorKindOf(c.Title, c.Kind), Label, path, document, snapshot))));
+        choices.AddRange(asking);
         if (choices.Count == 0)
         {
             StatusText = "No refactoring is available here";

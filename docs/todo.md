@@ -416,25 +416,26 @@ usages by line, server folding ranges, cards following their size, and the uiux0
 - **Empty consoles' caret line** (CodeEditor.MarksCaretLine): Wayfarer's Build window is a list and its Run/Debug
   consoles are terminals, so no editor stands empty under words for the bar to draw across; the vendored property
   is there for a console editor to take.
-- **Refactoring check lists as one Tab stop**: Wayfarer has no Extract Interface / Push Members Down / Extract
-  Style dialogs; CheckRows.BoxOf and the box's reader name are ported for when it gains any.
+- **Extract Style's check list as one Tab stop**: Wayfarer has no such dialog. Extract Interface's list is one stop
+  (`CheckRows.List`).
 
-## Refactorings JDT LS does not offer Wayfarer in usable form (Item 5, checked 2026-12-12)
+## Java refactorings with a dialog: what they leave out
 
-**Status:** checked against the JDT LS installed here (VS Code redhat.java 1.44.0, JDT LS 1.49.0.202507310253 in
-`~/.vscode/extensions/redhat.java-1.44.0-linux-x64/server`).
+**Status:** Change Signature, Move, Safe Delete, Extract Interface, Pull Members Up and Push Members Down ship. They run
+JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Refactorings.java`), not JDT LS's
+`java/move` and `java/getRefactorEdit`, which leave out the conflicts JDT found. A change that adds a compile error is refused.
 
-- **Change Signature** (`ChangeSignature`, Ctrl+F6 in the keymaps): JDT LS ships it as a VS Code webview dialog
-  (`dist/changeSignature.js` in the extension, driven by an interactive client dialog), not as a
-  `refactor.changeSignature` code action carrying a workspace edit Wayfarer can apply and preview the way Rename's
-  does. No user-facing Change Signature action is registered until Wayfarer has that dialog (parameter reordering,
-  type and name changes, updating callers) and the server's round-trip for it.
-- **Move, Extract Interface, Pull Members Up, Push Members Down, Safe Delete:** likewise dialog-driven commands in
-  JDT LS rather than code actions with a ready edit at the caret, so they stay unregistered (their ids and keymap
-  bindings remain) until Wayfarer gains their dialogs. Safe Delete in particular needs its own dialog (what to do
-  with the usages of the member being deleted) before it can be offered honestly. Refactor This still lists
-  whatever `refactor.*` actions the running server offers at the caret, so anything a future JDT LS offers there
-  is reachable without new actions.
+- **Java files only.** kotlin-lsp has no such requests. Places in Kotlin, FXML, `.form`, service, build and resource files
+  that say a changed name are listed, and have to be ticked as looked at; Wayfarer changes none of them.
+- **Move** goes to packages that exist already in the same source folder, and to classes of the same source set. Instance
+  fields do not move. A class with a `.form` beside it, and a package with Kotlin, `.form` or `.fxml` files in it, are refused.
+- **Push Members Down** goes to every direct subclass, as JDT does it: there is no choice among them.
+- **Pull Members Up** makes no stubs in other subclasses: where one would need the method, the change is refused.
+- **Safe Delete** does not take local variables, parameters (Change Signature removes those) or record components.
+- **Change Signature** does not edit exceptions, annotations or varargs beyond what the type field says, keeps no delegate
+  under the old signature, and does not work on record constructors, enum constructors or annotation members.
+- **Extract Interface** puts the interface in the class's package, in a file of its own.
+- **Not in the agents' `refactor` tool.** The six are the person's, through their dialogs.
 
 ## Cross-file Undo: upstream CommandHistory's remaining fidelity
 

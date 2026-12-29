@@ -125,6 +125,7 @@ public sealed partial class EditorWindow : Window
         AddQuickFixes();
         AddLightBulb();
         AddRefactorings();
+        AddDialogRefactorings();
         AddReformat();
         AddCodeStructure();
         AddTemplates();
