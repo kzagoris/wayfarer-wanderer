@@ -1,9 +1,13 @@
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Editors;
+using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
 
@@ -22,7 +26,8 @@ public sealed partial class EditorWindow
     /// reach is put instead of the file's own step, asked first; nowhere else do they reach past the file.</summary>
     private void HearUndoKeys(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || FirstStart is not null || !Editor.IsKeyboardFocusWithin)
+        bool inEditor = Editor.IsKeyboardFocusWithin;
+        if (e.Handled || FirstStart is not null || (!inEditor && !UndoesOwn(FocusManager?.GetFocusedElement())))
         {
             return;
         }
@@ -31,10 +36,28 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        if (UndoThere(action == Passenger.Editor.EditorActions.Redo))
+        bool redo = action == Passenger.Editor.EditorActions.Redo;
+        if (inEditor ? UndoThere(redo) : UndoOwn(redo))
         {
             e.Handled = true;
         }
+    }
+
+    /// <summary>Whether Undo's keys go to the last command itself where no editor has them: the Commit window's rows, where a
+    /// Rollback is asked for, or nothing, as its dialog leaves it.</summary>
+    private bool UndoesOwn(object? focused) =>
+        focused is null || ReferenceEquals(focused, this) || (focused is Visual at and not TextBox && at.FindAncestorOfType<CommitView>(includeSelf: true) is not null);
+
+    /// <summary>Undo (Redo, given true) of the last command where it puts itself back (a Rollback), with no editor asking:
+    /// whether there was one.</summary>
+    private bool UndoOwn(bool redo)
+    {
+        if (Commands.LatestOwn(redo) is not { } command)
+        {
+            return false;
+        }
+        IdeErrors.Observe(UndoCommandAsync(command, redo, null));
+        return true;
     }
 
     /// <summary>Whether Undo (Redo, given true) in the editor shown reaches the last multi-file command over the
@@ -73,12 +96,12 @@ public sealed partial class EditorWindow
     /// declined, that editor takes its file's own step at once and passes the command over from then on; refused, the
     /// same, so a file's own steps stay its own to take. Tied to the folder it began in: left while the question or
     /// the put runs, the put is rolled back by <see cref="CommandHistory.PutAsync"/> and nothing lands here.</summary>
-    private async Task UndoCommandAsync(CommandHistory.Command command, bool redo, OpenDocument document)
+    private async Task UndoCommandAsync(CommandHistory.Command command, bool redo, OpenDocument? document)
     {
         ProjectSession? session = Session;
         long generation = WorkspaceGeneration;
         string verb = redo ? "Redo" : "Undo";
-        bool left = !CommandHistory.Changed(command, document);
+        bool left = document is not null && !CommandHistory.Changed(command, document);
         if (Commands.Blocked(command, redo, OpenNow) is { } changed)
         {
             StatusText = $"Cannot {(redo ? "redo" : "undo")} {command.Name}: {changed}";
@@ -93,7 +116,7 @@ public sealed partial class EditorWindow
         {
             if (left)
             {
-                CommandHistory.Decline(command, document);
+                CommandHistory.Decline(command, document!);
                 StepOwn(redo);
             }
             return;
@@ -135,11 +158,16 @@ public sealed partial class EditorWindow
         List<string> files =
         [
             .. command.Texts.Select(t => Path.GetFileName(t.Path)),
+            .. command.Own?.Paths.Select(p => Path.GetFileName(p)) ?? [],
             .. command.Moves.Select(m => Path.GetFileName(redo ? m.From : m.To)),
         ];
         string named = files.Count == 0 ? string.Empty
             : files.Count > 3 ? $"{string.Join(", ", files.Take(3))} and {files.Count - 3} more"
             : string.Join(", ", files);
+        if (command.Own is not null)
+        {
+            return redo ? $"Redo {command.Name}? The changes to {named} are rolled back again." : $"Undo {command.Name}? The changes to {named} come back, staged as they were.";
+        }
         return files.Count == 0
             ? $"{(redo ? "Redo" : "Undo")} {command.Name}?"
             : $"{(redo ? "Redo" : "Undo")} {command.Name}? {(redo ? "It" : "They")} changed {named}.";

@@ -225,7 +225,7 @@ public sealed partial class EditorWindow
         {
             return RefusedChange(refused);
         }
-        ConfirmDialog question = new("Discard Changes", string.Join(" ", [asked, .. LostWords(changes)]), "Discard", detail: CommitView.FileList(changes, Vcs.Repository));
+        ConfirmDialog question = new("Discard Changes", string.Join(" ", [asked, .. KeptRollback.LostWords(changes, "Undo brings them back only while nothing else has changed those files.")]), "Discard", detail: CommitView.FileList(changes, Vcs.Repository));
         DiscardQuestion = question;
         bool agreed;
         try
@@ -242,25 +242,6 @@ public sealed partial class EditorWindow
         }
         VcsOutcome rolled = await Vcs.RollbackAsync(changes);
         return rolled.Succeeded ? await ReturnedAsync(await checkout()) : rolled;
-    }
-
-    /// <summary>What a rollback of <paramref name="changes"/> loses, as its question says it: files added to Git stay on disk,
-    /// new files go to the Trash, and the rest cannot be undone.</summary>
-    private static IEnumerable<string> LostWords(IReadOnlyList<FileChange> changes)
-    {
-        bool unversioned = changes.Any(c => c.Kind is ChangeKind.Unversioned);
-        if (changes.Any(c => c.Kind is ChangeKind.Added))
-        {
-            yield return "Files added to Git stay on disk, unversioned.";
-        }
-        if (unversioned)
-        {
-            yield return "Unversioned files are moved to the Trash.";
-        }
-        if (changes.Any(c => c.Kind is not (ChangeKind.Unversioned or ChangeKind.Added)))
-        {
-            yield return unversioned ? "The other changes cannot be undone." : "This cannot be undone.";
-        }
     }
 
     /// <summary>A checkout's outcome, after which a stash made as the branch now checked out was left, as the person asked,

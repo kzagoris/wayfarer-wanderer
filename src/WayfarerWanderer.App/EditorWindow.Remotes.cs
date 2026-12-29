@@ -28,7 +28,7 @@ public sealed partial class EditorWindow
     /// <summary>Manage Remotes…: the Remotes dialog over the window, each change made through it read again as it lands.</summary>
     public RemotesDialog ShowRemotes()
     {
-        RemotesDialog dialog = new(Vcs.RemoteUrlsAsync, EditRemoteAsync, AskRemoveRemoteAsync);
+        RemotesDialog dialog = new(Vcs.RemoteUrlsAsync, editing => ToldAsync(EditRemoteAsync(editing)), remote => ToldAsync(AskRemoveRemoteAsync(remote)));
         remotesDialog = dialog;
         dialog.Closed += (_, _) => remotesDialog = remotesDialog == dialog ? null : remotesDialog;
         dialog.Show(this);
@@ -90,8 +90,8 @@ public sealed partial class EditorWindow
     /// <summary>Push… (where the branch goes as it tracks, or for a branch tracking none, to origin or the first remote) or
     /// Push to… (<paramref name="elsewhere"/>: to another remote than the one tracked): the Push dialog for a local branch,
     /// the one checked out where none is given, what a push there sends read first; then the plan it closes with pushed, a
-    /// force push only once the person agrees.</summary>
-    public async Task ShowPushAsync(BranchInfo? branch, bool elsewhere)
+    /// force push only once the person agrees. Opened again over a push refused, <paramref name="refused"/> says why under it.</summary>
+    public async Task ShowPushAsync(BranchInfo? branch, bool elsewhere, string? refused = null)
     {
         VcsController vcs = Vcs;
         PushStart start;
@@ -105,7 +105,8 @@ public sealed partial class EditorWindow
                 reading?.Tell(false, Refusals.Detached);
                 return;
             }
-            string? tracked = pushed.UpstreamBranch is { } full && full.StartsWith("refs/heads/", StringComparison.Ordinal) ? full["refs/heads/".Length..] : pushed.UpstreamBranch;
+            string? upstream = pushed.UpstreamBranch is { } full ? VcsController.ShortBranch(full) : null;
+            string? tracked = upstream;
             string? toRemote = pushed.UpstreamRemote;
             // Push… opens where git's own push goes, a remote set to take the branch's pushes (pushRemote, pushDefault)
             // before the one it fetches from.
@@ -113,8 +114,16 @@ public sealed partial class EditorWindow
             {
                 (toRemote, tracked) = destination;
             }
-            start = new PushStart(pushed.Name, toRemote, tracked, await vcs.RemotesAsync(), elsewhere);
+            start = new PushStart(pushed.Name, toRemote, tracked, await vcs.RemotesAsync(), elsewhere)
+            {
+                // Update Project brings in what the branch checked out tracks, never where its pushes alone go.
+                IsUpdated = pushed.IsCurrent && toRemote is not null && toRemote == pushed.UpstreamRemote && tracked == upstream,
+            };
             first = start.Remote is { } remote && RefNames.WhyNot(start.RemoteBranch, "branch") is null ? await vcs.PushPreviewAsync(start.Branch, remote, start.RemoteBranch) : null;
+        }
+        if (refused is not null)
+        {
+            StatusText = refused;
         }
         PushDialog dialog = new(start, vcs.PushPreviewAsync, first);
         pushDialog = dialog;
@@ -142,6 +151,15 @@ public sealed partial class EditorWindow
                 ForcePushQuestion = null;
             }
         }
-        await vcs.PushToAsync(plan);
+        if (dialog.UpdatesFirst && (!(await vcs.UpdateAsync()).Succeeded || vcs != Vcs))
+        {
+            return;
+        }
+        VcsOutcome sent = await vcs.PushToAsync(plan);
+        if (sent.UpdateFirst && !vcsClosed && start.IsUpdated && start.UpstreamRemote == plan.Remote && start.UpstreamBranch == plan.RemoteBranch)
+        {
+            // Fetched by now: the dialog again, which lists what is there and offers Update and Push.
+            await ShowPushAsync(branch, elsewhere: false, sent.Message);
+        }
     }
 }

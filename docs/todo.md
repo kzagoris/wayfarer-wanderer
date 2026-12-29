@@ -448,6 +448,18 @@ JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Re
   A package or class reached through a symbolic link is not moved or deleted.
 - **Not in the agents' `refactor` tool.** The six are the person's, through their dialogs.
 
+## Git's safer questions: what was left out (2026-12-29)
+
+- **Undo of a Rollback keeps what it took in memory** (`Shell/Vcs/KeptRollback.cs`): 32 MB of files a rollback, 96 MB in
+  all, gone as the folder or the window closes. Over that, and for a submodule's checkout, the question says it cannot be
+  undone. Undo is whole or not at all: one file changed since refuses it for every file.
+- **Abort Merge does not mention Local History.** Upstream has it read the files first (`LookBeforeAsync`) and says whether
+  it holds each; Wayfarer's Local History has no such look, so the question says that this cannot be undone.
+- **Staging has no Undo here**, so upstream's refusal to stage where the index does not read (`IndexChangedAsync`) has
+  nothing to guard; `VcsController.IndexEntriesAsync` throws where git could not say, for when it comes.
+- **Changes held back from a commit** (upstream's Held Back) do not exist here, nor their guard against a last commit that
+  does not read.
+
 ## Cross-file Undo: upstream CommandHistory's remaining fidelity
 
 **Status:** left out of the v0.5.3 port (2026-12-11); Wayfarer's `Shell/Editors/CommandHistory` records Replace in

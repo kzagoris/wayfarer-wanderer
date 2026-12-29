@@ -81,14 +81,14 @@ public sealed partial class EditorWindow
             if (FileIn(group) is { } document)
             {
                 WorkIn(group);
-                IdeErrors.Observe(ShowChangePopupAsync(document, pressed.Change));
+                ObserveGit(ShowChangePopupAsync(document, pressed.Change));
             }
         };
         group.Blame.Pressed += (_, line) =>
         {
             if (FileIn(group) is { } document)
             {
-                IdeErrors.Observe(ShowBlamedCommitAsync(document, line));
+                ObserveGit(ShowBlamedCommitAsync(document, line));
             }
         };
         group.RunMarks.Pressed += (mark, at) => ShowRunMarkMenu(group.Editor, group.RunMarks, mark, at);
@@ -122,6 +122,7 @@ public sealed partial class EditorWindow
             return null;
         }
         ModeChange? mode = Vcs.Changes.FirstOrDefault(c => PathNames.Same(c.Path, path))?.Mode;
+        await Vcs.KnownHeadAsync(path);
         if (await Vcs.BinaryChangeAsync(path) is { } binary)
         {
             StatusText = mode is null ? binary.Said(Path.GetFileName(path)).Shown : $"{binary.Said(Path.GetFileName(path)).Shown}; {mode.Said.Shown}";
@@ -500,7 +501,7 @@ public sealed partial class EditorWindow
             return;
         }
         view.StageWith(diff => HeldInIndexAsync(path, diff));
-        view.StageRequested += (_, asked) => IdeErrors.Observe(StageChangesAsync(view, path, asked.Changes, asked.Stage));
+        view.StageRequested += (_, asked) => ObserveGit(StageChangesAsync(view, path, asked.Changes, asked.Stage));
         void Follow(object? sender, EventArgs e) => view.RefreshStaged();
         view.AttachedToVisualTree += (_, _) => Vcs.Changed += Follow;
         view.DetachedFromVisualTree += (_, _) => Vcs.Changed -= Follow;
@@ -639,9 +640,9 @@ public sealed partial class EditorWindow
             rollback: () => Then(() =>
             {
                 Editor.GoTo(new TextPosition(Math.Min(change.Line, document.Text.Snapshot.LineCount - 1), 0));
-                IdeErrors.Observe(RollbackLinesAsync());
+                ObserveGit(RollbackLinesAsync());
             }),
-            diff: () => Then(() => IdeErrors.Observe(ShowDiffAsync(document.Path))),
+            diff: () => Then(() => ObserveGit(ShowDiffAsync(document.Path))),
             highlightWordsChanged: on => SettingsKept.Update(now => now with { ChangePopupWords = on }));
         Ask(popup);
         if (hunk is { } compared)
@@ -709,7 +710,7 @@ public sealed partial class EditorWindow
         dialog.Closed += (_, _) =>
         {
             conflictsDialog = null;
-            IdeErrors.Observe(OfferToContinueRebaseAsync());
+            ObserveGit(OfferToContinueRebaseAsync());
         };
         IdeErrors.Observe(dialog.ShowDialog(this));
         return dialog;
@@ -746,7 +747,17 @@ public sealed partial class EditorWindow
             StatusText = unsaved;
             return false;
         }
-        if (await Vcs.MergeTextsAsync(path) is not { } texts)
+        MergeTexts? read;
+        try
+        {
+            read = await Vcs.MergeTextsAsync(path);
+        }
+        catch (GitUnreadException unread)
+        {
+            StatusText = $"A side of {Path.GetFileName(path)} could not be read, so it cannot be merged here: {unread.Message}";
+            return false;
+        }
+        if (read is not { } texts)
         {
             if (Vcs.Repository is not null)
             {

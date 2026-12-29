@@ -113,6 +113,16 @@ public sealed class RemotesDialog : IdeWindow
             empty.IsVisible = rows.Count == 0;
             UpdateButtons();
         }
+        catch (GitUnreadException unread)
+        {
+            if (at == reads)
+            {
+                rows.Clear();
+                empty.Text = $"Git could not read the remotes: {unread.Message}";
+                empty.IsVisible = true;
+                UpdateButtons();
+            }
+        }
         finally
         {
             if (at == reads)

@@ -28,11 +28,11 @@ public sealed partial class EditorWindow
 
     private void AddHistoryActions()
     {
-        Add(A.CompareWithRevision, "Compare with Revision…", c => IdeErrors.Observe(ShowCompareWithRevisionAsync(HistoryTarget(c, fileOnly: true)!)),
+        Add(A.CompareWithRevision, "Compare with Revision…", c => ObserveGit(ShowCompareWithRevisionAsync(HistoryTarget(c, fileOnly: true)!)),
             fileOnly: true, tracked: true, ["Revision", "Commit", "Diff", "Version"]);
-        Add(A.CompareWithBranch, "Compare with Branch or Tag…", c => IdeErrors.Observe(ShowCompareWithBranchAsync(HistoryTarget(c, fileOnly: true)!)),
+        Add(A.CompareWithBranch, "Compare with Branch or Tag…", c => ObserveGit(ShowCompareWithBranchAsync(HistoryTarget(c, fileOnly: true)!)),
             fileOnly: true, tracked: false, ["Branch", "Tag", "Diff", "Version"]);
-        Add(A.ShowHistory, "Show History", c => IdeErrors.Observe(ShowHistoryAsync(HistoryTarget(c, fileOnly: false)!)),
+        Add(A.ShowHistory, "Show History", c => ObserveGit(ShowHistoryAsync(HistoryTarget(c, fileOnly: false)!)),
             fileOnly: false, tracked: true, ["Commits", "File History"]);
         Actions.Registry.Add(new IdeAction(A.ShowHistoryForSelection, "Show History for Selection…", "Git", c =>
         {
@@ -40,7 +40,7 @@ public sealed partial class EditorWindow
             TextSnapshot text = c.Editor.Document.Snapshot;
             Selection chosen = c.Editor.Selections.Primary;
             (int first, int last) = SelectedLines(text, chosen);
-            IdeErrors.Observe(ShowSelectionHistoryAsync(SourcePath!, first, last, text, chosen));
+            ObserveGit(ShowSelectionHistoryAsync(SourcePath!, first, last, text, chosen));
         })
         {
             WhyNot = _ => WhyNotHistory(Editor.IsVisible ? SourcePath : null, explorer: false, fileOnly: true, tracked: true),
@@ -263,7 +263,7 @@ public sealed partial class EditorWindow
         {
             if (chosen is not null)
             {
-                IdeErrors.Observe(CompareWithAsync(path, chosen.Ref.FullName, chosen.Name, path, vcs.Origin(PathNames.Canonical(path))));
+                ObserveGit(CompareWithAsync(path, chosen.Ref.FullName, chosen.Name, path, vcs.Origin(PathNames.Canonical(path))));
             }
         });
         return popup;
@@ -293,7 +293,7 @@ public sealed partial class EditorWindow
         {
             if (chosen is not null)
             {
-                IdeErrors.Observe(CompareWithAsync(path, chosen.Commit.Hash, chosen.Commit.Short, chosen.Changes.FirstOrDefault()?.Path ?? path));
+                ObserveGit(CompareWithAsync(path, chosen.Commit.Hash, chosen.Commit.Short, chosen.Changes.FirstOrDefault()?.Path ?? path));
             }
         });
         return popup;

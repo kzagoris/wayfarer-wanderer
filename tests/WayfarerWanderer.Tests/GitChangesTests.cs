@@ -311,8 +311,8 @@ public sealed class GitChangesTests : IDisposable
         }
     }
 
-    /// <summary>Someone pushed to the remote after it was last fetched: the force push is refused under its lease, and their
-    /// commit stays there.</summary>
+    /// <summary>Someone pushed to the remote after it was last fetched: the force push is refused under its lease, their
+    /// commit stays there, and the dialog opens again with it.</summary>
     [AvaloniaFact]
     public async Task ForcePushIsRefusedWhereSomeonePushedSince()
     {
@@ -338,6 +338,11 @@ public sealed class GitChangesTests : IDisposable
             Assert.True(force.GetLogicalDescendants().OfType<Button>().Single(b => b.IsCancel).IsDefault);
             force.Close(true);
             await forcing;
+            // Fetched by now: the dialog again, with what came since and the way on.
+            await Wait.UntilAsync(() => window.PushWindow is { } again && again != dialog);
+            Assert.Contains("you don't have: update first", window.StatusText);
+            Assert.Contains(window.PushWindow!.Replaces, c => c.Subject == "theirs");
+            window.PushWindow!.Close(null);
             await showing;
             Assert.Equal(theirs, GitIn(remote, "rev-parse", "main").Trim());
         }

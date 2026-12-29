@@ -36,12 +36,12 @@ public sealed partial class EditorWindow
 
     private void AddWorktrees()
     {
-        Actions.Registry.Add(new IdeAction(AppActions.NewWorktree, "New Worktree…", "Git", _ => IdeErrors.Observe(ShowNewWorktreeAsync(null)))
+        Actions.Registry.Add(new IdeAction(AppActions.NewWorktree, "New Worktree…", "Git", _ => ObserveGit(ShowNewWorktreeAsync(null)))
         {
             WhyNot = _ => Session is null ? Refusals.NoFolder : Vcs.WhyNotNewWorktree,
             Words = ["Worktree", "Working tree", "Checkout"],
         });
-        Actions.Registry.Add(new IdeAction(AppActions.Worktrees, "Open Worktree…", "Git", _ => IdeErrors.Observe(ShowWorktreesAsync()))
+        Actions.Registry.Add(new IdeAction(AppActions.Worktrees, "Open Worktree…", "Git", _ => ObserveGit(ShowWorktreesAsync()))
         {
             WhyNot = _ => WhyNotOpenWorktree(),
             Words = ["Worktree", "Working tree"],
@@ -180,7 +180,7 @@ public sealed partial class EditorWindow
         string folder = PathNames.Canonical(worktree);
         if (ShownElsewhere(folder))
         {
-            IdeErrors.Observe(BringWorktreeForwardAsync(folder));
+            ObserveGit(BringWorktreeForwardAsync(folder));
             return;
         }
         // As this window shows or, its folder gone, showed the repository.

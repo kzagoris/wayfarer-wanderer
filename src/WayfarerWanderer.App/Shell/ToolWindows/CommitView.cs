@@ -202,6 +202,10 @@ public sealed class CommitView : DockPanel, IOwnKeys
     private readonly TextBlock signWith;
     private readonly TextBlock unsigned;
 
+    /// <summary>That the commit Amend changes is on a remote's branch already, while it is ticked, and the last look for it.</summary>
+    private readonly TextBlock pushed;
+    private int pushedLooks;
+
     /// <summary>How git's config has commits signed, as last read; whether the person turned Sign over for this commit.</summary>
     private SigningSetup signing = SigningSetup.None;
     private bool signTurned;
@@ -365,6 +369,8 @@ public sealed class CommitView : DockPanel, IOwnKeys
         WrapPanel options = new() { Margin = new Thickness(ListRow.TextStart, Gaps.Tight, ListRow.TextStart, 0), ItemSpacing = Gaps.Group, Children = { amend, signOff, sign, setUp } };
         unsigned = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false, Margin = new Thickness(ListRow.TextStart, Gaps.Hair, ListRow.TextStart, 0) };
         unsigned.Classes.Add(StyleClasses.Error);
+        pushed = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false, Margin = new Thickness(ListRow.TextStart, Gaps.Hair, ListRow.TextStart, 0) };
+        pushed.Classes.Add(StyleClasses.Warning);
         movesFirst = new CheckBox { Content = MovesFirstTitle, IsChecked = true };
         movesSaid = MutedText.Wrapped(string.Empty);
         movesMessage = new TextBox { PlaceholderText = "Message of the moves' commit", [Avalonia.Automation.AutomationProperties.NameProperty] = "Message of the moves' commit" };
@@ -407,7 +413,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
         {
             [DockProperty] = Dock.Bottom,
             BorderThickness = Hairlines.Above,
-            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, unsigned, movesOffer, message, buttons } } },
+            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, pushed, unsigned, movesOffer, message, buttons } } },
         };
         form.Bind(Border.BorderBrushProperty, form.GetResourceObservable(TokenKeys.Divider));
 
@@ -439,6 +445,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
         Children.Add(new Panel { Children = { list, placeholder } });
         // However short the window, three rows of the changes stay in sight: the form scrolls first.
         SizeChanged += (_, e) => form.MaxHeight = Math.Max(0, e.NewSize.Height - top.Bounds.Height - (ListRow.Height * 3));
+        vcs.HistoryChanged += OnHistoryChanged;
         vcs.Changed += OnChanged;
         vcs.BusyChanged += OnBusyChanged;
         vcs.Refreshed += OnSigning;
@@ -456,7 +463,9 @@ public sealed class CommitView : DockPanel, IOwnKeys
         vcs.Refreshed -= OnSigning;
         vcs.SigningChanged -= OnSigning;
         vcs.KeptChanged -= OnKept;
+        vcs.HistoryChanged -= OnHistoryChanged;
         vcs = next;
+        vcs.HistoryChanged += OnHistoryChanged;
         vcs.Changed += OnChanged;
         vcs.BusyChanged += OnBusyChanged;
         vcs.Refreshed += OnSigning;
@@ -466,6 +475,40 @@ public sealed class CommitView : DockPanel, IOwnKeys
         unsigned.IsVisible = false;
         Fill();
         ShowSigning();
+        IdeErrors.Observe(WarnOfPushedAsync());
+    }
+
+    /// <summary>What warns under Amend that the last commit is pushed already; null where nothing does.</summary>
+    public string? AmendsPushed => pushed.IsVisible ? pushed.Text : null;
+
+    /// <summary>A push of the commit just made was refused as the remote has commits the branch lacks, which an update brings in: what it said.</summary>
+    public event EventHandler<string>? PushRefusedAsBehind;
+
+    /// <summary>The last commit moved, or a remote was fetched or pushed to: whether what Amend changes is pushed is looked at again.</summary>
+    private void OnHistoryChanged(object? sender, EventArgs e) => IdeErrors.Observe(WarnOfPushedAsync());
+
+    /// <summary>With Amend ticked, warns of a last commit a remote's branch has, which only a force push changes there: it stops
+    /// nobody, so where git cannot say, nothing is said.</summary>
+    private async Task WarnOfPushedAsync()
+    {
+        int look = ++pushedLooks;
+        string? on = null;
+        if (Amend && vcs.Repository is { } repository)
+        {
+            try
+            {
+                on = await repository.PushedToAsync();
+            }
+            catch (GitUnreadException unread)
+            {
+                IdeErrors.Write($"Whether the last commit is pushed did not read: {unread.Message}");
+            }
+        }
+        if (look == pushedLooks)
+        {
+            pushed.IsVisible = on is not null;
+            pushed.Text = on is null ? null : $"Already on {on}: changing it means a force push";
+        }
     }
 
     private void OnSigning(object? sender, EventArgs e) => ShowSigning();
@@ -562,11 +605,26 @@ public sealed class CommitView : DockPanel, IOwnKeys
     /// is unchecked by then, and unchecked gives back what was typed.</summary>
     private async Task AmendChangedAsync()
     {
+        commit.Content = Amend ? "Amend" : "Commit";
+        commitAndPush.Content = Amend ? "Amend and Push…" : "Commit and Push…";
+        IdeErrors.Observe(WarnOfPushedAsync());
         if (amend.IsChecked == true)
         {
             string? typed = message.Text;
             beforeAmend = typed;
-            if (await vcs.LastMessageAsync() is { } last && (typed ?? string.Empty).Trim().Length == 0 && amend.IsChecked == true && message.Text == typed)
+            string? read;
+            try
+            {
+                read = await vcs.LastMessageAsync();
+            }
+            catch (GitUnreadException unread)
+            {
+                // Not amended with a message the person never saw.
+                vcs.Refuse(unread.Message);
+                amend.IsChecked = false;
+                return;
+            }
+            if (read is { } last && (typed ?? string.Empty).Trim().Length == 0 && amend.IsChecked == true && message.Text == typed)
             {
                 message.Text = last;
             }
@@ -812,6 +870,10 @@ public sealed class CommitView : DockPanel, IOwnKeys
         message.Text = string.Empty;
         signTurned = false;
         ShowSigning();
+        if (made.Push is { UpdateFirst: true } refused)
+        {
+            PushRefusedAsBehind?.Invoke(this, refused.Message);
+        }
         return true;
     }
 
