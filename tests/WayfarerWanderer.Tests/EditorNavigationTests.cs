@@ -199,10 +199,16 @@ public sealed class EditorNavigationTests : IDisposable
             CodeEditor editor = window.Editor;
             int at = editor.Document.Snapshot.GetOffset(new TextPosition(6, 10));
             Avalonia.Point point = editor.TranslatePoint(editor.PointOf(at) + new Avalonia.Vector(2, editor.LineHeight / 2), window)!.Value;
-            window.MouseDown(point, MouseButton.Left);
-            window.MouseUp(point, MouseButton.Left);
-            window.MouseDown(point, MouseButton.Left);
-            window.MouseUp(point, MouseButton.Left);
+            // Headless input pumps layout between presses, which can outlast the system double-click interval.
+            // Deliver the two presses with the click counts the editor receives for a double click.
+            using Pointer mouse = new(Pointer.GetNextFreeId(), PointerType.Mouse, true);
+            for (int click = 1; click <= 2; click++)
+            {
+                editor.RaiseEvent(new PointerPressedEventArgs(editor, mouse, window, point, (ulong)click * 100,
+                    new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, click));
+                editor.RaiseEvent(new PointerReleasedEventArgs(editor, mouse, window, point, (ulong)click * 100 + 1,
+                    new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+            }
             Assert.Equal("count", editor.Document.Snapshot.GetText(editor.Selections.Primary.Range));
 
             await Wait.UntilAsync(() => editor.UsageHighlights.Count == 3);
