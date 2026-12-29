@@ -76,6 +76,7 @@ internal static partial class WebKitGtk
         if (GTimeoutAdd(0, &ZoomNow, asked) == 0)
         {
             GCHandle.FromIntPtr(asked).Free();
+            GObjectUnref(webView);
         }
     }
 

@@ -72,20 +72,36 @@ public sealed class HtmlPreviewTests : IDisposable
             await Wait.UntilAsync(() => preview.Landed == 2);
             Assert.Contains(view.Scripts, script => script.EndsWith("(0, 500);", StringComparison.Ordinal));
 
+            // Grown too long it is drawn, and shown again once it is not.
+            int most = HtmlPreview.MostText;
+            HtmlPreview.MostText = text.Snapshot.Length;
+            try
+            {
+                text.Edit([new TextEdit(0, 0, " ")], SelectionSet.Single(0), SelectionSet.Single(0));
+                await Wait.UntilAsync(() => view.Disposed && preview.Blocks.Any());
+                Assert.Equal("The page is too long for the web view", preview.Why);
+                text.Edit([new TextEdit(0, 1, "")], SelectionSet.Single(0), SelectionSet.Single(0));
+                view = await ShownAsync(preview, 2);
+            }
+            finally
+            {
+                HtmlPreview.MostText = most;
+            }
+
             // Trust taken back takes the page and its scripts away at once; given again, another view shows it.
             Uri served = preview.Address!;
             WorkspaceTrust.TakeBack(root);
             await Wait.UntilAsync(() => view.Disposed && !preview.Shows && preview.Blocks.Any());
             Assert.Equal(Refusals.Untrusted, preview.Why);
             await LetGoAsync(served);
-            Assert.Single(views.Made);
+            Assert.Equal(2, views.Made.Count);
             WorkspaceTrust.Trust(root);
-            await Wait.UntilAsync(() => views.Made.Count == 2 && preview.Shows && preview.Address is not null);
+            await Wait.UntilAsync(() => views.Made.Count == 3 && preview.Shows && preview.Address is not null);
 
             served = preview.Address!;
             preview.Follow(null, null, null);
             Assert.False(preview.Shows);
-            Assert.True(views.Made[1].Disposed);
+            Assert.True(views.Made[2].Disposed);
             await LetGoAsync(served);
         }
         finally
@@ -139,6 +155,7 @@ public sealed class HtmlPreviewTests : IDisposable
     [InlineData("making", "The page could not be given to the system's web view: no display")]
     [InlineData("going", "The page could not be given to the system's web view: no such view")]
     [InlineData("starting", "The system's web view did not start")]
+    [InlineData("loading", "The system's web view did not load the page")]
     [InlineData("never asking", "The system's web view did not load the page")]
     [InlineData("leaving for good", "The page kept going elsewhere by itself")]
     public async Task AWebViewMissingOrFailingLeavesThePageDrawnSayingWhy(string how, string why)
@@ -147,16 +164,22 @@ public sealed class HtmlPreviewTests : IDisposable
         views.None = how == "missing" ? why : null;
         views.MakingFails = how == "making" ? "no display" : null;
         views.GoingFails = how == "going" ? "no such view" : null;
-        if (how == "never asking")
+        if (how is "never asking" or "loading")
         {
-            HtmlPreview.AskingLimit = TimeSpan.FromMilliseconds(50);
+            HtmlPreview.AskingLimit = TimeSpan.FromSeconds(how == "loading" ? 2 : 0.05);
         }
         (Window window, HtmlPreview preview, TextDocument text) = Open();
         try
         {
-            if (how is "starting" or "leaving for good")
+            if (how is "starting" or "leaving for good" or "loading")
             {
                 View view = await ShownAsync(preview);
+                if (how == "loading")
+                {
+                    // Given to it, and lost on its way.
+                    await http.GetStringAsync(preview.Address, TestContext.Current.CancellationToken);
+                    view.Miss();
+                }
                 if (how == "starting")
                 {
                     view.Fail(why);
@@ -292,9 +315,9 @@ public sealed class HtmlPreviewTests : IDisposable
         return (window, preview, text);
     }
 
-    private async Task<View> ShownAsync(HtmlPreview preview)
+    private async Task<View> ShownAsync(HtmlPreview preview, int made = 1)
     {
-        await Wait.UntilAsync(() => preview.Shows && views.Made[^1].Went.Count > 0);
+        await Wait.UntilAsync(() => preview.Shows && views.Made.Count >= made && views.Made[^1].Went.Count > 0);
         return views.Made[^1];
     }
 
@@ -349,6 +372,8 @@ public sealed class HtmlPreviewTests : IDisposable
 
         public event EventHandler? Landed;
 
+        public event EventHandler? Missed;
+
         public event EventHandler<string>? Failed;
 
         public List<Uri> Went { get; } = [];
@@ -360,6 +385,8 @@ public sealed class HtmlPreviewTests : IDisposable
         public bool Disposed { get; private set; }
 
         public void Land() => Landed?.Invoke(this, EventArgs.Empty);
+
+        public void Miss() => Missed?.Invoke(this, EventArgs.Empty);
 
         public void Fail(string why) => Failed?.Invoke(this, why);
 

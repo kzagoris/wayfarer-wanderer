@@ -4,6 +4,7 @@
 // is the server's with a secret of the page's own, what is served is the open folder's rather than the page's folder's, and
 // .gitignore is asked of git as a file is asked for, by the work tree holding it. English literals.
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Passenger.Core;
@@ -26,9 +27,15 @@ public sealed class ServedPage
     private readonly Uri server;
     private readonly string secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
 
-    /// <summary>What .gitignore leaves out by the work tree asked, each asked of git once for this page; null where git
-    /// could not say.</summary>
-    private readonly ConcurrentDictionary<string, Lazy<Task<IReadOnlyList<string>?>>> leftOut = new(PathNames.Comparer);
+    /// <summary>How long what git said is taken for so: a page's files are asked for together, and one made later may be
+    /// ignored too.</summary>
+    private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(2);
+
+    /// <summary>What .gitignore leaves out by the work tree asked, each asked of git once for the files a page asks for
+    /// together; null where git could not say.</summary>
+    private readonly ConcurrentDictionary<string, (long Asked, Lazy<Task<IReadOnlyList<string>?>> Said)> leftOut = new(PathNames.Comparer);
+
+    private readonly CancellationTokenSource ended = new();
 
     /// <summary>The page of the file at <paramref name="path"/>, its text <paramref name="html"/>, on
     /// <paramref name="server"/> (its scheme, host and port), with the files of <paramref name="root"/>, the open folder.
@@ -48,6 +55,9 @@ public sealed class ServedPage
 
     /// <summary>Whether the web view has asked for the page and been given it.</summary>
     public bool Given { get; private set; }
+
+    /// <summary>Ends what the page still waits for, its gits with it: another page is given, or none.</summary>
+    public void End() => ended.Cancel();
 
     /// <summary>A file the page asked for and was refused, with why; raised as the request is answered, on the server's
     /// thread.</summary>
@@ -126,6 +136,11 @@ public sealed class ServedPage
             Refused?.Invoke(this, $"{(Inside(file) ? Slashed(file, folder!) : Uri.UnescapeDataString(address.AbsolutePath)[(secret.Length + 2)..])} {why}");
             return PageAnswer.Forbidden;
         }
+        // Git may have taken a while.
+        if (!WorkspaceTrust.Trusts(page))
+        {
+            return PageAnswer.Forbidden;
+        }
         return File.Exists(file) ? new PageAnswer(200, file, null, TypeOf(file)) : PageAnswer.Missing;
     }
 
@@ -152,7 +167,7 @@ public sealed class ServedPage
         foreach (string tree in WorkspaceTrust.WorkTreeTops(Path.GetDirectoryName(file)!))
         {
             string asked = PathNames.IsUnder(folder, tree) ? folder : tree;
-            IReadOnlyList<string>? without = await leftOut.GetOrAdd(asked, at => new(() => LeftOutUnderAsync(at))).Value.WaitAsync(cancel);
+            IReadOnlyList<string>? without = await leftOut.AddOrUpdate(asked, Ask, (at, had) => Stopwatch.GetElapsedTime(had.Asked) < Fresh ? had : Ask(at)).Said.Value.WaitAsync(cancel);
             if (without is null)
             {
                 return "as git could not say what .gitignore leaves out";
@@ -163,18 +178,20 @@ public sealed class ServedPage
             }
         }
         return null;
+
+        (long, Lazy<Task<IReadOnlyList<string>?>>) Ask(string at) => (Stopwatch.GetTimestamp(), new(() => LeftOutUnderAsync(at, ended.Token)));
     }
 
     /// <summary>What .gitignore leaves out below a folder of a work tree, as its repository's git says; null where git is not
     /// there or could not say, so nothing of it is served.</summary>
-    private static async Task<IReadOnlyList<string>?> LeftOutUnderAsync(string folder)
+    private static async Task<IReadOnlyList<string>?> LeftOutUnderAsync(string folder, CancellationToken ended)
     {
         try
         {
-            GitLookup found = await Git.OpenAsync(folder);
+            GitLookup found = await Git.OpenAsync(folder, ended);
             if (found.Tree is { } git)
             {
-                return await git.LeftOutUnderAsync(folder);
+                return await git.LeftOutUnderAsync(folder, ended);
             }
             IdeErrors.Write($"The HTML preview serves nothing below {folder}, as git could not open its repository: {found.Refused?.English}");
         }
@@ -247,10 +264,25 @@ public readonly record struct PageAnswer(int Status, string? File, byte[]? Text,
     public string Headers => Type is null ? "Cache-Control: no-store" : $"Content-Type: {Type}\r\nCache-Control: no-store";
 
     /// <summary>The bytes sent, read from the file as it is now; null for none. A file shares every access, so the person
-    /// can write, rename or delete it while it is read. One of no length is never opened: a pipe is one, and would hold its
+    /// can write, rename or delete it while it is read.</summary>
+    /// <exception cref="IOException">It cannot be read, or is no longer where it was allowed to be read.</exception>
+    public Stream? Open() => Text is { } page ? new MemoryStream(page, writable: false) : File is { } file ? Opened(file) : null;
+
+    /// <summary>A file by its canonical path, read only where it is still that file once open: a folder on its way may have
+    /// become a link since it was allowed. One of no length is never opened: a pipe is one, and would hold its
     /// reader.</summary>
-    public Stream? Open() => Text is { } page ? new MemoryStream(page, writable: false)
-        : File is { } empty && new FileInfo(empty).Length == 0 ? new MemoryStream()
-        : File is { } file ? new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
-        : null;
+    internal static Stream Opened(string file)
+    {
+        if (new FileInfo(file).Length == 0)
+        {
+            return new MemoryStream();
+        }
+        FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (PathNames.Same(PathNames.Canonical(file), file))
+        {
+            return stream;
+        }
+        stream.Dispose();
+        throw new IOException($"{file} is a link now");
+    }
 }

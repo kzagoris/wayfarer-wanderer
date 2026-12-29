@@ -39,6 +39,7 @@ internal sealed partial class SvgGuard
 
     private readonly string? folder;
     private readonly string? open;
+    private readonly CancellationToken cancel;
     private readonly List<string> outside = [];
     private readonly List<string> web = [];
     private readonly List<string> unread = [];
@@ -47,8 +48,9 @@ internal sealed partial class SvgGuard
 
     /// <summary>A guard of the SVG at <paramref name="file"/>, whose pictures are files of <paramref name="root"/>, the open
     /// folder; none where either is null.</summary>
-    public SvgGuard(string? file, string? root)
+    public SvgGuard(string? file, string? root, CancellationToken cancel = default)
     {
+        this.cancel = cancel;
         folder = file is null ? null : Path.GetDirectoryName(file);
         open = root is null ? null : PathNames.Canonical(root);
     }
@@ -79,7 +81,7 @@ internal sealed partial class SvgGuard
     {
         try
         {
-            return (Cleaned(text, 0).Document, null);
+            return (Cleaned(text, folder, 0).Document, null);
         }
         catch (Refusal refusal)
         {
@@ -93,7 +95,7 @@ internal sealed partial class SvgGuard
 
     private sealed class Refusal(string why) : Exception(why);
 
-    private (XDocument Document, double Drawn) Cleaned(string text, int inside)
+    private (XDocument Document, double Drawn) Cleaned(string text, string? folder, int inside)
     {
         if (text.Length > MostText)
         {
@@ -125,7 +127,8 @@ internal sealed partial class SvgGuard
         Dictionary<XElement, double> pictures = [];
         foreach (XElement element in elements)
         {
-            Resolve(element, inside, pictures);
+            cancel.ThrowIfCancellationRequested();
+            Resolve(element, folder, inside, pictures);
         }
         double drawn = new Weighing(root, elements, pictures).Drawn;
         if (drawn > MostElements)
@@ -171,7 +174,7 @@ internal sealed partial class SvgGuard
     }
 
     /// <summary>An element's addresses within the document left, a picture's put in its text, and any other's taken out.</summary>
-    private void Resolve(XElement element, int inside, Dictionary<XElement, double> pictures)
+    private void Resolve(XElement element, string? folder, int inside, Dictionary<XElement, double> pictures)
     {
         XAttribute[] addresses = [.. element.Attributes().Where(a => a.Name.LocalName == "href" && a.Name.NamespaceName is "" or XLink)];
         if (element.Name.LocalName is "image" or "feImage" && addresses is [var first, ..])
@@ -182,7 +185,7 @@ internal sealed partial class SvgGuard
             if (!named.StartsWith('#'))
             {
                 addresses.Remove();
-                if (named.Length > 0 && Inlined(named, inside) is { } picture)
+                if (named.Length > 0 && Inlined(named, folder, inside) is { } picture)
                 {
                     element.SetAttributeValue("href", picture.Address);
                     pictures[element] = picture.Drawn;
@@ -202,7 +205,7 @@ internal sealed partial class SvgGuard
         {
             Styles(element.Value);
         }
-        foreach (XAttribute attribute in element.Attributes().Where(a => a.Value.Contains("url(", StringComparison.OrdinalIgnoreCase)))
+        foreach (XAttribute attribute in element.Attributes().Where(a => a.Value.Contains('(')))
         {
             Styles(attribute.Value);
         }
@@ -210,7 +213,7 @@ internal sealed partial class SvgGuard
 
     private void Styles(string css)
     {
-        foreach (Match match in OutsideUrl().Matches(css))
+        foreach (Match match in OutsideUrl().Matches(Unescaped(css)))
         {
             LeaveOut(match.Groups["named"].Value.Trim());
         }
@@ -230,19 +233,28 @@ internal sealed partial class SvgGuard
         }
     }
 
+    /// <summary>CSS with its escapes read (<c>\75rl(#a)</c> is <c>url(#a)</c>), as Svg.Skia's reader has it.</summary>
+    private static string Unescaped(string css) => css.Contains('\\') ? Escape().Replace(css, match =>
+        match.Groups["code"] is { Success: true, Value: var code }
+            ? int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is var rune && Rune.IsValid(rune) ? new Rune(rune).ToString() : "\uFFFD"
+            : match.Groups["one"].Value) : css;
+
     private static bool Remote(string named) => named.StartsWith("//", StringComparison.Ordinal)
         || Uri.TryCreate(named, UriKind.Absolute, out Uri? address) && !address.IsFile && named.Contains(':');
 
-    /// <summary>A picture's address as the picture itself, with how much it draws; null for one left out.</summary>
-    private (string Address, double Drawn)? Inlined(string named, int inside)
+    /// <summary>A picture's address, named in a document of <paramref name="folder"/>, as the picture itself, with how much
+    /// it draws; null for one left out.</summary>
+    private (string Address, double Drawn)? Inlined(string named, string? folder, int inside)
     {
         byte[]? read;
+        // What an SVG names is beside that SVG; one in a document's own text is beside nothing.
+        string? beside = null;
         if (named.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
             read = Data(named);
             named = "a picture in its text";
         }
-        else if (Remote(named) || FileOf(named) is not { } file)
+        else if (Remote(named) || FileOf(named, folder) is not { } file)
         {
             LeaveOut(named);
             return null;
@@ -250,6 +262,7 @@ internal sealed partial class SvgGuard
         else
         {
             read = FileBytes(file);
+            beside = Path.GetDirectoryName(file);
         }
         if (read is null || (bytes += read.Length) > MostPicture)
         {
@@ -269,7 +282,7 @@ internal sealed partial class SvgGuard
         {
             try
             {
-                (XDocument document, double drawn) = Cleaned(Encoding.UTF8.GetString(read).TrimStart('\uFEFF'), inside + 1);
+                (XDocument document, double drawn) = Cleaned(Encoding.UTF8.GetString(read).TrimStart('\uFEFF'), beside, inside + 1);
                 return ($"data:image/svg+xml;base64,{Convert.ToBase64String(Written(document))}", drawn);
             }
             catch (XmlException)
@@ -320,7 +333,7 @@ internal sealed partial class SvgGuard
     }
 
     /// <summary>The file of the open folder an address names, its links resolved; null for one elsewhere.</summary>
-    private string? FileOf(string named)
+    private string? FileOf(string named, string? folder)
     {
         if (open is null || folder is null)
         {
@@ -353,7 +366,7 @@ internal sealed partial class SvgGuard
             {
                 return null;
             }
-            using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using Stream stream = PageAnswer.Opened(file);
             byte[] read = new byte[there.Length];
             int length = stream.ReadAtLeast(read, read.Length, throwOnEndOfStream: false);
             return length == read.Length ? read : read[..length];
@@ -383,6 +396,9 @@ internal sealed partial class SvgGuard
 
     [GeneratedRegex("""(?<selectors>[^{};]+)\{(?<rules>[^{}]*)\}""", RegexOptions.CultureInvariant)]
     private static partial Regex Rule();
+
+    [GeneratedRegex("""\\(?:(?<code>[0-9a-fA-F]{1,6})\s?|(?<one>.))""", RegexOptions.CultureInvariant)]
+    private static partial Regex Escape();
 
     [GeneratedRegex("""/\*.*?\*/""", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex Comment();
@@ -419,12 +435,17 @@ internal sealed partial class SvgGuard
                 {
                     byId.TryAdd(id, element);
                 }
-                if (element.Name.LocalName == "style" && element.Value.Contains("url(", StringComparison.OrdinalIgnoreCase))
+                if (element.Name.LocalName == "style" && Unescaped(element.Value) is var css && css.Contains("url(", StringComparison.OrdinalIgnoreCase))
                 {
-                    AddRules(element.Value);
+                    AddRules(css);
                 }
             }
             Drawn = Of(root).Count;
+            // One nothing draws may still be read, through what it takes from another.
+            foreach (XElement element in elements)
+            {
+                Of(element);
+            }
         }
 
         public double Drawn { get; }
@@ -473,6 +494,11 @@ internal sealed partial class SvgGuard
             {
                 throw new Refusal($"The SVG's <{element.Name.LocalName}> draws itself");
             }
+            // One drawn through another recurses as one inside another does.
+            if (weighing.Count > 2 * DeepestNesting)
+            {
+                throw new Refusal("The SVG is nested too deeply to draw");
+            }
             string name = element.Name.LocalName;
             double count = pictures.GetValueOrDefault(element, 1);
             double points = name switch
@@ -486,19 +512,26 @@ internal sealed partial class SvgGuard
             {
                 Add(Of(child));
             }
-            if (name is "use" or "feImage" && Target((element.Attribute("href") ?? element.Attribute(XName.Get("href", XLink)))?.Value.Trim().TrimStart('#')) is { } used)
+            // A gradient, pattern or filter takes what it does not say from the one it names, which may name another.
+            if (name != "a" && Target((element.Attribute("href") ?? element.Attribute(XName.Get("href", XLink)))?.Value.Trim().TrimStart('#')) is { } used)
             {
                 Add(Of(used));
             }
             double asked = 0;
             foreach ((string property, string id) in References(element))
             {
-                if (Target(id) is not { } target || target.Name.LocalName is "linearGradient" or "radialGradient")
+                if (Target(id) is not { } target)
                 {
                     continue;
                 }
                 double each = Of(target).Count;
-                asked += each * (property.StartsWith("marker", StringComparison.Ordinal) ? points : Handed.Contains(property) ? count : 1);
+                if (target.Name.LocalName is "linearGradient" or "radialGradient")
+                {
+                    continue;
+                }
+                asked += each * (property.StartsWith("marker", StringComparison.Ordinal) ? points : Handed.Contains(property) ? count
+                    // A name of the document's own, which any property inside may take.
+                    : property.StartsWith("--", StringComparison.Ordinal) ? count + points : 1);
             }
             weighing.Remove(element);
             return weighed[element] = (count + asked, points);
@@ -519,12 +552,12 @@ internal sealed partial class SvgGuard
             {
                 if (attribute.Name.LocalName == "style")
                 {
-                    foreach ((string, string) one in Declared(attribute.Value))
+                    foreach ((string, string) one in Declared(Unescaped(attribute.Value)))
                     {
                         yield return one;
                     }
                 }
-                else if (InsideUrl().Match(attribute.Value) is { Success: true } match)
+                else if (InsideUrl().Match(Unescaped(attribute.Value)) is { Success: true } match)
                 {
                     yield return (attribute.Name.LocalName, match.Groups["id"].Value.Trim());
                 }

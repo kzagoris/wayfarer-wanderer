@@ -27,7 +27,9 @@ public sealed class HtmlPreview : PagePreview
     public const string Unstyled = "The page's text and structure: its scripts never run and its styles are not applied.";
 
     /// <summary>The most characters a page given to the web view has.</summary>
-    private const int MostText = 32 * 1024 * 1024;
+    internal static int MostText { get; set; } = 32 * 1024 * 1024;
+
+    private const string TooLong = "The page is too long for the web view";
 
     /// <summary>The most times in <see cref="LeavingSpan"/> a page is kept from going elsewhere before it is taken for one
     /// that does nothing else.</summary>
@@ -71,6 +73,10 @@ public sealed class HtmlPreview : PagePreview
     /// <summary>Whether a page given has yet to load, ended as it has: read meanwhile, its place would be its start.</summary>
     private TaskCompletionSource? landing;
 
+    /// <summary>Whether a load failed since the page was last given; the page may load all the same, where the one that
+    /// failed was the page's before it.</summary>
+    private bool missed;
+
     /// <summary>Why the page is drawn rather than shown, kept until the file is shown again; null while it may show.</summary>
     private string? why;
 
@@ -91,7 +97,8 @@ public sealed class HtmlPreview : PagePreview
         asking.Tick += (_, _) =>
         {
             asking.Stop();
-            if (serving is { Given: false })
+            // One kept from going elsewhere stands as it was.
+            if (serving is { Given: false } || missed && landing is not null && wentAway is null)
             {
                 Fail("The system's web view did not load the page");
             }
@@ -161,9 +168,18 @@ public sealed class HtmlPreview : PagePreview
             return;
         }
         withheld = !trusted;
+        // Asked of every text: it may grow past what is given, and shrink again.
+        if (text.Length > MostText)
+        {
+            why ??= TooLong;
+        }
+        else if (why == TooLong)
+        {
+            why = null;
+        }
         if (trusted && view is null && why is null)
         {
-            string? none = text.Length > MostText ? "The page is too long for the web view" : await WhyNoneAsync(shown);
+            string? none = await WhyNoneAsync(shown);
             if (!current())
             {
                 return;
@@ -246,6 +262,7 @@ public sealed class HtmlPreview : PagePreview
         notServed.Clear();
         wentAway = null;
         leaving = 0;
+        missed = false;
         Tell();
         Land();
         landing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -258,6 +275,7 @@ public sealed class HtmlPreview : PagePreview
             view = Views.Make();
             view.MayGo = to => !Leaving(to);
             view.Landed += OnLanded;
+            view.Missed += OnMissed;
             view.Failed += OnFailed;
             place.Children.Add(view.Control);
         }
@@ -316,6 +334,8 @@ public sealed class HtmlPreview : PagePreview
         Landed++;
     }
 
+    private void OnMissed(object? sender, EventArgs e) => missed |= sender == view;
+
     private void OnFailed(object? sender, string reason)
     {
         if (sender == view)
@@ -357,6 +377,7 @@ public sealed class HtmlPreview : PagePreview
         {
             view = null;
             gone.Landed -= OnLanded;
+            gone.Missed -= OnMissed;
             gone.Failed -= OnFailed;
             place.Children.Remove(gone.Control);
             gone.Dispose();

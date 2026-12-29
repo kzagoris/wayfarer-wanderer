@@ -76,6 +76,12 @@ public sealed class SvgPictureTests : IDisposable
             (picture, _) = await SvgPicture.ReadAsync(Image(named), file, root);
             Assert.Equal($"Not drawn: {named}, on the web", picture!.LeftOut);
         }
+        // What an SVG drawn in it names is beside that one.
+        await File.WriteAllTextAsync(Path.Combine(root, "art", "badge.svg"), Image("green.png"), TestContext.Current.CancellationToken);
+        (picture, _) = await SvgPicture.ReadAsync(Image("art/badge.svg"), file, root);
+        Assert.Null(picture!.LeftOut);
+        Assert.Equal(new SKColor(0, 255, 0), MiddleOf(picture));
+
         // Nor any other thing a document may name.
         (picture, _) = await SvgPicture.ReadAsync($"<?xml-stylesheet href=\"http://example.com/s.css\"?><svg {Svg} width=\"40\" height=\"40\">"
             + "<style>@import 'http://example.com/a.css'; @font-face { font-family: x; src: url(/etc/font.ttf) }</style>"
@@ -113,6 +119,15 @@ public sealed class SvgPictureTests : IDisposable
         // What draws itself would never end.
         await Refused($"<svg {Svg} width=\"9\" height=\"9\"><g id=\"a\"><use href=\"#a\"/></g></svg>", "The SVG's <g> draws itself");
         await Refused($"<svg {Svg} width=\"9\" height=\"9\"><mask id=\"m\"><rect mask=\"url(#m)\" width=\"9\" height=\"9\"/></mask><rect mask=\"url(#m)\" width=\"9\" height=\"9\"/></svg>", "The SVG's <mask> draws itself");
+        await Refused($"<svg {Svg} width=\"9\" height=\"9\"><linearGradient id=\"a\" href=\"#b\"/><linearGradient id=\"b\" href=\"#a\"/><rect fill=\"url(#a)\" width=\"9\" height=\"9\"/></svg>", "The SVG's <linearGradient> draws itself");
+        await Refused($"<svg {Svg} width=\"9\" height=\"9\"><style>.m {{ mask: \\75rl(#m) }}</style><mask id=\"m\"><rect class=\"m\" width=\"9\" height=\"9\"/></mask><rect class=\"m\" width=\"9\" height=\"9\"/></svg>", "The SVG's <mask> draws itself");
+        // Each drawn through the next, as deep as the text is long: a stack that runs out would end the process.
+        await Refused(Chain("g", 20_000, i => $"<g id=\"g{i}\"><use href=\"#g{i + 1}\"/></g>"), "The SVG is nested too deeply to draw");
+        await Refused(Chain("l", 20_000, i => $"<linearGradient id=\"l{i}\" href=\"#l{i + 1}\"/>"), "The SVG is nested too deeply to draw");
+        Assert.NotNull((await SvgPicture.ReadAsync(Chain("g", 100, i => $"<g id=\"g{i}\"><use href=\"#g{i + 1}\"/></g>"), null, null)).Picture);
+
+        static string Chain(string name, int length, Func<int, string> link) =>
+            $"<svg {Svg} width=\"9\" height=\"9\"><defs>{string.Concat(Enumerable.Range(0, length).Select(link))}</defs><use href=\"#{name}0\"/><rect width=\"9\" height=\"9\"/></svg>";
 
         static async Task Refused(string svg, string why)
         {
@@ -136,6 +151,10 @@ public sealed class SvgPictureTests : IDisposable
         (bomb[29], bomb[30], bomb[31], bomb[32]) = ((byte)(check >> 24), (byte)(check >> 16), (byte)(check >> 8), (byte)check);
         (SvgPicture? picture, _) = await SvgPicture.ReadAsync($"<svg {Svg} width=\"9\" height=\"9\"><rect width=\"9\" height=\"9\"/><image width=\"9\" height=\"9\" href=\"data:image/png;base64,{Convert.ToBase64String(bomb)}\"/></svg>", null, null);
         Assert.Equal("Not drawn: a picture in its text, no picture that could be read", picture!.LeftOut);
+
+        using CancellationTokenSource closed = new();
+        await closed.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SvgPicture.ReadAsync($"<svg {Svg} width=\"9\" height=\"9\"/>", null, null, closed.Token));
 
         TimeSpan limit = SvgPicture.Limit;
         SvgPicture.Limit = TimeSpan.Zero;

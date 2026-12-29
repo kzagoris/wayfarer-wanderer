@@ -490,7 +490,8 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
   edited and saved, shows the next time the HTML file is typed in or shown.
 - **What SVG previews refuse.** An SVG past `SvgGuard`'s and `SvgPicture`'s bounds (16 million characters, 250,000 elements
   with every copy drawn, 256 levels, 65,536 units a side, 10 seconds) is not drawn, saying why. Pictures come from the
-  open folder alone. Theme icons are still drawn by Wayfarer's own `SvgDrawing`, which is read at once on the window's
+  open folder alone. Svg.Skia cannot be told to stop, so one given up runs to its end on its own thread; two at a time are
+  read, so two that never end leave every later SVG undrawn until a restart. Theme icons are still drawn by Wayfarer's own `SvgDrawing`, which is read at once on the window's
   thread and names no file.
 - **Concurrent designers.** Each window hosts one FXML designer, one form designer and one Compose preview. When two splits need the same designer, the active one takes priority and the other shows code. Markdown, SVG and HTML previews work independently in each split.
 - **Compare with the clipboard.** Compare Files takes two files chosen together or one and a file picked, as upstream;

@@ -155,6 +155,15 @@ public sealed class ServedPageTests : IDisposable
             Assert.Equal((200, "0123456789"), await AskAsync(new Uri(page.Address, "words.txt")));
         }
 
+        // One made after git was asked, once what it said is old.
+        Write(root, "site/late.key", "late");
+        await Wait.UntilAsync(() =>
+        {
+            using HttpRequestMessage request = new(HttpMethod.Get, new Uri(page.Address, "late.key"));
+            using HttpResponseMessage answer = http.Send(request);
+            return answer.StatusCode == HttpStatusCode.Forbidden;
+        });
+
         // A page of a file outside the open folder has none beside it, not even its own folder's.
         ServedPage apart = new(Path.Join(outside, "page.html"), Html, root, server.Host);
         WorkspaceTrust.Trust(outside);

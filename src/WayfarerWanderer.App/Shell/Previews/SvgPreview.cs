@@ -24,6 +24,9 @@ public sealed class SvgPreview : FilePreview, IOwnKeys
     private readonly Banner problem = Banner.Wrapping(error: true);
     private readonly Banner leftOut = new();
 
+    /// <summary>Ends the drawing on its way: another text is drawn, or none.</summary>
+    private CancellationTokenSource? drawing;
+
     public SvgPreview()
     {
         Bind(BackgroundProperty, this.GetResourceObservable(TokenKeys.Editor_Background));
@@ -69,8 +72,19 @@ public sealed class SvgPreview : FilePreview, IOwnKeys
     protected override async Task DrawAsync(TextSnapshot text, string path, Func<bool> current)
     {
         string? root = Root;
-        (SvgPicture? picture, string? why) = text.Length > SvgGuard.MostText ? (null, "The SVG is too large to draw")
-            : await SvgPicture.ReadAsync(await BackgroundWork.Run(text.ToString), path, root);
+        drawing?.Cancel();
+        CancellationToken ended = (drawing = new CancellationTokenSource()).Token;
+        (SvgPicture? picture, string? why) read;
+        try
+        {
+            read = text.Length > SvgGuard.MostText ? (null, "The SVG is too large to draw")
+                : await SvgPicture.ReadAsync(await BackgroundWork.Run(text.ToString, ended), path, root, ended);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        (SvgPicture? picture, string? why) = read;
         if (!current())
         {
             return;
@@ -87,6 +101,8 @@ public sealed class SvgPreview : FilePreview, IOwnKeys
 
     protected override void Clear()
     {
+        drawing?.Cancel();
+        drawing = null;
         Zoomed.Picture = null;
         Zoomed.FitDown();
         problem.Say(null);

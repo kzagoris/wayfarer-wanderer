@@ -51,7 +51,7 @@ public abstract class FilePreview : Border
     /// <summary>Follows a file's text, or none: drawn at once where it is another, then again as its typing pauses.</summary>
     public void Follow(TextDocument? document, string? path, string? root)
     {
-        if (ReferenceEquals(document, Document) && path == Path)
+        if (ReferenceEquals(document, Document) && path == Path && root == Root)
         {
             return;
         }

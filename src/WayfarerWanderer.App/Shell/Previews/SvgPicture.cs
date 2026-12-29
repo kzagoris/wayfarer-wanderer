@@ -29,10 +29,8 @@ public sealed class SvgPicture : IImage
     /// <summary>How long one frame's drawing may take, which every frame would take of the window again.</summary>
     private static readonly TimeSpan FrameLimit = TimeSpan.FromSeconds(1);
 
-    /// <summary>The most SVGs still being read past their time before another is refused.</summary>
-    private const int MostLate = 2;
-
-    private static int late;
+    /// <summary>The SVGs read at once, one given up among them until its thread ends: Svg.Skia is never told to stop.</summary>
+    private static readonly SemaphoreSlim Places = new(2);
 
     private readonly SKSvg svg;
     private readonly SKPicture picture;
@@ -65,48 +63,91 @@ public sealed class SvgPicture : IImage
     /// <summary>An SVG's text drawn off the window's thread, the pictures it names read from <paramref name="root"/>, the open
     /// folder, or why it cannot be: XML that does not read, another root than <c>&lt;svg&gt;</c>, more than is drawn, or
     /// nothing of a size to draw. One that takes longer than <see cref="Limit"/> is given up, its thread ending by itself.</summary>
-    public static async Task<(SvgPicture? Picture, string? Why)> ReadAsync(string text, string? file, string? root)
+    public static async Task<(SvgPicture? Picture, string? Why)> ReadAsync(string text, string? file, string? root, CancellationToken cancel = default)
     {
         if (text.Length > SvgGuard.MostText)
         {
             return (null, "The SVG is too large to draw");
         }
-        if (Volatile.Read(ref late) >= MostLate)
+        // Held as work the window waits for, which the reading of one given up is not.
+        return await BackgroundWork.Run(async () =>
         {
-            return (null, "The SVG is not drawn while others are still being given up");
-        }
-        Task<(SvgPicture?, string?)> reading = BackgroundWork.Unheld(() => DeepText.Read(text.Length, () => Read(text, file, root)));
-        try
+            if (!await Places.WaitAsync(Limit, cancel))
+            {
+                return ((SvgPicture?)null, (string?)"The SVG is not drawn while others are still being given up");
+            }
+            CancellationTokenSource ended = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            Task<(SvgPicture?, string?)> reading = BackgroundWork.Unheld(() => DeepText.Read(text.Length, () => Read(text, file, root, ended.Token)));
+            UnawaitedWork.Dismiss(reading.ContinueWith(done =>
+            {
+                // Seen, whatever it threw once nobody waits for it.
+                _ = done.Exception;
+                Places.Release();
+                ended.Dispose();
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+            try
+            {
+                return await reading.WaitAsync(Limit, cancel);
+            }
+            catch (TimeoutException)
+            {
+                Stop(ended);
+                return (null, "The SVG takes too long to draw");
+            }
+        });
+
+        static void Stop(CancellationTokenSource ended)
         {
-            return await BackgroundWork.Run(() => reading.WaitAsync(Limit));
-        }
-        catch (TimeoutException)
-        {
-            Interlocked.Increment(ref late);
-            UnawaitedWork.Dismiss(reading.ContinueWith(_ => Interlocked.Decrement(ref late), TaskScheduler.Default));
-            return (null, "The SVG takes too long to draw");
+            try
+            {
+                ended.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // It ended just now.
+            }
         }
     }
 
-    private static (SvgPicture? Picture, string? Why) Read(string text, string? file, string? root)
+    private static (SvgPicture? Picture, string? Why) Read(string text, string? file, string? root, CancellationToken cancel)
     {
-        SvgGuard guard = new(file, root);
+        SvgGuard guard = new(file, root, cancel);
         (XDocument? document, string? why) = guard.Read(text);
         if (document is null)
         {
             return (null, why);
         }
         SKSvg svg = new();
+        bool drawn = false;
+        try
+        {
+            (SvgPicture? picture, why) = Read(svg, document, guard, cancel);
+            drawn = picture is not null;
+            return (picture, why);
+        }
+        finally
+        {
+            if (!drawn)
+            {
+                svg.Dispose();
+            }
+        }
+    }
+
+    private static (SvgPicture? Picture, string? Why) Read(SKSvg svg, XDocument document, SvgGuard guard, CancellationToken cancel)
+    {
         try
         {
             using MemoryStream bytes = new(SvgGuard.Written(document));
+            cancel.ThrowIfCancellationRequested();
             svg.Load(bytes, new SvgParameters(null, null, null, SvgDocumentLoadOptions.ForUntrustedContent()), null);
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))
         {
             // Svg.Skia throws as its readers do, whatever a text makes them trip on.
             return (null, $"The SVG could not be drawn: {error.Message}");
         }
+        cancel.ThrowIfCancellationRequested();
         if (svg.Picture is not { } drawn || drawn.CullRect is not { Width: > 0, Height: > 0 } size)
         {
             return (null, "The SVG has nothing of a size to draw");

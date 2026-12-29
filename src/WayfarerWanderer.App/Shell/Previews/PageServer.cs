@@ -44,7 +44,11 @@ public sealed class PageServer : IDisposable
     public Task Ended { get; }
 
     /// <summary>Answers with a page from now on, and the one before it no more.</summary>
-    public void Serve(ServedPage page) => serving = page;
+    public void Serve(ServedPage page)
+    {
+        serving?.End();
+        serving = page;
+    }
 
     private async Task AcceptAsync()
     {
@@ -248,6 +252,7 @@ public sealed class PageServer : IDisposable
         {
             return;
         }
+        serving?.End();
         serving = null;
         closing.Cancel();
         listener.Stop();

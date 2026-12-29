@@ -23,6 +23,9 @@ public interface IPageView : IDisposable
     /// <summary>A page navigated to has loaded.</summary>
     event EventHandler? Landed;
 
+    /// <summary>A load failed: the page's, or one of another address it was kept from.</summary>
+    event EventHandler? Missed;
+
     /// <summary>The view could not start, or its page's process ended: why.</summary>
     event EventHandler<string>? Failed;
 
@@ -112,6 +115,8 @@ public sealed class SystemPageViews : IPageViews
 
         public event EventHandler? Landed;
 
+        public event EventHandler? Missed;
+
         public event EventHandler<string>? Failed;
 
         public void Navigate(Uri address) => web.Navigate(address);
@@ -159,11 +164,7 @@ public sealed class SystemPageViews : IPageViews
 
         private void OnNavigated(object? sender, WebViewNavigationCompletedEventArgs e)
         {
-            // A load that failed (another address refused, a load given again before it ended) is not the page's.
-            if (e.IsSuccess)
-            {
-                Landed?.Invoke(this, EventArgs.Empty);
-            }
+            (e.IsSuccess ? Landed : Missed)?.Invoke(this, EventArgs.Empty);
         }
 
         private void OnNewWindow(object? sender, WebViewNewWindowRequestedEventArgs e)

@@ -972,9 +972,9 @@ public sealed partial class Git
     /// <summary>What .gitignore and git's other excludes leave out of the repository under <paramref name="folder"/>, a
     /// folder of the working tree: each file or folder they leave out that git does not track, a folder named whole,
     /// absolute as the disk names them.</summary>
-    public async Task<IReadOnlyList<string>> LeftOutUnderAsync(string folder)
+    public async Task<IReadOnlyList<string>> LeftOutUnderAsync(string folder, CancellationToken cancel = default)
     {
-        GitResult listed = await RunAsync(folder, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]);
+        GitResult listed = await RunAsync(folder, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], cancel: cancel);
         if (!listed.Succeeded)
         {
             throw new InvalidOperationException(listed.Message);
