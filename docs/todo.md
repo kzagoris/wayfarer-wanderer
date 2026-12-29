@@ -477,15 +477,21 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
 
 **Status:** left out of Item 7 of the v0.5.2 port (2026-12-11).
 
-- **An HTML page in a web view.** Upstream gives an HTML file's page to the system's web view (WebView2, WKWebView,
-  WebKitGTK), withheld in a folder not trusted since its scripts are its code. Wayfarer carries no web view package, so
-  its HTML preview reads the page's text and structure with the Markdown drawing (`Markdown.Page.cs`): no styles, no
-  scripts, no forms. A web view would bring `Avalonia.Controls.WebView`, upstream's `WebView2Pages`/`ServedPage` (the
-  folder served, .gitignore's files refused), the banner for navigations kept from the page, and the trust gate.
-- **SVG drawn by Svg.Skia.** `SvgPicture` is Wayfarer's own reader: shapes, paths, groups, `use`, transforms, colours,
-  opacity and gradients. It names what it leaves out (text, images, filters, masks, patterns, markers, CSS rules). Svg.Skia
-  (upstream's) would draw them; it is not a Wayfarer dependency yet. The picture is fitted to the room, not zoomed with
-  upstream's `ZoomedPicture` keys.
+- **The web view on Windows and macOS.** The HTML preview's web view (WebView2, WKWebView) and its server have only been
+  run on Linux with WebKitGTK 4.1 (2026-12-29). The macOS bundle allows local HTTP for it (`NSAllowsLocalNetworking`,
+  `tools/package-release.py`), untried on a Mac. WPE WebKit, taken where WebKitGTK is missing, is untried too.
+- **What the web view covers.** It is a native window over Wayfarer's own drawing, so a card or list of the editor's that
+  reaches over the preview (completion, Quick Documentation) is covered by the page there.
+- **WebKitGTK's sharing with the graphics card.** Avalonia's web view on X11 shows WebKitGTK's frames with red and blue
+  changed for each other when they come through the card (WebKitGTK 2.54.3, AMD), so `WebKitGtk.Prepare` has them come
+  through memory (`WEBKIT_DMABUF_RENDERER_FORCE_SHM`, unless the person sets it), which costs a copy a frame. Try without
+  it at the next WebView package.
+- **A page's other files.** The page is given again as its own text changes. A stylesheet, script or picture it names,
+  edited and saved, shows the next time the HTML file is typed in or shown.
+- **What SVG previews refuse.** An SVG past `SvgGuard`'s and `SvgPicture`'s bounds (16 million characters, 250,000 elements
+  with every copy drawn, 256 levels, 65,536 units a side, 10 seconds) is not drawn, saying why. Pictures come from the
+  open folder alone. Theme icons are still drawn by Wayfarer's own `SvgDrawing`, which is read at once on the window's
+  thread and names no file.
 - **Concurrent designers.** Each window hosts one FXML designer, one form designer and one Compose preview. When two splits need the same designer, the active one takes priority and the other shows code. Markdown, SVG and HTML previews work independently in each split.
 - **Compare with the clipboard.** Compare Files takes two files chosen together or one and a file picked, as upstream;
   IntelliJ's Compare with Clipboard has no action yet.

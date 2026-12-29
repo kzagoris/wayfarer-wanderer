@@ -19,7 +19,8 @@ namespace WayfarerWanderer.App;
 /// Split and Preview on the tab strip (Editor Only, Editor and Preview and Preview Only in Find Action) choose what every
 /// file of the kind shown shows, and View's Markdown, SVG and HTML Preview turn its kind's preview on or off, the choice
 /// kept in the store's previews.json, so a file opens as the last one was left; a link to a file in a preview opens that
-/// file here. None runs anything of the file's, so a folder not trusted is previewed as one trusted is.</summary>
+/// file here. A Markdown file's and an SVG's run nothing of the file's, so a folder not trusted is previewed as one trusted
+/// is; an HTML page's scripts are its code, so there its text and structure alone are drawn.</summary>
 public sealed partial class EditorWindow
 {
     /// <summary>What a preview's action says on a file of no kind it takes.</summary>

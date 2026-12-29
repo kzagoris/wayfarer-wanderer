@@ -1,7 +1,6 @@
-// From Passenger 914d39e52 src/Passenger.App/Editors/MarkdownPreview.cs and HtmlPreview.cs, MIT (notices/Passenger/LICENSE):
-// a page of the file's blocks drawn whole, drawn again as typing pauses; an HTML file's page read by Markdown.Page.cs and
-// drawn the same way, where upstream gives it to the system's web view, so no script of the page ever runs. Taken from
-// 72f86ac48: a Markdown page's scroll following the editor's top line, and the editor following the page's scroll back
+// From Passenger 914d39e52 src/Passenger.App/Editors/MarkdownPreview.cs, MIT (notices/Passenger/LICENSE): a page of the
+// file's blocks drawn whole, drawn again as typing pauses; an HTML file's page the system's web view cannot show is drawn
+// the same way (HtmlPreview.cs, read by Markdown.Page.cs). Taken from 72f86ac48: a Markdown page's scroll following the editor's top line, and the editor following the page's scroll back
 // (each block kept with the source lines it was read from, for the sync). English literals.
 using Avalonia;
 using Avalonia.Controls;
@@ -195,36 +194,4 @@ public sealed class MarkdownPreview : PagePreview
     private protected override IReadOnlyList<Markdown.Block> Read(string text) => Markdown.Parse(text);
 
     private protected override IReadOnlyList<Markdown.Placed> ReadPlaced(string text) => Markdown.ParsePlaced(text);
-}
-
-/// <summary>An HTML file's page beside its editor (.html, .htm): its text and structure drawn by Wayfarer itself, its
-/// scripts and styles never run or applied, which a line over the page says, so a folder not trusted is shown as one
-/// trusted is.</summary>
-public sealed class HtmlPreview : PagePreview
-{
-    /// <summary>What the line over the page says.</summary>
-    public const string Unstyled = "The page's text and structure: its scripts never run and its styles are not applied.";
-
-    /// <summary>The page's title, null where it gives none.</summary>
-    public string? Title { get; private set; }
-
-    private protected override IReadOnlyList<Markdown.Block> Read(string text) => Markdown.HtmlPage(text);
-
-    private protected override Control? Head(string text)
-    {
-        Title = Markdown.HtmlTitle(text);
-        StackPanel head = new() { Spacing = Gaps.Tight };
-        if (Title is { } title)
-        {
-            head.Children.Add(new TextBlock { Classes = { StyleClasses.NotesTitle }, Text = title, TextWrapping = TextWrapping.Wrap });
-        }
-        head.Children.Add(new TextBlock
-        {
-            Classes = { StyleClasses.Caption, StyleClasses.Muted },
-            Text = Unstyled,
-            TextWrapping = TextWrapping.Wrap,
-            HorizontalAlignment = HorizontalAlignment.Left,
-        });
-        return head;
-    }
 }

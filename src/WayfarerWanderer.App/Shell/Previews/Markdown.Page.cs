@@ -6,8 +6,8 @@ using System.Text.RegularExpressions;
 namespace WayfarerWanderer.App.Shell.Previews;
 
 /// <summary>An HTML file's page read into Markdown's blocks, which Markdown.Drawing.cs draws: Wayfarer's own reading of a
-/// whole page with the reader of a README's HTML (Markdown.Html.cs), where 914d39e52's HtmlPreview hands the page to the
-/// system's web view. Its text and structure alone: headings, paragraphs, lists, tables, preformatted code, quotes, rules,
+/// whole page with the reader of a README's HTML (Markdown.Html.cs), shown where the system's web view does not show the page
+/// (<see cref="HtmlPreview"/> says when). Its text and structure alone: headings, paragraphs, lists, tables, preformatted code, quotes, rules,
 /// links and pictures, the containers round them (a <c>section</c>, a <c>nav</c>) passed through; a tag read neither way
 /// is its words. Nothing the page names is run or fetched: its <c>script</c>, <c>style</c>, <c>head</c>, <c>template</c>,
 /// <c>noscript</c> and inline <c>svg</c> are left out unread, and a picture is drawn only from a file of the open folder,
