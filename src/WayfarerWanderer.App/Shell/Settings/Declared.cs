@@ -401,6 +401,12 @@ public static class Declared
         new(D.EditorPage, $"Change font size with {KeyWords.Held(Passenger.Editor.Keystroke.Command, "Mouse Wheel")}",
             "zoom font size mouse wheel scroll ctrl control command cmd"));
 
+    public static readonly NumberSetting MarkdownFontSize = new(s => s.MarkdownSize(), (s, v) => s with { MarkdownFontSize = v },
+        AppSettings.MinFontSize, AppSettings.MaxFontSize, 1,
+        new(D.EditorPage, "Markdown font size", "markdown preview what's new release notes font size text zoom larger smaller reading",
+            $"The size in points of the words in a Markdown file's preview and in What's New, their headings and code keeping their proportions. Where {KeyWords.Held(Passenger.Editor.Keystroke.Command, "Mouse Wheel")} changes the font size, it changes this over them."),
+        given: s => s.MarkdownFontSize is not null);
+
     public static readonly ChoiceSetting<MiddleClick> MiddleClick = new(s => s.MiddleClick, (s, v) => s with { MiddleClick = v },
         [(WayfarerWanderer.App.Shell.Settings.MiddleClick.Gesture, "Keymap's gesture"), (WayfarerWanderer.App.Shell.Settings.MiddleClick.Autoscroll, "Autoscroll")],
         new(D.EditorPage, "Middle click", "middle click mouse button autoscroll auto scroll pan go to declaration column selection gesture",

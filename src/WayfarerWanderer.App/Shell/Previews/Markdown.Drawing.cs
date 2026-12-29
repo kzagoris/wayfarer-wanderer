@@ -219,7 +219,7 @@ internal static partial class Markdown
         }
         Border container = new()
         {
-            Classes = { StyleClasses.Code },
+            Classes = { StyleClasses.Code, StyleClasses.MdCode },
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(Gaps.Normal, Gaps.Small),
             Child = new ScrollViewer

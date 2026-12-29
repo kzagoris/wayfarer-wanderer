@@ -516,6 +516,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ShowIgnoredTests);
         Add(Declared.ShowWhitespaces);
         Add(Declared.WheelZoom);
+        Add(Declared.MarkdownFontSize);
         Add(Declared.MiddleClick);
 
         Add(Declared.FoldComments);
