@@ -225,6 +225,10 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
   `LightBulbTests.NothingWaitsOrAsksOnceTheWindowHasClosed` and `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice` (one after the other, with the light bulb's
   background work left over), and `ProjectHostTests.OneHostNamesItselfAnswersInPartsSurvivesAnErrorAndACancelAndOutlastsSilence` (the host silent for its 1 s limit). `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone`
   (Maven, evaluating), `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and the standalone SIGTERM check in `McpPhase5Tests` failed again there.
+- In the full run after the four ports of 2026-12-29 were merged, `SshTunnelTests.OneWhoStopsWaitingLeavesTheOtherItsTunnel` got a `DatabaseClientException` ("Operation canceled", from a `SocketException`)
+  where it expects an `OperationCanceledException`: a cancelled connection can end as a socket error, and `SshTunnels` then reports it as a tunnel that could not be opened. It passed in the unchanged rerun, as did
+  `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (attach: connection refused), `KotlinCutoverTests` (older model, agent's action; queued, nothing) and
+  `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer`, which failed again there.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
@@ -453,8 +457,8 @@ usages by line, server folding ranges, cards following their size, and the uiux0
   (`JvmNavigation.ExcludeDeclaration`), so Show Usages, Find Usages and the signposts' counts agree. Highlight
   Usages in File still lights the declaration itself, as a write, where it stands in the file.
 - **Table files.** Upstream's GridPlace, TableSort.AsAsked and Collation.ShownNumbered table sorting serve its
-  CSV/workbook/.resx table viewer and DB Deck, neither of which Wayfarer has; the vendored Collation.ShownNumbered
-  is there for a table view to take.
+  CSV/workbook/.resx table viewer and DB Deck. Wayfarer has its own DB Deck and a read-only CSV table, but no
+  workbook or .resx table.
 - **Passenger's own templates in the language in force** (TemplateWords) and the template lists' row height:
   Wayfarer's New Item and New Project make JVM files and projects of their own, with no template list to name.
 - **--click-name by action id.** Upstream's launch options take an action's dotted id; Wayfarer has no such launch
