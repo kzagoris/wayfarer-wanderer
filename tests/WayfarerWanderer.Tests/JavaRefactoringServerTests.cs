@@ -215,6 +215,20 @@ public sealed class JavaRefactoringServerTests(JavaRefactoringProject project) :
         JavaUsage usage = Assert.Single(made.Usages!);
         Assert.Equal((project.PathOf("drop/Kept.java"), 6), (usage.Path, usage.Line));
 
+        // The server was not told of a use written on disk since: it is found all the same.
+        string later = project.PathOf("drop/Later.java");
+        await File.WriteAllTextAsync(later, "package drop;\n\nclass Later {\n    int n = Kept.next();\n}\n", Cancel);
+        try
+        {
+            (at, _) = await SubjectAsync(JavaRefactorings.SafeDelete, "drop/Kept.java", "int |next");
+            usage = Assert.Single((await JavaRefactorings.ChangeAsync(project.Java, at, await MarkAsync(), Cancel)).Usages!);
+            Assert.Equal((later, 4), (usage.Path, usage.Line));
+        }
+        finally
+        {
+            File.Delete(later);
+        }
+
         // Nothing calls it, and the class is none without it.
         (at, _) = await SubjectAsync(JavaRefactorings.SafeDelete, "drop/Runs.java", "void |run");
         Assert.NotEmpty((await JavaRefactorings.ChangeAsync(project.Java, at, await MarkAsync(), Cancel)).Usages!);

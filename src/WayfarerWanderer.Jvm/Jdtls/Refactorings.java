@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.eclipse.core.resources.IContainer;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -168,12 +169,28 @@ public final class Refactorings implements IDelegateCommandHandler {
         Gson gson = new Gson();
         Asked asked = gson.fromJson(arguments.get(0) instanceof String text ? text : gson.toJson(arguments.get(0)), Asked.class);
         IProgressMonitor progress = monitor == null ? new NullProgressMonitor() : monitor;
+        if (!FITTING.equals(command)) {
+            readAgain(progress);
+        }
         return switch (command) {
             case DESCRIBE -> describe(asked, progress);
             case CHANGE -> change(asked, progress);
             case FITTING -> fitting(asked, progress);
             default -> throw new UnsupportedOperationException(command);
         };
+    }
+
+    /** Has the server see what was written to the source folders without its being told yet: it would not read such a file, or leave out a use that is in it. */
+    private static void readAgain(IProgressMonitor monitor) throws CoreException {
+        Set<IResource> folders = new LinkedHashSet<>();
+        for (IJavaProject project : JavaCore.create(ResourcesPlugin.getWorkspace().getRoot()).getJavaProjects()) {
+            for (IClasspathEntry entry : project.getRawClasspath()) {
+                IResource folder = entry.getEntryKind() == IClasspathEntry.CPE_SOURCE ? ResourcesPlugin.getWorkspace().getRoot().findMember(entry.getPath()) : null;
+                if (folder != null && folders.add(folder)) {
+                    folder.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+                }
+            }
+        }
     }
 
     private static Map<String, String> fitting(Asked asked, IProgressMonitor monitor) {
