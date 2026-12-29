@@ -168,15 +168,17 @@ public sealed class CsvTable : Table
     private readonly int columns;
     private readonly int first;
     private readonly CsvBounds bounds;
+    private readonly bool diskBounded;
 
     private CsvTable(string text, int[] fields, int[] records, int columns, bool header, char separator,
-        CsvBounds bounds, bool truncatedSize, bool truncatedRows, bool truncatedColumns, bool truncatedCells)
+        CsvBounds bounds, bool truncatedSize, bool truncatedRows, bool truncatedColumns, bool truncatedCells, bool diskBounded)
     {
         this.text = text;
         this.fields = fields;
         this.records = records;
         this.columns = columns;
         this.bounds = bounds;
+        this.diskBounded = diskBounded;
         Separator = separator;
         HasHeaderRow = header;
         TruncatedSize = truncatedSize;
@@ -217,7 +219,9 @@ public sealed class CsvTable : Table
             List<string> parts = [];
             if (TruncatedSize)
             {
-                parts.Add($"first {FormatChars(bounds.MaxChars)} of the file");
+                parts.Add(diskBounded
+                    ? $"first {FormatBytes(bounds.MaxChars)} of the file"
+                    : string.Create(CultureInfo.InvariantCulture, $"first {bounds.MaxChars:N0} characters of the file"));
             }
             if (TruncatedRows)
             {
@@ -225,13 +229,16 @@ public sealed class CsvTable : Table
             }
             if (TruncatedColumns)
             {
-                parts.Add(string.Create(CultureInfo.InvariantCulture, $"first {bounds.MaxColumns:N0} columns"));
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"first {ColumnCount:N0} columns"));
             }
             if (TruncatedCells)
             {
                 parts.Add(string.Create(CultureInfo.InvariantCulture, $"long cells shortened to {bounds.MaxCellLength:N0} characters"));
             }
-            return $"Showing only part of the file ({string.Join("; ", parts)}). Switch to Text to view the full file.";
+            string tail = diskBounded
+                ? "This file is too large to edit in Text view."
+                : "Switch to Text to view the full file.";
+            return $"Showing only part of the file ({string.Join("; ", parts)}). {tail}";
         }
     }
 
@@ -338,11 +345,11 @@ public sealed class CsvTable : Table
 
     /// <summary>Reads a text's records in one pass with default bounds; with <paramref name="header"/>, the first is the columns' names.</summary>
     public static CsvTable Parse(string text, char separator, bool header) =>
-        Parse(text, separator, header, CsvBounds.Default, CancellationToken.None, sourceTruncated: false);
+        Parse(text, separator, header, CsvBounds.Default, CancellationToken.None, sourceTruncated: false, diskBounded: false);
 
     /// <summary>Reads a text's records in one pass within <paramref name="bounds"/>, checking <paramref name="cancel"/>
     /// throughout so large or malformed files cancel promptly and stay bounded in memory.</summary>
-    public static CsvTable Parse(string text, char separator, bool header, CsvBounds? bounds, CancellationToken cancel = default, bool sourceTruncated = false)
+    public static CsvTable Parse(string text, char separator, bool header, CsvBounds? bounds, CancellationToken cancel = default, bool sourceTruncated = false, bool diskBounded = false)
     {
         CsvBounds raw = bounds ?? CsvBounds.Default;
         CsvBounds limit = new(
@@ -370,7 +377,8 @@ public sealed class CsvTable : Table
         while (i < length)
         {
             cancel.ThrowIfCancellationRequested();
-            if (records.Count >= maxRecords || fields.Count / 2 >= limit.MaxCells)
+            if (records.Count >= maxRecords || fields.Count / 2 >= limit.MaxCells
+                || (columns > 0 && (long)(records.Count + 1) * columns > limit.MaxCells))
             {
                 truncatedRows = true;
                 break;
@@ -378,6 +386,7 @@ public sealed class CsvTable : Table
             int record = fields.Count / 2;
             records.Add(record);
             int recordFields = 0;
+            int maxColsForRecord = Math.Min(limit.MaxColumns, Math.Max(1, limit.MaxCells / records.Count));
             bool stoppedForCells = false;
             while (true)
             {
@@ -385,10 +394,10 @@ public sealed class CsvTable : Table
                 {
                     cancel.ThrowIfCancellationRequested();
                 }
-                if (recordFields >= limit.MaxColumns)
+                if (recordFields >= maxColsForRecord)
                 {
                     truncatedColumns = true;
-                    i = SkipRecord(text, i, length, cancel);
+                    i = SkipRecord(text, i, length, separator, cancel);
                     break;
                 }
                 if (fields.Count / 2 >= limit.MaxCells)
@@ -457,14 +466,15 @@ public sealed class CsvTable : Table
         }
         records.Add(fields.Count / 2);
         return new CsvTable(text, [.. fields], [.. records], columns, header, separator, limit,
-            truncatedSize, truncatedRows, truncatedColumns, truncatedCells);
+            truncatedSize, truncatedRows, truncatedColumns, truncatedCells, diskBounded);
     }
 
-    /// <summary>Skips past the remaining fields of a record once <see cref="CsvBounds.MaxColumns"/> is reached,
-    /// honouring quoted line breaks up to <paramref name="length"/>.</summary>
-    private static int SkipRecord(string text, int i, int length, CancellationToken cancel)
+    /// <summary>Skips past the remaining fields of a record once the column budget is reached, honouring RFC 4180
+    /// field-start quoting rules so stray quotes in unquoted discarded columns never swallow subsequent rows.</summary>
+    private static int SkipRecord(string text, int i, int length, char separator, CancellationToken cancel)
     {
         int scanned = 0;
+        bool atFieldStart = true;
         while (i < length)
         {
             if ((++scanned & 4095) == 0)
@@ -472,9 +482,16 @@ public sealed class CsvTable : Table
                 cancel.ThrowIfCancellationRequested();
             }
             char c = text[i];
-            if (c == '"')
+            if (atFieldStart && c == '"')
             {
                 i = PastQuoted(text, i, length, cancel);
+                atFieldStart = false;
+                continue;
+            }
+            if (c == separator)
+            {
+                i++;
+                atFieldStart = true;
                 continue;
             }
             if (c == '\r')
@@ -490,6 +507,7 @@ public sealed class CsvTable : Table
             {
                 return i + 1;
             }
+            atFieldStart = false;
             i++;
         }
         return i;
@@ -559,10 +577,10 @@ public sealed class CsvTable : Table
         return false;
     }
 
-    private static string FormatChars(int chars) =>
-        chars >= 1024 * 1024 ? string.Create(CultureInfo.InvariantCulture, $"{chars / (1024.0 * 1024.0):0.#} MB")
-        : chars >= 1024 ? string.Create(CultureInfo.InvariantCulture, $"{chars / 1024.0:0.#} KB")
-        : string.Create(CultureInfo.InvariantCulture, $"{chars:N0} characters");
+    private static string FormatBytes(int bytes) =>
+        bytes >= 1024 * 1024 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.#} MB")
+        : bytes >= 1024 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.#} KB")
+        : string.Create(CultureInfo.InvariantCulture, $"{bytes:N0} bytes");
 
     private ReadOnlySpan<char> Span(int record, int column)
     {

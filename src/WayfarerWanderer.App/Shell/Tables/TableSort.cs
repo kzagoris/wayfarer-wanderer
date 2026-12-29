@@ -79,19 +79,26 @@ public static class TableSort
         }
         int sign = descending ? -1 : 1;
         int comparisons = 0;
-        Array.Sort(order, (a, b) =>
+        try
         {
-            if ((++comparisons & 4095) == 0)
+            Array.Sort(order, (a, b) =>
             {
-                cancel.ThrowIfCancellationRequested();
-            }
-            bool aEmpty = values[a].Kind == CellKind.Empty;
-            bool bEmpty = values[b].Kind == CellKind.Empty;
-            int compared = aEmpty || bEmpty ? aEmpty.CompareTo(bEmpty)
-                : sign * (texts is null ? values[a].Value.CompareTo(values[b].Value)
-                    : words.Compare(texts[a], texts[b]));
-            return compared != 0 ? compared : a.CompareTo(b);
-        });
+                if ((++comparisons & 4095) == 0)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                }
+                bool aEmpty = values[a].Kind == CellKind.Empty;
+                bool bEmpty = values[b].Kind == CellKind.Empty;
+                int compared = aEmpty || bEmpty ? aEmpty.CompareTo(bEmpty)
+                    : sign * (texts is null ? values[a].Value.CompareTo(values[b].Value)
+                        : words.Compare(texts[a], texts[b]));
+                return compared != 0 ? compared : a.CompareTo(b);
+            });
+        }
+        catch (InvalidOperationException) when (cancel.IsCancellationRequested)
+        {
+            cancel.ThrowIfCancellationRequested();
+        }
         return order;
     }
 }

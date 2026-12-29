@@ -1562,6 +1562,7 @@ public sealed partial class EditorWindow
             documents.Remove(open);
             Vcs.Moved(open, now);
             FollowLanguage(now, documents[now].Document);
+            FollowTableMoved(documents[now]);
             if (SourcePath == open)
             {
                 SourcePath = now;

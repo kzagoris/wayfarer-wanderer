@@ -1,7 +1,8 @@
 // From Passenger 33a182be9 src/Passenger.App/Tables/TableFile.cs, MIT (notices/Passenger/LICENSE): CSV and TSV
 // read-only viewer only (no Excel workbooks or .resx/.xlf editing), English literals, cancellable bounded parses,
-// row filtering, and explicit disposal on document close.
+// bounded disk streaming for oversized files, row filtering, and explicit disposal on document close.
 using System.Runtime.CompilerServices;
+using System.Text;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
@@ -11,8 +12,8 @@ namespace WayfarerWanderer.App.Shell.Tables;
 
 /// <summary>An open CSV or TSV file as a read-only table: one per open file, shared by the editor groups that show it.
 /// Its table is parsed again from its text as typing pauses, so the Text view's edits and disk reloads show in the Table.
-/// Rows can be filtered and sorted in the view alone without ever modifying the file. Every parse, filter and sort runs off
-/// the UI thread with cancellation and generation guards so stale parses and closed tabs never land.</summary>
+/// Oversized files stream only a bounded prefix from disk off the UI thread so the editor never loads gigabytes or
+/// overwrites the original. Rows can be filtered and sorted in the view alone without ever modifying the file.</summary>
 public sealed class TableFile : IDisposable
 {
     /// <summary>How long typing in a CSV pauses before its table is parsed again.</summary>
@@ -33,14 +34,16 @@ public sealed class TableFile : IDisposable
     private CancellationTokenSource? inFlight;
     private CsvTable? parsed;
 
-    /// <summary>Reads begun, which numbers each, never going back: only the newest one's answer stands.</summary>
+    /// <summary>Monotonically increasing generation invalidated on every edit, filter, sort, rename or read start.</summary>
     private int reads;
 
     /// <summary>Reads begun that have not landed yet, the newest or not.</summary>
     private int reading;
     private bool stale = true;
+    private bool viewStale;
     private bool header = true;
     private bool disposed;
+    private bool diskBounded;
     private string filter = string.Empty;
 
     /// <summary>The column the rows are sorted by and which way, null in the file's order.</summary>
@@ -52,7 +55,7 @@ public sealed class TableFile : IDisposable
         Bounds = DefaultBounds;
         // Parse while the table shows; edits made in Text view are parsed as Table is shown again.
         typing = new Debounce(TypingSettle, () => !disposed && ShowsTable && stale ? ReadAsync() : Task.CompletedTask);
-        filterDebounce = new Debounce(FilterSettle, () => !disposed && ShowsTable ? ApplyViewAsync() : Task.CompletedTask);
+        filterDebounce = new Debounce(FilterSettle, () => !disposed && ShowsTable && viewStale ? ApplyViewAsync() : Task.CompletedTask);
         document.Text.Changed += OnTextChanged;
     }
 
@@ -73,6 +76,14 @@ public sealed class TableFile : IDisposable
 
     /// <summary>Bounds applied when parsing this file.</summary>
     public CsvBounds Bounds { get; set; }
+
+    /// <summary>When true, the file exceeded <see cref="Bounds"/> on disk so the viewer streams only a bounded prefix
+    /// off the UI thread and keeps the document read-only so a partial snapshot can never overwrite the original.</summary>
+    public bool IsDiskBounded
+    {
+        get => diskBounded;
+        set => diskBounded = value;
+    }
 
     /// <summary>The document this table reads from.</summary>
     public OpenDocument Document => document;
@@ -109,7 +120,15 @@ public sealed class TableFile : IDisposable
             {
                 header = value;
                 stale = true;
-                IdeErrors.Observe(ReadAsync());
+                InvalidateInFlight();
+                if (ShowsTable)
+                {
+                    IdeErrors.Observe(ReadAsync());
+                }
+                else
+                {
+                    Changed?.Invoke(this, EventArgs.Empty);
+                }
             }
         }
     }
@@ -123,8 +142,11 @@ public sealed class TableFile : IDisposable
             return;
         }
         filter = next;
+        viewStale = true;
+        InvalidateInFlight();
         if (!ShowsTable)
         {
+            filterDebounce.Stop();
             Changed?.Invoke(this, EventArgs.Empty);
             return;
         }
@@ -148,7 +170,9 @@ public sealed class TableFile : IDisposable
             return;
         }
         filter = next;
+        viewStale = true;
         filterDebounce.Stop();
+        InvalidateInFlight();
         if (ShowsTable)
         {
             IdeErrors.Observe(ApplyViewAsync());
@@ -168,11 +192,20 @@ public sealed class TableFile : IDisposable
             return;
         }
         sort = wanted;
+        viewStale = true;
+        InvalidateInFlight();
         if (parsed is null)
         {
+            if (ShowsTable)
+            {
+                IdeErrors.Observe(ReadAsync());
+            }
             return;
         }
-        IdeErrors.Observe(ApplyViewAsync());
+        if (ShowsTable)
+        {
+            IdeErrors.Observe(ApplyViewAsync());
+        }
     }
 
     public void ShowTable(bool table)
@@ -186,10 +219,33 @@ public sealed class TableFile : IDisposable
         Follow();
     }
 
-    /// <summary>The table is about to be shown: read now if it is not up to date with the document text.</summary>
+    /// <summary>The table is about to be shown: parse or apply any pending filter/sort if out of date.</summary>
     public void Follow()
     {
-        if (!disposed && stale && ShowsTable)
+        if (disposed || !ShowsTable)
+        {
+            return;
+        }
+        if (stale)
+        {
+            IdeErrors.Observe(ReadAsync());
+        }
+        else if (viewStale)
+        {
+            IdeErrors.Observe(ApplyViewAsync());
+        }
+    }
+
+    /// <summary>Invalidates delimiter detection and parsed rows after the underlying file is renamed or rewritten on disk.</summary>
+    public void RefreshFromSource()
+    {
+        if (disposed)
+        {
+            return;
+        }
+        stale = true;
+        InvalidateInFlight();
+        if (ShowsTable)
         {
             IdeErrors.Observe(ReadAsync());
         }
@@ -214,7 +270,7 @@ public sealed class TableFile : IDisposable
         disposed = true;
         typing.Stop();
         filterDebounce.Stop();
-        CancelInFlight();
+        InvalidateInFlight();
         document.Text.Changed -= OnTextChanged;
         Files.Remove(document);
         parsed = null;
@@ -230,7 +286,18 @@ public sealed class TableFile : IDisposable
             return;
         }
         stale = true;
-        typing.Restart();
+        // Immediately invalidate any in-flight parse so an older read cannot land during the typing debounce.
+        InvalidateInFlight();
+        if (ShowsTable)
+        {
+            typing.Restart();
+        }
+    }
+
+    private void InvalidateInFlight()
+    {
+        reads++;
+        CancelInFlight();
     }
 
     private void CancelInFlight()
@@ -255,7 +322,7 @@ public sealed class TableFile : IDisposable
         {
             return Task.CompletedTask;
         }
-        if (parsed is null || reading > 0 || stale)
+        if (parsed is null || stale)
         {
             stale = true;
             return ReadAsync();
@@ -270,6 +337,8 @@ public sealed class TableFile : IDisposable
         {
             return;
         }
+        viewStale = false;
+        filterDebounce.Stop();
         CancelInFlight();
         CancellationTokenSource cts = inFlight = new CancellationTokenSource();
         CancellationToken token = cts.Token;
@@ -277,6 +346,8 @@ public sealed class TableFile : IDisposable
         reading++;
         string query = filter;
         (int Column, bool Descending)? by = sort;
+        bool named = header;
+        TextSnapshot snapshot = document.Text.Snapshot;
         try
         {
             Table transformed = await BackgroundWork.Run(() =>
@@ -284,7 +355,9 @@ public sealed class TableFile : IDisposable
                 Table filtered = FilteredTable.Matching(source, query, token);
                 return TableSort.AsAsked(filtered, by, token);
             });
-            if (!disposed && read == reads && !token.IsCancellationRequested)
+            if (!disposed && read == reads && !token.IsCancellationRequested
+                && (diskBounded || ReferenceEquals(document.Text.Snapshot, snapshot))
+                && query == filter && by == sort && named == header)
             {
                 Table = transformed;
                 Problem = null;
@@ -295,7 +368,8 @@ public sealed class TableFile : IDisposable
         }
         catch (Exception error)
         {
-            if (!disposed && read == reads && !token.IsCancellationRequested)
+            if (!disposed && read == reads && !token.IsCancellationRequested
+                && (diskBounded || ReferenceEquals(document.Text.Snapshot, snapshot)))
             {
                 Table = null;
                 Problem = $"{document.Name} could not be read as a table: {error.Message}";
@@ -323,6 +397,7 @@ public sealed class TableFile : IDisposable
             return;
         }
         stale = false;
+        viewStale = false;
         typing.Stop();
         filterDebounce.Stop();
         CancelInFlight();
@@ -336,6 +411,8 @@ public sealed class TableFile : IDisposable
         string query = filter;
         (int Column, bool Descending)? by = sort;
         CsvBounds limit = Bounds;
+        bool fromDisk = diskBounded;
+        Encoding chosenEncoding = document.Encoding;
         TextSnapshot snapshot = document.Text.Snapshot;
         try
         {
@@ -350,15 +427,26 @@ public sealed class TableFile : IDisposable
             (CsvTable raw, Table shown) = await BackgroundWork.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                bool sourceTruncated = snapshot.Length > limit.MaxChars;
-                string all = sourceTruncated ? snapshot.GetText(0, limit.MaxChars) : snapshot.ToString();
-                CsvTable csv = CsvTable.Parse(all, CsvTable.SeparatorFor(path, all), named, limit, token, sourceTruncated);
+                string all;
+                bool sourceTruncated;
+                if (fromDisk)
+                {
+                    (all, sourceTruncated) = ReadBoundedPrefixFromDisk(path, limit.MaxChars, chosenEncoding, token);
+                }
+                else
+                {
+                    sourceTruncated = snapshot.Length > limit.MaxChars;
+                    all = sourceTruncated ? snapshot.GetText(0, limit.MaxChars) : snapshot.ToString();
+                }
+                CsvTable csv = CsvTable.Parse(all, CsvTable.SeparatorFor(path, all), named, limit, token, sourceTruncated, fromDisk);
                 Table filtered = FilteredTable.Matching(csv, query, token);
                 Table sorted = TableSort.AsAsked(filtered, by, token);
                 return (csv, sorted);
             });
-            // An older read landing after a later one or after close is dropped.
-            if (!disposed && read == reads && !token.IsCancellationRequested)
+            // An older read landing after a later edit, filter, rename or close is dropped.
+            if (!disposed && read == reads && !token.IsCancellationRequested
+                && (fromDisk || ReferenceEquals(document.Text.Snapshot, snapshot))
+                && query == filter && by == sort && named == header && path == document.Path)
             {
                 parsed = raw;
                 Table = shown;
@@ -370,7 +458,8 @@ public sealed class TableFile : IDisposable
         }
         catch (Exception error)
         {
-            if (!disposed && read == reads && !token.IsCancellationRequested)
+            if (!disposed && read == reads && !token.IsCancellationRequested
+                && (fromDisk || ReferenceEquals(document.Text.Snapshot, snapshot)))
             {
                 parsed = null;
                 Table = null;
@@ -390,5 +479,56 @@ public sealed class TableFile : IDisposable
         {
             Changed?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    private static (string Text, bool Truncated) ReadBoundedPrefixFromDisk(string path, int maxBytes, Encoding chosen, CancellationToken cancel)
+    {
+        int cap = Math.Max(1, maxBytes);
+        using Stream stream = FileText.OpenRead(path);
+        byte[] buffer = new byte[Math.Min(cap + 1, (int)Math.Min(stream.Length, cap + 1))];
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            cancel.ThrowIfCancellationRequested();
+            int read = stream.Read(buffer, total, Math.Min(65_536, buffer.Length - total));
+            if (read <= 0)
+            {
+                break;
+            }
+            total += read;
+        }
+        bool truncated = total > cap || stream.Length > cap;
+        int usable = Math.Min(total, cap);
+        // Trim any partial trailing multi-byte UTF-8 sequence when slicing mid-file so strict UTF-8 decoding succeeds.
+        if (truncated && FileText.Bom(buffer.AsSpan(0, usable)) is null or UTF8Encoding)
+        {
+            usable = TrimIncompleteUtf8Tail(buffer.AsSpan(0, usable));
+        }
+        FileText? decoded = FileText.FromBytes(buffer.AsSpan(0, usable), chosen, () => EditorConfig.For(path).Charset);
+        if (decoded is null)
+        {
+            throw new InvalidDataException($"Cannot read binary file '{Path.GetFileName(path)}' as a table.");
+        }
+        return (decoded.Text, truncated);
+    }
+
+    private static int TrimIncompleteUtf8Tail(ReadOnlySpan<byte> bytes)
+    {
+        int len = bytes.Length;
+        int check = Math.Min(len, 4);
+        for (int i = 1; i <= check; i++)
+        {
+            byte b = bytes[len - i];
+            if ((b & 0x80) == 0)
+            {
+                return len;
+            }
+            if ((b & 0xC0) == 0xC0)
+            {
+                int expected = (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 1;
+                return i < expected ? len - i : len;
+            }
+        }
+        return len;
     }
 }

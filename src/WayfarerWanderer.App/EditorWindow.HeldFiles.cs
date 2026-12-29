@@ -116,7 +116,6 @@ public sealed partial class EditorWindow
         ForgetLanguage(document.Document);
         NotifyDocumentClosed(document.Path);
         DocumentClosed(document);
-        DisposeTable(document);
         document.DatabaseTab?.Dispose();
         PreviewersFollowOpenFiles();
     }

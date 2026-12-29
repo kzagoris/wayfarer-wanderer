@@ -665,6 +665,15 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        if (splits.Active.ShowsTable && ShownTableFile is { } tableFile)
+        {
+            if (tableFile.IsDiskBounded)
+            {
+                FocusTable(NavigationMethod.Unspecified);
+                return;
+            }
+            tableFile.ShowTable(false);
+        }
         Editor.GoTo(position);
         // A file left is kept by the switch itself; a jump within the file is kept here.
         if (from is { } left && PathNames.Same(left.Path, SourcePath!)

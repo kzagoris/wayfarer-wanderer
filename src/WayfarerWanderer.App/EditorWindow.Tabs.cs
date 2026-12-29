@@ -403,7 +403,6 @@ public sealed partial class EditorWindow
             }
             ForgetLanguage(open.Document);
             DocumentClosed(open);
-            DisposeTable(open);
             open.DatabaseTab?.Dispose();
         }
         InvalidateSignposts();

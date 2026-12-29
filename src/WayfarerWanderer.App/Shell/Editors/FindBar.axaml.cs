@@ -150,6 +150,7 @@ public partial class FindBar : UserControl
     /// <summary>Whether the search off the UI thread selects the match it lands on: one typed, which stopped on it.</summary>
     private bool jumpApart;
     private int current = -1;
+    private int textSearchGeneration;
     private CellGrid? grid;
     private TableSearch cells = TableSearch.None;
     private CancellationTokenSource? searching;
@@ -271,6 +272,7 @@ public partial class FindBar : UserControl
 
     private void Follow(CellGrid? table)
     {
+        textSearchGeneration++;
         if (grid is not null)
         {
             grid.TableChanged -= OnTableChanged;
@@ -279,8 +281,10 @@ public partial class FindBar : UserControl
         CancelTableSearch();
         grid = table;
         cells = TableSearch.None;
+        current = -1;
         if (grid is not null)
         {
+            editor?.SetHighlights([], -1);
             grid.TableChanged += OnTableChanged;
         }
         ReplaceWith.IsEnabled = ReplaceButton.IsEnabled = ReplaceAllButton.IsEnabled = Replaces;
@@ -465,6 +469,7 @@ public partial class FindBar : UserControl
 
     public void Close()
     {
+        textSearchGeneration++;
         IsVisible = false;
         Unscope();
         Untell();
@@ -591,6 +596,9 @@ public partial class FindBar : UserControl
     private async Task SearchCellsAsync(CellGrid shown, bool jump)
     {
         CancelTableSearch();
+        cells = TableSearch.None;
+        current = -1;
+        shown.SetMatches([], -1);
         CancellationTokenSource cancel = searching = new CancellationTokenSource();
         CancellationToken token = cancel.Token;
         SearchQuery query = CurrentQuery;
@@ -999,12 +1007,13 @@ public partial class FindBar : UserControl
     /// a search lands only for the text and query still shown, and not when one on the UI thread found them all first.</summary>
     private async Task FindAgainAsync()
     {
+        int generation = ++textSearchGeneration;
         try
         {
             do
             {
                 findAgain = false;
-                if (editor is not { } shown || !IsVisible)
+                if (editor is not { } shown || grid is not null || !IsVisible)
                 {
                     return;
                 }
@@ -1012,20 +1021,21 @@ public partial class FindBar : UserControl
                 SearchQuery query = CurrentQuery;
                 int near = Near(shown);
                 SearchResult found = await BackgroundWork.Run(() => Find(text, query, TextSearch.Apart, near, forward: true));
-                if (!findAgain && editor == shown && IsVisible && ReferenceEquals(shown.Document.Snapshot, text)
+                if (!findAgain && grid is null && generation == textSearchGeneration && editor == shown && IsVisible
+                    && ReferenceEquals(shown.Document.Snapshot, text)
                     && !(ReferenceEquals(searched, text) && !result.Stopped) && query == CurrentQuery)
                 {
                     Found(found, text, jump: jumpApart);
                     jumpApart = false;
                 }
             }
-            while (findAgain);
+            while (findAgain && grid is null && generation == textSearchGeneration);
         }
         finally
         {
             finding = false;
             jumpApart = false;
-            if (result.Stopped && IsVisible)
+            if (result.Stopped && grid is null && generation == textSearchGeneration && IsVisible)
             {
                 // No longer searching: a regex that stopped off the UI thread too says so.
                 ShowCount();

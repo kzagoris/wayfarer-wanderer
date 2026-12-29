@@ -392,6 +392,7 @@ public sealed partial class EditorWindow
         history.Attach(document.Path, document.Document);
         CheckContainerFile(document);
         TrackConsoleForRecovery(document);
+        WatchTableFile(document);
     }
 
     /// <summary>A file the window let go of: Git follows it no more and its idle-save restart is taken away.</summary>
@@ -410,6 +411,7 @@ public sealed partial class EditorWindow
         history.Release(document.Document);
         containerChecks?.Detach(document);
         ForgetConsoleRecovery(document);
+        DisposeTable(document);
     }
 
     private async Task<string?> ChooseRemoteAsync(string title, IReadOnlyList<string> remotes)

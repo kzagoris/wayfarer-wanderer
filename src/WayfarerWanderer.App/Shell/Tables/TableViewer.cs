@@ -106,13 +106,33 @@ public sealed class TableViewer
         {
             if (!painting && file is not null)
             {
-                file.HeaderRow = header.IsChecked == true;
+                if (HeaderToggleRequested is { } toggle)
+                {
+                    toggle();
+                }
+                else
+                {
+                    file.HeaderRow = header.IsChecked == true;
+                }
             }
         };
 
         Body = new GridPlace(View) { IsVisible = false };
         View.SortRequested += (_, wanted) => file?.SortBy(wanted);
+        View.WriteRefused += (_, why) =>
+        {
+            if (!string.IsNullOrEmpty(why))
+            {
+                Refused?.Invoke(this, why);
+            }
+        };
     }
+
+    /// <summary>Optional hook so toggling the header checkbox routes through the registered IDE action.</summary>
+    public Action? HeaderToggleRequested { get; set; }
+
+    /// <summary>Raised when a grid operation (such as an oversized clipboard copy) is refused with a plain reason.</summary>
+    public event EventHandler<string>? Refused;
 
     /// <summary>The header area over the editor (the toolbar and any partial-file notice), docked at the group's top.</summary>
     public StackPanel Header { get; }
@@ -168,14 +188,14 @@ public sealed class TableViewer
         file.Follow();
     }
 
-    /// <summary>Shows no table: the file's view kept, the bar and grid hidden.</summary>
-    public void Hide()
+    /// <summary>Shows no table: the file's view kept (unless <paramref name="remember"/> is false), the bar and grid hidden.</summary>
+    public void Hide(bool remember = true)
     {
         if (file is null)
         {
             return;
         }
-        if (!file.IsDisposed)
+        if (remember && !file.IsDisposed)
         {
             kept[file] = (View.Anchor, View.Caret, View.ScrollOffset);
         }
@@ -195,11 +215,11 @@ public sealed class TableViewer
     /// <summary>A file closed: nothing of it is kept.</summary>
     public void Forget(TableFile closed)
     {
-        kept.Remove(closed);
         if (ReferenceEquals(file, closed))
         {
-            Hide();
+            Hide(remember: false);
         }
+        kept.Remove(closed);
     }
 
     private void OnChanged(object? sender, EventArgs e)
@@ -226,6 +246,7 @@ public sealed class TableViewer
             View.Table = file.Table;
         }
         choices.Choice = file.ShowsTable ? 0 : 1;
+        choices.IsVisible = !file.IsDiskBounded;
         header.IsVisible = file.ShowsTable;
         header.IsChecked = file.HeaderRow;
         filter.IsVisible = file.ShowsTable;

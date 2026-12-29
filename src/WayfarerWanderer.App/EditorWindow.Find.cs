@@ -225,14 +225,14 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Why the bar finds in nothing: no file is shown.</summary>
-    private string? WhyNoFindBar() => Editor.IsVisible ? null : Refusals.NoFile;
+    private string? WhyNoFindBar() => Editor.IsVisible || splits.Active.ShowsTable ? null : Refusals.NoFile;
 
     /// <summary>A group's bar follows the file or table its editor shows, its replace row greyed where the file is read-only
     /// or shown as a table; with none shown it closes.</summary>
     private static void FollowFindBar(EditorGroup group)
     {
         CodeEditor editor = group.Editor;
-        if (editor.IsVisible)
+        if (editor.IsVisible || group.ShowsTable)
         {
             group.FindBar.Attach(editor, group.Table, editor.IsReadOnly ? editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
         }

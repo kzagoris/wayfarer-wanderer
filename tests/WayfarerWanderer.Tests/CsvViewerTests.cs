@@ -95,8 +95,8 @@ public sealed class CsvViewerTests : IDisposable
         Assert.Equal(5, rowCapped.RowCount);
         Assert.Contains("5 rows", rowCapped.TruncationNotice, StringComparison.Ordinal);
 
-        // Column bound (with quoted newline in skipped tail so row 2 still parses cleanly!)
-        string wide = "c1,c2,c3,\"tail\nstill_row1\",c5\nv1,v2,v3,v4,v5\n";
+        // Column bound (with quoted newline AND stray mid-field quote in skipped tail so row 2 still parses cleanly!)
+        string wide = "c1,c2,c3,5\" screen,\"tail\nstill_row1\",c6\nv1,v2,v3,v4,v5,v6\n";
         CsvTable colCapped = CsvTable.Parse(wide, ',', header: true, new CsvBounds(MaxColumns: 2), Cancel);
         Assert.True(colCapped.TruncatedColumns);
         Assert.Equal(2, colCapped.ColumnCount);
@@ -104,6 +104,13 @@ public sealed class CsvViewerTests : IDisposable
         Assert.Equal(["c1", "c2"], [colCapped.Header(0), colCapped.Header(1)]);
         Assert.Equal(["v1", "v2"], [colCapped.Cell(0, 0), colCapped.Cell(0, 1)]);
         Assert.Contains("2 columns", colCapped.TruncationNotice, StringComparison.Ordinal);
+
+        // Logical cell rectangle budget prevents uneven 100-col header + many 1-field rows from blowing past MaxCells
+        string unevenRect = string.Join(',', Enumerable.Range(0, 50).Select(i => $"h{i}")) + "\n"
+            + string.Join('\n', Enumerable.Repeat("x", 100));
+        CsvTable rectCapped = CsvTable.Parse(unevenRect, ',', header: true, new CsvBounds(MaxCells: 200), Cancel);
+        Assert.True(rectCapped.TruncatedRows);
+        Assert.True((long)(rectCapped.RowCount + 1) * rectCapped.ColumnCount <= 200);
 
         // Cell length bound (both unquoted and quoted with doubled quotes)
         string longPlain = new('x', 50);
@@ -197,6 +204,28 @@ public sealed class CsvViewerTests : IDisposable
             Assert.Null(action.WhyNot(window.Actions.Registry.Context()));
             Assert.True(action.IsChecked!(window.Actions.Registry.Context()));
 
+            IdeAction headerAction = window.Actions.Registry[A.TableHeaderRow]!;
+            Assert.Contains(MainMenuPlaces.Of(A.TableHeaderRow), p => p.Path == "View");
+            Assert.Contains(window.Actions.Registry.Find("First Row Is Header"), a => a.Id == A.TableHeaderRow);
+            Assert.True(headerAction.IsChecked!(window.Actions.Registry.Context()));
+            Assert.Contains(MainMenuPlaces.Of(A.CopyAsCsv), p => p.Path == "Edit/Copy As");
+            Assert.Contains(MainMenuPlaces.Of(A.CopyAsJson), p => p.Path == "Edit/Copy As");
+
+            // Hidden editor is not visible and cannot be mutated by editing actions while Table is shown
+            Assert.False(window.Editor.IsVisible);
+            Assert.NotNull(window.Actions.Registry.WhyNot(A.MoveStatementUp, window.Actions.Registry.Context()));
+            Assert.NotNull(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.SplitLine, window.Actions.Registry.Context()));
+            Assert.NotNull(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.DeleteToLineEnd, window.Actions.Registry.Context()));
+
+            // NavigateTo switches to Text view and focuses the editor
+            window.NavigateTo(csvPath, new TextPosition(1, 0));
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(viewer.ShowsTable);
+            Assert.True(window.Editor.IsVisible);
+            Assert.Equal("Show Table to change the header row", headerAction.WhyNot(window.Actions.Registry.Context()));
+            Assert.True(window.Actions.TryExecute(A.TableView));
+            await Wait.UntilAsync(() => viewer.ShowsTable && viewer.View.Table is { RowCount: 2 }, "table restored after NavigateTo");
+
             // Unchecking First row is header turns row 0 into data with spreadsheet column letters
             CheckBox headerBox = viewer.Header.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "TableHeaderRow");
             headerBox.IsChecked = false;
@@ -229,12 +258,20 @@ public sealed class CsvViewerTests : IDisposable
             Dispatcher.UIThread.RunJobs();
             Assert.True(viewer.ShowsTable);
 
-            // Save, then update file on disk and reload clean document: table follows disk changes
+            // Save, then rewrite file on disk without calling Reload(): standalone WatchedFile updates the table automatically
             Assert.True(window.Actions.TryExecute(A.Save));
             Assert.False(doc.IsModified);
             File.WriteAllText(csvPath, "Name,City,Total\nLinus,Helsinki,42\n");
-            Assert.True(doc.Reload());
-            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 1 } && viewer.View.Table.Cell(0, 0) == "Linus", "disk reload to update table");
+            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 1 } && viewer.View.Table.Cell(0, 0) == "Linus", "automatic disk watcher reload to update table");
+
+            // Unsaved edits in Text are never overwritten by an external disk change
+            doc.Text.SetText("Name,City,Total\nLocalEdit,Oslo,7\n", SelectionSet.Single(0));
+            Assert.True(doc.IsModified);
+            File.WriteAllText(csvPath, "Name,City,Total\nDiskOverwrite,Paris,99\n");
+            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 1 } && viewer.View.Table.Cell(0, 0) == "LocalEdit", "unsaved edit kept in table");
+            Assert.Contains("LocalEdit", doc.Text.Snapshot.ToString(), StringComparison.Ordinal);
+            // Restore clean state so subsequent tabs/close don't keep dirty state
+            Assert.True(window.Actions.TryExecute(A.Save));
 
             // Open TSV file: tab-delimited table
             window.OpenSource(tsvPath);
@@ -339,7 +376,7 @@ public sealed class CsvViewerTests : IDisposable
             window.FindBar.Close();
             Assert.False(window.FindBar.IsVisible);
 
-            // Copy and Copy As on chosen cells, and Edit menu Cut/Paste refused while Copy/Select All work
+            // Copy and Copy As (CSV, TSV, JSON) on chosen cells, clipboard size cap, and Edit menu Cut/Paste refused
             viewer.View.Focus();
             viewer.View.Choose((0, 0), (1, 1));
             Assert.Equal("Gadget\tSouth\nGizmo\tNorth\n", viewer.View.ChosenText().ReplaceLineEndings("\n"));
@@ -347,6 +384,14 @@ public sealed class CsvViewerTests : IDisposable
             Assert.NotNull(asCsv);
             Assert.Contains("Item,Region", asCsv, StringComparison.Ordinal);
             Assert.Contains("Gadget,South", asCsv, StringComparison.Ordinal);
+            string? asTsv = viewer.View.CopiedAs(A.CopyAsTsv);
+            Assert.Equal("Gadget\tSouth\nGizmo\tNorth\n", asTsv?.ReplaceLineEndings("\n"));
+            string? asJson = viewer.View.CopiedAs(A.CopyAsJson);
+            Assert.NotNull(asJson);
+            Assert.Contains("\"Item\":\"Gadget\"", asJson, StringComparison.Ordinal);
+            Assert.Contains("\"Region\":\"North\"", asJson, StringComparison.Ordinal);
+            Assert.Null(viewer.View.CopiedAs(A.CopyAsJson, maxChars: 12, out bool tooLarge));
+            Assert.True(tooLarge);
             Assert.NotNull(viewer.View.WhyNotCopy(A.CopyAsInserts));
             Assert.Null(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.Copy, window.Actions.Registry.Context()));
             Assert.Null(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.SelectAll, window.Actions.Registry.Context()));
@@ -382,8 +427,9 @@ public sealed class CsvViewerTests : IDisposable
             OpenDocument doc = window.ShownFile!;
             TableFile tableFile = viewer.File!;
 
-            // Hold read #1 (for v2), then start read #2 (for v3) and let #2 finish first;
-            // releasing #1 afterward must NOT overwrite v3 with stale v2.
+            // Hold read #1 (for v2), then edit document to v3 WITHOUT calling Follow():
+            // releasing #1 before the typing debounce expires must NOT overwrite v1 with stale v2,
+            // and once the debounce settles v3 must land.
             TaskCompletionSource holdOld = new(TaskCreationOptions.RunContinuationsAsynchronously);
             tableFile.HoldNext(holdOld.Task);
 
@@ -392,23 +438,27 @@ public sealed class CsvViewerTests : IDisposable
             await Wait.UntilAsync(() => tableFile.IsReading, "first held parse to start");
 
             doc.Text.SetText("Col\nv3\n", SelectionSet.Single(0));
-            tableFile.Follow();
-            await Wait.UntilAsync(() => viewer.View.Table?.Cell(0, 0) == "v3", "newer parse v3 to land");
-
             holdOld.SetResult();
-            await Wait.UntilAsync(() => !tableFile.IsReading, "older parse to finish and be discarded");
+            await Wait.UntilAsync(() => viewer.View.Table?.Cell(0, 0) == "v3", "debounced v3 parse to land without stale v2");
             Assert.Equal("v3", viewer.View.Table?.Cell(0, 0));
 
-            // Now start a held parse and close the tab BEFORE releasing it.
+            // Pending filter set right before switching to Text is preserved and applied upon returning to Table
+            tableFile.SetFilter("nomatch");
+            tableFile.ShowTable(false);
+            Dispatcher.UIThread.RunJobs();
+            tableFile.ShowTable(true);
+            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 0 }, "pending filter to apply upon returning to Table");
+            tableFile.SetFilterNow(string.Empty);
+            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 1 }, "filter cleared");
+
+            // Now start a held parse and delete/forget the open file BEFORE releasing it.
             TaskCompletionSource holdClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
             tableFile.HoldNext(holdClosed.Task);
             doc.Text.SetText("Col\nv4\n", SelectionSet.Single(0));
             tableFile.Follow();
-            await Wait.UntilAsync(() => tableFile.IsReading, "parse before close to start");
+            await Wait.UntilAsync(() => tableFile.IsReading, "parse before forget to start");
 
-            // Save so CloseTab doesn't fail on unsaved edits, then close while parse is still held
-            Assert.True(window.Actions.TryExecute(A.Save));
-            Assert.True(window.CloseTab(doc));
+            window.Forget(csvPath);
             Assert.True(tableFile.IsDisposed);
             Assert.False(viewer.Body.IsVisible);
 
@@ -419,6 +469,52 @@ public sealed class CsvViewerTests : IDisposable
         }
         finally
         {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task OversizedFileStreamsBoundedPrefixReadOnlyAndExplicitEncodingSurvivesDiskReload()
+    {
+        string bigPath = Path.Combine(folder, "huge.csv");
+        File.WriteAllText(bigPath, "A,B\n" + string.Join('\n', Enumerable.Range(1, 200).Select(i => $"row{i},val{i}")) + "\n");
+
+        string cp1252Path = Path.Combine(folder, "win1252.csv");
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Encoding win1252 = Encoding.GetEncoding(1252);
+        // 0x80 is Euro sign in Windows-1252 (not valid UTF-8, differs from Latin-1 control char)
+        File.WriteAllBytes(cp1252Path, win1252.GetBytes("Item,Price\nTea,\u20AC5\n"));
+
+        CsvBounds previous = TableFile.DefaultBounds;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            // Temporarily lower MaxChars so bigPath triggers disk-bounded read-only streaming
+            TableFile.DefaultBounds = new CsvBounds(MaxChars: 128);
+            window.OpenSource(bigPath);
+            TableViewer viewer = window.ActiveTableViewer!;
+            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: > 0 } && viewer.Notice.IsVisible, "disk-bounded table and notice to load");
+            Assert.True(viewer.File!.IsDiskBounded);
+            Assert.True(window.ShownFile!.IsReadOnly);
+            Assert.Equal("This file is too large to edit in Text view", window.Actions.Registry.WhyNot(A.TableView, window.Actions.Registry.Context()));
+            Assert.Contains("too large to edit in Text view", viewer.Notice.Said, StringComparison.Ordinal);
+
+            // Restore default bounds and verify explicitly chosen Windows-1252 encoding survives an external disk rewrite
+            TableFile.DefaultBounds = previous;
+            window.OpenSource(cp1252Path);
+            await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 1 }, "initial cp1252 CSV to load");
+            OpenDocument cpDoc = window.ShownFile!;
+            cpDoc.ReloadIn(FileEncoding.Of(win1252, false), SelectionSet.Single(0));
+            await Wait.UntilAsync(() => viewer.View.Table?.Cell(0, 1) == "\u20AC5", "reloaded Windows-1252 Euro sign");
+
+            File.WriteAllBytes(cp1252Path, win1252.GetBytes("Item,Price\nCoffee,\u20AC9\n"));
+            await Wait.UntilAsync(() => viewer.View.Table?.Cell(0, 0) == "Coffee" && viewer.View.Table?.Cell(0, 1) == "\u20AC9",
+                "external rewrite preserving explicitly chosen Windows-1252 encoding");
+        }
+        finally
+        {
+            TableFile.DefaultBounds = previous;
             window.Close();
         }
     }
