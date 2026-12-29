@@ -288,7 +288,9 @@ def macos(publish, output):
         '<plist version="1.0"><dict><key>CFBundleExecutable</key>'
         '<string>WayfarerWanderer</string><key>CFBundleIdentifier</key>'
         '<string>org.wayfarer.WayfarerWanderer</string><key>CFBundleName</key>'
-        f'<string>Wayfarer Wanderer</string><key>CFBundleShortVersionString</key><string>{version()}</string><key>CFBundleVersion</key><string>{version()}</string></dict></plist>\n',
+        f'<string>Wayfarer Wanderer</string><key>CFBundleShortVersionString</key><string>{version()}</string><key>CFBundleVersion</key><string>{version()}</string>'
+        # The HTML preview's web view loads its page from this machine's own server, over plain HTTP (PageServer.cs).
+        '<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>\n',
         encoding="utf-8",
     )
     command(["codesign", "--force", "--deep", "--sign", "-", bundle])

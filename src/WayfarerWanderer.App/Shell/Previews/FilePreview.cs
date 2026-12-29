@@ -8,8 +8,9 @@ namespace WayfarerWanderer.App.Shell.Previews;
 
 /// <summary>A file's preview beside its editor (a Markdown file's, an SVG's, an HTML file's), as 914d39e52's previews follow
 /// their file: given the text as the editor has it, drawn at once and again as typing pauses, what it draws read off the
-/// window's thread and landing only while it is still the text's latest. It runs nothing of the file's and fetches
-/// nothing: the pictures it draws are files inside the open folder alone (<see cref="ImageFile"/>).</summary>
+/// window's thread and landing only while it is still the text's latest. What Wayfarer draws itself runs nothing of the
+/// file's and fetches nothing: its pictures are files inside the open folder alone (<see cref="ImageFile"/>). An HTML
+/// file's page alone runs, in the system's web view, and only in a folder trusted (<see cref="HtmlPreview"/>).</summary>
 public abstract class FilePreview : Border
 {
     /// <summary>How long typing pauses before the preview is drawn again.</summary>
@@ -50,7 +51,7 @@ public abstract class FilePreview : Border
     /// <summary>Follows a file's text, or none: drawn at once where it is another, then again as its typing pauses.</summary>
     public void Follow(TextDocument? document, string? path, string? root)
     {
-        if (ReferenceEquals(document, Document) && path == Path)
+        if (ReferenceEquals(document, Document) && path == Path && root == Root)
         {
             return;
         }
@@ -125,6 +126,9 @@ public abstract class FilePreview : Border
             FileLinkClicked?.Invoke(this, file);
         }
     }
+
+    /// <summary>Hands a file to the window to open, by its whole path.</summary>
+    protected void OpenFile(string path) => FileLinkClicked?.Invoke(this, path);
 
     /// <summary>The whole path a target written in the file names, from its folder (or from the open folder's root, a slash
     /// first); null for none, or one outside the open folder.</summary>

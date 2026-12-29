@@ -66,6 +66,9 @@
          form-previewer/lib, JvmHost.targets). -->
     <None Include="../../jvm/form-compiler/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/Apache-2.0.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/BSD-3-Clause.txt"
           Link="notices/FormCompiler/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The packages the HTML and SVG previews show their files with (Shell/Previews/). -->
+    <None Include="Shell/Previews/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/MIT.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/MS-PL.txt"
+          Link="notices/Previews/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Tint" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Headless" />
@@ -105,6 +108,10 @@
     <ProjectReference Include="../../vendor/passenger/src/Passenger.Vcs/Passenger.Vcs.csproj" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.HarfBuzz" />
+    <!-- An HTML file's page beside its text, in the system's own web view (Shell/Previews/HtmlPreview.cs). -->
+    <PackageReference Include="Avalonia.Controls.WebView" />
+    <!-- An SVG file's picture beside its text (Shell/Previews/SvgPicture.cs). -->
+    <PackageReference Include="Svg.Skia" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
     <PackageReference Include="HarfBuzzSharp" />
