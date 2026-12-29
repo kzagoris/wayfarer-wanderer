@@ -280,6 +280,7 @@ public sealed partial class EditorWindow
         AgentsGoTo(null);
         try
         {
+        UnbindUnsavedTexts();
             await session.DisposeAsync();
         }
         catch (Exception error)

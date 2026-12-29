@@ -1,6 +1,6 @@
-// Adapted from Passenger 8e8f8c852 (unsaved DB Deck console recovery across crash, kill or system session end), MIT
+// Adapted from Passenger 8e8f8c852 and 3d402594b (unsaved text kept across a crash, a kill or the system's session end), MIT
 // (notices/Passenger/LICENSE): owner-only drafts kept in the folder's state directory, never written into the workspace or
-// over the console file on disk until the person puts them back and saves.
+// over the file on disk until the person puts them back and saves. Upstream keeps a file's text in Local History's blobs.
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -9,29 +9,51 @@ using System.Text.Json;
 using Passenger.Core;
 using Passenger.Text;
 
-namespace WayfarerWanderer.App.Shell.Database;
+namespace WayfarerWanderer.App.Shell.Editors;
 
-/// <summary>Unsaved SQL typed in a DB Deck console whose Wayfarer ended before a save took it.</summary>
-/// <param name="Path">Canonical path of the console file.</param>
-/// <param name="Text">Recovered SQL text.</param>
-/// <param name="SavedHash">SHA-256 hex digest of the console file on disk when the draft was captured.</param>
-/// <param name="Time">When the draft was last saved to recovery storage.</param>
-/// <param name="AsTyped">Whether the console file on disk still matches <paramref name="SavedHash"/>.</param>
-/// <param name="DraftFile">Owner-only recovery file path in the state directory.</param>
-public sealed record UnsavedConsole(string Path, string Text, string SavedHash, DateTimeOffset Time, bool AsTyped, string DraftFile);
-
-/// <summary>Crash recovery for unsaved DB Deck query consoles: writes owner-only drafts under the folder's state directory
-/// (<c>unsaved-consoles/</c>) while a console has unsaved edits, clears them on save/undo/discard/clean exit, and loads
-/// orphaned drafts from ended processes when the folder opens again. All disk mutations are serialized with monotonic
-/// per-path generations so superseded writes never overwrite newer state or resurrect forgotten drafts, and every draft is
-/// bounded to <see cref="FileText.KeptLimit"/> bytes.</summary>
-public sealed class ConsoleRecovery
+/// <summary>Text typed in a file whose Wayfarer ended before a save took it.</summary>
+/// <param name="Path">The file's path, as it was open.</param>
+/// <param name="Text">What was typed: the file's whole text.</param>
+/// <param name="SavedHash">SHA-256 hex digest of the file's text on disk as the editor last read or wrote it.</param>
+/// <param name="Time">When it was last kept.</param>
+/// <param name="AsTyped">Whether the file on disk still has the text it was typed over (<paramref name="SavedHash"/>).</param>
+/// <param name="Gone">Whether there is no file at the path now.</param>
+/// <param name="DraftFile">Where it is kept.</param>
+public sealed record UnsavedText(string Path, string Text, string SavedHash, DateTimeOffset Time, bool AsTyped, bool Gone, string DraftFile)
 {
+    /// <summary>The file's path with its links followed, by which it is told from another.</summary>
+    public string Canonical { get; init; } = Path;
+}
+
+/// <summary>Text typed in the open folder's window and not saved yet, kept as it is typed so it is there at the next start
+/// however Wayfarer ended (a crash, a kill, a power cut, the system's shutdown): an owner-only file a text, in the folder's
+/// state directory, never in the folder or over the file itself. One goes as its file is saved, its changes undone or
+/// discarded, or the window closes; what an ended process left is read as the folder opens again
+/// (<see cref="ReadOrphaned"/>), the person choosing what becomes of it. Reads and writes files alone, so a folder not
+/// trusted keeps one too. Disk work is done in order, each file's older writes giving way to its newer, and a text over
+/// <see cref="FileText.KeptLimit"/> bytes is not kept.</summary>
+public sealed class UnsavedTexts
+{
+    /// <summary>Named for DB Deck's consoles, whose texts alone it kept at first: a draft of an older version is found.</summary>
     public const string DraftsFolder = "unsaved-consoles";
+
+    /// <summary>The most a kept file is read for: a text at its limit with every character escaped.</summary>
+    private const long MostStored = (FileText.KeptLimit * 6L) + (64 * 1024);
+
+    /// <summary>How many characters of texts are read to be offered at once, as they are held until they are put back or hidden.</summary>
+    private const long MostOffered = 64L * 1024 * 1024;
+
+    /// <summary>The windows of this process that kept texts so far, so one closing never takes another's.</summary>
+    private static int windows;
 
     private sealed record StoredDraft(string? Path, string? Text, string? SavedHash, DateTimeOffset Time, string? By);
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        // Only this class reads it: most text stands as it is rather than six bytes a letter.
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private readonly string keptRoot;
     private readonly string folderRoot;
@@ -48,7 +70,7 @@ public sealed class ConsoleRecovery
     private long forgetAllGeneration;
     private Task queue = Task.CompletedTask;
 
-    public ConsoleRecovery(string folder, string kept, string? processTag = null, Func<DateTimeOffset>? clock = null, Func<int, long?>? processStarted = null)
+    public UnsavedTexts(string folder, string kept, string? processTag = null, Func<DateTimeOffset>? clock = null, Func<int, long?>? processStarted = null)
     {
         folderRoot = PathNames.Canonical(folder);
         keptRoot = PathNames.Canonical(kept);
@@ -59,42 +81,29 @@ public sealed class ConsoleRecovery
         selfSuffix = $"-{FileNames.Hash(self, 8)}.json";
     }
 
-    /// <summary>Whether <paramref name="path"/> is a DB Deck console belonging to this folder.</summary>
-    public bool IsConsole(string path) => DatabaseState.IsConsole(PathNames.Canonical(path), folderRoot, keptRoot);
+    /// <summary>Whether <paramref name="path"/> is a DB Deck console of this folder.</summary>
+    public bool IsConsole(string path) => Database.DatabaseState.IsConsole(PathNames.Canonical(path), folderRoot, keptRoot);
 
-    /// <summary>Enqueues an owner-only recovery draft write on the serialized queue, skipping it if superseded by a newer
-    /// <see cref="KeepAsync"/>, <see cref="ForgetAsync"/>, or <see cref="ForgetAll"/> call for the same path.</summary>
-    public Task<bool> KeepAsync(string path, string text, string savedText)
+    /// <summary>Keeps a file's text, in order after what was asked before, unless a newer <see cref="KeepAsync(string, string, string)"/>
+    /// or <see cref="ForgetAsync"/> of the file comes first. Whether it was kept.</summary>
+    public Task<bool> KeepAsync(string path, string text, string savedText) => KeepAsync(path, () => text, savedText);
+
+    /// <summary>As above, its text (an editor's snapshot) made off the caller's thread.</summary>
+    public Task<bool> KeepAsync(string path, Func<string> text, string savedText)
     {
         string canonical = PathNames.Canonical(path);
-        if (!DatabaseState.IsConsole(canonical, folderRoot, keptRoot))
-        {
-            return Task.FromResult(false);
-        }
         long gen = BumpGeneration(canonical);
-        return Enqueue(() =>
-        {
-            if (!IsCurrent(canonical, gen))
-            {
-                return false;
-            }
-            return KeepCore(canonical, text, savedText);
-        });
+        return Enqueue(() => IsCurrent(canonical, gen) && KeepCore(path, canonical, text(), savedText));
     }
 
-    /// <summary>Synchronously persists an unsaved draft (for shutdown flush and unit tests), bumping the path's generation
-    /// so any earlier queued write or forget cannot race past it.</summary>
+    /// <summary>Keeps a file's text before it returns (as the system ends Wayfarer), whatever was asked before giving way.</summary>
     public bool Keep(string path, string text, string savedText)
     {
         string canonical = PathNames.Canonical(path);
-        if (!DatabaseState.IsConsole(canonical, folderRoot, keptRoot))
-        {
-            return false;
-        }
         BumpGeneration(canonical);
         lock (diskGate)
         {
-            return KeepCore(canonical, text, savedText);
+            return KeepCore(path, canonical, text, savedText);
         }
     }
 
@@ -135,14 +144,14 @@ public sealed class ConsoleRecovery
     }
 
     /// <summary>Enqueues deletion of a specific recovered draft (after Put It Back or Hide) off the UI thread.</summary>
-    public Task DismissAsync(UnsavedConsole draft) => Enqueue(() =>
+    public Task DismissAsync(UnsavedText draft) => Enqueue(() =>
     {
         DeleteQuietly(draft.DraftFile);
         return true;
     });
 
     /// <summary>Synchronously deletes a specific recovered draft.</summary>
-    public void Dismiss(UnsavedConsole draft)
+    public void Dismiss(UnsavedText draft)
     {
         lock (diskGate)
         {
@@ -160,16 +169,16 @@ public sealed class ConsoleRecovery
         }
     }
 
-    /// <summary>Reads all orphaned unsaved console drafts left by ended processes. Drafts whose text already matches the
-    /// console file on disk, or whose JSON is malformed/oversized, are pruned automatically. Running processes' drafts are
-    /// left untouched.</summary>
-    public IReadOnlyList<UnsavedConsole> ReadOrphaned(CancellationToken cancel = default)
+    /// <summary>The texts ended processes left, the newest first, each file's older ones too (typed in another window). One
+    /// the file has by now, or that is no such record, is deleted; one that does not read now is left for another time, and
+    /// one of a process still running is its own.</summary>
+    public IReadOnlyList<UnsavedText> ReadOrphaned(CancellationToken cancel = default)
     {
         if (!Directory.Exists(draftsDirectory))
         {
             return [];
         }
-        Dictionary<string, UnsavedConsole> newest = new(PathNames.Comparer);
+        List<UnsavedText> found = [];
         IEnumerable<string> files;
         try
         {
@@ -179,18 +188,25 @@ public sealed class ConsoleRecovery
         {
             return [];
         }
+        long characters = 0;
         foreach (string file in files)
         {
             cancel.ThrowIfCancellationRequested();
-            StoredDraft? draft = ReadDraft(file);
-            if (draft is null)
+            if (characters > MostOffered)
             {
-                DeleteQuietly(file);
-                continue;
+                // The rest stays where it is, for when these have gone.
+                break;
             }
+            StoredDraft? draft;
             string canonical;
             try
             {
+                draft = ReadDraft(file);
+                if (draft is null)
+                {
+                    DeleteQuietly(file);
+                    continue;
+                }
                 canonical = PathNames.Canonical(draft.Path!);
             }
             catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
@@ -198,9 +214,9 @@ public sealed class ConsoleRecovery
                 DeleteQuietly(file);
                 continue;
             }
-            if (!DatabaseState.IsConsole(canonical, folderRoot, keptRoot))
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                DeleteQuietly(file);
+                IdeErrors.Write($"Text typed and not saved could not be read from {file}: {error.Message}");
                 continue;
             }
             if (IsHeldByRunningProcess(draft.By!))
@@ -208,28 +224,18 @@ public sealed class ConsoleRecovery
                 continue;
             }
             string? diskHash = ReadDiskHash(canonical);
-            string draftHash = Hash(Encoding.UTF8.GetBytes(draft.Text!));
-            if (diskHash == draftHash)
+            if (diskHash == Hash(Encoding.UTF8.GetBytes(draft.Text!)))
             {
                 DeleteQuietly(file);
                 continue;
             }
-            bool asTyped = diskHash is not null && diskHash == draft.SavedHash;
-            UnsavedConsole entry = new(canonical, draft.Text!, draft.SavedHash!, draft.Time, asTyped, file);
-            if (!newest.TryGetValue(canonical, out UnsavedConsole? existing) || entry.Time > existing.Time)
+            characters += draft.Text!.Length;
+            found.Add(new UnsavedText(draft.Path!, draft.Text!, draft.SavedHash!, draft.Time, diskHash is not null && diskHash == draft.SavedHash, !Path.Exists(canonical), file)
             {
-                if (existing is not null)
-                {
-                    DeleteQuietly(existing.DraftFile);
-                }
-                newest[canonical] = entry;
-            }
-            else
-            {
-                DeleteQuietly(file);
-            }
+                Canonical = canonical,
+            });
         }
-        return [.. newest.Values.OrderByDescending(u => u.Time)];
+        return [.. found.OrderByDescending(u => u.Time)];
     }
 
     private long BumpGeneration(string canonical)
@@ -275,7 +281,7 @@ public sealed class ConsoleRecovery
         }
     }
 
-    private bool KeepCore(string canonical, string text, string savedText)
+    private bool KeepCore(string path, string canonical, string text, string savedText)
     {
         byte[] textBytes = Encoding.UTF8.GetBytes(text);
         if (textBytes.Length > FileText.KeptLimit)
@@ -289,7 +295,7 @@ public sealed class ConsoleRecovery
             DeleteQuietly(DraftPath(canonical, self));
             return false;
         }
-        StoredDraft draft = new(canonical, text, savedHash, clock(), self);
+        StoredDraft draft = new(Path.GetFullPath(path), text, savedHash, clock(), self);
         string target = DraftPath(canonical, self);
         try
         {
@@ -299,7 +305,7 @@ public sealed class ConsoleRecovery
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            IdeErrors.Write($"Database console recovery was not written for {Path.GetFileName(canonical)}: {error.Message}");
+            IdeErrors.Write($"Text typed in {Path.GetFileName(canonical)} and not saved could not be kept: {error.Message}");
             return false;
         }
     }
@@ -323,8 +329,8 @@ public sealed class ConsoleRecovery
         }
     }
 
-    private string DraftPath(string canonicalConsolePath, string ownerTag) =>
-        Path.Combine(draftsDirectory, $"{FileNames.Hash(canonicalConsolePath, 16)}-{FileNames.Hash(ownerTag, 8)}.json");
+    private string DraftPath(string canonicalPath, string ownerTag) =>
+        Path.Combine(draftsDirectory, $"{FileNames.Hash(canonicalPath, 16)}-{FileNames.Hash(ownerTag, 8)}.json");
 
     private bool IsHeldByRunningProcess(string ownerTag)
     {
@@ -332,7 +338,7 @@ public sealed class ConsoleRecovery
         {
             return true;
         }
-        if (ownerTag.Split('-') is not [var pidText, var startedText]
+        if (ownerTag.Split('-') is not [var pidText, var startedText, ..]
             || !int.TryParse(pidText, NumberStyles.None, CultureInfo.InvariantCulture, out int pid)
             || !long.TryParse(startedText, NumberStyles.Integer, CultureInfo.InvariantCulture, out long expectedStart))
         {
@@ -342,7 +348,7 @@ public sealed class ConsoleRecovery
     }
 
     private static string CurrentProcessTag(Func<int, long?> started) =>
-        string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}-{started(Environment.ProcessId) ?? 0}");
+        string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}-{started(Environment.ProcessId) ?? 0}-{Interlocked.Increment(ref windows)}");
 
     private static long? ProcessStartSeconds(int pid)
     {
@@ -361,12 +367,13 @@ public sealed class ConsoleRecovery
         }
     }
 
+    /// <summary>The record a file holds, null where it holds none; what the disk refuses is thrown.</summary>
     private static StoredDraft? ReadDraft(string file)
     {
         try
         {
             FileInfo info = new(file);
-            if (!info.Exists || info.Length > FileText.KeptLimit * 2L)
+            if (info.Length > MostStored)
             {
                 return null;
             }
@@ -378,7 +385,7 @@ public sealed class ConsoleRecovery
             }
             return draft;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException)
         {
             return null;
         }
@@ -400,6 +407,9 @@ public sealed class ConsoleRecovery
             return null;
         }
     }
+
+    /// <summary>A text's digest, as <see cref="UnsavedText.SavedHash"/> has the saved one's.</summary>
+    internal static string Hashed(string text) => Hash(Encoding.UTF8.GetBytes(text));
 
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 

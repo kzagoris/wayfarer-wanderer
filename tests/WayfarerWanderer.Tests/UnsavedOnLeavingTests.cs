@@ -983,7 +983,7 @@ public sealed class UnsavedOnLeavingTests : IDisposable
     }
 
     /// <summary>Closes a window as Avalonia's lifetime does for the system, which no public call gives a reason to.</summary>
-    private static void Close(EditorWindow window, WindowCloseReason reason) =>
+    internal static void Close(EditorWindow window, WindowCloseReason reason) =>
         typeof(Window).GetMethod("CloseCore", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [reason, false, false]);
 
     /// <summary>The person's state, which only the desktop app opens, and without which Confirm before closing asks

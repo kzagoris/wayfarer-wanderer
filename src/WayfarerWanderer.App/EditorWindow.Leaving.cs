@@ -445,17 +445,20 @@ public sealed partial class EditorWindow
     private static bool AnyLeaveWaits => Windows.Any(w => w.LeaveWaits);
 
     /// <summary>The system is shutting down, or ending Wayfarer, and waits for no answer: what may be autosaved is saved, whether or not Autosave
-    /// is on, and the rest named in the log. What the person already chose not to save stays unsaved.</summary>
+    /// is on, and the rest kept to be offered at the next start (<see cref="UnsavedTexts"/>), named in the log. What the person already chose
+    /// not to save stays unsaved.</summary>
     private void SaveForShutdown()
     {
         if (UnsavedStillAsApproved())
         {
+            unsavedTexts?.ForgetAll();
             return;
         }
         ProjectSession? session = Session;
         foreach (OpenDocument document in documents.Values.Where(d => d.IsModified).ToList())
         {
-            if (KeepUnsavedConsolesAtShutdown(document))
+            // A console's file is never written as the system ends Wayfarer: its text is kept beside it.
+            if (unsavedTexts?.IsConsole(document.Path) == true && KeepUnsavedTextAtShutdown(document))
             {
                 continue;
             }
@@ -477,7 +480,8 @@ public sealed partial class EditorWindow
             }
             if (why is not null)
             {
-                IdeErrors.Write($"{document.Path} was left unsaved as the system ended {Product.Name}: {why}");
+                bool kept = document.HoldsText && KeepUnsavedTextAtShutdown(document);
+                IdeErrors.Write($"{document.Path} was left unsaved as the system ended {Product.Name}: {why}{(kept ? ". Its text is kept, and offered as the folder opens again" : string.Empty)}");
             }
         }
     }

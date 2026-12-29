@@ -34,27 +34,6 @@ public sealed partial class EditorWindow
     /// <summary>The folder whose state the window holds for its connections; null where it keeps none.</summary>
     private string? databaseHeld;
 
-    /// <summary>Crash recovery store for unsaved DB Deck query consoles of the open folder.</summary>
-    private ConsoleRecovery? consoleRecovery;
-    private CancellationTokenSource? consoleRecoveryCts;
-    private IReadOnlyList<UnsavedConsole> recoveredConsoles = [];
-    private readonly Dictionary<OpenDocument, (EventHandler<DocumentChangedEventArgs> Changed, EventHandler Saved)> trackedConsoles =
-        new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<OpenDocument> dirtyConsoles = new(ReferenceEqualityComparer.Instance);
-    private Avalonia.Threading.DispatcherTimer? consoleRecoveryTimer;
-
-    /// <summary>Optional test hook to supply a <see cref="ConsoleRecovery"/> with a deterministic process tag or clock.</summary>
-    internal Func<string, string, ConsoleRecovery>? ConsoleRecoveryFactory { get; set; }
-
-    /// <summary>Banner over the editors announcing an unsaved DB Deck console not currently open in any tab.</summary>
-    public Banner UnsavedConsoleBanner { get; } = new() { Name = "UnsavedConsoleBanner" };
-
-    /// <summary>What <see cref="UnsavedConsoleBanner"/> currently says, or null when hidden.</summary>
-    public string? UnsavedConsoleSaid => UnsavedConsoleBanner.Said;
-
-    /// <summary>Orphaned unsaved console drafts currently loaded for the open folder.</summary>
-    public IReadOnlyList<UnsavedConsole> RecoveredConsoles => recoveredConsoles;
-
     public DatabaseController Database => database!;
     public DatabaseExplorer DatabaseExplorer => databaseExplorer ?? (DatabaseExplorer)ToolDock[ToolWindowIds.Database].Content;
 
@@ -84,26 +63,11 @@ public sealed partial class EditorWindow
             ActionTitle = "DB Deck Tool Window",
         };
         ToolDock.Add(shown);
-        UnsavedConsoleBanner.Link("Hide", () => DismissRecoveredConsole(UnshownRecoveredConsole));
-        UnsavedConsoleBanner.Link("Compare", () => CompareRecoveredConsole(UnshownRecoveredConsole));
-        UnsavedConsoleBanner.Link("Open", () => OpenRecoveredConsole(UnshownRecoveredConsole));
         splits.ForEachGroup(group =>
         {
             group.Tabs.MarkOf = MarkOf;
             group.Tabs.ConnectionOf = document => ConsoleNames(controller, document);
-            Button hide = group.RecoveryBanner.Link("Hide", () => DismissRecoveredConsole(RecoveredFor(group)));
-            hide.Name = "HideUnsavedLink";
-            Button compare = group.RecoveryBanner.Link("Compare", () => CompareRecoveredConsole(RecoveredFor(group)));
-            compare.Name = "CompareUnsavedLink";
-            Button putBack = group.RecoveryBanner.Link("Put It Back", () => PutRecoveredConsoleBack(group, RecoveredFor(group)));
-            putBack.Name = "PutUnsavedBackLink";
         });
-        consoleRecoveryTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        consoleRecoveryTimer.Tick += (_, _) =>
-        {
-            consoleRecoveryTimer.Stop();
-            IdeErrors.Observe(FlushConsoleRecoveryAsync());
-        };
         controller.Changed += (_, _) =>
         {
             foreach (EditorGroup group in splits.Groups)
@@ -125,7 +89,6 @@ public sealed partial class EditorWindow
         };
         Closed += (_, _) =>
         {
-            UnbindConsoleRecovery(keepDrafts: closedForShutdown);
             controller.Stop();
             LetGoOfDatabaseState();
         };
@@ -617,7 +580,7 @@ public sealed partial class EditorWindow
     /// <summary>A group's results follow its file: a console's under its SQL, none under any other.</summary>
     private void FollowConsole(EditorGroup group)
     {
-        ShowConsoleRecoveryBanners();
+        ShowUnsavedTextBanners();
         if (database is not { } controller)
         {
             return;
@@ -1774,315 +1737,15 @@ public sealed partial class EditorWindow
             databaseHeld = next.Root;
             database?.Keep(state.Hold(next.Root).Database);
         }
-        BindConsoleRecovery(next, ProjectState.FolderOf(stateRoot, next.Root));
         UiThread.Post(DiscoverDatabasesIfShown);
     }
 
     /// <summary>DB Deck lists no connection: the folder closed.</summary>
     private void UnbindDatabase()
     {
-        UnbindConsoleRecovery();
         LetGoOfDatabaseState();
         database?.Unbind();
         databasesMoved = false;
-    }
-
-    private void BindConsoleRecovery(ProjectSession next, string keptFolder)
-    {
-        UnbindConsoleRecovery();
-        ConsoleRecovery recovery = consoleRecovery = ConsoleRecoveryFactory?.Invoke(next.Root, keptFolder) ?? new ConsoleRecovery(next.Root, keptFolder);
-        CancellationTokenSource cts = consoleRecoveryCts = new CancellationTokenSource();
-        CancellationToken cancel = cts.Token;
-        foreach (OpenDocument open in documents.Values.ToList())
-        {
-            TrackConsoleForRecovery(open);
-        }
-        IdeErrors.Observe(LoadRecoveredConsolesAsync(next, recovery, cancel));
-    }
-
-    private void UnbindConsoleRecovery(bool keepDrafts = false)
-    {
-        consoleRecoveryTimer?.Stop();
-        consoleRecoveryCts?.Cancel();
-        consoleRecoveryCts?.Dispose();
-        consoleRecoveryCts = null;
-        ConsoleRecovery? previous = consoleRecovery;
-        consoleRecovery = null;
-        recoveredConsoles = [];
-        foreach ((OpenDocument doc, (EventHandler<DocumentChangedEventArgs> changed, EventHandler saved)) in trackedConsoles.ToList())
-        {
-            doc.Text.Changed -= changed;
-            doc.Saved -= saved;
-        }
-        trackedConsoles.Clear();
-        dirtyConsoles.Clear();
-        if (previous is not null && !keepDrafts)
-        {
-            // Finish before the next binding can write drafts with this process's name.
-            previous.ForgetAll();
-        }
-        ShowConsoleRecoveryBanners();
-    }
-
-    private async Task LoadRecoveredConsolesAsync(ProjectSession opened, ConsoleRecovery recovery, CancellationToken cancel)
-    {
-        IReadOnlyList<UnsavedConsole> found;
-        try
-        {
-            found = await BackgroundWork.Run(() => recovery.ReadOrphaned(cancel), cancel);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        if (closing || closed || Session != opened || !ReferenceEquals(consoleRecovery, recovery) || cancel.IsCancellationRequested)
-        {
-            return;
-        }
-        recoveredConsoles = found;
-        ShowConsoleRecoveryBanners();
-    }
-
-    /// <summary>Begins tracking an opened document for crash recovery if it is a DB Deck console of the open folder.</summary>
-    private void TrackConsoleForRecovery(OpenDocument document)
-    {
-        if (consoleRecovery is not { } recovery || !document.HoldsText || !recovery.IsConsole(document.Path) || trackedConsoles.ContainsKey(document))
-        {
-            return;
-        }
-        EventHandler<DocumentChangedEventArgs> onChanged = (_, _) =>
-        {
-            if (!ReferenceEquals(consoleRecovery, recovery) || !documents.ContainsValue(document))
-            {
-                return;
-            }
-            if (!document.IsModified)
-            {
-                dirtyConsoles.Remove(document);
-                IdeErrors.Observe(recovery.ForgetAsync(document.Path));
-            }
-            else
-            {
-                dirtyConsoles.Add(document);
-                consoleRecoveryTimer?.Stop();
-                consoleRecoveryTimer?.Start();
-            }
-            ShowConsoleRecoveryBanners();
-        };
-        EventHandler onSaved = (_, _) =>
-        {
-            if (!ReferenceEquals(consoleRecovery, recovery))
-            {
-                return;
-            }
-            dirtyConsoles.Remove(document);
-            IdeErrors.Observe(recovery.ForgetAsync(document.Path));
-            ShowConsoleRecoveryBanners();
-        };
-        trackedConsoles[document] = (onChanged, onSaved);
-        document.Text.Changed += onChanged;
-        document.Saved += onSaved;
-        ShowConsoleRecoveryBanners();
-    }
-
-    /// <summary>Detaches crash-recovery event handlers when a document is closed.</summary>
-    private void UntrackConsoleForRecovery(OpenDocument document)
-    {
-        if (trackedConsoles.Remove(document, out (EventHandler<DocumentChangedEventArgs> Changed, EventHandler Saved) handlers))
-        {
-            document.Text.Changed -= handlers.Changed;
-            document.Saved -= handlers.Saved;
-        }
-        dirtyConsoles.Remove(document);
-        ShowConsoleRecoveryBanners();
-    }
-
-    /// <summary>Flushes any pending unsaved DB Deck console edits through the serialized recovery queue and awaits completion.</summary>
-    public async Task FlushConsoleRecoveryAsync()
-    {
-        if (consoleRecovery is not { } recovery)
-        {
-            return;
-        }
-        consoleRecoveryTimer?.Stop();
-        List<Task> queued = [];
-        foreach (OpenDocument doc in dirtyConsoles.ToList())
-        {
-            if (documents.ContainsValue(doc) && doc.IsModified)
-            {
-                queued.Add(recovery.KeepAsync(doc.Path, doc.Text.Snapshot.ToString(), doc.File.Text));
-            }
-        }
-        dirtyConsoles.Clear();
-        if (queued.Count > 0)
-        {
-            await Task.WhenAll(queued);
-        }
-        await recovery.DrainAsync();
-    }
-
-    /// <summary>Synchronous flush of modified DB Deck consoles on system shutdown / SIGTERM (<see cref="SaveForShutdown"/>),
-    /// keeping the console file on disk untouched when it cannot be saved directly.</summary>
-    private bool KeepUnsavedConsolesAtShutdown(OpenDocument document)
-    {
-        if (consoleRecovery is not { } recovery || !recovery.IsConsole(document.Path))
-        {
-            return false;
-        }
-        return recovery.Keep(document.Path, document.Text.Snapshot.ToString(), document.File.Text);
-    }
-
-    /// <summary>Clears any recovery draft when a console tab closes cleanly without unsaved changes (or after Don't Save).</summary>
-    private void ForgetConsoleRecovery(OpenDocument document)
-    {
-        UntrackConsoleForRecovery(document);
-        if (!closedForShutdown && consoleRecovery is { } recovery && recovery.IsConsole(document.Path))
-        {
-            IdeErrors.Observe(recovery.ForgetAsync(document.Path));
-        }
-        ShowConsoleRecoveryBanners();
-    }
-
-    private UnsavedConsole? UnshownRecoveredConsole =>
-        recoveredConsoles.FirstOrDefault(r => !documents.Values.Any(d => PathNames.Same(d.Path, r.Path) && HasTab(d)));
-
-    private UnsavedConsole? RecoveredFor(EditorGroup group) =>
-        group.Tabs.Active is { HoldsText: true } doc
-            ? recoveredConsoles.FirstOrDefault(r => PathNames.Same(r.Path, doc.Path))
-            : null;
-
-    private void ShowConsoleRecoveryBanners()
-    {
-        foreach (EditorGroup group in splits.Groups)
-        {
-            UnsavedConsole? draft = RecoveredFor(group);
-            group.RecoveryBanner.Say(draft is null ? null
-                : draft.AsTyped ? $"Text typed here at {Moments.Words(draft.Time).Shown} was not saved"
-                : $"Text typed here at {Moments.Words(draft.Time).Shown} was not saved (the file changed on disk since)");
-            if (draft is not null && group.Tabs.Active is { } doc)
-            {
-                Button? putBack = group.RecoveryBanner.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "PutUnsavedBackLink");
-                if (putBack is not null)
-                {
-                    putBack.IsVisible = draft.AsTyped && !doc.IsModified && !doc.Document.IsReadOnly;
-                }
-            }
-        }
-        UnsavedConsoleBanner.Say(UnshownRecoveredConsole is { } unshown
-            ? $"Text typed in {Path.GetFileName(unshown.Path)} at {Moments.Words(unshown.Time).Shown} was not saved"
-            : null);
-    }
-
-    private void OpenRecoveredConsole(UnsavedConsole? draft)
-    {
-        if (draft is null)
-        {
-            return;
-        }
-        if (OpenSqlFile(draft.Path) is { } failed)
-        {
-            Refuse(failed);
-            return;
-        }
-        FollowConsole(splits.Active);
-    }
-
-    private void PutRecoveredConsoleBack(EditorGroup group, UnsavedConsole? draft)
-    {
-        if (draft is null || !draft.AsTyped || consoleRecovery is not { } recovery || group.Tabs.Active is not { HoldsText: true } doc
-            || !PathNames.Same(doc.Path, draft.Path) || doc.IsModified || doc.Document.IsReadOnly)
-        {
-            return;
-        }
-        TextSnapshot now = doc.Text.Snapshot;
-        group.Editor.ApplyEdits([new TextEdit(0, now.Length, draft.Text)], SelectionSet.Single(new Selection(draft.Text.Length, draft.Text.Length)));
-        IdeErrors.Observe(recovery.DismissAsync(draft));
-        recoveredConsoles = [.. recoveredConsoles.Where(r => r != draft)];
-        dirtyConsoles.Add(doc);
-        IdeErrors.Observe(FlushConsoleRecoveryAsync());
-        ShowConsoleRecoveryBanners();
-        group.Editor.Focus();
-    }
-
-    private void CompareRecoveredConsole(UnsavedConsole? draft)
-    {
-        if (draft is null)
-        {
-            return;
-        }
-        IdeErrors.Observe(CompareRecoveredConsoleAsync(draft));
-    }
-
-    private async Task CompareRecoveredConsoleAsync(UnsavedConsole draft)
-    {
-        ProjectSession? opened = Session;
-        ConsoleRecovery? recovery = consoleRecovery;
-        CancellationToken cancel = consoleRecoveryCts?.Token ?? CancellationToken.None;
-        string full = Path.GetFullPath(draft.Path);
-        string? current;
-        try
-        {
-            if (documents.TryGetValue(full, out OpenDocument? existing))
-            {
-                current = existing.Text.Snapshot.Length > FileText.KeptLimit ? null : existing.Text.Snapshot.ToString();
-            }
-            else
-            {
-                current = await BackgroundWork.Run(() =>
-                {
-                    FileInfo info = new(draft.Path);
-                    if (!info.Exists)
-                    {
-                        return string.Empty;
-                    }
-                    if (info.Length > FileText.KeptLimit)
-                    {
-                        return null;
-                    }
-                    return FileText.Load(draft.Path)?.Text ?? string.Empty;
-                }, cancel);
-            }
-            if (closing || closed || Session != opened || recovery != consoleRecovery || cancel.IsCancellationRequested)
-            {
-                return;
-            }
-            if (current is null)
-            {
-                Refuse($"{Path.GetFileName(draft.Path)} is too large to compare");
-                return;
-            }
-            Passenger.Vcs.FileDiff diff = await BackgroundWork.Run(() => Passenger.Vcs.FileDiff.Compare(draft.Text, TextSnapshot.From(current)), cancel);
-            if (closing || closed || Session != opened || !ReferenceEquals(consoleRecovery, recovery) || cancel.IsCancellationRequested)
-            {
-                return;
-            }
-            OpenDocument? open = documents.GetValueOrDefault(full);
-            TextDocument mine = open?.Document ?? new TextDocument(current) { IsReadOnly = true };
-            ShowLocalDiff(draft.Path, open, mine, diff, $"Unsaved ({Moments.Words(draft.Time).Shown})");
-        }
-        catch (OperationCanceledException)
-        {
-            // Workspace closed or switched while preparing the diff.
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            if (!closing && !closed && Session == opened && recovery == consoleRecovery)
-            {
-                Refuse($"Could not compare {Path.GetFileName(draft.Path)}. {error.Message}");
-            }
-        }
-    }
-
-    private void DismissRecoveredConsole(UnsavedConsole? draft)
-    {
-        if (draft is null || consoleRecovery is not { } recovery)
-        {
-            return;
-        }
-        IdeErrors.Observe(recovery.DismissAsync(draft));
-        recoveredConsoles = [.. recoveredConsoles.Where(r => r != draft)];
-        ShowConsoleRecoveryBanners();
-        FocusEditor();
     }
 
     private void LetGoOfDatabaseState()

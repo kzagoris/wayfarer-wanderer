@@ -140,7 +140,7 @@ public sealed partial class EditorWindow : Window
         AddGitIgnoreActions();
         AddAgents();
         DockPanel.SetDock(TrustBanner, Dock.Top);
-        DockPanel.SetDock(UnsavedConsoleBanner, Dock.Top);
+        DockPanel.SetDock(UnsavedTextBanner, Dock.Top);
         DockPanel.SetDock(GoneBanner, Dock.Top);
         DockPanel.SetDock(asking, Dock.Top);
         Control bar = Toolbar();
@@ -151,7 +151,7 @@ public sealed partial class EditorWindow : Window
         Notices.Add(JavaAdviceNotice());
         Notices.Add(GeneratedSourcesNotice());
         Notices.Add(MakeGradleRunsNotice());
-        frame = new DockPanel { Children = { bar, TrustBanner, UnsavedConsoleBanner, GoneBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
+        frame = new DockPanel { Children = { bar, TrustBanner, UnsavedTextBanner, GoneBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Content = new Panel { Children = { frame, searchLayer } };
         // A chord's second keystroke completing a window action (Ctrl+K, Ctrl+Right: Next Split in VS Code's keymap), which
         // the editor's own keys resolve but cannot run and the window's single keystrokes never see whole.
@@ -363,6 +363,7 @@ public sealed partial class EditorWindow : Window
         breakpointMarks.Bind(opened.Breakpoints);
         BindBookmarks(opened);
         BindDatabase(opened);
+        BindUnsavedTexts(opened);
         opened.TestOutcomesChanged += () =>
         {
             if (Session == opened)
@@ -506,6 +507,7 @@ public sealed partial class EditorWindow : Window
         AddHierarchyWindow();
         AddProfiler();
         AddDatabase();
+        AddUnsavedTexts();
         AddContainers();
         ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, MakeFindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft)
