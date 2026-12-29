@@ -99,11 +99,11 @@ public sealed partial class Git
             : null;
     }
 
-    /// <summary>A setting's value as git reads it, null where unset.</summary>
+    /// <summary>A setting's value as git reads it, null where unset; a <see cref="GitUnreadException"/> where git could not say.</summary>
     private async Task<string?> ConfigValueAsync(string key)
     {
         GitResult said = await RunAsync(Root, ["config", "--get", key], answers: [1]);
-        return said.Succeeded && said.Output.Trim() is { Length: > 0 } value ? value : null;
+        return said.Code != 1 && Sure(said).Output.Trim() is { Length: > 0 } value ? value : null;
     }
 
     /// <summary>What pushing a local branch to a remote's branch would send, as the remote was last fetched, the commits

@@ -17,7 +17,7 @@ public sealed class KeptRollback : CommandHistory.IPart
     private readonly VcsController vcs;
     private readonly Git repository;
     private readonly string[] tracked;
-    private readonly List<(Trashed Item, bool InTrash)> trashed = [];
+    private readonly List<(Trashed Item, bool InTrash, long? Stamp)> trashed = [];
     private Held[] before = [];
     private Held[] after = [];
     private string indexBefore = string.Empty;
@@ -103,7 +103,7 @@ public sealed class KeptRollback : CommandHistory.IPart
     /// <summary>The files as the rollback left them, with what it moved to the Trash: whether it changed anything to undo.</summary>
     internal async Task<bool> RolledAsync(IReadOnlyList<Trashed> moved)
     {
-        trashed.AddRange(moved.Select(t => (t, true)));
+        trashed.AddRange(moved.Select(t => (t, true, (long?)null)));
         after = await BackgroundWork.Run(Read);
         indexAfter = tracked.Length == 0 ? string.Empty : await repository.IndexOfAsync(tracked);
         return trashed.Count > 0 || indexBefore != indexAfter || !before.SequenceEqual(after);
@@ -131,7 +131,7 @@ public sealed class KeptRollback : CommandHistory.IPart
                     return $"{Path.GetFileName(file.Path)} changed since";
                 }
             }
-            foreach ((Trashed item, bool inTrash) in trashed)
+            foreach ((Trashed item, bool inTrash, long? stamp) in trashed)
             {
                 if (WhyOutside(item.From) is { } outside)
                 {
@@ -140,6 +140,10 @@ public sealed class KeptRollback : CommandHistory.IPart
                 if (inTrash != !redo || (redo ? !Trash.Stands(item.From) : !Trash.Holds(item)))
                 {
                     return redo ? $"{Path.GetFileName(item.From)} is gone" : $"{Path.GetFileName(item.From)} is no longer in the Trash";
+                }
+                if (redo && (stamp is null || StampOf(item.From) != stamp))
+                {
+                    return $"{Path.GetFileName(item.From)} changed since";
                 }
                 if (!redo && Trash.Stands(item.From) && !tracked.Contains(item.From, PathNames.Comparer))
                 {
@@ -205,13 +209,36 @@ public sealed class KeptRollback : CommandHistory.IPart
         Trashed item = trashed[index].Item;
         if (toTrash)
         {
-            trashed[index] = (Trash.Move(item.From) ?? item, true);
+            trashed[index] = (Trash.Move(item.From) ?? item, true, null);
         }
         else
         {
             Trash.PutBack(item);
-            trashed[index] = (item, false);
+            trashed[index] = (item, false, null);
+            trashed[index] = (item, false, StampOf(item.From));
         }
+    }
+
+    /// <summary>A new file (or a folder of them) as it came back from the Trash, told by names, sizes and times rather than
+    /// read, as it may be of any size: an edit since is seen, so Redo takes nothing newer away. A link is not followed.</summary>
+    private static long StampOf(string path)
+    {
+        FileInfo file = new(path);
+        if (file.LinkTarget is { } link)
+        {
+            return HashCode.Combine(path, link);
+        }
+        if (!Directory.Exists(path))
+        {
+            return HashCode.Combine(path, file.Exists ? file.Length : -1, file.LastWriteTimeUtc, OperatingSystem.IsWindows() ? default : file.UnixFileMode);
+        }
+        // Summed, as a folder names its entries in no order.
+        long stamp = HashCode.Combine(path);
+        foreach (string entry in Directory.EnumerateFileSystemEntries(path))
+        {
+            stamp = unchecked(stamp + StampOf(entry));
+        }
+        return stamp;
     }
 
     /// <summary>Why a path is not the repository's to write now: a folder over it became a link that leads elsewhere.</summary>
@@ -261,7 +288,11 @@ public sealed class KeptRollback : CommandHistory.IPart
             }
             return;
         }
-        File.Delete(wanted.Path);
+        // Not there, its folder may not be either, which a delete throws of.
+        if (standing.Bytes is not null || standing.Link is not null)
+        {
+            File.Delete(wanted.Path);
+        }
         if (wanted.Link is { } link)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(wanted.Path)!);

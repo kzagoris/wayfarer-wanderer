@@ -43,6 +43,9 @@ public sealed partial class EditorWindow
     /// <summary>Optional test hook to supply an <see cref="UnsavedTexts"/> with a deterministic process tag or clock.</summary>
     internal Func<string, string, UnsavedTexts>? UnsavedTextsFactory { get; set; }
 
+    /// <summary>Done once the text last put back is kept in its new place, for a test.</summary>
+    internal Task PuttingBack { get; private set; } = Task.CompletedTask;
+
     /// <summary>Over the editors: text typed and not saved in a file no tab shows.</summary>
     public Banner UnsavedTextBanner { get; } = new() { Name = "UnsavedTextBanner" };
 
@@ -332,14 +335,22 @@ public sealed partial class EditorWindow
         recoveredTexts = [.. recoveredTexts.Where(r => r != text)];
         ShowUnsavedTextBanners();
         group.Editor.Focus();
-        IdeErrors.Observe(KeptAnewAsync());
+        IdeErrors.Observe(PuttingBack = KeptAnewAsync());
 
-        // Let go of only once this window keeps it in its place, so it is on disk throughout.
+        // Let go of only once this window keeps it in its place (or what was typed since), or the person saved it or undid it: where the
+        // disk took neither, the old one stays, offered at the next start.
         async Task KeptAnewAsync()
         {
-            textsToKeep.Add(document);
-            await FlushUnsavedTextsAsync();
-            await texts.DismissAsync(text);
+            TextSnapshot typed = document.Text.Snapshot;
+            bool kept = await texts.KeepAsync(document.Path, () => typed.ToString(), document.File.Text);
+            if (!kept)
+            {
+                await texts.DrainAsync();
+            }
+            if (kept || !document.IsModified || texts.Keeps(document.Path))
+            {
+                await texts.DismissAsync(text);
+            }
         }
     }
 
@@ -367,11 +378,10 @@ public sealed partial class EditorWindow
         ProjectSession? opened = Session;
         UnsavedTexts? texts = unsavedTexts;
         CancellationToken cancel = unsavedCts?.Token ?? CancellationToken.None;
-        string full = Path.GetFullPath(draft.Path);
         string? current;
         try
         {
-            if (documents.TryGetValue(full, out OpenDocument? existing))
+            if (OpenAs() is { } existing)
             {
                 current = existing.Text.Snapshot.Length > FileText.KeptLimit ? null : existing.Text.Snapshot.ToString();
             }
@@ -405,7 +415,7 @@ public sealed partial class EditorWindow
             {
                 return;
             }
-            OpenDocument? open = documents.GetValueOrDefault(full);
+            OpenDocument? open = OpenAs();
             TextDocument mine = open?.Document ?? new TextDocument(current) { IsReadOnly = true };
             ShowLocalDiff(draft.Path, open, mine, diff, $"Unsaved ({Moments.Words(draft.Time).Shown})");
         }
@@ -420,6 +430,8 @@ public sealed partial class EditorWindow
                 Refuse($"Could not compare {Path.GetFileName(draft.Path)}. {error.Message}");
             }
         }
+
+        OpenDocument? OpenAs() => documents.Values.FirstOrDefault(d => d.HoldsText && IsOpenAs(d, draft));
     }
 
     private void DismissRecoveredText(UnsavedText? draft)

@@ -107,6 +107,42 @@ public sealed class GitSafetyTests : IDisposable
         });
     }
 
+    /// <summary>A new file edited once Undo brought it back is newer than what the rollback took: Redo leaves it.</summary>
+    [AvaloniaFact]
+    public async Task RedoOfARollbackLeavesANewFileEditedSince()
+    {
+        string fresh = Write("Fresh.txt", "fresh\n");
+        await InWindowAsync(async window =>
+        {
+            await RollbackAllAsync(window, "Undo brings it all back.");
+            Assert.False(File.Exists(fresh));
+            await PutAsync(window, redo: false);
+            File.WriteAllText(fresh, "fresh, and more\n");
+            Assert.Contains("Fresh.txt changed since", await PutAsync(window, redo: true, done: false));
+            Assert.Equal("fresh, and more\n", File.ReadAllText(fresh));
+        });
+    }
+
+    /// <summary>A moved link's folder goes with it as it is rolled back: Undo makes both again.</summary>
+    [AvaloniaFact]
+    public async Task UndoOfARollbackMakesALinkAndItsFolderAgain()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Links need a right there");
+        File.CreateSymbolicLink(At("link"), "Main.txt");
+        Git("add", "link");
+        Git("commit", "-q", "-m", "Link");
+        Directory.CreateDirectory(At("sub"));
+        Git("mv", "link", "sub/link");
+        await InWindowAsync(async window =>
+        {
+            await RollbackAllAsync(window, "Undo brings it all back.");
+            Assert.False(Directory.Exists(At("sub")));
+            await PutAsync(window, redo: false);
+            Assert.Equal("Main.txt", new FileInfo(At("sub/link")).LinkTarget);
+            Assert.Null(new FileInfo(At("link")).LinkTarget);
+        });
+    }
+
     /// <summary>A folder over a file made a link since: what Undo writes would land outside the repository.</summary>
     [AvaloniaFact]
     public async Task UndoOfARollbackWritesThroughNoLink()
@@ -200,6 +236,54 @@ public sealed class GitSafetyTests : IDisposable
             await showing;
             Assert.Equal(Git("rev-parse", "HEAD"), TestGit.Run(origin, "rev-parse", "main"));
             Assert.Contains("Theirs", Git("log", "--format=%s"));
+        });
+    }
+
+    /// <summary>What the remote's branch has does not read: neither Push nor Force Push goes there on a guess.</summary>
+    [AvaloniaFact]
+    public async Task APushWhereWhatIsThereCannotBeReadIsNotOffered()
+    {
+        Origin();
+        await InWindowAsync(async window =>
+        {
+            Task showing = window.ShowPushAsync(null, elsewhere: false);
+            await Wait.UntilAsync(() => window.PushWindow is not null);
+            PushDialog dialog = window.PushWindow!;
+            Assert.True(dialog.PushButton.IsEnabled);
+            TestGit.Damage(folder, "refs/remotes/origin/other");
+            dialog.BranchBox.Text = "other";
+            await dialog.StartAsync(force: true);
+            Assert.Null(dialog.Plan);
+            Assert.False(dialog.PushButton.IsEnabled);
+            Assert.False(dialog.ForceButton.IsEnabled);
+            Assert.NotEqual(string.Empty, dialog.Problem);
+            dialog.Close(null);
+            await showing;
+        });
+    }
+
+    /// <summary>The branch's pushes go to another remote than the one it tracks, which is ahead: that one is fetched and named,
+    /// and no update offered, as it would bring in the other's.</summary>
+    [AvaloniaFact]
+    public async Task APushRefusedByTheRemoteThatTakesPushesNamesIt()
+    {
+        string origin = Origin();
+        string upstream = Path.Combine(root, "upstream.git");
+        TestGit.Run(root, "clone", "-q", "--bare", origin, upstream);
+        Git("remote", "add", "upstream", upstream);
+        Git("fetch", "-q", "upstream");
+        Git("branch", "-q", "--set-upstream-to=upstream/main", "main");
+        Git("config", "branch.main.pushRemote", "origin");
+        PushElsewhere(origin);
+        Write("Main.txt", "a\nb\nc\nmine\n");
+        Git("commit", "-q", "-am", "Mine");
+        await InWindowAsync(async window =>
+        {
+            VcsOutcome pushed = await window.Vcs.PushAsync(ask: false);
+            Assert.False(pushed.Succeeded);
+            Assert.Equal("origin/main has 1 commit you don't have: update first", pushed.Message);
+            Assert.False(pushed.UpdateFirst);
+            Assert.Equal(TestGit.Run(origin, "rev-parse", "main"), Git("rev-parse", "origin/main"));
         });
     }
 

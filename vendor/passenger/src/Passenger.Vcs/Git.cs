@@ -3131,7 +3131,7 @@ public sealed partial class Git
     public async Task<string> IndexOfAsync(IReadOnlyList<string> paths)
     {
         string[] relative = [.. paths.Select(Relative)];
-        bool composed = relative.Any(name => !Ascii.IsValid(name)) && await ComposesAsync();
+        bool composed = await KnownComposesAsync(string.Concat(relative));
         HashSet<string> named = [.. relative.Select(name => GitForm(name, composed))];
         string[] entries = [.. Sure(await RunAsync(Root, ["ls-files", "--stage", "-z"])).Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)];
         // An entry is "mode object stage", a tab and the name; one of mode 0 takes the file out, before those it has.

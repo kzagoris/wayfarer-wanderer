@@ -454,6 +454,7 @@ public sealed partial class EditorWindow
         document.Text.IsReadOnly = FileText.IsReadOnly(document.Path);
         StatusText = document.IsReadOnly ? $"{document.Name} is still read-only" : $"{document.Name} is writable now";
         FollowInGroups(document);
+        ShowUnsavedTextBanners();
     }
 
     /// <summary>The status bar's count of notices whose card was closed while what they tell of still holds; a click shows

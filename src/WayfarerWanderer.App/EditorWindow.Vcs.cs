@@ -1001,7 +1001,8 @@ public sealed partial class EditorWindow
             return;
         }
         string what = changes.Count == 1 ? changes[0].Name : $"these {changes.Count} files";
-        string asked = string.Join(' ', [$"Roll back the changes to {what}?", .. KeptRollback.LostWords(changes)]);
+        string[] lost = [.. KeptRollback.LostWords(changes)];
+        string asked = string.Join(' ', [$"Roll back the changes to {what}?", .. lost]);
         ConfirmDialog question = new("Rollback Changes", asked, "Rollback", detail: CommitView.FileList(changes, Vcs.Repository));
         RollbackQuestion = question;
         try
@@ -1014,6 +1015,12 @@ public sealed partial class EditorWindow
         finally
         {
             RollbackQuestion = null;
+        }
+        // Agreed to with an Undo that a file grown too large since would not have.
+        if (!lost.SequenceEqual(KeptRollback.LostWords(changes)))
+        {
+            StatusText = "Nothing was rolled back: the files changed while you were asked";
+            return;
         }
         await Vcs.RollbackAsync(changes);
     }

@@ -1290,25 +1290,31 @@ public sealed class VcsController : IDisposable
         {
             return Report(false, "Push stopped");
         }
-        if (pushed.RefusedAsBehind && await TrackedPlanAsync(repository) is { } plan)
+        if (pushed.RefusedAsBehind && await PushedPlanAsync(repository) is ({ } plan, var tracked))
         {
-            return await BehindAsync(repository, work, plan);
+            // An update brings in what the branch tracks, never what another remote its pushes alone go to has.
+            return await BehindAsync(repository, work, plan) with { UpdateFirst = tracked };
         }
         return Report(pushed.Succeeded, pushed.Succeeded ? $"Pushed {Branch}" : $"Push failed: {pushed.PushRefused.Shown}");
     }
 
-    /// <summary>The branch checked out and what it tracks, as a plan of a push there; null where it tracks nothing, or git
-    /// cannot say.</summary>
-    private static async Task<PushPlan?> TrackedPlanAsync(Git repository)
+    /// <summary>The branch checked out and where git's own push sends it (a remote set to take its pushes before the one it
+    /// tracks), as a plan of a push there, and whether that is what it tracks; no plan where it tracks nothing, or git cannot say.</summary>
+    private static async Task<(PushPlan? Plan, bool Tracked)> PushedPlanAsync(Git repository)
     {
         try
         {
-            return (await repository.LocalBranchesAsync()).FirstOrDefault(b => b.IsCurrent) is { UpstreamRemote: { } remote, UpstreamBranch: { } full } current
-                ? new PushPlan(current.Name, remote, ShortBranch(full), Track: false) : null;
+            if ((await repository.LocalBranchesAsync()).FirstOrDefault(b => b.IsCurrent) is not { UpstreamRemote: { } remote, UpstreamBranch: { } full } current)
+            {
+                return (null, false);
+            }
+            (string Remote, string Branch) tracked = (remote, ShortBranch(full));
+            (string Remote, string Branch) to = await repository.PushDestinationAsync(current.Name) ?? tracked;
+            return (new PushPlan(current.Name, to.Remote, to.Branch, Track: false), to == tracked);
         }
         catch (GitUnreadException)
         {
-            return null;
+            return (null, false);
         }
     }
 
@@ -3254,8 +3260,11 @@ public sealed class VcsController : IDisposable
     /// <see cref="GitUnreadException"/> where git could not say.</summary>
     public async Task<FileVersion?> KnownHeadAsync(string path)
     {
+        // Taken before it is shown: a read that failed already is let go of there, and would look like no file.
+        HeadBytes? head = heads.GetValueOrDefault(path);
         Task<FileVersion?> shown = HeadAsync(path);
-        if (heads.TryGetValue(path, out HeadBytes? head))
+        head ??= heads.GetValueOrDefault(path);
+        if (head is not null)
         {
             await head.Bytes;
         }

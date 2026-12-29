@@ -366,6 +366,7 @@ public sealed partial class EditorWindow
             ? $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(session.Root))}"
             : "Wayfarer Wanderer";
         ShowWelcomeWhenEmpty();
+        ShowUnsavedTextBanners();
     }
 
     /// <summary>Closes every open document and clears the tab strips, the splits joined (switching workspace or closing the

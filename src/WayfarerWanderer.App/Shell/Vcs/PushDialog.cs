@@ -249,7 +249,8 @@ public sealed class PushDialog : IdeWindow
         start.Remotes.Count == 0 ? "The repository has no remote: Manage Remotes…, in the Git menu, adds one"
         : RefNames.WhyNot(RemoteBranch, "branch") is { } badName ? badName.Shown
         : !Current ? "Reading what the remote has, as last fetched…"
-        : null;
+        // What a push there does is not known, so none is offered.
+        : unread;
 
     /// <summary>Whether the remote's branch has commits the branch lacks, as last fetched, over which git refuses a push.</summary>
     private bool Behind => Current && looked.Preview is { RemoteAhead: > 0 };

@@ -133,6 +133,9 @@ public sealed class UnsavedTexts
         }
     }
 
+    /// <summary>Whether a text of this window's for <paramref name="path"/> is on disk.</summary>
+    public bool Keeps(string path) => File.Exists(DraftPath(PathNames.Canonical(path), self));
+
     /// <summary>Synchronously deletes every draft owned by this process and supersedes all pending queued writes.</summary>
     public void ForgetAll()
     {

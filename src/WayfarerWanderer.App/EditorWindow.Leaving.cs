@@ -457,7 +457,7 @@ public sealed partial class EditorWindow
         ProjectSession? session = Session;
         foreach (OpenDocument document in documents.Values.Where(d => d.IsModified).ToList())
         {
-            // A console's file is never written as the system ends Wayfarer: its text is kept beside it.
+            // A console's text is kept beside its file, which is written only where that fails, rather than the text lost.
             if (unsavedTexts?.IsConsole(document.Path) == true && KeepUnsavedTextAtShutdown(document))
             {
                 continue;
@@ -472,6 +472,8 @@ public sealed partial class EditorWindow
                 try
                 {
                     WriteDocument(document);
+                    // Now: the process may end before the queue comes to it, and an older text would be offered over the file.
+                    unsavedTexts?.Forget(document.Path);
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {

@@ -39,6 +39,7 @@ public sealed class UnsavedTextTests : IDisposable
         {
             File.SetAttributes(shop, FileAttributes.Normal);
         }
+        WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
         TestFolders.Delete(root);
         TestFolders.Delete(stateRoot);
     }
@@ -117,6 +118,50 @@ public sealed class UnsavedTextTests : IDisposable
         finally
         {
             next.Close();
+        }
+    }
+
+    /// <summary>What the shutdown saves is kept no more by the time it returns: the process may end there, and a text older
+    /// than the file would be offered over it.</summary>
+    [AvaloniaFact]
+    public async Task TheSystemsShutdownLeavesNoOlderTextOfWhatItSaved()
+    {
+        // Autosave writes in a trusted folder alone.
+        WorkspaceTrust.Trust(root);
+        EditorWindow window = await OpenAsync();
+        window.OpenSource(shop);
+        Type(window, Typed);
+        await window.FlushUnsavedTextsAsync();
+        Assert.Single(Directory.GetFiles(Drafts));
+        Type(window, "class More {\n}\n");
+        Shutdown(window);
+        Assert.Contains("class More", File.ReadAllText(shop));
+        Assert.Empty(Directory.GetFiles(Drafts));
+        await Wait.UntilAsync(() => !window.IsVisible);
+    }
+
+    /// <summary>The disk does not take the text put back: the one the last Wayfarer left stays there.</summary>
+    [AvaloniaFact]
+    public async Task PutItBackKeepsTheOldTextWhereTheDiskTakesNoNewOne()
+    {
+        await KilledWithAsync(Typed);
+        string left = Assert.Single(Directory.GetFiles(Drafts));
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            await Wait.UntilAsync(() => window.RecoveredTexts.Count == 1);
+            // A folder stands where this window would keep Shop.java's text.
+            string name = Path.GetFileNameWithoutExtension(left);
+            Directory.CreateDirectory(Path.Combine(Drafts, $"{name[..name.LastIndexOf('-')]}-{FileNames.Hash($"{process}-1", 8)}.json", "taken"));
+            window.OpenSource(shop);
+            Click(window.Splits.Active.RecoveryBanner, "PutUnsavedBackLink");
+            Assert.Equal(Typed, Text(window));
+            await window.PuttingBack;
+            Assert.True(File.Exists(left));
+        }
+        finally
+        {
+            window.Close();
         }
     }
 
