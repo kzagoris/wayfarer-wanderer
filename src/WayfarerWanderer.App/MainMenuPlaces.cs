@@ -190,6 +190,13 @@ public static class MainMenuPlaces
         [AppActions.IntroduceField] = [new("Refactor", 0, 6)],
         [AppActions.IntroduceParameter] = [new("Refactor", 0, 7)],
         [AppActions.Inline] = [new("Refactor", 0, 8)],
+        // Those that ask their options in a dialog.
+        [AppActions.ChangeSignature] = [new("Refactor", 1, 0)],
+        [AppActions.Move] = [new("Refactor", 1, 1)],
+        [AppActions.SafeDelete] = [new("Refactor", 1, 2)],
+        [AppActions.ExtractInterface] = [new("Refactor", 2, 0)],
+        [AppActions.PullMembersUp] = [new("Refactor", 2, 1)],
+        [AppActions.PushMembersDown] = [new("Refactor", 2, 2)],
 
         // Build: the project and the open file's module, then packaging, then the build tool's own.
         [EditorActions.Build] = [new("Build", 0, 0)],

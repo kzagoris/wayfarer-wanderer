@@ -200,6 +200,11 @@ right parameter when several share a type — and appears as you type `(` or `,`
 greyed, with why, where the running server offers no signature help, as the refactorings are where it offers no
 code actions.
 
+For Java, **Refactor › Change Signature**, **Move**, **Safe Delete**, **Extract Interface**, **Pull Members Up** and
+**Push Members Down** each open a dialog that shows every edit before it is made. They work from what the server knows of
+the code, unsaved changes included, refuse with the reason where the result would not compile, and list the mentions in
+Kotlin, FXML and other files that they leave for you. What they do is one undo step.
+
 <p align="center">
   <img src="docs/readme/problems.webp" width="100%" alt="Main.java with an unresolved name, lines, underlined in red. Its card says lines cannot be resolved to a variable and offers Change to 'line' and More actions…. Two unused-code warnings are faded at the end of their lines, and the Problems tool window lists 1 error and 2 warnings.">
 </p>
