@@ -235,10 +235,19 @@ public sealed partial class ProjectSession
                 JvmTarget target = await JvmDebugSession.DebugTargetAsync(snapshot, effective, startup.Token);
                 run.Worked = new(of, target);
                 if (!run.IsBeside) worked = run.Worked;
-                if (run.IsBeside && Sibling(run, of, target) is { } sibling)
+                if (Sibling(run, of, target) is { } sibling)
                 {
                     active.AsBuilt = true;
-                    run.Like = sibling as DebugRun;
+                    if (sibling is DebugRun like && start.Breakpoints is null)
+                    {
+                        // An edit since that one's build moved the points, and not the classes: their lines there are what that was told.
+                        Breakpoints.Report(run, null);
+                        await active.ConfigureAsync(Breakpoints.ForDebugger(run, like));
+                    }
+                }
+                else if (WhyNotCompile(run, target) is { } used)
+                {
+                    throw new InvalidOperationException(used + ".");
                 }
                 else if (run.IsBeside)
                 {

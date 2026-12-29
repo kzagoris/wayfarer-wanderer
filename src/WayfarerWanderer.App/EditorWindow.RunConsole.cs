@@ -82,6 +82,8 @@ public sealed partial class EditorWindow
         ]);
         tool.FrameChosen += frame =>
         {
+            // Another program's page may have been chosen while this one's frames were read.
+            if (tool != debugTool) return;
             OpenFrame(frame);
             MarkExecution(frame);
         };
@@ -95,7 +97,7 @@ public sealed partial class EditorWindow
 
     private void AddRunAndDebugActions()
     {
-        Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false, IsShuttingDown: false },
+        Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false, SelectedDebug.IsShuttingDown: false },
             () => UnawaitedWork.Observe(Session!.PauseAsync())));
         Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => WhyNotRerunCurrent() is null,
             () => UnawaitedWork.Observe(RerunAsync()))
@@ -152,8 +154,21 @@ public sealed partial class EditorWindow
     {
         if (session == Session && session.RunningStop is { Way: StopWay.Asked })
         {
-            StatusText = said;
+            SayWaiting(said);
         }
+    }
+
+    /// <summary>What the status bar said of programs that shut down; null where it said nothing since.</summary>
+    private string? waitingSaid;
+
+    private void SayWaiting(string said) => StatusText = waitingSaid = said;
+
+    /// <summary>The programs waited for have ended: with others running on, the status bar says no more that they shut down.</summary>
+    private void ForgetWaiting(ProjectSession session)
+    {
+        if (waitingSaid is not { } said || session.ActiveRuns.Any(run => run.IsShuttingDown)) return;
+        waitingSaid = null;
+        if (StatusText == said) StatusText = string.Empty;
     }
 
     /// <summary>Rerun: the running program asked to end, then started again as it was: run, debugged or profiled. Pressed

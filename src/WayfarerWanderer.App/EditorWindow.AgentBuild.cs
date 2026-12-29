@@ -451,6 +451,15 @@ public sealed partial class EditorWindow
         };
     }
 
+    /// <summary>The program whose console an agent names: the one of that name that runs, else the one that has ended; null where there is none.</summary>
+    /// <exception cref="ArgumentException">Run and Debug each have an ended one of that name.</exception>
+    internal ProgramRun? ProgramCalled(string name)
+    {
+        ProgramRun[] called = [.. Session?.Runs.Where(run => run.Program.Length > 0 && run.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)) ?? []];
+        if (called.Where(run => run.IsActive).ToArray() is { Length: > 0 } running) called = running;
+        return called.Length > 1 ? throw new ArgumentException($"More than one program is called '{name}': ask for the console of run or of debug") : called.FirstOrDefault();
+    }
+
     /// <summary>The program an agent names, as its tab does.</summary>
     /// <exception cref="ArgumentException">There is none of that name, or more than one.</exception>
     internal static T RunNamed<T>(IReadOnlyList<T> runs, string name)

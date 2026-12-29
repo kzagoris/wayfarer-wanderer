@@ -148,6 +148,7 @@ public sealed partial class EditorWindow
     private async Task QuickEvaluateAsync()
     {
         if (DebugTool.Session is not { } session || DebugTool.SelectedFrame is not { } frame || ExpressionAtCaret() is not { } expression) return;
+        int? stop = Session?.SelectedDebug.StopCount;
         CodeEditor editor = Editor;
         TextSnapshot text = editor.Document.Snapshot;
         Selection primary = editor.Selections.Primary;
@@ -161,7 +162,9 @@ public sealed partial class EditorWindow
         {
             value = new JvmDebugVariable(expression, $"Cannot evaluate: {error.Message}", "", 0);
         }
-        if (editor != Editor || editor.Document.Snapshot != text || DebugTool.SelectedFrame != frame) return;
+        if (editor != Editor || editor.Document.Snapshot != text || DebugTool.Session != session || DebugTool.SelectedFrame != frame) return;
+        // Two copies may stand at equal frames, and one may stop at the same line again.
+        if (Session is not { IsPaused: true } shown || shown.SelectedDebug.StopCount != stop) return;
         ShowValue(session, expression, value, start, sticky: true);
     }
 

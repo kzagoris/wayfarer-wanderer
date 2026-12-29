@@ -493,7 +493,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         JvmUiInspector? inspector = null;
         // Until it is known what is started, what ends it is said in the Build window.
         bool usesBuildWindow = true, headed = false;
-        bool buildFinished = false;
+        bool buildFinished = false, asBuilt = false;
         try
         {
             WorkSelection selection = WorkSelection.Of(configuration);
@@ -507,8 +507,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
             JvmTarget launched = resolved ?? throw new InvalidDataException(whyNot);
             run.Worked = new(of, launched);
             if (!run.IsBeside) worked = run.Worked;
-            bool isDirect = run.IsBeside || JvmLaunch.IsDirect(launched, configuration);
-            bool asBuilt = run.IsBeside && Sibling(run, of, launched) is not null;
+            // Run again beside its copies, the first is one of them: nothing is compiled under those.
+            asBuilt = (run.IsBeside || profile is null && configuration.BuildTask.Length == 0) && Sibling(run, of, launched) is not null;
+            if (!asBuilt && WhyNotCompile(run, launched) is { } used) throw new InvalidOperationException(used + ".");
+            bool isDirect = run.IsBeside || asBuilt || JvmLaunch.IsDirect(launched, configuration);
             bool buildsFirst = isDirect && !asBuilt;
             usesBuildWindow = console is null || buildsFirst;
             if (usesBuildWindow)
@@ -593,7 +595,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 effective = effective with { StartedFile = run.StartedFile };
             }
             void Print(ProcessOutput output) => OnUi(() => BuildWindow.Append(output.Line));
-            JvmPreparedLaunch prepared = run.IsBeside
+            JvmPreparedLaunch prepared = run.IsBeside || asBuilt
                 ? await launch.PrepareBesideAsync(launched, effective, asBuilt, Print, of.Now, running.Token)
                 : await launch.PrepareAsync(launched, effective, Print, of.Now, running.Token);
             if (prepared.Start is not { } start)
@@ -675,7 +677,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             elapsed.Stop();
             string said = EndedBefore(running)?.Message ?? error.Message;
             run.Error = said;
-            if (console is not null && run.IsBeside && !usesBuildWindow)
+            if (console is not null && asBuilt && !usesBuildWindow)
             {
                 // Nothing was built for it: its own console says why it did not start.
                 OnUi(() => console.Say(said));

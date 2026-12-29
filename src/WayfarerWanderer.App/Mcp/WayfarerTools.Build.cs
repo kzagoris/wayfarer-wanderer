@@ -205,7 +205,7 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.Output, Title = "A console's last lines", ReadOnly = true), Description(
         "The last lines of a console. of run (the default, unless debugging): what Run's program wrote. of debug: the debugged " +
         "program's console. of build: the Build tool window's output. of terminal: the Terminal tool window's active tab. " +
-        "Where several programs run: the name of one, such as 'App #2'.")]
+        "Where several programs run: the name of one, such as 'App #2'; one that runs comes before one of that name that has ended.")]
     public Task<string> Output(
         string? of = null,
         int lines = 200,
@@ -230,7 +230,7 @@ public sealed partial class WayfarerTools
             "terminal" => window.TerminalPanel.ActiveTab is { } shell
                 ? TailTerminal(shell.Session, lines)
                 : throw new InvalidOperationException("The terminal has no shell running"),
-            _ => window.Session?.Runs.FirstOrDefault(run => run.Program.Length > 0 && run.Name.Equals(target.Trim(), StringComparison.OrdinalIgnoreCase)) is { } named
+            _ => window.ProgramCalled(target) is { } named
                 ? window.ConsoleOf(named).Text is { Length: > 0 } namedText ? TailText(namedText, lines) : $"{named.Name} has produced no console output yet"
                 : throw new ArgumentException($"No console '{of}'; there are run, debug, build and terminal", nameof(of)),
         };

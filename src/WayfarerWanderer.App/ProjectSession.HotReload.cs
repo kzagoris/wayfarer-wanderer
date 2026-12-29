@@ -49,6 +49,8 @@ public sealed partial class ProjectSession
             ProgramConsole? console = RunWindow?.Pages.Main.Console;
             SelectedBuild of = await BuildForWorkAsync(WorkSelection.Of(configuration), running);
             JvmTarget target = await JvmTarget.ResolveAsync(of.Snapshot, configuration with { BuildTask = string.Empty }, running.Token);
+            // It compiles as it starts, and at each change from then.
+            if (WhyNotCompile(run, target) is { } used) throw new InvalidOperationException(used + ".");
             string? javaHome = configuration.Jdk.Length > 0 ? JdkEnvironment.Current.ResolveLaunchHome(target.Of, configuration) : null;
             ProcessStartInfo start = ComposeHotReload.RunCommand(target, mainClass, configuration.Arguments, javaHome);
             void Ready()

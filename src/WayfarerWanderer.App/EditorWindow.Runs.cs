@@ -90,6 +90,7 @@ public sealed partial class EditorWindow
     /// <summary>The tabs as the programs stand, and the pages of the ones chosen.</summary>
     private void ShowRuns(ProjectSession session)
     {
+        ForgetWaiting(session);
         foreach (ProgramRun run in session.Runs)
         {
             if (run is DebugRun debugged)
@@ -127,6 +128,7 @@ public sealed partial class EditorWindow
             console.Reset();
             if (console.Links is { } links) consoleLinksAttached.Remove(links);
         }
+        if (run is DebugRun { Window: { } left }) ActionButtons.Forget(left, Actions.Registry);
         if (run is DebugRun { Window: { } page }) debugPages?.Remove(page);
         else if (run.Page is { } shown) runTool?.Pages.Remove(shown);
     }
@@ -146,7 +148,11 @@ public sealed partial class EditorWindow
         }
         if (debugPages is { } pages)
         {
-            foreach (DebugToolWindow page in pages.All.Skip(1)) pages.Remove(page);
+            foreach (DebugToolWindow page in pages.All.Skip(1))
+            {
+                ActionButtons.Forget(page, Actions.Registry);
+                pages.Remove(page);
+            }
             pages.Tell(pages.Main, "Debug", RunState.None, string.Empty);
             pages.Main.Reset();
         }
@@ -207,7 +213,8 @@ public sealed partial class EditorWindow
             return;
         }
         ToolDock.ShowBehind(debug ? ToolWindowIds.Debug : ToolWindowIds.Run);
-        await ShowFailedCopyAsync(debug ? session.DebugAnotherCopyAsync(configuration) : session.RunAnotherCopyAsync(configuration));
+        Task copy = debug ? session.DebugAnotherCopyAsync(configuration) : session.RunAnotherCopyAsync(configuration);
+        await ShowFailedCopyAsync(session.CurrentRun, copy);
     }
 
     /// <summary>Starts a copy of a configuration for an agent: the program it is, and its end.</summary>
@@ -230,10 +237,10 @@ public sealed partial class EditorWindow
         : SaveAllModified() ?? session.WhyNotAnotherCopy(configuration, debug);
 
     /// <summary>Follows a copy to its end. One that was not built has its console empty, and the Build window says why.</summary>
-    private async Task ShowFailedCopyAsync(Task copy)
+    private async Task ShowFailedCopyAsync(ProgramRun run, Task copy)
     {
         await copy;
-        if (copy is Task<ProcessResult> { Result: { ExitCode: not 0, Output.Count: > 0 } } && RunTool.Console.Text.Length == 0) ToolDock.ShowBehind(ToolWindowIds.Build);
+        if (copy is Task<ProcessResult> { Result: { ExitCode: not 0, Output.Count: > 0 } } && ConsoleOf(run).Text.Length == 0) ToolDock.ShowBehind(ToolWindowIds.Build);
     }
 
     /// <summary>Stop All: every program asked to end, or all of them ended where they were asked before.</summary>
@@ -243,7 +250,7 @@ public sealed partial class EditorWindow
         Task stopping = session.StopAllAsync();
         if (session == Session && session.ActiveRuns.Count(run => run.Stop is { Way: StopWay.Asked }) is > 1 and var asked)
         {
-            StatusText = $"Waiting for {asked} programs to shut down; choose Stop All again to end them at once";
+            SayWaiting($"Waiting for {asked} programs to shut down; choose Stop All again to end them at once");
         }
         await stopping;
         SayShuttingDown(session, ProgramStop.Stopping);
@@ -259,7 +266,8 @@ public sealed partial class EditorWindow
             return $"'{starting.Name}' is still starting: wait until it runs";
         }
         return current is { IsBeside: true, Configuration: { } copied } ? session.IsCommandRunning ? "A build or run is under way" : WhyNotRerun(copied, null)
-            : lastLaunch is null ? "Nothing was run yet" : WhyNotRerun();
+            : lastLaunch is null ? "Nothing was run yet"
+            : WhyNotRerun() ?? (current is { IsBeside: false, Configuration: { } first } ? session.WhyNotCompiledFor(first, current) : null);
     }
 
     /// <summary>Rerun of a copy: it alone is asked to end, and started again in its own tab. Pressed again while it shuts down, it is ended and started
@@ -293,12 +301,12 @@ public sealed partial class EditorWindow
             }
         }
         JvmLaunchConfiguration again = ModelOf(session, its) is { } model ? session.SavedLaunch(model, its) ?? its : its;
-        if ((!LaunchJdkReady(session, again, out string? refused) ? refused ?? "The JDK of the run configuration is missing" : SaveAllModified()) is { } why)
+        if ((!LaunchJdkReady(session, again, out string? refused) ? refused ?? "The JDK of the run configuration is missing" : SaveAllModified() ?? session.WhyNotBeside(again, run.IsDebug) ?? session.WhyNotCompiledFor(again, run)) is { } why)
         {
             StatusText = why;
             return;
         }
         ToolDock.ShowBehind(run.IsDebug ? ToolWindowIds.Debug : ToolWindowIds.Run);
-        await ShowFailedCopyAsync(session.RestartCopyAsync(run, again));
+        await ShowFailedCopyAsync(run, session.RestartCopyAsync(run, again));
     }
 }

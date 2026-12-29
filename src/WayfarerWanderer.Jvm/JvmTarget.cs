@@ -74,6 +74,26 @@ public sealed record JvmTarget
     /// <summary>What a program is started on: <see cref="Runtime"/>, and for a main set without one what it is compiled with.</summary>
     public IReadOnlyList<string> Classpath { get; }
 
+    /// <summary>Whether compiling this writes classes that a program of <paramref name="running"/> runs on: its own, or those of a set it uses
+    /// that the workspace makes. By their paths, as another build's model has other keys for the same folder.</summary>
+    public bool WritesClassesOf(JvmTarget running)
+    {
+        ArgumentNullException.ThrowIfNull(running);
+        HashSet<string> used = new(running.Made().Concat(running.Classpath).Select(Whole), PathNames.Comparer);
+        // An IntelliJ module's needs are compiled by what they are compiled with, however deep that goes.
+        IEnumerable<string> deep = Snapshot.BuildSystem == JvmBuildSystem.Idea
+            ? IdeaJvmBuildAdapter.CompileOrder(Snapshot, Of).SelectMany(module => SetOf(module, "main")?.Outputs ?? []) : [];
+        return Made().Concat(deep).Any(folder => used.Contains(Whole(folder)));
+
+        static string Whole(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    }
+
+    /// <summary>The set's own classes, and those of the workspace's sets that it is compiled with or runs on.</summary>
+    private IEnumerable<string> Made() =>
+        [.. Outputs, .. (In?.CompileClasspath ?? []).Concat(In?.RuntimeClasspath ?? []).Where(entry => entry.Target is not null || entry.Unresolved is not null)
+            .SelectMany(entry => (string[])[entry.Path, .. entry.Target is { } used
+                ? Snapshot.Module(used.Module)?.SourceSets.FirstOrDefault(set => set.Key == used)?.Outputs ?? [] : []])];
+
     /// <summary>The folder its programs start in: the run configuration's, else the module's.</summary>
     public string WorkingDirectory => Folder ?? Of.Root;
 

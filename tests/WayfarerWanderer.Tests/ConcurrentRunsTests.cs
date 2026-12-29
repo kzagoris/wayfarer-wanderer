@@ -4,6 +4,7 @@ using Avalonia.Headless.XUnit;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Passenger.Core;
+using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Debugging;
 using WayfarerWanderer.App.Mcp;
@@ -94,6 +95,7 @@ public sealed partial class ConcurrentRunsTests
             Assert.True(session.IsRunning);
             Assert.False(first.HasExited);
             Assert.Equal(RunState.Stopped, copy.State);
+            Assert.NotEqual(ProgramStop.Stopping, window.StatusText);
             // The next Stop is not of the other window's or tab's program unseen.
             Assert.Equal("'App #2' has ended: choose the tab of 'App' to stop that, or use Stop All", Why(window, EditorActions.Stop));
             Assert.Contains("READY", Text(window, copy), StringComparison.Ordinal);
@@ -110,6 +112,19 @@ public sealed partial class ConcurrentRunsTests
 
             session.Select(session.MainRun);
             Assert.Same(window.RunTool.Pages.Main, window.RunTool.Pages.Shown);
+
+            // The first run again beside a copy is not compiled under it.
+            ProgramRun beside = await CopyAsync(window, AppActions.RunAnotherCopy);
+            Process other = await StartedAsync(window, beside);
+            session.Select(session.MainRun);
+            built = window.BuildTool.Output.Count;
+            Assert.True(window.Actions.TryExecute(EditorActions.Rerun));
+            await Until(window, () => first.HasExited && session.MainRun.HasStarted && Text(window, session.MainRun).Contains("READY", StringComparison.Ordinal), "the first to run again");
+            first = await StartedAsync(window, session.MainRun);
+            Assert.Equal(built, window.BuildTool.Output.Count);
+            Assert.False(other.HasExited);
+            await session.CloseCopyAsync(beside);
+            session.Select(session.MainRun);
             Assert.True(window.Actions.TryExecute(EditorActions.Stop));
             await Until(window, () => !session.IsRunning, "the first to end");
             await GoneAsync(first);
@@ -256,6 +271,74 @@ public sealed partial class ConcurrentRunsTests
         }
     }
 
+    /// <summary>A copy runs the classes there are, whatever was edited since; and what one program was asked for is never shown of the other.</summary>
+    [AvaloniaFact]
+    public async Task WhatWasAskedOfOneProgramIsNotShownOfAnother()
+    {
+        await using JvmConsoleDebugTests.Module module = await JvmConsoleDebugTests.Module.CreateAsync(Cancel, Program);
+        EditorWindow window = await OpenAsync(module);
+        try
+        {
+            ProjectSession session = window.Session!;
+            // One that has run and ended has its name still, and gives it up to the one that runs.
+            Assert.True(window.Actions.TryExecute(EditorActions.Run));
+            await StartedAsync(window, session.MainRun);
+            Assert.True(window.Actions.TryExecute(EditorActions.Stop));
+            await Until(window, () => !session.IsRunning, "the program to end");
+
+            window.OpenSource(module.Source);
+            int line = File.ReadAllLines(module.Source).ToList().FindIndex(text => text.Contains("GOT <", StringComparison.Ordinal));
+            LineBreakpoint point = new(module.Source, line);
+            session.Breakpoints.Add(point);
+            Assert.True(window.Actions.TryExecute(EditorActions.Debug));
+            DebugRun first = session.MainDebug;
+            await StartedAsync(window, first);
+            Assert.Equal(("App", "App"), (session.MainRun.Name, first.Name));
+            Assert.Same(first, window.ProgramCalled("app"));
+            int buttons = ActionButtons.CountOf(window.Actions.Registry);
+
+            window.Editor.Document.Edit([new TextEdit(0, 0, "// typed\n")], window.Editor.Selections, window.Editor.Selections);
+            Assert.Equal(line + 1, point.Line);
+            DebugRun second = (DebugRun)await CopyAsync(window, AppActions.DebugAnotherCopy);
+            await StartedAsync(window, second);
+            Assert.Equal((line, line), (point.CompiledIn(first), point.CompiledIn(second)));
+            foreach (DebugRun run in new[] { second, first })
+            {
+                window.ConsoleOf(run).WriteInput("same\r");
+                await Until(window, () => run.IsPaused, $"{run.Name} to stop");
+                Assert.Equal(line + 1, run.LastPause!.Frames[0].Line);
+            }
+
+            // Both stand at the same line with the same values. The first is asked, and the second chosen before it answers.
+            session.Select(first);
+            await Until(window, () => first.Window.SelectedFrame is not null && second.Window.SelectedFrame is not null, "the frames");
+            window.Editor.GoTo(new TextPosition(line + 1, window.Editor.Document.Snapshot.GetLineText(line + 1).IndexOf("length", StringComparison.Ordinal) + 2));
+            Assert.True(window.Actions.TryExecute(AppActions.QuickEvaluate));
+            session.Select(second);
+            // The first answers in turn: by then it has answered what was asked before.
+            await first.Debugger!.EvaluateAsync("length", first.LastPause!.Frames[0].Id);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.False(window.ValueCard.IsOpen);
+
+            session.Select(first);
+            Assert.True(window.Actions.TryExecute(AppActions.SmartStepInto));
+            session.Select(second);
+            await first.Debugger!.StepInTargetsAsync(first.LastPause!.Frames[0].Id);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Null(window.SmartStepIntoShown);
+            Assert.True(first.IsPaused && second.IsPaused);
+
+            // A page that goes leaves none of its buttons behind.
+            Assert.True(ActionButtons.CountOf(window.Actions.Registry) > buttons);
+            await session.CloseCopyAsync(second);
+            Assert.Equal(buttons, ActionButtons.CountOf(window.Actions.Registry));
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
     [AvaloniaFact]
     public async Task LostTrustEndsEveryCopyAndRefusesAnother()
     {
@@ -349,6 +432,8 @@ public sealed partial class ConcurrentRunsTests
             await Call(McpTools.DebugStart, new() { ["waitSeconds"] = 1, ["anotherCopy"] = true });
             await StartedAsync(window, session.SelectedDebug);
             Assert.Equal(["App #3", "App #4"], session.DebugSessions.Select(run => run.Name));
+            // Nothing was debugged in the first page: it has no tab beside the copies'.
+            Assert.False(window.DebugPages.Tabs[window.DebugPages.Main].IsVisible);
             string state = await Call(McpTools.DebugState, new() { ["session"] = "App #3" });
             Assert.Contains("App #4: running", state, StringComparison.Ordinal);
             Assert.Contains("App #3", state, StringComparison.Ordinal);

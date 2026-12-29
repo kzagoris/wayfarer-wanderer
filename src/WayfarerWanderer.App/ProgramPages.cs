@@ -84,7 +84,14 @@ public sealed class ProgramPages<TPage> : Panel
         if (!pages.Any(one => one.Page == page)) return;
         Shown = page;
         foreach ((TPage each, _, _) in pages) each.IsVisible = each == page;
+        ShowMainTab();
         Tabs.Choice = page;
+    }
+
+    /// <summary>The first page has no tab beside the copies' while nothing ran in it, unless it is the one shown.</summary>
+    private void ShowMainTab()
+    {
+        if (pages.Count > 0) Tabs[pages[0].Page].IsVisible = pages[0].Mark.IsVisible || Shown is null || Shown == pages[0].Page;
     }
 
     /// <summary>Names a page's tab and says how its program does, for the eye and for a screen reader.</summary>
@@ -95,11 +102,13 @@ public sealed class ProgramPages<TPage> : Panel
         (_, TextBlock words, PathIcon mark) = pages[index];
         words.Text = name;
         mark.IsVisible = state != RunState.None;
-        if (state != RunState.None)
+        if (state != RunState.None && !Equals(mark.Tag, state))
         {
+            mark.Tag = state;
             mark.Bind(PathIcon.DataProperty, mark.GetResourceObservable(RunRows.ShapeOf(state)));
             mark.Bind(TemplatedControl.ForegroundProperty, mark.GetResourceObservable(RunRows.Colour(state)));
         }
+        ShowMainTab();
         tips[page] = said.Length == 0 ? name : $"{name}: {said}";
         SayTip(page);
     }
@@ -122,6 +131,7 @@ public sealed class ProgramPages<TPage> : Panel
             Tabs.Add(page, title, page == pages[0].Page ? null : () => CloseAsked?.Invoke(page), "Stop and Close");
             SayTip(page);
         }
+        ShowMainTab();
         if (Shown is { } shown && pages.Any(one => one.Page == shown)) Tabs.Choice = shown;
     }
 }

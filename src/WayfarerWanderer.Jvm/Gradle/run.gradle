@@ -30,7 +30,8 @@ if (encoded) {
                 if (run.workingDir) t.workingDir = run.workingDir
                 t.standardInput = System.in
                 // Everything the program needs is compiled by now: a copy beside it can be started on the same classes.
-                if (run.started) t.doFirst { new File(run.started).createNewFile() }
+                // That it could not be made is no reason to keep the program from running.
+                if (run.started) t.doFirst { try { new File(run.started).createNewFile() } catch (IOException failed) { logger.info("Not made: ${run.started}", failed) } }
             }
         }
     }

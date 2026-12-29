@@ -27,7 +27,10 @@ internal class ProgramRun(ProjectSession session, bool isBeside)
     public int Place { get; set; } = 1;
 
     /// <summary>What it is called on its tab, in the status bar and to an agent; empty before anything ran in it.</summary>
-    public string Name => Place > 1 ? $"{Program} #{Place}" : Program;
+    public string Name => Named(Program, Place);
+
+    /// <summary>What the program of a name and a place among those is called.</summary>
+    public static string Named(string program, int place) => place > 1 ? $"{program} #{place}" : program;
 
     /// <summary>What it was started with last; null before any start, and for a JVM attached to.</summary>
     public JvmLaunchConfiguration? Configuration { get; set; }
@@ -67,7 +70,7 @@ internal class ProgramRun(ProjectSession session, bool isBeside)
     {
         get
         {
-            if (isLaunched && StartedFile is { } made && File.Exists(made)) StartedFile = null;
+            if (isLaunched && StartedFile is { } made && File.Exists(made)) DeleteStartedFile();
             return isLaunched && StartedFile is null;
         }
         set => isLaunched = value;
@@ -102,12 +105,16 @@ internal class ProgramRun(ProjectSession session, bool isBeside)
     public virtual void End()
     {
         (Operation, Worked, Started, isLaunched, IsBuilt) = (null, null, null, false, false);
-        if (StartedFile is { } made)
-        {
-            StartedFile = null;
-            try { File.Delete(made); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Passenger.Core.PassengerLog.Write(error.Message); }
-        }
+        DeleteStartedFile();
+    }
+
+    /// <summary>The file has said what it is for, or never will.</summary>
+    private void DeleteStartedFile()
+    {
+        if (StartedFile is not { } made) return;
+        StartedFile = null;
+        try { File.Delete(made); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Passenger.Core.PassengerLog.Write(error.Message); }
     }
 
     /// <summary>How it does, for its tab's mark.</summary>
@@ -156,9 +163,6 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
     /// <summary>Done as its start succeeded (true) or did not; null before any.</summary>
     public TaskCompletionSource<bool>? Start { get; set; }
 
-    /// <summary>The program debugged before it that runs the same classes: an edit since moved the points, and not those.</summary>
-    public DebugRun? Like { get; set; }
-
     /// <summary>Raised on the UI thread with the full pause snapshot when this program stops.</summary>
     public event Action<JvmDebugPause>? Paused;
 
@@ -175,7 +179,6 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
     {
         base.Begin(operation, configuration);
         LastPause = null;
-        Like = null;
         SyncHeld = false;
         Start ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -255,7 +258,7 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
     private async Task SendAsync()
     {
         if (SyncHeld || IsShuttingDown || Debugger is not { } active) return;
-        try { await active.ConfigureAsync(Points.ForDebugger(this, Like)); }
+        try { await active.ConfigureAsync(Points.ForDebugger(this)); }
         catch (Exception error) { if (active == Debugger) Say(error.Message); }
     }
 
@@ -271,7 +274,7 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
 
     private async Task RestoreAsync(JvmDebugSession active)
     {
-        try { await active.ConfigureAsync(Points.ForDebugger(this, Like)); }
+        try { await active.ConfigureAsync(Points.ForDebugger(this)); }
         catch (Exception error) when (active == Debugger)
         {
             Say($"Cannot restore breakpoints: {error.Message}", inConsole: true);

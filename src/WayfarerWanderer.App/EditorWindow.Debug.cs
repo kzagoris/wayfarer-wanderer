@@ -439,7 +439,7 @@ public sealed partial class EditorWindow
         IReadOnlyList<JvmBinding> bindings;
         try
         {
-            JvmBreakpoint[] all = model.ForDebugger(run, run.Like);
+            JvmBreakpoint[] all = model.ForDebugger(run);
             bindings = await debugger.ConfigureAndCollectBindingsAsync(
                 isolated ? [temp.Capture() with { Line = temp.CompiledIn(run) + 1 }] : all);
         }
@@ -507,12 +507,15 @@ public sealed partial class EditorWindow
     /// into. No calls says so and nothing steps.</summary>
     private async Task ShowSmartStepIntoAsync()
     {
-        if (Session is not { IsPaused: true } session ||
-            session.Debugger is not { CanSmartStepInto: true } debugger ||
-            session.LastPause is not { } pause || StepIntoFrame(pause) is not { } frame)
+        if (Session is not { IsPaused: true, SelectedDebug: { } run } session ||
+            run.Debugger is not { CanSmartStepInto: true } debugger ||
+            run.LastPause is not { } pause || StepIntoFrame(pause) is not { } frame)
         {
             return;
         }
+        int stop = run.StopCount;
+        // The calls are those of one stop of one program: another chosen meanwhile has its own.
+        bool StandsThere() => Session == session && session.SelectedDebug == run && run.IsPaused && run.Debugger == debugger && run.StopCount == stop;
         IReadOnlyList<JvmStepInTarget> targets;
         try
         {
@@ -521,9 +524,10 @@ public sealed partial class EditorWindow
         catch (Exception error) when (error is DapException or InvalidOperationException or IOException or OperationCanceledException)
         {
             StatusText = error.Message;
-            DebugTool.Console.Say(error.Message);
+            run.Window.Console.Say(error.Message);
             return;
         }
+        if (!StandsThere()) return;
         if (targets.Count == 0)
         {
             StatusText = "No method calls on this line";
@@ -536,12 +540,12 @@ public sealed partial class EditorWindow
         ShowSearch(popup, popup,
             chosen =>
             {
-                if (chosen == null) return;
-                UnawaitedWork.Observe(session.ResumeAsync(debug =>
+                if (chosen == null || !StandsThere()) return;
+                UnawaitedWork.Observe(run.ResumeAsync(debug =>
                 {
                     debug.CurrentThread = targetThread;
                     return debug.StepIntoTargetAsync(chosen.Id);
-                }));
+                }, throwOnError: false));
             },
             UnderLine(anchor, 150 + targets.Count * 28));
         Dispatcher.UIThread.Post(() =>

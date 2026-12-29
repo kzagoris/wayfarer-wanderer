@@ -98,8 +98,14 @@ public sealed partial class ProjectSession
         configuration.Name is "Current" or "" ? SimpleName(configuration.MainClass) : configuration.Name;
 
     /// <summary>What a program is, as one started beside another tells itself from it: which of those of its name it is.</summary>
-    private int PlaceOf(string program, ProgramRun? but = null) =>
-        Runs.Where(run => run != but && run.Program == program && (run.IsBeside || run.IsActive)).Select(run => run.Place).DefaultIfEmpty(0).Max() + 1;
+    private int PlaceOf(string program, ProgramRun? but = null)
+    {
+        ProgramRun[] others = [.. Runs.Where(run => run != but && (run.IsBeside || run.IsActive))];
+        int place = others.Where(run => run.Program == program).Select(run => run.Place).DefaultIfEmpty(0).Max() + 1;
+        // Another configuration may itself be called "App #2", or "app".
+        while (others.Any(run => run.Name.Equals(ProgramRun.Named(program, place), StringComparison.OrdinalIgnoreCase))) place++;
+        return place;
+    }
 
     /// <summary>Begins a start in a program's own page: of the workspace's one operation, or of a copy's own.</summary>
     /// <param name="reserved">The operation that a test debug holds already.</param>
@@ -159,7 +165,7 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>Whether the classes a program needs are compiled, and used by one that runs: they are not compiled again under it.</summary>
-    private ProgramRun? Sibling(ProgramRun run, SelectedBuild of, JvmTarget target)
+    private ProgramRun? Sibling(ProgramRun? run, SelectedBuild of, JvmTarget target)
     {
         ProgramRun[] same = [.. ActiveRuns.Where(other => other != run && other is { HasStarted: true, IsBuilt: true, Worked.Target: { } its }
             && its.Module == target.Module && its.Set == target.Set && SelectionOwners.Same(other.Worked!.Of.Owner, of.Owner))];
@@ -167,21 +173,43 @@ public sealed partial class ProjectSession
         return same.OfType<DebugRun>().FirstOrDefault() ?? same.FirstOrDefault();
     }
 
+    /// <summary>Why a program's classes cannot be compiled now: another program runs on them, or on some that are compiled with them. Null where none does.</summary>
+    private string? WhyNotCompile(ProgramRun? run, JvmTarget target) =>
+        ActiveRuns.FirstOrDefault(other => other != run && (other.Worked?.Target ?? (other == MainRun ? hotProgram?.Target : null)) is { } its && target.WritesClassesOf(its)) is { } used
+            ? $"'{used.Name}' runs on classes that compiling {target.Of.Name} would write: stop it first" : null;
+
+    /// <summary>Why a configuration cannot be started again, or another time, beside what else runs, as its classes would have to be compiled under that; null where
+    /// it can, or where only its start can tell.</summary>
+    /// <param name="run">The program started again; null for another copy.</param>
+    internal string? WhyNotCompiledFor(JvmLaunchConfiguration configuration, ProgramRun? run)
+    {
+        if (!ActiveRuns.Any(other => other != run) || Linked.Selected(WorkSelection.Of(configuration)).Build is not { } of) return null;
+        bool usesTask = run is { IsBeside: false, IsDebug: false } && configuration.BuildTask.Length > 0;
+        return JvmTarget.ForLaunch(of.Snapshot, usesTask ? configuration : configuration with { BuildTask = string.Empty }).Target is not { } target
+            || !usesTask && Sibling(run, of, target) is not null ? null : WhyNotCompile(run, target);
+    }
+
     /// <summary>Why another copy of a configuration cannot be started beside what runs, in words; null where it can.</summary>
     internal string? WhyNotAnotherCopy(JvmLaunchConfiguration configuration, bool debug)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         IReadOnlyList<ProgramRun> active = ActiveRuns;
-        string name = ProgramOf(configuration);
         return !IsTrusted ? Refusals.Untrusted
             : testRunActive ? "Tests are running: wait for them to end"
             : IsCommandRunning ? "A build is running: wait for it to end"
             : active.Count == 0 ? $"Nothing is running: use {(debug ? "Debug" : "Run")}"
             : active.Count >= MostRuns ? $"{MostRuns} programs are running, the most there can be"
             : active.FirstOrDefault(run => !run.HasStarted) is { } starting ? $"'{starting.Name}' is still starting: wait until it runs"
-            : hotProgram is { } hot && (configuration.Module == hot.Target.Of.Id || configuration.Module == hot.Target.Of.Name)
+            : WhyNotBeside(configuration, debug) ?? WhyNotCompiledFor(configuration, null);
+    }
+
+    /// <summary>What of a configuration itself keeps it from running beside others, a copy started again too; null where nothing does.</summary>
+    internal string? WhyNotBeside(JvmLaunchConfiguration configuration, bool debug)
+    {
+        string name = ProgramOf(configuration);
+        return hotProgram is { } hot && (configuration.Module == hot.Target.Of.Id || configuration.Module == hot.Target.Of.Name)
                 ? $"{hot.Target.Of.Name} runs with Compose Hot Reload, which changes the classes a copy would run"
-            : !debug && configuration.BuildTask.Length > 0 ? $"'{name}' is run by the build's own task '{configuration.BuildTask}', which runs once at a time: use Debug Another Copy"
+            : !debug && configuration.BuildTask.Length > 0 ? $"'{name}' is run by the build's own task '{configuration.BuildTask}', which runs once at a time"
             : configuration.VmOptions.Any(ListensForDebugger) ? $"'{name}' has a debug port of its own in its VM options, which only one copy can listen at"
             : null;
     }
@@ -227,7 +255,7 @@ public sealed partial class ProjectSession
         RemoveEnded();
         string program = ProgramOf(configuration);
         int place = PlaceOf(program);
-        string name = place > 1 ? $"{program} #{place}" : program;
+        string name = ProgramRun.Named(program, place);
         ProgramRun run;
         if (debug)
         {

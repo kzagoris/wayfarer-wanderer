@@ -823,6 +823,26 @@ public sealed class LaunchTargetTests : IDisposable
         }
     }
 
+    /// <summary>A module is not compiled under a program that runs on its classes: those of a module both use are such, and those of one that neither uses are not.</summary>
+    [Fact]
+    public void CompilingWritesTheClassesOfWhatAModuleUses()
+    {
+        static JvmClasspathEntry Uses(JvmSourceSet set) => new(set.Outputs[0], null, set.Id) { Target = set.Key };
+        JvmSourceSet core = Set("core", "main"), app = Set("app", "main", Uses(core), new JvmClasspathEntry(At("lib.jar"), "a:lib:1", null)),
+            server = Set("server", "main", Uses(core), new JvmClasspathEntry(At("lib.jar"), "a:lib:1", null)), alone = Set("alone", "main", new JvmClasspathEntry(At("lib.jar"), "a:lib:1", null));
+        foreach (JvmBuildSystem system in new[] { JvmBuildSystem.Gradle, JvmBuildSystem.Maven, JvmBuildSystem.Idea })
+        {
+            WorkspaceSnapshot snapshot = Of(system, Module("core", "core", core), Module("app", "app", app), Module("server", "server", server), Module("alone", "alone", alone));
+            JvmTarget To(string module) => JvmTarget.To(snapshot, module);
+            Assert.True(To("app").WritesClassesOf(To("app")));
+            Assert.True(To("server").WritesClassesOf(To("app")));
+            Assert.True(To("core").WritesClassesOf(To("app")));
+            Assert.True(To("app").WritesClassesOf(To("core")));
+            Assert.False(To("alone").WritesClassesOf(To("app")));
+            Assert.False(To("app").WritesClassesOf(To("alone")));
+        }
+    }
+
     /// <summary>An IntelliJ module's needs are compiled first by which modules they are, once each, though they need each other.</summary>
     [Fact]
     public async Task IntelliJModulesAreCompiledInTheOrderOfTheirKeys()
