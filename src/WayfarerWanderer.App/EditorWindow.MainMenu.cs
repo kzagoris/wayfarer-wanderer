@@ -276,6 +276,7 @@ public sealed partial class EditorWindow
         Session = null;
         UnbindBookmarks();
         UnbindDatabase();
+        ResetHttpClient();
         localHistoryView?.CloseAll();
         AgentsGoTo(null);
         try

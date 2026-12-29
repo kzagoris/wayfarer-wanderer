@@ -22,6 +22,7 @@ public static class ToolWindowIds
     public const string Profiler = "profiler";
     public const string Database = "database";
     public const string Containers = "containers";
+    public const string Endpoints = "endpoints";
 
     /// <summary>Every id above.</summary>
     public static IReadOnlySet<string> All { get; } = typeof(ToolWindowIds).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

@@ -112,6 +112,7 @@ public sealed partial class EditorWindow
     private void UpdateTrustBanner()
     {
         databaseExplorer?.FollowTrust();
+        HttpFollowsTrust();
         if (Session is not { } session || session.IsTrusted)
         {
             TrustBanner.IsVisible = false;

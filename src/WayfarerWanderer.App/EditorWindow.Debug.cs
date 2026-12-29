@@ -812,6 +812,7 @@ public sealed partial class EditorWindow
         idleSave.Stop();
         // A file only a diff has open is saved as the diff closes, while its folder is still open, where nobody was asked.
         CloseDiffsOf(_ => true);
+        CancelHttp();
         // Its folds are kept in its session's folds, while the session is still this window's: once it is let go
         // of below, they would go to the window's in-memory folds and be lost.
         RememberAllFolds();
