@@ -197,6 +197,8 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
 - `KotlinCutoverTests` (older model actions, another route), `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands` and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` saw an unexpected publication or cancellation state.
 - `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` disagreed with the observed order of events. `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords` missed the host's last output.
 - `LinkedListTests.AnEntryThatChangedIsAnotherLink`, `LinkedWindowTests.NoClosedFileOfAnUnavailableBuildIsAskedAbout` and the standalone SIGTERM check in `McpPhase5Tests` each failed once.
+- `SelfUpdateTests.RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain` (0 where it expects 1) and `LinkedBuildsStateTests.ALinkThatDoesNotReadAndOneWhoseFolderIsGoneAreThere`
+  (the link taken away was still listed) each failed once in a 34-minute affected run, and passed when their classes were run again.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
