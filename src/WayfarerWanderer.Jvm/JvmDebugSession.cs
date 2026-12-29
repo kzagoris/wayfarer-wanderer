@@ -196,6 +196,9 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
     /// <summary>Told last of all before the program of a target is started, after it was asked whether it may; what it throws keeps it from starting.</summary>
     public Action? ProgramStarts { get; set; }
 
+    /// <summary>Whether the program is started on the classes there are, with no build first: a copy beside one that runs on them. Set before the start.</summary>
+    public bool AsBuilt { get; set; }
+
     /// <summary>Compiles a target and starts its program under the debugger. Whether it may still start is asked, of the snapshot there is
     /// <paramref name="now"/>, where the adapter starts and again where the program does (<see cref="JvmLaunch.Ready"/>).</summary>
     public async Task StartAsync(JvmTarget debugged, JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]> breakpoints,
@@ -210,7 +213,7 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
         try
         {
             ProcessStartInfo launch = await DirectJvmLaunchAdapter.ResolvedCommandAsync(debugged, configuration, cancel, build,
-                line => Output?.Invoke(line.Line), now).ConfigureAwait(false);
+                line => Output?.Invoke(line.Line), now, AsBuilt).ConfigureAwait(false);
             IReadOnlyList<string> roots = await Task.Run(debugged.SourceFolders, cancel).ConfigureAwait(false);
 
             Action ready = JvmLaunch.Ready(debugged, configuration, direct: true, now, cancel);
