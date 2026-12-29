@@ -188,6 +188,7 @@ public sealed class CsvViewerTests : IDisposable
 
             CellGrid grid = window.ActiveTableGrid!;
             Assert.True(viewer.ShowsTable);
+            Assert.False(window.Welcome.IsVisible);
             Assert.Equal(["Name", "City", "Total"], Enumerable.Range(0, 3).Select(grid.Table!.Header));
             Assert.Equal("Ada", grid.Table.Cell(0, 0));
             Assert.Equal("1,234.50", grid.Table.Cell(0, 2));
