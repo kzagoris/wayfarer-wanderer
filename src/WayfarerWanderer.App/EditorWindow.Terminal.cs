@@ -132,13 +132,9 @@ public sealed partial class EditorWindow
     /// <summary>The terminal follows a change of the settings, once it is built.</summary>
     private void TerminalSettingsChanged(SettingsChange change)
     {
-        if (runTool is { } run)
+        foreach (ProgramConsole console in ProgramConsoles)
         {
-            FollowTerminalView(run.Console.View, change.After, change.Before, console: true);
-        }
-        if (debugTool is { } debug)
-        {
-            FollowTerminalView(debug.Console.View, change.After, change.Before, console: true);
+            FollowTerminalView(console.View, change.After, change.Before, console: true);
         }
         if (terminal is { } panel)
         {
@@ -173,7 +169,7 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        bool console = view == runTool?.Console.View || view == debugTool?.Console.View || view == containersView?.Log.Console.View;
+        bool console = ProgramConsoles.Any(program => program.View == view) || view == containersView?.Log.Console.View;
         if (console)
         {
             return action;

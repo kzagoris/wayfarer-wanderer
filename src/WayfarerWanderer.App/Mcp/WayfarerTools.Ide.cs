@@ -908,6 +908,8 @@ public sealed partial class WayfarerTools
         EditorActions.ExecuteBuildTask,
         EditorActions.RunTests,
         EditorActions.Run,
+        AppActions.RunAnotherCopy,
+        AppActions.DebugAnotherCopy,
         EditorActions.Debug,
         EditorActions.DebugAttach,
         EditorActions.Rerun,

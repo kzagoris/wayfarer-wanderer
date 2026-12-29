@@ -24,33 +24,45 @@ public sealed partial class EditorWindow
 
     private void AddRunAndDebugTools()
     {
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Run, "Run", IconKeys.Run, MakeRunTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowRun, ActionTitle = "Run Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Run, "Run", IconKeys.Run, MakeRunTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowRun, ActionTitle = "Run Tool Window", Tools = () => RunTool.Pages.Tabs });
         FollowDebugValues();
     }
 
     private RunToolWindow MakeRunTool()
     {
-        RunToolWindow tool = runTool = new RunToolWindow();
+        RunToolWindow tool = runTool = new RunToolWindow(FurnishRunPage);
+        FollowPages(tool.Pages);
         tool.ActionRequested += (_, action) => Actions.TryExecute(action);
         tool.SetTools(
         [
             ActionButton(EditorActions.Rerun, IconKeys.Rerun, "Rerun"),
             ActionButton(EditorActions.Stop, IconKeys.Stop, "Stop", StyleClasses.ToolbarStop),
         ]);
-        // A program's start shows its console, which takes the keys then, as IntelliJ's Run window does.
-        tool.Console.Started += (_, _) =>
-        {
-            ToolDock.Show(ToolWindowIds.Run);
-            tool.Console.View.Focus();
-        };
-        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null, console: true);
-        AttachConsoleLinks(tool.Console);
         return tool;
     }
 
-    private DebugToolWindow MakeDebugTool()
+    private void FurnishRunPage(RunPage page)
     {
-        DebugToolWindow tool = debugTool = new DebugToolWindow();
+        // A program's start shows its console, which takes the keys then, as IntelliJ's Run window does: unless another's was chosen while it was built.
+        page.Console.Started += (_, _) =>
+        {
+            if (page != RunTool.Pages.Shown) return;
+            ToolDock.Show(ToolWindowIds.Run);
+            page.Console.View.Focus();
+        };
+        FurnishProgramPage(page, page.Console);
+    }
+
+    private ProgramPages<DebugToolWindow> MakeDebugTool()
+    {
+        debugPages = new ProgramPages<DebugToolWindow>(MakeDebugPage, "Debug");
+        FollowPages(debugPages);
+        return debugPages;
+    }
+
+    private DebugToolWindow MakeDebugPage()
+    {
+        DebugToolWindow tool = new();
         tool.SetTools(
         [
             ActionButton(EditorActions.Rerun, IconKeys.Rerun, "Rerun"),
@@ -75,8 +87,7 @@ public sealed partial class EditorWindow
         };
         tool.DropFrameRequested += frame => UnawaitedWork.Observe(DropFrameAsync(frame));
         AttachDebugValues(tool);
-        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null, console: true);
-        AttachConsoleLinks(tool.Console);
+        FurnishProgramPage(tool, tool.Console);
         return tool;
     }
 
@@ -86,10 +97,11 @@ public sealed partial class EditorWindow
     {
         Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false, IsShuttingDown: false },
             () => UnawaitedWork.Observe(Session!.PauseAsync())));
-        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is not null && lastLaunch is not null && WhyNotRerun() is null,
+        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => WhyNotRerunCurrent() is null,
             () => UnawaitedWork.Observe(RerunAsync()))
         {
-            WhyNot = WhyNotRerun,
+            WhyNot = WhyNotRerunCurrent,
+            TitleNow = () => Session is { ActiveRuns.Count: > 1, CurrentRun: { } current } ? $"Rerun '{current.Name}'" : "Rerun",
         });
     }
 
@@ -130,7 +142,8 @@ public sealed partial class EditorWindow
     /// <summary>Stop: a program is asked to end, and ended at the next press; anything else is ended at once.</summary>
     private async Task StopNowAsync(ProjectSession session)
     {
-        rerunWaits = null;
+        if (session.StopTarget is { IsBeside: true } copy) copy.RestartWaits = null;
+        else rerunWaits = null;
         await session.StopAsync();
         SayShuttingDown(session, ProgramStop.Stopping);
     }
@@ -147,7 +160,13 @@ public sealed partial class EditorWindow
     /// again while it shuts down, the program is ended and started again at once.</summary>
     internal async Task RerunAsync()
     {
-        if (Session is not { } session || lastLaunch is not { } mode) return;
+        if (Session is not { } session) return;
+        if (session.CurrentRun is { IsBeside: true } copy)
+        {
+            await RerunCopyAsync(session, copy);
+            return;
+        }
+        if (lastLaunch is not { } mode) return;
         if (!session.IsTrusted)
         {
             await EnsureTrustedAndRunAsync(VerbOf(mode), mode.ToString(), () => StartCurrent(mode));
@@ -155,7 +174,7 @@ public sealed partial class EditorWindow
         }
         if (rerunWaits is not null)
         {
-            await session.StopAsync();
+            await session.StopMainAsync(ProgramStop.Restarting);
             return;
         }
         // What runs of a build that is linked no more goes on: it is not stopped for a start that is refused.
@@ -165,12 +184,12 @@ public sealed partial class EditorWindow
             SayWhyNotLaunched(gone);
             return;
         }
-        if (session.RunningStop is { } stop)
+        if (session.MainStop is { } stop)
         {
             object mine = rerunWaits = new();
             try
             {
-                await session.StopAsync(ProgramStop.Restarting);
+                await session.StopMainAsync(ProgramStop.Restarting);
                 SayShuttingDown(session, ProgramStop.Restarting);
                 await stop.Finished;
                 if (rerunWaits != mine) return;
@@ -180,7 +199,7 @@ public sealed partial class EditorWindow
                 if (rerunWaits == mine) rerunWaits = null;
             }
         }
-        else if (session.IsRunning && task is not null)
+        else if (session.IsMainRunning && task is not null)
         {
             object mine = rerunWaits = new();
             try
@@ -198,7 +217,7 @@ public sealed partial class EditorWindow
                 if (rerunWaits == mine) rerunWaits = null;
             }
         }
-        else if (session.IsRunning) await session.CancelAsync();
+        else if (session.IsMainRunning) await session.CancelCommandAsync("Stop was pressed");
         if (Session != session) return;
         if (session.IsProfiledWorkRunning)
         {

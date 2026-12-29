@@ -92,7 +92,7 @@ public sealed partial class EditorWindow
             if (importWorking is { } work)
             {
                 // Stop in the window ends the import, as it ends a build.
-                work.Stopping.Register(() => Dispatcher.UIThread.Post(() => UnawaitedWork.Observe(session.CancelAsync())));
+                work.Stopping.Register(() => Dispatcher.UIThread.Post(() => UnawaitedWork.Observe(session.CancelCommandAsync("Stop was pressed", withImports: true))));
             }
         }
         SayImport();

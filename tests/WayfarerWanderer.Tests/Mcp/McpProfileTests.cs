@@ -983,25 +983,22 @@ public sealed class McpProfileTests
         {
             ProjectSession session = window.Session!;
             int stopCalls = 0;
-            MethodInfo setPaused = typeof(ProjectSession).GetProperty(nameof(ProjectSession.IsPaused), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
-                .GetSetMethod(nonPublic: true)!;
             session.TrackProgram("com.example.App", new StubJvmProgram(jvm.Id), direct: true);
 
             // Point debugger.LocalProcessId or rely on a paused session where debugger matches the PID:
             // Set paused during JFR.start so the pre-attach RefusePaused passes, AttachAsync succeeds,
             // and the post-attach RefusePaused throws before Follow — verifying attached.DisposeAsync() runs JFR.stop.
-            FieldInfo debuggerField = typeof(ProjectSession).GetField("debugger", BindingFlags.Instance | BindingFlags.NonPublic)!;
             JvmDebugSession fakeDebugger = (JvmDebugSession)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(JvmDebugSession));
             typeof(JvmDebugSession).GetField("target", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(fakeDebugger, new StubJvmProgram(jvm.Id));
-            debuggerField.SetValue(session, fakeDebugger);
+            session.MainDebug.Debugger = fakeDebugger;
 
             ToldJcmd jcmd = new();
             jcmd.Answer = (command, _) =>
             {
                 if (command == "JFR.start")
                 {
-                    setPaused.Invoke(session, [true]);
+                    session.MainDebug.IsPaused = true;
                 }
                 else if (command == "JFR.stop")
                 {
@@ -1018,8 +1015,8 @@ public sealed class McpProfileTests
             Assert.False(session.IsProfilerStarting);
             Assert.Null(session.Profiling);
 
-            setPaused.Invoke(session, [false]);
-            debuggerField.SetValue(session, null);
+            session.MainDebug.IsPaused = false;
+            session.MainDebug.Debugger = null;
         }
         finally
         {
@@ -1124,9 +1121,7 @@ public sealed class McpProfileTests
                 typeof(ProjectSession).GetProperty(nameof(ProjectSession.Profiling), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
                     .GetSetMethod(nonPublic: true)!
                     .Invoke(session, [recording]);
-                typeof(ProjectSession).GetProperty(nameof(ProjectSession.IsPaused), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
-                    .GetSetMethod(nonPublic: true)!
-                    .Invoke(session, [true]);
+                session.MainDebug.IsPaused = true;
 
                 ProfilerFailure refused = await Assert.ThrowsAsync<ProfilerFailure>(() =>
                     session.TakeMemorySnapshotForSessionAsync(recording, jvm.Id, HeapReferencePolicy.StrongOnly, null, Cancel));
@@ -1135,9 +1130,7 @@ public sealed class McpProfileTests
             }
             finally
             {
-                typeof(ProjectSession).GetProperty(nameof(ProjectSession.IsPaused), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
-                    .GetSetMethod(nonPublic: true)!
-                    .Invoke(session, [false]);
+                session.MainDebug.IsPaused = false;
                 await recording.DisposeAsync();
             }
         }

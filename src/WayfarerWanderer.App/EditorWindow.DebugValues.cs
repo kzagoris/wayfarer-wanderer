@@ -48,8 +48,15 @@ public sealed partial class EditorWindow
 
     private void AttachDebugValues(DebugToolWindow tool)
     {
-        tool.ValuesShown += ShowInlineValues;
-        tool.Cleared += ForgetDebugValues;
+        // Of the programs debugged, the editor shows the values of the one whose page is shown.
+        tool.ValuesShown += (frame, locals) =>
+        {
+            if (tool == debugTool) ShowInlineValues(frame, locals);
+        };
+        tool.Cleared += () =>
+        {
+            if (tool == debugTool) ForgetDebugValues();
+        };
     }
 
     private void FollowDebugValues()
@@ -185,7 +192,7 @@ public sealed partial class EditorWindow
     private IReadOnlySet<string> ChangedAtStop(JvmDebugFrame frame, Dictionary<string, string> values)
     {
         JvmDebugSession? session = DebugTool.Session;
-        foreach (var key in stopValues.Keys.Where(k => k.Session != session).ToList()) stopValues.Remove(key);
+        foreach (var key in stopValues.Keys.Where(k => k.Session != session && Session?.Runs.OfType<DebugRun>().Any(run => run.Debugger == k.Session) != true).ToList()) stopValues.Remove(key);
         (JvmDebugSession?, string, string) method = (session, frame.Type, frame.Method);
         stopValues.TryGetValue(method, out var last);
         if (last.Values is { } before && before.Count == values.Count && before.All(p => values.TryGetValue(p.Key, out string? v) && v == p.Value))

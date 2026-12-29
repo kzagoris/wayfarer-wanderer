@@ -696,6 +696,7 @@ public sealed partial class ProjectTrustTests
         "JvmLanguageSession.ReloadKotlinAsync",
         "JvmLanguageSession.SignatureHelpAsync",
         "JvmLaunch.PrepareAsync",
+        "JvmLaunch.PrepareBesideAsync",
         "JvmLaunch.RunAsync",
         "JvmProfilingLaunch.PrepareAsync",
         "JvmTarget.ForLaunchAsync",

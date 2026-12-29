@@ -254,7 +254,7 @@ public sealed partial class EditorWindow
         ToolDock.ShowBehind(ToolWindowIds.Profiler);
         lastLaunch = LaunchMode.Profile;
         lastOfBuild = configuration.Owner is null ? null : configuration;
-        RunTool.Console.Reset();
+        MainRunPage().Console.Reset();
         ProfilingCoordinator.Launch running = session.StartProfile(configuration, preset, cancel);
         UpdateToolbar();
         _ = running.Completion.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);

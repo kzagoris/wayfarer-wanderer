@@ -389,7 +389,7 @@ public sealed partial class EditorWindow
         ToolDock.ShowBehind(RunStartWindow(session, configuration));
         lastLaunch = LaunchMode.Run;
         lastOfBuild = configuration.Owner is null ? null : configuration;
-        RunTool.Console.Reset();
+        MainRunPage().Console.Reset();
         Task<ProcessResult> running = session.RunAsync(configuration);
         UpdateToolbar();
         _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
@@ -403,7 +403,7 @@ public sealed partial class EditorWindow
         ToolDock.ShowBehind(ToolWindowIds.Debug);
         lastLaunch = LaunchMode.Debug;
         lastOfBuild = configuration.Owner is null ? null : configuration;
-        DebugTool.Console.Reset();
+        MainDebugPage().Console.Reset();
         Task running = session.DebugAsync(configuration, useGiven: true);
         UpdateToolbar();
         _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
@@ -412,23 +412,56 @@ public sealed partial class EditorWindow
 
     /// <summary>Stops any active build, run, test, debug or import in the current session, waits for a program asked to end
     /// to do so, and refreshes the toolbar: how it went, in words; null where nothing ran.</summary>
-    internal async Task<string?> StopForAgentAsync(CancellationToken cancel)
+    /// <param name="cancel">Ends the wait.</param>
+    /// <param name="program">The one program to stop, by its name; null for all that runs.</param>
+    internal async Task<string?> StopForAgentAsync(CancellationToken cancel, string? program = null)
     {
         UiThread.Check();
         if (Session is not { } session || (!session.IsRunning && !session.IsImporting))
         {
             return null;
         }
-        ProgramStop? stop = session.RunningStop;
-        await StopNowAsync(session);
-        if (stop is not null) await stop.Finished.WaitAsync(cancel);
+        IReadOnlyList<ProgramRun> running = session.ActiveRuns;
+        if (!string.IsNullOrWhiteSpace(program))
+        {
+            running = [RunNamed(running, program)];
+        }
+        // Its name and Stop before it ends: another start may have its place by then.
+        (string Name, ProgramStop? Stop)[] stopped = [.. running.Select(run => (run.Name, run.Stop))];
+        if (string.IsNullOrWhiteSpace(program))
+        {
+            await StopAllNowAsync(session);
+        }
+        else
+        {
+            running[0].RestartWaits = null;
+            if (!running[0].IsBeside) rerunWaits = null;
+            await session.StopRunAsync(running[0]);
+        }
+        await Task.WhenAll(stopped.Select(one => one.Stop?.Finished ?? Task.CompletedTask)).WaitAsync(cancel);
         UpdateToolbar();
-        return stop?.Way switch
+        return stopped.Length > 1 ? string.Join("\n", stopped.Select(one => $"{one.Name}: {HowItStopped(one.Stop)}")) : HowItStopped(stopped.Length == 1 ? stopped[0].Stop : null);
+
+        static string HowItStopped(ProgramStop? stop) => stop?.Way switch
         {
             StopWay.Asked => $"Stopped. The program shut down as asked{(stop.ExitCode is int code ? $", with exit code {code}" : string.Empty)}",
             StopWay.Overran => $"Stopped. The program still ran {stop.Limit.TotalSeconds:0} s after it was asked to end, so it was ended",
             StopWay.Ended => "Stopped. The program was ended at once",
             _ => "Stopped",
+        };
+    }
+
+    /// <summary>The program an agent names, as its tab does.</summary>
+    /// <exception cref="ArgumentException">There is none of that name, or more than one.</exception>
+    internal static T RunNamed<T>(IReadOnlyList<T> runs, string name)
+        where T : ProgramRun
+    {
+        T[] called = [.. runs.Where(run => run.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase))];
+        return called switch
+        {
+            [{ } one] => one,
+            [] => throw new ArgumentException(runs.Count == 0 ? $"No '{name}': nothing is running" : $"No '{name}'; there are {string.Join(", ", runs.Select(run => run.Name))}"),
+            _ => throw new ArgumentException($"More than one program is called '{name}'"),
         };
     }
 

@@ -253,8 +253,23 @@ public sealed class DebugToolWindow : UserControl
         Clear();
     }
 
+    private (JvmDebugFrame Frame, IReadOnlyList<JvmDebugVariable> Locals)? valuesTold;
+
+    private void TellValues(JvmDebugFrame frame, IReadOnlyList<JvmDebugVariable> locals)
+    {
+        valuesTold = (frame, locals);
+        ValuesShown?.Invoke(frame, locals);
+    }
+
+    /// <summary>Tells of the values shown once more, as this program is the one looked at again.</summary>
+    internal void TellValues()
+    {
+        if (valuesTold is { } told) ValuesShown?.Invoke(told.Frame, told.Locals);
+    }
+
     private void Clear()
     {
+        valuesTold = null;
         Cleared?.Invoke();
         version++;
         showing = true;
@@ -362,7 +377,7 @@ public sealed class DebugToolWindow : UserControl
         foreach (VariableNode row in rows) variables.Add(row);
         foreach (JvmDebugVariable local in locals)
             variables.Add(new VariableNode(local.Name, local.Value, local.Type, local.Reference, load, owner: frame?.Id ?? 0));
-        if (frame is not null) ValuesShown?.Invoke(frame, locals);
+        if (frame is not null) TellValues(frame, locals);
     }
 
     private async Task<VariableNode> WatchAsync(string expression, JvmDebugFrame? frame)
@@ -501,7 +516,7 @@ public sealed class DebugToolWindow : UserControl
             foreach (JvmDebugVariable local in locals)
                 if (variables.FirstOrDefault(node => !node.IsWatch && node.Owner == frame.Id && node.Name == local.Name) is { } row && row.Value != local.Value)
                     row.Show(local.Value, local.Type, local.Reference);
-            ValuesShown?.Invoke(frame, locals);
+            TellValues(frame, locals);
         }
         catch (Exception error) when (error is DapException or InvalidOperationException or IOException or OperationCanceledException)
         {

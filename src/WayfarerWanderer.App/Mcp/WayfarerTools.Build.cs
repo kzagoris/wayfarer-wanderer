@@ -109,15 +109,17 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.Run, Title = "Run a configuration", Destructive = true), Description(
         "Runs a configuration as Run does (a saved Gradle configuration by name, a main class as 'module: class' or class name, " +
         "or the toolbar's chosen one by default), saving modified files and building first, and waits up to waitSeconds for it " +
-        "to end. Returns whether it is still running, its exit code once it has one, status, and the last lines of output.")]
+        "to end. Returns whether it is still running, its exit code once it has one, status, and the last lines of output. " +
+        "anotherCopy runs one more of a main class beside what runs, named in the answer; output and stop take that name.")]
     public Task<RunResult> Run(
         string? configuration = null,
         string? arguments = null,
         int waitSeconds = 30,
+        bool anotherCopy = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, configuration), cancel);
-        if (session.IsRunning)
+        if (session.IsRunning && !anotherCopy)
         {
             throw new InvalidOperationException("A build or run is already under way: stop ends it");
         }
@@ -125,9 +127,13 @@ public sealed partial class WayfarerTools
             await window.ResolveAgentLaunchAsync(configuration, arguments, forDebug: false, cancel);
         await window.WaitForAgentLaunchPreparedAsync(cancel);
         EnsureCurrent(session, cancel);
-        if (session.IsRunning)
+        if (session.IsRunning && !anotherCopy)
         {
             throw new InvalidOperationException("A build or run is already under way: stop ends it");
+        }
+        if (anotherCopy && gradle is not null)
+        {
+            throw new InvalidOperationException("A Gradle task configuration runs once at a time: name a main class");
         }
         EnsureAllSaved();
         if (main is not null)
@@ -137,11 +143,19 @@ public sealed partial class WayfarerTools
 
         TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 0, 600));
         AgentCall.Say($"Running {label}: waiting up to {Durations.Said(limit)} for it to end");
+        Task<ProcessResult>? copy = null;
         try
         {
-            Task<ProcessResult> running = gradle is not null
+            ProgramRun run = session.MainRun;
+            if (anotherCopy)
+            {
+                (run, Task ended) = window.StartCopyForAgent(session, main!, debug: false);
+                copy = (Task<ProcessResult>)ended;
+                label = run.Name;
+            }
+            Task<ProcessResult> running = copy ?? (gradle is not null
                 ? window.StartGradleRunForAgentAsync(session, gradle)
-                : window.StartMainRunForAgentAsync(session, main!);
+                : window.StartMainRunForAgentAsync(session, main!));
             Shell.IdeErrors.Observe(running);
 
             bool finished = await WaitForTaskAsync(running, limit, cancel);
@@ -149,7 +163,7 @@ public sealed partial class WayfarerTools
             {
                 string liveOutput = gradle is not null
                     ? TailLines([.. window.BuildTool.Output], 200)
-                    : TailText(window.RunTool.Console.Text, 200);
+                    : TailText(window.ConsoleOf(run).Text, 200);
                 return new RunResult(true, null, $"Running {label}", liveOutput);
             }
 
@@ -165,7 +179,7 @@ public sealed partial class WayfarerTools
 
             // Let ProgramConsole finish pumping the final PTY output lines if the program ran there.
             await Task.Delay(50, cancel);
-            string consoleText = window.RunTool.Console.Text;
+            string consoleText = window.ConsoleOf(run).Text;
             string output = consoleText.Length > 0
                 ? TailText(consoleText, 200)
                 : TailLines([.. window.BuildTool.Output], 200);
@@ -183,13 +197,15 @@ public sealed partial class WayfarerTools
 
     [McpServerTool(Name = McpTools.Stop, Title = "Stop", Destructive = true), Description(
         "Stops whatever build, run, test, debug session or import is currently running in the workspace. A program run or " +
-        "debugged is asked to end, as Ctrl+C asks it, so its shutdown hooks run, then ended after 35 s or at a second stop; says how it ended.")]
-    public Task<string> Stop(CancellationToken cancel = default) => OnUi(cancel, async () =>
-        await window.StopForAgentAsync(cancel) ?? "Nothing is running, so nothing was stopped");
+        "debugged is asked to end, as Ctrl+C asks it, so its shutdown hooks run, then ended after 35 s or at a second stop; says how it ended. " +
+        "Where several programs run, all are stopped, or the one program names.")]
+    public Task<string> Stop(string? program = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
+        await window.StopForAgentAsync(cancel, program) ?? "Nothing is running, so nothing was stopped");
 
     [McpServerTool(Name = McpTools.Output, Title = "A console's last lines", ReadOnly = true), Description(
         "The last lines of a console. of run (the default, unless debugging): what Run's program wrote. of debug: the debugged " +
-        "program's console. of build: the Build tool window's output. of terminal: the Terminal tool window's active tab.")]
+        "program's console. of build: the Build tool window's output. of terminal: the Terminal tool window's active tab. " +
+        "Where several programs run: the name of one, such as 'App #2'.")]
     public Task<string> Output(
         string? of = null,
         int lines = 200,
@@ -214,7 +230,9 @@ public sealed partial class WayfarerTools
             "terminal" => window.TerminalPanel.ActiveTab is { } shell
                 ? TailTerminal(shell.Session, lines)
                 : throw new InvalidOperationException("The terminal has no shell running"),
-            _ => throw new ArgumentException($"No console '{of}'; there are run, debug, build and terminal", nameof(of)),
+            _ => window.Session?.Runs.FirstOrDefault(run => run.Program.Length > 0 && run.Name.Equals(target.Trim(), StringComparison.OrdinalIgnoreCase)) is { } named
+                ? window.ConsoleOf(named).Text is { Length: > 0 } namedText ? TailText(namedText, lines) : $"{named.Name} has produced no console output yet"
+                : throw new ArgumentException($"No console '{of}'; there are run, debug, build and terminal", nameof(of)),
         };
         return Task.FromResult(text);
     });

@@ -62,14 +62,16 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Attaches a links finder to a Run or Debug console and routes its clicks to <see cref="OpenConsoleLink"/>.</summary>
-    private void AttachConsoleLinks(ProgramConsole console)
+    /// <param name="console">The console.</param>
+    /// <param name="ran">The build of the program that starts in it; the one worked on where none is given.</param>
+    private void AttachConsoleLinks(ProgramConsole console, Func<JvmOwnerKey?>? ran = null)
     {
         // What a program wrote stays its build's while another build is worked on.
         JvmOwnerKey? wrote = null;
         WayfarerWanderer.App.Shell.ToolWindows.ConsoleLinks links = MakeConsoleLinks(filePaths: false, wrote: () => wrote);
         console.Started += (_, _) =>
         {
-            JvmOwnerKey? now = Session?.WorkedOn;
+            JvmOwnerKey? now = ran is null ? Session?.WorkedOn : ran();
             if (SelectionOwners.Same(wrote, now)) return;
             wrote = now;
             links.Forget();

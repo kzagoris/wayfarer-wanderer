@@ -298,7 +298,7 @@ public sealed partial class EditorWindow
         ResetBreakpoints();
         buildTool?.Reset();
         testsTool?.Reset();
-        debugTool?.Reset();
+        ResetRunPages();
         sessionWasTrusted = false;
         trustTransition = null;
         UpdateTrustBanner();

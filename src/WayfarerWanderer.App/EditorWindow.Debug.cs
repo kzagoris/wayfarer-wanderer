@@ -249,10 +249,8 @@ public sealed partial class EditorWindow
         });
     }
 
-    /// <summary>The temporary point a Run to Cursor is running to, while it runs.</summary>
-    private LineBreakpoint? runToCursorPoint;
-    private Action<JvmDebugPause>? runToCursorPaused;
-    private Action? runToCursorEnded;
+    /// <summary>The programs that a Run to Cursor has running, each to a temporary point of its own.</summary>
+    private readonly HashSet<DebugRun> runningToCursor = [];
 
     /// <summary>The Smart Step Into popup open now, if any: for tests.</summary>
     public SmartStepPopup? SmartStepIntoShown => SearchShown as SmartStepPopup;
@@ -422,90 +420,87 @@ public sealed partial class EditorWindow
     /// nothing resumes, the temporary point goes, and the reason is returned for the status line and the console.
     /// The temporary point is taken away when it is hit, at the next stop (another point's included), or at the
     /// session's end.</summary>
-    internal async Task<string?> RunToCursorAsync(string path, int line, bool force)
+    internal async Task<string?> RunToCursorAsync(string path, int line, bool force, DebugRun? on = null)
     {
-        if (Session is not { IsPaused: true } session || session.Debugger is not { IsReady: true } debugger)
+        // It is this program's throughout, whichever is looked at by the time it stops.
+        if ((on ?? Session?.SelectedDebug) is not { IsPaused: true } run || run.Debugger is not { IsReady: true } debugger)
         {
             return "No paused debug session";
         }
-        if (runToCursorPoint != null)
+        if (!runningToCursor.Add(run))
         {
             return "Run to Cursor is already in progress";
         }
         var model = Breakpoints.Model;
-        var temp = new LineBreakpoint(path, line) { Temporary = true };
+        var temp = new LineBreakpoint(path, line) { Temporary = true, Only = run };
         bool isolated = force || model.Muted;
-        runToCursorPoint = temp;
-        if (isolated) session.BreakpointsSyncHeld = true;
+        if (isolated) run.SyncHeld = true;
         model.Add(temp);
         IReadOnlyList<JvmBinding> bindings;
         try
         {
-            if (isolated) model.ForDebugger();
+            JvmBreakpoint[] all = model.ForDebugger(run, run.Like);
             bindings = await debugger.ConfigureAndCollectBindingsAsync(
-                isolated ? [temp.Capture() with { Line = (temp.CompiledLine ?? temp.Line) + 1 }] : model.ForDebugger());
+                isolated ? [temp.Capture() with { Line = temp.CompiledIn(run) + 1 }] : all);
         }
         catch (Exception error)
         {
-            await FinishRunToCursorAsync(session, temp, isolated);
+            await FinishRunToCursorAsync(run, temp, isolated);
             return $"Cannot run to line {line + 1}: {error.Message}";
         }
         JvmBinding? binding = bindings.FirstOrDefault(candidate => candidate.Id == temp.Key);
         // The adapter relocates a point forward over blank lines and comments, so verified is
         // not enough: the bound line must be the line asked for, or no code stands on it.
-        int requestedLine = (temp.CompiledLine ?? temp.Line) + 1;
+        int requestedLine = temp.CompiledIn(run) + 1;
         if (binding is not { Verified: true } || binding.Line != requestedLine)
         {
-            await FinishRunToCursorAsync(session, temp, isolated);
+            await FinishRunToCursorAsync(run, temp, isolated);
             string message = binding is { Verified: true }
                 ? $"No executable code at line {line + 1}"
                 : binding?.Message is { Length: > 0 } reason ? reason : $"No executable code at line {line + 1}";
             return $"Cannot run to line {line + 1}: {message}";
         }
+        void Unhook()
+        {
+            run.Paused -= Paused;
+            run.Ended -= Finished;
+        }
+        void Paused(JvmDebugPause _) => Finished();
         void Finished()
         {
-            UnhookRunToCursor(session);
-            _ = FinishRunToCursorAsync(session, temp, isolated);
+            Unhook();
+            _ = FinishRunToCursorAsync(run, temp, isolated);
         }
-        runToCursorPaused = _ => Finished();
-        runToCursorEnded = Finished;
-        session.Paused += runToCursorPaused;
-        session.DebugEnded += runToCursorEnded;
+        run.Paused += Paused;
+        run.Ended += Finished;
         try
         {
-            await session.ResumeAsync(debug => debug.ContinueAsync(), throwOnError: true);
+            await run.ResumeAsync(debug => debug.ContinueAsync(), throwOnError: true);
         }
         catch (Exception error) when (error is DapException or InvalidOperationException or IOException)
         {
-            await FinishRunToCursorAsync(session, temp, isolated);
+            Unhook();
+            await FinishRunToCursorAsync(run, temp, isolated);
             return $"Cannot run to line {line + 1}: {error.Message}";
         }
-        if (session.IsPaused)
+        if (run.IsPaused)
         {
-            await FinishRunToCursorAsync(session, temp, isolated);
+            Unhook();
+            await FinishRunToCursorAsync(run, temp, isolated);
         }
         return null;
     }
 
-    private void UnhookRunToCursor(ProjectSession session)
-    {
-        if (runToCursorPaused is { } paused) session.Paused -= paused;
-        if (runToCursorEnded is { } ended) session.DebugEnded -= ended;
-        runToCursorPaused = null;
-        runToCursorEnded = null;
-    }
-
     /// <summary>Run to Cursor's temporary point away, and a forced run's real points back with the adapter
-    /// through the session's breakpoint pipeline: the restore is what <c>SendingBreakpoints</c> awaits, so a
+    /// through the program's breakpoint pipeline: the restore is what <c>SendingBreakpoints</c> awaits, so a
     /// resume begun straight after this stop cannot slip past it, and a failed restore is said where the
-    /// session is still live (see <see cref="ProjectSession.RestoreBreakpointsAsync"/>).</summary>
-    private async Task FinishRunToCursorAsync(ProjectSession session, LineBreakpoint temp, bool force)
+    /// session is still live (see <see cref="DebugRun.RestoreBreakpointsAsync"/>). Done once.</summary>
+    private async Task FinishRunToCursorAsync(DebugRun run, LineBreakpoint temp, bool force)
     {
-        UnhookRunToCursor(session);
-        if (ReferenceEquals(runToCursorPoint, temp)) runToCursorPoint = null;
+        if (!runningToCursor.Remove(run)) return;
         if (Breakpoints.Model.All.Contains(temp)) Breakpoints.Model.Remove(temp);
         if (!force) return;
-        await session.RestoreBreakpointsAsync();
+        await run.RestoreBreakpointsAsync();
     }
 
     /// <summary>Smart Step Into: the calls on the stopped line in a popup at the line; the chosen one is stepped
@@ -568,7 +563,7 @@ public sealed partial class EditorWindow
             return;
         }
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
-        DebugTool.Console.Reset();
+        MainDebugPage().Console.Reset();
         await session.AttachDebugAsync(target.Host, target.Port, owner: session.LastAttachOwner);
     }
 
@@ -755,14 +750,14 @@ public sealed partial class EditorWindow
             return;
         }
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
-        DebugTool.Console.Reset();
+        MainDebugPage().Console.Reset();
         try
         {
             await AttachAsync(session, target.Host, target.Port);
         }
         catch (SelectionRefusedException refused)
         {
-            DebugTool.Status = refused.Message;
+            MainDebugPage().Status = refused.Message;
         }
     }
 
@@ -771,7 +766,7 @@ public sealed partial class EditorWindow
     {
         Shell.UiThread.Check();
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
-        DebugTool.Console.Reset();
+        MainDebugPage().Console.Reset();
         return AttachAsync(session, host, port, timeoutMs, startupCancel);
     }
 
@@ -786,21 +781,21 @@ public sealed partial class EditorWindow
         if (Session is not { } session) return;
         if ((WhyNotChosenRun() ?? WhyNotCurrentFile()) is { } refused)
         {
-            DebugTool.Status = refused;
+            MainDebugPage().Status = refused;
             return;
         }
         if (CurrentLaunch() is not { } configuration)
         {
-            DebugTool.Status = $"{WhyNoBuilds(session) ?? "No main class was found in this workspace"}.";
+            MainDebugPage().Status = $"{WhyNoBuilds(session) ?? "No main class was found in this workspace"}.";
             return;
         }
         if (SaveAllModified() is { } unsaved)
         {
-            DebugTool.Status = unsaved;
+            MainDebugPage().Status = unsaved;
             return;
         }
         lastLaunch = LaunchMode.Debug;
-        DebugTool.Console.Reset();
+        MainDebugPage().Console.Reset();
         UnawaitedWork.Observe(DebugAsync(session, configuration));
     }
 
