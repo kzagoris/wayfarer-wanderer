@@ -196,18 +196,36 @@ public sealed partial class RepeatedWorkTests
         Assert.True(await host.IsBehindAsync(_ => true));
         void Send() => Assert.Null(host.Send(new(Path.Combine(root, "View.fxml"), root, core, core.SourceSets[0]), new() { Sequence = 1, Path = "View.fxml", Xaml = "<VBox/>" }));
         Send();
+        // The disk snapshot can be ready before the queued start has connected the transport.
+        await Wait.UntilAsync(() => host.Started == 1);
         Assert.False(await host.IsBehindAsync(module => ReferenceEquals(module, core)));
         Assert.True(await host.IsBehindAsync(_ => false));
         File.WriteAllText(Path.Combine(root, "core", "target", "classes", "New.class"), "made by a build outside");
         Assert.True(await host.IsBehindAsync(_ => true));
         // Let go of while it is looked at: whoever did so sees to the next.
         Send();
+        TaskCompletionSource looking = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim resume = new();
+        host.Looking = () =>
+        {
+            looking.SetResult();
+            Assert.True(resume.Wait(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel));
+        };
         Task<bool> looked = host.IsBehindAsync(_ => true);
-        host.Restart();
+        try
+        {
+            await looking.Task.WaitAsync(TimeSpan.FromSeconds(30) * TestRun.TimeScale, Cancel);
+            host.Restart();
+        }
+        finally
+        {
+            host.Looking = null;
+            resume.Set();
+        }
         Assert.False(await looked);
         Assert.Equal(1, previews);
         Send();
+        await Wait.UntilAsync(() => host.Started == 2);
         Assert.False(await host.IsBehindAsync(_ => true));
-        Assert.Equal(2, host.Started);
     }
 }
