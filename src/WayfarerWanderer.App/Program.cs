@@ -169,7 +169,7 @@ public partial class EditorApplication : Application
             {
                 Dispatcher.UIThread.Post(() =>
                 {
-                    window.ReopenLast();
+                    IdeErrors.Observe(window.ReopenLastAsync());
                     window.FollowRecentShortcuts();
                 }, DispatcherPriority.Loaded);
             }

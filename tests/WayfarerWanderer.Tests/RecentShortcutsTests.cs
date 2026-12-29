@@ -26,7 +26,7 @@ public class RecentShortcutsTests
     }
 
     [Fact]
-    public void ShortcutsAreTheRecentFoldersOnDiskNewestFirstEachStartingWayfarerOnIt()
+    public async Task ShortcutsAreTheRecentFoldersOnDiskNewestFirstEachStartingWayfarerOnIt()
     {
         string root = TestFolders.Create("wayfarer-shortcuts-");
         try
@@ -38,6 +38,7 @@ public class RecentShortcutsTests
             RecentFoldersState recent = new RecentFoldersState()
                 .Opened(older, "app", now).Opened(gone, "gone", now.AddSeconds(1)).Opened(newer, "app", now.AddSeconds(2));
 
+            await Task.WhenAll(RecentDisk.Look(recent.Newest()));
             (string Path, RecentShortcut Shortcut)[] shortcuts = [.. RecentShortcuts.Shortcuts(recent)];
 
             Assert.Equal([newer, older], shortcuts.Select(s => s.Path));

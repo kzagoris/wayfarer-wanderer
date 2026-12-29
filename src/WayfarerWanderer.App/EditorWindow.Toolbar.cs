@@ -179,11 +179,13 @@ public sealed partial class EditorWindow
     private IReadOnlyList<object?> ProjectMenu()
     {
         List<object?> items = [EditorActions.NewProject, EditorActions.OpenWorkspace, AppActions.CloneRepository];
+        // What it finds is marked as the menu next opens; a folder chosen is looked at again anyway.
+        IdeErrors.Observe(LookAtRecentAsync());
         List<Shell.Welcome.RecentRow> recent = [.. RecentProjectRows().Take(10)];
         if (recent.Count > 0)
         {
             items.Add(null);
-            items.AddRange(recent.Select(row => (object?)new ListedItem($"{row.Name} – {row.Shown}", () => OpenRecent(row.Path))));
+            items.AddRange(recent.Select(row => (object?)RecentItem(row)));
         }
         if (Session is not null)
         {
@@ -216,6 +218,10 @@ public sealed partial class EditorWindow
                     break;
                 case ListedItem listed:
                     MenuItem each = new() { Header = listed.Title, IsEnabled = listed.IsEnabled };
+                    if (listed is { IsEnabled: true, Tip: { } tip })
+                    {
+                        ToolTip.SetTip(each, tip);
+                    }
                     if (!listed.IsEnabled && listed.WhyNot is { } why)
                     {
                         ToolTip.SetTip(each, why);

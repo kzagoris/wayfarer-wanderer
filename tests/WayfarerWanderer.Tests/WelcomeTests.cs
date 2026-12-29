@@ -390,9 +390,9 @@ public class WelcomeTests
         Assert.Equal(["/work/two"], kept.StillOpen().Select(r => r.Path));
         Assert.Equal(["/work/one"], kept.Without("/work/two").Newest().Select(r => r.Path));
 
-        Assert.Equal("Maven", RecentRow.Kind(Fixture("maven")));
-        Assert.Equal("Gradle", RecentRow.Kind(Fixture("gradle")));
-        Assert.Equal("Folder", RecentRow.Kind(Fixture("maven/app/src")));
+        Assert.Equal("Maven", RecentRow.KindOf(Fixture("maven")));
+        Assert.Equal("Gradle", RecentRow.KindOf(Fixture("gradle")));
+        Assert.Equal("Folder", RecentRow.KindOf(Fixture("maven/app/src")));
         Assert.Equal("WW", WelcomeView.Initials("wayfarer-wanderer"));
     }
 

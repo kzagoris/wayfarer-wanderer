@@ -76,7 +76,7 @@ public sealed partial class EditorWindow
         importGeneration = generation;
         importStep = null;
         importName = Path.GetFileName(Path.TrimEndingDirectorySeparator(session.Root));
-        string kind = RecentRow.Kind(session.Root);
+        string kind = RecentRow.KindOf(session.Root);
         if (kind is "Maven" or "Gradle")
         {
             importName += $" with {kind}";

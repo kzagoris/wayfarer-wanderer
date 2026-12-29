@@ -625,7 +625,14 @@ public sealed partial class EditorWindow
     // The menus' items.
 
     /// <summary>A menu item a listed submenu gives: its title and what choosing it does.</summary>
-    private sealed record ListedItem(string Title, Action Run, bool IsEnabled = true, string? WhyNot = null);
+    private sealed record ListedItem(string Title, Action Run, bool IsEnabled = true, string? WhyNot = null)
+    {
+        /// <summary>What its tip says while it can be chosen: where a recent project is, its title telling it apart alone.</summary>
+        public string? Tip { get; init; }
+    }
+
+    /// <summary>A recent project's item in a menu, its tip saying where it is.</summary>
+    private ListedItem RecentItem(Shell.Welcome.RecentRow row) => new(row.Line, () => OpenRecent(row.Path)) { Tip = row.Shown };
 
     /// <summary>What a listed submenu holds as it opens: every tool window the dock has, or the recent projects but the one
     /// open.</summary>
@@ -633,7 +640,7 @@ public sealed partial class EditorWindow
     {
         MainMenu.ToolWindows => [.. ToolDock.Windows.OrderBy(w => w.Title, StringComparer.Ordinal)
             .Select(w => new ListedItem(w.Title, () => ShowToolWindow(w)))],
-        MainMenu.RecentProjects => [.. RecentProjectRows().Select(row => new ListedItem($"{row.Name} – {row.Shown}", () => OpenRecent(row.Path)))],
+        MainMenu.RecentProjects => [.. RecentProjectRows().Select(RecentItem)],
         _ => throw new InvalidOperationException($"No window lists a submenu called {submenu}"),
     };
 
@@ -666,6 +673,10 @@ public sealed partial class EditorWindow
             foreach (ListedItem item in Listed(entry.Title!))
             {
                 MenuItem each = new() { Header = item.Title };
+                if (item.Tip is { } tip)
+                {
+                    ToolTip.SetTip(each, tip);
+                }
                 each.Click += (_, _) => item.Run();
                 listed.Items.Add(each);
             }

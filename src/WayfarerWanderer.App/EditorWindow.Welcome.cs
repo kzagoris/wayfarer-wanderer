@@ -34,10 +34,9 @@ public sealed partial class EditorWindow
     /// <summary>The settings the window follows: the person's state folder's where the desktop app keeps them, else its own.</summary>
     public SettingsStore SettingsKept => ownSettings ?? EditorApplication.State?.Settings ?? (ownSettings ??= SettingsStore.Unkept());
 
-    /// <summary>The recent folders, newest first, each marked when it is gone from disk; none where no state is kept.</summary>
-    public IReadOnlyList<RecentRow> RecentFolders => EditorApplication.State is { } state
-        ? [.. state.Recent.Value.Newest().Select(recent => RecentRow.Of(recent.Path, recent.Entry))]
-        : [];
+    /// <summary>The recent folders, newest first, each marked where the last look found it gone from disk
+    /// (<see cref="LookAtRecentAsync"/>); none where no state is kept.</summary>
+    public IReadOnlyList<RecentRow> RecentFolders => EditorApplication.State is { } state ? RecentRow.Of(state.Recent.Value) : [];
 
     private void AddWelcome()
     {
@@ -48,8 +47,10 @@ public sealed partial class EditorWindow
         Actions.Add(new EditorAction(AppActions.CloneRepository, "Clone Repository…", () => true, () => ShowCloneRepository()));
         Welcome.Chosen += (_, row) => OpenRecent(row.Path);
         Welcome.RemoveRequested += (_, row) => ForgetRecent(row.Path);
+        Welcome.RemoveMissingRequested += (_, _) => ForgetRecent([.. RecentFolders.Where(row => row.Missing).Select(row => row.Path)]);
+        Activated += (_, _) => IdeErrors.Observe(LookAtRecentAsync());
         Welcome.RevealRequested += (_, row) => FileManager.Show(this, row.Path);
-        Welcome.Show(RecentFolders);
+        ShowRecent();
         splits.ForEachEditor(editor => editor.PropertyChanged += (_, e) =>
         {
             if (e.Property == IsVisibleProperty && editor == Editor)
@@ -72,23 +73,86 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The Welcome screen shows while no folder and no tab (file or release notes) is open.</summary>
-    private void ShowWelcomeWhenEmpty() => Welcome.IsVisible = Session is null && !Editor.IsVisible && WhatsNewShown is null;
+    private void ShowWelcomeWhenEmpty() => Welcome.IsVisible = Session is null && !Editor.IsVisible && WhatsNewShown is null && !reopening;
 
-    /// <summary>Opens a recent folder, as the Welcome screen and File, Recent Folders do: null once it is opening, else why
-    /// not (it is gone), which the Welcome screen says.</summary>
-    public string? OpenRecent(string path)
+    /// <summary>The recent folders as this window's lists last showed them.</summary>
+    private IReadOnlyList<RecentRow> recentShown = [];
+
+    /// <summary>The Welcome screen lists the recent folders as they are kept now, and the disk is looked at for them.</summary>
+    private void ShowRecent()
     {
-        path = ProjectFolderOf(path);
-        if (!Directory.Exists(path))
+        recentShown = RecentFolders;
+        Welcome.Show(recentShown);
+        IdeErrors.Observe(LookAtRecentAsync());
+    }
+
+    /// <summary>Looks at each recent folder on disk off the window's thread (<see cref="RecentDisk"/>), as the list changes, the
+    /// window comes in front, the project's menu opens and Git's worktrees change: each marked where it is gone, in every
+    /// list, and one whose worktree Git no longer lists forgotten. Done once every place answered.</summary>
+    public Task LookAtRecentAsync() => EditorApplication.State is { } state && !closing
+        ? Task.WhenAll(RecentDisk.Look(state.Recent.Value.Newest()).Select(look => TakeFoundAsync(state, look)))
+        : Task.CompletedTask;
+
+    private async Task TakeFoundAsync(StateStore state, Task<IReadOnlyDictionary<string, RecentStanding>> look)
+    {
+        IReadOnlyDictionary<string, RecentStanding> found = await look;
+        if (closing || EditorApplication.State != state)
         {
-            string gone = $"{RecentRow.Home(path)} no longer exists: it was moved or deleted, or its drive is not connected";
-            Welcome.Say(gone);
-            Welcome.Show(RecentFolders);
-            return gone;
+            return;
         }
-        Welcome.Say(null);
-        UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(path));
-        return null;
+        RecentFoldersState kept = state.Recent.Value;
+        RecentFoldersState now = kept.Found(found);
+        if (now != kept)
+        {
+            state.Recent.Set(now);
+        }
+        IReadOnlyList<RecentRow> rows = RecentFolders;
+        if (recentShown.SequenceEqual(rows))
+        {
+            return;
+        }
+        recentShown = rows;
+        Welcome.Show(rows);
+        FollowRecentShortcuts();
+    }
+
+    /// <summary>How long a recent folder's drive or share may take to answer before the status bar says it is being opened.</summary>
+    private static readonly TimeSpan SaysOpening = TimeSpan.FromSeconds(0.5);
+
+    /// <summary>Opens a recent folder, as the Welcome screen and File, Recent Folders do, once its place was looked at off the
+    /// window's thread; one gone is said on the status bar and the Welcome screen.</summary>
+    public void OpenRecent(string path) => IdeErrors.Observe(OpenRecentAsync(path));
+
+    /// <summary>The recent folder last asked for: one a slow drive answers for after another was asked for is not opened.</summary>
+    private int recentAsked;
+
+    private async Task OpenRecentAsync(string path)
+    {
+        int asked = ++recentAsked;
+        Task<(string Folder, bool There)> look = BackgroundWork.Run(() =>
+        {
+            string folder = ProjectFolderOf(path);
+            return (folder, Directory.Exists(folder));
+        });
+        if (await Task.WhenAny(look, Task.Delay(SaysOpening)) != look)
+        {
+            StatusText = $"Opening {Path.GetFileName(Path.TrimEndingDirectorySeparator(path))}…";
+        }
+        (string folder, bool there) = await look;
+        if (asked != recentAsked || closing)
+        {
+            return;
+        }
+        if (there)
+        {
+            Welcome.Say(null);
+            await OpenWorkspaceInteractiveAsync(folder);
+            return;
+        }
+        string gone = $"{RecentRow.Home(folder)} no longer exists: it was moved or deleted, or its drive is not connected";
+        StatusText = gone;
+        Welcome.Say(gone);
+        await LookAtRecentAsync();
     }
 
     /// <summary>Takes a folder off the recent ones for good.</summary>
@@ -99,9 +163,9 @@ public sealed partial class EditorWindow
     {
         if (EditorApplication.State is { } state)
         {
-            state.Recent.Set(paths.Aggregate(state.Recent.Value, (recent, path) => recent.Without(path)));
+            state.Recent.Set(state.Recent.Value.Without(paths));
             Welcome.Say(null);
-            Welcome.Show(RecentFolders);
+            ShowRecent();
             FollowRecentShortcuts();
         }
     }
@@ -134,7 +198,7 @@ public sealed partial class EditorWindow
         }
         rememberedRoot = canonical;
         state.Recent.Set(recent.Opened(canonical, Path.GetFileName(Path.TrimEndingDirectorySeparator(canonical)), recent.Next(DateTimeOffset.UtcNow, DateTimeOffset.MinValue)));
-        Welcome.Show(RecentFolders);
+        ShowRecent();
         FollowRecentShortcuts();
     }
 
@@ -146,30 +210,70 @@ public sealed partial class EditorWindow
             state.Recent.Set(state.Recent.Value.Closed(root));
         }
         rememberedRoot = null;
-        Welcome.Show(RecentFolders);
+        ShowRecent();
         FollowRecentShortcuts();
     }
 
+    /// <summary>How long a start waits for a drive or a share to say whether the folder open last is there.</summary>
+    private static readonly TimeSpan ReopensWithin = TimeSpan.FromSeconds(2);
+
+    /// <summary>Whether the start looks for the folder open last, the Welcome screen kept back, as it would flash by before it.</summary>
+    private bool reopening;
+
     /// <summary>Started with nothing named, opens the folder open as Wayfarer last quit, unless Reopen projects on startup is
-    /// off; one gone from disk is left on the Welcome screen, marked, with why. Whether a folder is opening.</summary>
-    public bool ReopenLast()
+    /// off, each looked at off the window's thread; one gone from disk, or whose drive does not answer
+    /// (<see cref="ReopensWithin"/>), is left on the Welcome screen with why.</summary>
+    public async Task ReopenLastAsync()
     {
-        if (EditorApplication.State is not { } state || !SettingsKept.Value.ReopenProjectsOnStartup)
+        if (EditorApplication.State is not { } state || !SettingsKept.Value.ReopenProjectsOnStartup
+            || state.Recent.Value.StillOpen() is not { Count: > 0 } open)
         {
-            return false;
+            return;
         }
-        foreach ((string path, RecentFolder entry) in state.Recent.Value.StillOpen().Reverse())
+        int asked = recentAsked;
+        Dictionary<string, RecentRow> rows = RecentFolders.ToDictionary(row => row.Path, StringComparer.Ordinal);
+        List<string> said = [];
+        string? reopens = null;
+        reopening = true;
+        ShowWelcomeWhenEmpty();
+        try
         {
-            RecentRow row = RecentRow.Of(path, entry);
-            if (row.Missing)
+            foreach ((string path, _) in open.Reverse())
             {
-                Welcome.Say($"{row.Name} was not reopened: {row.Shown} no longer exists");
-                continue;
+                Task<bool> there = BackgroundWork.Run(() => Directory.Exists(path));
+                bool answered = await Task.WhenAny(there, Task.Delay(ReopensWithin)) == there;
+                if (answered && await there)
+                {
+                    reopens = path;
+                    break;
+                }
+                said.Add(answered ? $"{rows[path].Title} was not reopened: {rows[path].Shown} no longer exists"
+                    : $"{rows[path].Title} was not reopened: {rows[path].Shown} did not answer");
             }
-            UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(path));
-            return true;
         }
-        return false;
+        finally
+        {
+            reopening = false;
+        }
+        // Another folder asked for meanwhile, or the window closing, is what the person wants now.
+        if (closing || Session is not null || asked != recentAsked || interactiveOpenRunning)
+        {
+            ShowWelcomeWhenEmpty();
+            return;
+        }
+        if (said.Count > 0)
+        {
+            StatusText = said[0];
+            Welcome.Say(string.Join('\n', said));
+        }
+        if (reopens is null)
+        {
+            ShowWelcomeWhenEmpty();
+            Welcome.FocusSearch();
+            return;
+        }
+        await OpenWorkspaceInteractiveAsync(reopens);
+        ShowWelcomeWhenEmpty();
     }
 
     /// <summary>The first start's question over the window when the state folder is new: shown once, its answers kept as

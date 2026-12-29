@@ -51,13 +51,16 @@ public static class RecentShortcuts
             LinuxRecentlyUsed.Begin(recent);
         }
         from = window;
-        following ??= new Debounce(Settle, () =>
+        following ??= new Debounce(Settle, async () =>
         {
-            if (from is { } asked && IsOpen(asked) && asked.RecentKept is { } kept)
+            if (from is { } asked)
             {
-                Set(asked, kept);
+                await asked.LookAtRecentAsync();
+                if (IsOpen(asked) && asked.RecentKept is { } kept)
+                {
+                    Set(asked, kept);
+                }
             }
-            return Task.CompletedTask;
         });
         following.Restart();
     }
@@ -84,9 +87,10 @@ public static class RecentShortcuts
         }
     }
 
-    /// <summary>The recent folders still on disk, newest first, each a start of Wayfarer naming its path; read as taken.</summary>
+    /// <summary>The recent folders but those the last look found gone (<see cref="RecentDisk"/>), newest first, each a start of
+    /// Wayfarer naming its path.</summary>
     public static IEnumerable<(string Path, RecentShortcut Shortcut)> Shortcuts(RecentFoldersState recent) =>
-        RecentShortcut.Recent(recent.Newest().Select(r => (r.Path, r.Entry.Name)), Directory.Exists);
+        RecentShortcut.Recent(recent.Newest().Select(r => (r.Path, r.Entry.Name)), path => !RecentDisk.IsMissing(path));
 
     /// <summary>The Dock's menu's items, in the one menu the application keeps for it (<see cref="NativeMenus"/>): the
     /// recent ones titled apart, each opened from the window in front as File, Recent Folders opens it, then New Window,

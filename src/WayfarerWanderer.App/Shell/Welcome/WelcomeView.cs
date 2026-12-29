@@ -69,9 +69,19 @@ public sealed class WelcomeView : UserControl
         TextBlock recent = new() { Classes = { StyleClasses.WelcomeSection }, Text = "Recent folders", VerticalAlignment = VerticalAlignment.Center };
         search = SearchBox.Of("Search recent folders");
         search.Classes.Add(StyleClasses.WelcomeSearch);
-        Grid.SetColumn(search, 1);
+        RemoveMissingButton = new Button
+        {
+            Classes = { StyleClasses.Link },
+            Content = "Remove Missing",
+            IsVisible = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(Gaps.Wide, 0, 0, 0),
+        };
+        RemoveMissingButton.Click += (_, _) => RemoveMissingRequested?.Invoke(this, EventArgs.Empty);
+        Grid.SetColumn(RemoveMissingButton, 1);
+        Grid.SetColumn(search, 2);
         search.TextChanged += (_, _) => Filter();
-        Grid bar = new() { Classes = { StyleClasses.WelcomeRecentBar }, ColumnDefinitions = new ColumnDefinitions("Auto,*"), Children = { recent, search } };
+        Grid bar = new() { Classes = { StyleClasses.WelcomeRecentBar }, ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"), Children = { recent, RemoveMissingButton, search } };
 
         notice = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false, Margin = new Thickness(Gaps.Tight, 0, Gaps.Tight, Gaps.Wide) };
         notice.Bind(TextBlock.ForegroundProperty, notice.GetResourceObservable(TokenKeys.Warning));
@@ -192,6 +202,9 @@ public sealed class WelcomeView : UserControl
     /// <summary>A recent folder to open, by Enter, a double-click or its menu.</summary>
     public event EventHandler<RecentRow>? Chosen;
 
+    /// <summary>Remove Missing: all marked gone to take off the list.</summary>
+    public event EventHandler? RemoveMissingRequested;
+
     /// <summary>One to take off the list, by its key or its menu.</summary>
     public event EventHandler<RecentRow>? RemoveRequested;
 
@@ -209,6 +222,9 @@ public sealed class WelcomeView : UserControl
 
     /// <summary>The Clone Repository button, for a click on it.</summary>
     public Button CloneButton { get; }
+
+    /// <summary>Remove Missing beside the list's heading, there while any is marked.</summary>
+    public Button RemoveMissingButton { get; }
 
     /// <summary>The words the page says above its actions: its title, then what it offers.</summary>
     public string Heading => $"{title.Text}\n{subtitle.Text}";
@@ -236,6 +252,7 @@ public sealed class WelcomeView : UserControl
     public void Show(IReadOnlyList<RecentRow> rows)
     {
         all = rows;
+        RemoveMissingButton.IsVisible = rows.Any(row => row.Missing);
         Filter();
     }
 
@@ -305,11 +322,12 @@ public sealed class WelcomeView : UserControl
         {
             letters.Text = Initials(row.Name);
             badge.Classes.Set(StyleClasses.Missing, row.Missing);
-            name.Text = row.Name;
+            name.Text = row.Title;
             name.Classes.Set(StyleClasses.Muted, row.Missing);
             where.Text = row.Shown;
             gone.IsVisible = row.Missing;
-            Tags.WordsOf(kind).Text = RecentRow.Kind(row.Path);
+            kind.IsVisible = row.Kind is not null;
+            Tags.WordsOf(kind).Text = row.Kind;
         });
     }
 

@@ -17,12 +17,19 @@ public sealed record RecentShortcut(string Title, string Tip, IReadOnlyList<stri
     /// name too where another is in the same folder. <paramref name="shown"/> gives a path as the person reads it (from ~).</summary>
     public static IReadOnlyList<RecentShortcut> ToldApart(IReadOnlyList<(string Path, RecentShortcut Shortcut)> listed, Func<string, string> shown)
     {
-        string[] titles = [.. listed.Select(entry => entry.Shortcut.Title)];
+        IReadOnlyList<string> titles = TitlesApart([.. listed.Select(entry => (entry.Shortcut.Title, shown(entry.Path)))]);
+        return [.. listed.Select((entry, i) => entry.Shortcut with { Title = titles[i] })];
+    }
+
+    /// <summary>What each of a list is titled, by its name and its path as the person reads it, as <see cref="ToldApart"/> says.</summary>
+    public static IReadOnlyList<string> TitlesApart(IReadOnlyList<(string Name, string Shown)> listed)
+    {
+        string[] titles = [.. listed.Select(entry => entry.Name)];
         int[][] named = [.. Enumerable.Range(0, listed.Count).GroupBy(i => titles[i], StringComparer.Ordinal).Select(same => same.ToArray()).Where(same => same.Length > 1)];
         foreach (int[] alike in named)
         {
             string name = titles[alike[0]];
-            string[] paths = [.. alike.Select(i => shown(listed[i].Path))];
+            string[] paths = [.. alike.Select(i => listed[i].Shown)];
             string[] folders = [.. paths.Select(FolderOf)];
             string[] wheres = new string[alike.Length];
             for (int each = 0; each < alike.Length; each++)
@@ -43,7 +50,7 @@ public sealed record RecentShortcut(string Title, string Tip, IReadOnlyList<stri
                 titles[alike[each]] = $"{name} – {(twice ? paths[each] : wheres[each])}";
             }
         }
-        return [.. listed.Select((entry, i) => entry.Shortcut with { Title = titles[i] })];
+        return titles;
     }
 
     /// <summary>The last <paramref name="names"/> names of a path as it writes them, or the whole of one with no more.</summary>

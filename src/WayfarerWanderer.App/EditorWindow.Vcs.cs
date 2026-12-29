@@ -112,6 +112,8 @@ public sealed partial class EditorWindow
         Vcs.Message += (_, message) => StatusText = message;
         Vcs.Changed += (_, _) => OnVcsChanged();
         Vcs.ConflictsFound += (_, _) => ShowConflicts();
+        // A worktree made or removed: a recent folder in it is kept with its repository, or forgotten.
+        Vcs.HistoryChanged += (_, _) => IdeErrors.Observe(LookAtRecentAsync());
         Vcs.RemovalsChanged += (_, _) =>
         {
             gitView?.Log.Branches?.FollowRemovals();
