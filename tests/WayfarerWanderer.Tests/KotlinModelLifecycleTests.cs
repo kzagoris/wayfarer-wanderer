@@ -884,8 +884,8 @@ public sealed class KotlinModelLifecycleTests
         string file = server.At("Main.kt");
         // It answers of a file by the model it has.
         server.Answers = (method, _) => Task.FromResult<object?>(method == "textDocument/diagnostic" ? new { kind = "full", items = Stand.Problems("by " + server.Has) } : null);
-        List<(int? Version, string Said)> told = [];
-        server.Client.DiagnosticsChanged += (_, version, list) => { lock (told) told.Add((version, string.Join(',', list.Select(one => one.Message)))); };
+        System.Collections.Concurrent.ConcurrentQueue<(int? Version, string Said)> told = [];
+        server.Client.DiagnosticsChanged += (_, version, list) => told.Enqueue((version, string.Join(',', list.Select(one => one.Message))));
         TaskCompletionSource go = Hold();
         server.Reading = _ => go.Task;
         await setting.GiveAsync("one");
@@ -898,7 +898,8 @@ public sealed class KotlinModelLifecycleTests
         Assert.Empty(server.Shown(file));
         // Of a text it had before the model: it may be late, so it is asked.
         server.Publishes(file, 1, "late, by no model");
-        await Wait.UntilAsync(() => server.Shown(file).Length > 0, "the problems asked for");
+        // The pull updates the cache before it raises DiagnosticsChanged. Let the listener see it before the next edit.
+        await Wait.UntilAsync(() => !told.IsEmpty, "the first diagnostic publication");
         Assert.Equal(["by one"], server.Shown(file));
         // Of a text given since it is sure, and one of another text is not shown.
         await server.EditAsync(file, 2);
@@ -909,8 +910,8 @@ public sealed class KotlinModelLifecycleTests
         // The next model: late words of the one before, of the same text, are not shown as the new one's.
         await setting.GiveAsync("two");
         server.Publishes(file, 2, "late, by one");
-        await Wait.UntilAsync(() => server.Shown(file) is ["by two"], "the problems by the second", () => string.Join(',', server.Shown(file)));
-        lock (told) Assert.Equal([(1, "by one"), (2, "as published"), (2, "by two")], told);
+        await Wait.UntilAsync(() => told.Count >= 3, "the problems by the second", () => string.Join(',', told));
+        Assert.Equal([(1, "by one"), (2, "as published"), (2, "by two")], told);
         // Closed, it has no version, and nothing tells of which model or text it speaks: it is asked.
         await server.Client.NotifyAsync("textDocument/didClose", new { textDocument = new { uri = new Uri(file).AbsoluteUri } }, Cancel);
         server.Publishes(file, 2, "of the text that was open");
