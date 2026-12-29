@@ -22,12 +22,18 @@ public sealed partial class LinkedWorkTests
         answers.Asked.Clear();
         answers.Keep(root);
         keptIn = "again";
+        TaskCompletionSource<CancellationToken> evaluating = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        answers.WhenHeld = token => evaluating.TrySetResult(token);
         Task opening = OpenAsync();
-        await Wait.UntilAsync(() => answers.Asked.Contains(root));
+        TimeSpan limit = TimeSpan.FromSeconds(30) * TestRun.TimeScale;
+        CancellationToken import = await evaluating.Task.WaitAsync(limit, Cancel);
         Task<ProcessResult> asked = Session.BuildAsync(".", cancellationToken: Cancel);
-        // The Stop goes on where it was pressed, once the import has ended: held there, the build is not cancelled yet.
+        // CancelAsync can finish inline, leaving no continuation to hold. Keep its callback until Stop has suspended.
+        using ManualResetEventSlim release = new();
+        using CancellationTokenRegistration registration = import.Register(() => release.Wait(limit, Cancel));
         HeldContext held = new();
         Task<bool> stop = held.Begin(async () => { await Session.CancelAsync(); return true; });
+        release.Set();
         try
         {
             await Wait.UntilAsync(() => held.Count > 0, "the import to be ended");

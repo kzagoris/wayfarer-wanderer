@@ -53,6 +53,8 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
 
         public ConcurrentQueue<string> Asked { get; } = [];
 
+        public Action<CancellationToken>? WhenHeld { get; set; }
+
         /// <summary>The JDK that builds are imported with from now on; null for the answer's own.</summary>
         public string? ImportJdk { get; set; }
 
@@ -86,7 +88,12 @@ public sealed partial class LinkedWorkTests : IAsyncDisposable
         {
             string folder = LinkAdmission.Folder(workspaceRoot);
             Asked.Enqueue(folder);
-            if (kept.TryGetValue(folder, out TaskCompletionSource? held)) await held.Task.WaitAsync(cancellationToken);
+            if (kept.TryGetValue(folder, out TaskCompletionSource? held))
+            {
+                Task waiting = held.Task.WaitAsync(cancellationToken);
+                WhenHeld?.Invoke(cancellationToken);
+                await waiting;
+            }
             if (Failing.TryGetValue(folder, out string? why)) throw new ProjectHostFailed(why);
             WorkspaceCandidate answer = LinkedWorkspaceTests.Answer(new Asked(folder, generation, cancellationToken), Tasks.GetValueOrDefault(folder, "one"), Covering is { } covered && !PathNames.Same(covered, folder) ? [covered] : null,
                 file: File.Exists(Path.Combine(folder, "pom.xml")) ? "pom.xml" : "settings.gradle");
