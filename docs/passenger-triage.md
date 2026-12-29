@@ -10,8 +10,8 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 |---|---|
 | Vendored copy (`vendor/passenger.json`) | `32c967849db0276f3a747be89519fbb65e3e63ab` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
-| Last commit triage | `32c967849` (2026-12-23, v0.5.9 + 11 commits; 413 commits after `d346150f2`, from messages and touched files, the main candidates checked against Wayfarer’s code) |
-| Last targeted review (databases) | `7a4897f90` (2026-12-27, v0.5.10 + 4 commits; the 33 commits after `32c967849`, reviewed for database changes only, so **Last commit triage** stays) |
+| Last commit triage | `3bf648a33` (2026-12-29, v0.5.10 + 10 commits; 39 commits after `32c967849`, with editor and merge changes checked against Wayfarer) |
+| Last targeted review (databases) | `7a4897f90` (2026-12-27, v0.5.10 + 4 commits) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
 
@@ -109,6 +109,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Interface words following a language change (`981804dcb`, `5b5a9e37f`, `15d564bd0`, `03048e882`) and the German and Russian translations** — Wayfarer uses English literals.
 - **`passenger FOLDER --run`, `--wait-for` screenshots, `site-shots`, the website, `CLAUDE.md`, `FLAKES.md`, version pins and test-only commits** — nothing to port.
 
+### Reviewed in `32c967849..3bf648a33` (2026-12-29)
+- Completion dismissal and fast live templates (`68bb6b1e2`, `4dc059247`) change the C# completion path. Wayfarer has its own completion model.
+- MSBuild host process changes (`917ed2b2b`), Razor fixes and the managed debugger change concern .NET. No separate JVM port. The remaining translations, packaging, version pins, tests, CI and documentation need no shell work.
+
 ### Large Subsystems — Declined for Routine Syncs (Require Dedicated User-Requested Plan)
 Do not bundle these into Passenger sync plans unless the user explicitly asks to build one as its own project:
 
@@ -157,7 +161,6 @@ Needs a product decision:
 Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds unsaved console text kept across a crash (`8e8f8c852`), connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`). Watch `37e241d1f` and `fe141fbbf`, which stop a failed git read from being taken for “not there”.
 
 ### Left from the database review of `32c967849..7a4897f90` (2026-12-27)
-Only database changes were looked at. The next sync still triages these 33 commits for everything else.
 
 Upstream’s unreleased branch, `0.6.0` above, is now named `1.0.0`. Its database commits left for later:
 
@@ -171,7 +174,17 @@ Upstream’s unreleased branch, `0.6.0` above, is now named `1.0.0`. Its databas
 | Tables filtered with a SQL condition | `7c6e244b1` |
 | Object definitions and alter scripts opened from SQL | `28b954446` |
 
-`2c2801b19` (a manual commit’s statements always stand in a transaction) is being considered with the `fix-postgres-ssh` work.
+### Left from `32c967849..3bf648a33` (2026-12-29)
+
+The Linux save prompt and wide query results are already in Section 1. The vendor pin has not moved.
+
+| Change | Commits |
+|---|---|
+| Default to returning to an unresolved conflict, explain what Save Anyway omits, and allow reopening a resolved conflict before committing. Adapt Git.cs, MergeView, MergeWindow and the Git and Commit menus. | `f0abaf83c`, `ea609050e` |
+| Keep the top line stable when folds and usage counts arrive after a jump and a scroll (`CodeEditor.KeepPlace`). | `d206cfd08` |
+| Preserve Linux dead keys and Compose under X11 with IBus. Wire `ComposedKeys` in `DesktopPlatform` while the Avalonia workaround is needed. | `638054c34` |
+
+Two leads from a spot check of unreleased `1.0.0` at `ac94e72c8` merit comparison with DB Deck. Distinguish same-named connections before running SQL (`8bb2526cf`) and filter query results off the UI thread (`9159b9d19`). The branch as a whole remains untriaged.
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
