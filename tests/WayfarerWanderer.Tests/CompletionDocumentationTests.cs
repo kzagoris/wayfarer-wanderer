@@ -180,7 +180,10 @@ public sealed class CompletionDocumentationTests
         Assert.False(card.IsOpen);
         Press(window, Key.Down, PhysicalKey.ArrowDown);
         await Wait.UntilAsync(() => Said(window).Contains("About grin", StringComparison.Ordinal), "the last card");
-        Assert.Equal(["greet", "grin"], Resolved(transport));
+        // The first may be asked of again where the list lists itself anew; the one passed never is.
+        string[] asked = Resolved(transport);
+        Assert.Equal("grin", asked[^1]);
+        Assert.All(asked[..^1], name => Assert.Equal("greet", name));
 
         // Clicking the card's words leaves the keys, and the list, with the editor.
         Point inside = card.Frame.TranslatePoint(new Point(20, card.Frame.Bounds.Height - 14), window)!.Value;

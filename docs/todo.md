@@ -202,6 +202,10 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
 - `KotlinCutoverTests.ProblemsThatWaitAreDroppedWithWhatTheyAreOf` (held, nothing) waits in vain for the problems it held. It failed in two worktrees that day, and once more in a rerun of eight classes.
 - `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone` (Maven, evaluating) saw the build write twice after its end, `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays`
   (`maven-layouts`) could not confirm the process as the JVM it started, and `ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName` had its tip placed another way.
+- In the full run after four features were merged, these failed once and passed in the unchanged rerun: `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (`VMDisconnectedException` from setBreakpoints),
+  `LightBulbTests.NothingWaitsOrAsksOnceTheWindowHasClosed` and `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice` (one after the other, with the light bulb's
+  background work left over), and `ProjectHostTests.OneHostNamesItselfAnswersInPartsSurvivesAnErrorAndACancelAndOutlastsSilence` (the host silent for its 1 s limit). `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone`
+  (Maven, evaluating), `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and the standalone SIGTERM check in `McpPhase5Tests` failed again there.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
