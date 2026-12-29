@@ -238,6 +238,9 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             return IsLast(revision) ? WriteAsync(revision, hold, classes, false, mine.Token) : Task.CompletedTask;
         }, mine);
         await run.WaitAsync(cancel).ConfigureAwait(false);
+        // WriteAsync records cancellation in the state. If it finished before WaitAsync subscribed,
+        // the completed task wins even when the caller cancelled during the write.
+        cancel.ThrowIfCancellationRequested();
         return State;
     }
 
@@ -301,6 +304,7 @@ internal sealed class KotlinModelLifecycle(Func<KotlinWorkspaceExport> make, Tim
             finally { Set(() => working--); }
         }, mine, isCounted: false);
         await run.WaitAsync(cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
         return State;
     }
 
