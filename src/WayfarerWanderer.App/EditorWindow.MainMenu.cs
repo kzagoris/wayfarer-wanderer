@@ -259,18 +259,39 @@ public sealed partial class EditorWindow
         {
             closingProject = false;
         }
+        await EndProjectAsync(session, []);
+    }
+
+    /// <summary>The folder's session ended and all of it in the window let go of, but the files <paramref name="kept"/> open:
+    /// their changes have nowhere to be saved, the folder gone. Up to its first await nothing else runs.</summary>
+    private async Task EndProjectAsync(ProjectSession session, IReadOnlyList<Shell.Workspace.OpenDocument> kept)
+    {
         ForgetLeave();
-        ++workspaceRequest;
+        int request = ++workspaceRequest;
         ResetSemanticSession();
         ForgetConsoleLinks();
         ForgetPlaces();
-        ResetOpenDocuments();
+        BindFolderGone(null);
+        ResetOpenDocuments(kept: kept);
         Session = null;
         UnbindBookmarks();
         UnbindDatabase();
         localHistoryView?.CloseAll();
         AgentsGoTo(null);
-        await session.DisposeAsync();
+        try
+        {
+            await session.DisposeAsync();
+        }
+        catch (Exception error)
+        {
+            // What it could not end is written down; the window lets go of the folder all the same.
+            IdeErrors.Report(error);
+        }
+        if (request != workspaceRequest || closing)
+        {
+            // Another folder opened meanwhile, and what follows would empty it.
+            return;
+        }
         Unwatch();
         IdeErrors.Observe(Vcs.CloseAsync());
         Explorer.Unload();
@@ -281,13 +302,25 @@ public sealed partial class EditorWindow
         sessionWasTrusted = false;
         trustTransition = null;
         UpdateTrustBanner();
+        // What its import failed for is of a project no longer open, with nothing left to try again.
+        ImportBanner.IsVisible = false;
+        importMissing = null;
         ShowMissingJdks();
         ShowToolingJvmMissing(false);
         ForgetOpen();
-        Title = "Wayfarer Wanderer";
         ShowWelcomeWhenEmpty();
         UpdateToolbar();
-        Welcome.FocusSearch();
+        if (ShownFile is { } shown)
+        {
+            Title = $"Wayfarer Wanderer - {shown.Path}";
+            return;
+        }
+        Title = "Wayfarer Wanderer";
+        // What removed the folder, an agent perhaps, may be running in the terminal that has the keys.
+        if (FocusManager?.GetFocusedElement() is not Passenger.Terminal.TerminalView)
+        {
+            Welcome.FocusSearch();
+        }
     }
 
     // The bar: its titles, how a press or a key opens their menus, and the button that holds the rest.

@@ -367,6 +367,16 @@ public partial class ExplorerView : UserControl
         Narrow();
     }
 
+    /// <summary>The folder went and is there again: watched anew, as the watcher went with it, and read again.</summary>
+    public void Returned()
+    {
+        if (folder is { } root)
+        {
+            Watch(root);
+            Refresh();
+        }
+    }
+
     /// <summary>Reads again only the folders that changed on disk, the rows open and chosen kept.</summary>
     public void RefreshFolders(IEnumerable<string> folders)
     {

@@ -370,14 +370,24 @@ public sealed partial class EditorWindow
 
     /// <summary>Closes every open document and clears the tab strips, the splits joined (switching workspace or closing the
     /// project). When opening the first folder at startup (<paramref name="keepReleaseNotes"/>), an open What's New tab
-    /// stays open and in front.</summary>
-    private void ResetOpenDocuments(bool keepReleaseNotes = false)
+    /// stays open and in front; so do the files <paramref name="kept"/>, whose folder is gone with their changes
+    /// unsaved.</summary>
+    private void ResetOpenDocuments(bool keepReleaseNotes = false, IReadOnlyList<OpenDocument>? kept = null)
     {
         TrashWork?.Cancel();
         stepsDone.Clear();
         stepsUndone.Clear();
-        List<OpenDocument> keptNotes = keepReleaseNotes ? [.. documents.Values.Where(d => d.IsReleaseNotes)] : [];
-        OpenDocument? keptShown = keepReleaseNotes && ShownFile is { IsReleaseNotes: true } shownNotes ? shownNotes : null;
+        List<OpenDocument> keptNotes = keepReleaseNotes ? [.. documents.Values.Where(d => d.IsReleaseNotes)] : [.. kept ?? []];
+        OpenDocument? keptShown = ShownFile is { } shownFile && keptNotes.Contains(shownFile) ? shownFile : kept is [{ } first, ..] ? first : null;
+        Dictionary<OpenDocument, (SelectionSet Selections, Vector Scroll)> keptViews = [];
+        EditorTabs.Keep(Editor);
+        foreach (OpenDocument each in keptNotes)
+        {
+            if (splits.Groups.FirstOrDefault(g => g.Tabs.Has(each)) is { } group)
+            {
+                keptViews[each] = group.Tabs.ViewOf(each);
+            }
+        }
         JoinSplitsEmptied();
         foreach (OpenDocument open in documents.Values.ToList())
         {
@@ -403,6 +413,10 @@ public sealed partial class EditorWindow
         {
             documents[note.Path] = note;
             EditorTabs.Add(note);
+            if (keptViews.TryGetValue(note, out (SelectionSet Selections, Vector Scroll) view))
+            {
+                EditorTabs.Remember(note, view.Selections, view.Scroll);
+            }
         }
         if (keptShown is not null)
         {

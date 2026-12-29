@@ -341,6 +341,7 @@ public sealed partial class EditorWindow
         {
             Visited(document.Path, document.Document, opened);
         }
+        ShowKeptUnsaved();
         ShowWelcomeWhenEmpty();
     }
 

@@ -142,6 +142,7 @@ public sealed partial class EditorWindow : Window
         AddAgents();
         DockPanel.SetDock(TrustBanner, Dock.Top);
         DockPanel.SetDock(UnsavedConsoleBanner, Dock.Top);
+        DockPanel.SetDock(GoneBanner, Dock.Top);
         DockPanel.SetDock(asking, Dock.Top);
         Control bar = Toolbar();
         DockPanel.SetDock(bar, Dock.Top);
@@ -151,7 +152,7 @@ public sealed partial class EditorWindow : Window
         Notices.Add(JavaAdviceNotice());
         Notices.Add(GeneratedSourcesNotice());
         Notices.Add(MakeGradleRunsNotice());
-        frame = new DockPanel { Children = { bar, TrustBanner, UnsavedConsoleBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
+        frame = new DockPanel { Children = { bar, TrustBanner, UnsavedConsoleBanner, GoneBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Content = new Panel { Children = { frame, searchLayer } };
         // A chord's second keystroke completing a window action (Ctrl+K, Ctrl+Right: Next Split in VS Code's keymap), which
         // the editor's own keys resolve but cannot run and the window's single keystrokes never see whole.
@@ -380,6 +381,7 @@ public sealed partial class EditorWindow : Window
         Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(root))}";
         UpdateToolbar();
         Remember(root);
+        BindFolderGone(opened);
         ShowWelcomeWhenEmpty();
         followed = null;
         Explorer.Load(root, opened.Snapshot);

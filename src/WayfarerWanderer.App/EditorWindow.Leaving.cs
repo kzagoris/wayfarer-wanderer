@@ -316,6 +316,10 @@ public sealed partial class EditorWindow
     /// looked at again right before its own write, as one may change while the others are written.</summary>
     private string? SaveAllToLeave()
     {
+        if (documents.Values.FirstOrDefault(d => d.IsModified && keptBehind.ContainsKey(d)) is { } kept)
+        {
+            return $"{kept.Name} could not be saved: {WhyNotSavedThere(kept)}";
+        }
         List<string> changed = [.. documents.Values.Where(d => d.IsModified && ChangedOnDisk(d)).Select(d => d.Name)];
         return changed.Count == 0 ? SaveAllModified(refuse: d => ChangedOnDisk(d) ? WouldOverwrite([d.Name]) : null) : WouldOverwrite(changed);
     }

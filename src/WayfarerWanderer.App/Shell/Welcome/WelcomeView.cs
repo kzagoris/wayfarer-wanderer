@@ -1,6 +1,8 @@
 // From Passenger 3639bfb3b src/Passenger.App/Welcome/WelcomeView.cs, MIT (notices/Passenger/LICENSE): its solutions and
-// projects cut to folders, with Wayfarer's mark, New Project, Open and Clone Repository.
+// projects cut to folders, with Wayfarer's mark, New Project, Open and Clone Repository. From b32804b1e Remove Missing,
+// from 0f3ff4f05 the window's folder gone and the worktrees offered for it.
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -10,6 +12,7 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.ToolWindows;
 
 namespace WayfarerWanderer.App.Shell.Welcome;
@@ -25,6 +28,9 @@ public sealed class WelcomeView : UserControl
     private readonly ListBox list;
     private readonly EmptyState empty;
     private readonly TextBlock notice;
+    private readonly TextBlock left;
+    private readonly TextBlock offered;
+    private readonly ListBox worktrees;
     private readonly TextBlock title;
     private readonly TextBlock subtitle;
     private IReadOnlyList<RecentRow> all = [];
@@ -111,9 +117,24 @@ public sealed class WelcomeView : UserControl
             ListMenus.Remove("Remove from Recent Folders", () => RemoveRequested?.Invoke(this, chosen)),
         ]);
         empty = new EmptyState();
+        left = new WrappingWords { IsVisible = false, Margin = new Thickness(0, 0, 0, Gaps.Wide) };
+        left.Bind(TextBlock.ForegroundProperty, left.GetResourceObservable(TokenKeys.Warning));
+        offered = new WrappingWords { Classes = { StyleClasses.WelcomeSection }, IsVisible = false, Margin = new Thickness(0, 0, 0, Gaps.Normal) };
+        worktrees = new ListBox { Classes = { StyleClasses.Tree, StyleClasses.WelcomeList, StyleClasses.WelcomeWorktrees }, IsVisible = false };
+        ReusedRows.Use(worktrees, OfferedRow);
+        ListKeys.Act(worktrees, new ListActs
+        {
+            Open = () =>
+            {
+                if (worktrees.SelectedItem is WorktreeRow chosen)
+                {
+                    WorktreeChosen?.Invoke(this, chosen);
+                }
+            },
+        });
 
         Page page = new() { Classes = { StyleClasses.WelcomePage } };
-        foreach (Control top in (Control[])[hero, actions, bar, notice])
+        foreach (Control top in (Control[])[hero, left, offered, worktrees, actions, bar, notice])
         {
             DockPanel.SetDock(top, Dock.Top);
             page.Children.Add(top);
@@ -223,6 +244,55 @@ public sealed class WelcomeView : UserControl
     /// <summary>The Clone Repository button, for a click on it.</summary>
     public Button CloneButton { get; }
 
+    /// <summary>One of the worktrees offered (<see cref="Offer"/>), by Enter or a double-click.</summary>
+    public event EventHandler<WorktreeRow>? WorktreeChosen;
+
+    /// <summary>What the screen says of the window's folder gone.</summary>
+    public string? Left => left.IsVisible ? left.Text : null;
+
+    /// <summary>The worktrees offered, in the order shown.</summary>
+    public IReadOnlyList<WorktreeRow> Offered => worktrees.ItemsSource as IReadOnlyList<WorktreeRow> ?? [];
+
+    /// <summary>Says that the window's folder is <paramref name="gone"/>, and offers the other worktrees of the repository it
+    /// was in under <paramref name="heading"/>, the first chosen and given the keys the empty search had; none hides them.</summary>
+    public void Offer(string? gone, string? heading, IReadOnlyList<WorktreeRow> rows)
+    {
+        left.Text = gone;
+        left.IsVisible = gone is not null;
+        offered.Text = heading;
+        AutomationProperties.SetName(worktrees, heading);
+        offered.IsVisible = worktrees.IsVisible = rows.Count > 0;
+        worktrees.ItemsSource = rows;
+        worktrees.SelectedIndex = rows.Count > 0 ? 0 : -1;
+        if (rows.Count > 0 && search.IsKeyboardFocusWithin && string.IsNullOrEmpty(search.Text))
+        {
+            Dispatcher.UIThread.Post(() => (worktrees.ContainerFromIndex(0) ?? worktrees).Focus(), DispatcherPriority.Loaded);
+        }
+        ShowLeft();
+    }
+
+    /// <summary>Why the window left its folder is seen first: a list scrolls a short page to the row it chooses as the page
+    /// comes or its rows do, which would leave that above the view.</summary>
+    private void ShowLeft()
+    {
+        if (left.IsVisible && IsVisible)
+        {
+            Dispatcher.UIThread.Post(() => left.BringIntoView(), DispatcherPriority.Background);
+        }
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty)
+        {
+            ShowLeft();
+        }
+    }
+
+    /// <summary>Where what it says of the folder gone stands from the top of the screen, for a test; null while it says nothing.</summary>
+    internal double? LeftAt => left.IsVisible ? left.TranslatePoint(default, this)?.Y : null;
+
     /// <summary>Remove Missing beside the list's heading, there while any is marked.</summary>
     public Button RemoveMissingButton { get; }
 
@@ -298,9 +368,18 @@ public sealed class WelcomeView : UserControl
         }
     }
 
-    /// <summary>A recent folder's row: its initials' badge, its name over where it is, its kind, and Missing for one no
-    /// longer on disk, its name and badge muted.</summary>
-    private static Control Row()
+    /// <summary>A recent folder's row, its kind at its end, Missing for one no longer on disk.</summary>
+    private static Control Row() => Row<RecentRow>(row => (row.Name, row.Title, row.Shown, row.Kind, row.Missing));
+
+    /// <summary>A worktree's row: what it has checked out over where it is, its main one or one another window shows said at
+    /// its end.</summary>
+    private static Control OfferedRow() => Row<WorktreeRow>(row => (row.Worktree.Name, row.Label, RecentRow.Home(row.Worktree.Folder),
+        row.Elsewhere ? "Open in another window" : row.Worktree.IsMain ? "Main worktree" : "Worktree", false));
+
+    /// <summary>A row of the page's lists: the badge of the initials of what it is called, its name over where it is, its
+    /// kind, and Missing for one no longer on disk, its name and badge muted.</summary>
+    private static Control Row<T>(Func<T, (string Called, string Name, string Where, string? Kind, bool Missing)> read)
+        where T : class
     {
         Border badge = Tags.Initials(out TextBlock letters);
         TextBlock name = new() { Classes = { StyleClasses.WelcomeRowName }, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -318,16 +397,17 @@ public sealed class WelcomeView : UserControl
         DockPanel.SetDock(kind, Dock.Right);
         line.Children.Add(kind);
         line.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = Gaps.Hair, Children = { name, where } });
-        return line.Showing<RecentRow>(row =>
+        return line.Showing<T>(shown =>
         {
-            letters.Text = Initials(row.Name);
-            badge.Classes.Set(StyleClasses.Missing, row.Missing);
-            name.Text = row.Title;
-            name.Classes.Set(StyleClasses.Muted, row.Missing);
-            where.Text = row.Shown;
-            gone.IsVisible = row.Missing;
-            kind.IsVisible = row.Kind is not null;
-            Tags.WordsOf(kind).Text = row.Kind;
+            (string called, string said, string at, string? sort, bool missing) = read(shown);
+            letters.Text = Initials(called);
+            badge.Classes.Set(StyleClasses.Missing, missing);
+            name.Text = said;
+            name.Classes.Set(StyleClasses.Muted, missing);
+            where.Text = at;
+            gone.IsVisible = missing;
+            kind.IsVisible = sort is not null;
+            Tags.WordsOf(kind).Text = sort;
         });
     }
 

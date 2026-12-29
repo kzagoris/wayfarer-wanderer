@@ -10,7 +10,7 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 |---|---|
 | Vendored copy (`vendor/passenger.json`) | `32c967849db0276f3a747be89519fbb65e3e63ab` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
-| Last commit triage | `3bf648a33` (2026-12-29, v0.5.10 + 10 commits; 39 commits after `32c967849`, with editor and merge changes checked against Wayfarer) |
+| Last commit triage | `ebff048d9` (2026-12-29, v0.5.10 + 11 commits; 40 commits after `32c967849`, with editor and merge changes checked against Wayfarer) |
 | Last targeted review (databases) | `7a4897f90` (2026-12-27, v0.5.10 + 4 commits) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
@@ -21,6 +21,9 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **The open folder gone from disk (`0f3ff4f05`, 2026-12-29)** — Looked at twice, 2 s apart (10 s where its drive went too), then left as Close Project leaves one. Files with unsaved changes stay open under a banner (Save Elsewhere, Close Without Saving, Open Worktree) and terminals stay. For a removed worktree the Welcome screen offers the repository's others. Differences: a watch of the folder above hears the folder go, every file with changes is kept rather than those elsewhere being saved first, and uncommitted DB Deck changes are asked about. Close Project now also puts the import notice away and does not empty a folder opened while it ends.
+- **Recent projects that are gone (`b32804b1e`, `14ca8be72`, 2026-12-29)** — `RecentDisk` looks at recent folders off the window's thread. Missing ones are marked in every list, Remove Missing takes them off, and one whose worktree Git no longer lists is forgotten. A start gives a drive 2 s before it tries the next folder.
+- **`--mcp-attach` joins the right window (`1f938cdb2`, `b3d6ff421`, 2026-12-29)** — An agent joins the window on the folder it names and brings none forward. Left out: `AppSocket`'s answer for a window started with `--no-mcp` and the refusal inside a window of a folder that another has open, as Wayfarer runs one window a process and its lock is per Git worktree; and the `PASSENGER_RELAY_MEET_READ` test hook.
 - **Conflict handling, scroll position and Linux input (2026-12-29)** — Apply Changes defaults to returning to the conflict. Reopen Conflict restores Git’s index stages before commit and leaves the working file alone (`f0abaf83c`, `ea609050e`). KeepPlace retains the top line as folds arrive (`d206cfd08`). X11 dead keys and Compose work with IBus (`638054c34`). These are targeted vendor edits at the existing pin.
 - **DB Deck safeguards (2026-12-29)** — Distinguish same-named connections and refuse ambiguous agent selections (`8bb2526cf`), confirm whole-table UPDATE and DELETE (`743b9fd79`), warn about values that do not fit (`f5408e808`), keep the cell being edited on Save, Build and Run (`80aee7c71`) and recover unsaved SQL consoles from private drafts (`8e8f8c852`).
 - **Git and editor (2026-12-29)** — Diffs start at the first change and use the full width for added or deleted files (`dd8681b5f`, `269f50f7b`). Skip redundant Git reads (`294eee4b9`) and show worktree removal progress (`2a9efc96b`). Added relative line numbers (`61b20c4f3`), Copy Path with Line (`30b1277ae`), disabled unavailable Undo and Redo (`e10343c36`), whole tabs in Hidden Tabs (`d784f1f97`, `51228c005`, `5a36eca93`, `9d9a8016f`) and inline colour editing (`86da11776`, `bd45325ea`). A bounded scanner recognizes common markup and JVM literals. Named JavaFX constants require the full qualifier.
@@ -117,6 +120,9 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - Completion dismissal and fast live templates (`68bb6b1e2`, `4dc059247`) change the C# completion path. Wayfarer has its own completion model.
 - MSBuild host process changes (`917ed2b2b`), Razor fixes and the managed debugger change concern .NET. No separate JVM port. The remaining translations, packaging, version pins, tests, CI and documentation need no shell work.
 
+- **Windows program input encoding (`667a31c16`)** — Not applicable: Wayfarer runs programs in a pseudoconsole (`TerminalSession`), never over a redirected standard input.
+- **WinForms guide's package version (`ebff048d9`)** — .NET only.
+
 ### Large Subsystems — Declined for Routine Syncs (Require Dedicated User-Requested Plan)
 Do not bundle these into Passenger sync plans unless the user explicitly asks to build one as its own project:
 
@@ -142,9 +148,7 @@ Suggested for the next sync, not yet approved. Compare each diff with Wayfarer�
 
 | Change | Commits |
 |---|---|
-| `--mcp-attach` joins the right window, brings none forward and keeps live connections | `1f938cdb2`, `b3d6ff421` |
 | Long Markdown paragraphs scroll and edit faster, with selection and accessibility kept | `9eec3b3c5`, `f5aa10f95` |
-| Windows program input uses the encoding the program writes (Wayfarer does not call `ChildEncoding` yet, so this needs wiring) | `667a31c16` |
 | Cubicle’s bottom tool windows share one place | `4a7f8882d` |
 
 Needs a product decision:
@@ -154,7 +158,7 @@ Needs a product decision:
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 
 ### Left from `d346150f2..32c967849` (2026-12-23)
-Later: folder gone from disk (`0f3ff4f05`), recent projects that are gone (`b32804b1e`, `14ca8be72`), Keymap page as a list (`510ba4dcc`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
+Later: Keymap page as a list (`510ba4dcc`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
 
 Needs a product decision:
 - **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.

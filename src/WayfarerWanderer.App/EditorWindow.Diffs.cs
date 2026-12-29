@@ -95,7 +95,7 @@ public sealed partial class EditorWindow
     });
 
     /// <summary>The open file the editor shows, if any.</summary>
-    private OpenDocument? ShownFile => SourcePath is { } path && documents.TryGetValue(path, out OpenDocument? document) ? document : null;
+    internal OpenDocument? ShownFile => SourcePath is { } path && documents.TryGetValue(path, out OpenDocument? document) ? document : null;
 
     // Diffs.
 

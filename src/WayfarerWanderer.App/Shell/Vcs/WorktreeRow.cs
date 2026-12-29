@@ -48,7 +48,11 @@ public sealed record WorktreeRow(string Label, string Detail, WorktreeInfo Workt
         return opened;
     }
 
-    /// <summary>Rows in the order the list shows them: this window's first, then the last used first, those with no time
-    /// known last, as git lists them.</summary>
-    public static IReadOnlyList<WorktreeRow> Ordered(IEnumerable<WorktreeRow> rows) => [.. rows.OrderByDescending(w => w.Here).ThenByDescending(w => w.Used)];
+    /// <summary>Rows in the order the list shows them: this window's first, or the main one where the window shows none, then
+    /// the last used first, those with no time known last, as git lists them.</summary>
+    public static IReadOnlyList<WorktreeRow> Ordered(IReadOnlyList<WorktreeRow> rows)
+    {
+        bool here = rows.Any(w => w.Here);
+        return [.. rows.OrderByDescending(w => here ? w.Here : w.Worktree.IsMain).ThenByDescending(w => w.Used)];
+    }
 }

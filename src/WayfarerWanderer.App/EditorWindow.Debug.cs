@@ -112,6 +112,7 @@ public sealed partial class EditorWindow
         }
         document.MarkSaved();
         source.OnSaved(saved.Written);
+        FollowSaved(source);
         NotifyDocumentSaved(source.Path, document.Snapshot.ToString());
         Task<Exception?>? landing = LandingOverride?.Invoke(source.Path) ?? FileText.Landed(source.Path);
         source.NewestLanding = landing;
@@ -181,6 +182,10 @@ public sealed partial class EditorWindow
 
     private string? TrySaveDocument(OpenDocument source)
     {
+        if (WhyNotSavedThere(source) is { } gone)
+        {
+            return gone;
+        }
         try
         {
             SaveDocument(source);

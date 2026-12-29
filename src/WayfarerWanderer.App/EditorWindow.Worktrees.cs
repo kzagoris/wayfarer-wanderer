@@ -43,7 +43,7 @@ public sealed partial class EditorWindow
         });
         Actions.Registry.Add(new IdeAction(AppActions.Worktrees, "Open Worktree…", "Git", _ => IdeErrors.Observe(ShowWorktreesAsync()))
         {
-            WhyNot = _ => Session is null ? Refusals.NoFolder : Vcs.WhyNotOpenWorktree,
+            WhyNot = _ => WhyNotOpenWorktree(),
             Words = ["Worktree", "Working tree"],
         });
     }
@@ -82,7 +82,11 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Open Worktree…: the repository's worktrees to choose from, each by what it has checked out with its folder's
+    /// <summary>Why Open Worktree… has nothing to offer: the open folder's reason, or, its folder gone, none but for one that
+    /// was in no working tree.</summary>
+    private string? WhyNotOpenWorktree() => LeftTree is not null ? null : Session is null ? Refusals.NoFolder : Vcs.WhyNotOpenWorktree;
+
+    /// <summary>Open Worktree…: the repository's worktrees, or those left of the one a folder now gone was in, to choose from, each by what it has checked out with its folder's
     /// name beside it, this window's first and marked so, then the last used first (opened in Wayfarer, else made), one
     /// another window shows marked so; another chosen opens through <see cref="OpenWorktree"/>, in a window of its own where
     /// asked (<see cref="WorktreesPopup.InNewWindow"/>), and its Delete removes the one chosen as Remove Worktree… does, the
@@ -90,7 +94,7 @@ public sealed partial class EditorWindow
     public async Task<WorktreesPopup?> ShowWorktreesAsync()
     {
         VcsController vcs = Vcs;
-        if (vcs.WhyNotOpenWorktree is { } refused)
+        if (WhyNotOpenWorktree() is { } refused)
         {
             StatusText = refused;
             return null;
@@ -98,13 +102,13 @@ public sealed partial class EditorWindow
         IReadOnlyList<WorktreeInfo> worktrees;
         using (Actions.Registry.Work.Begin(AppActions.Worktrees, "Reading the worktrees…"))
         {
-            worktrees = await vcs.WorktreesAsync();
+            worktrees = await (LeftTree is { } left ? Git.WorktreesAsync(left.CommonDir) : vcs.WorktreesAsync());
         }
         if (vcs != Vcs)
         {
             return null;
         }
-        WorktreesPopup popup = new("Open Worktree", Listed(worktrees), chosen =>
+        WorktreesPopup popup = new("Open Worktree", WorktreeRows(worktrees), chosen =>
             vcs == Vcs ? BeginRemovalAsync(chosen.Worktree) : Task.CompletedTask);
         // However it closes, why a worktree stayed was seen.
         popup.DetachedFromVisualTree += (_, _) => vcs.ForgetStayed(popup.Stayed);
@@ -116,15 +120,16 @@ public sealed partial class EditorWindow
             }
         });
         return popup;
+    }
 
-        IReadOnlyList<WorktreeRow> Listed(IReadOnlyList<WorktreeInfo> read)
-        {
-            // The recent folders as their file has them now: every other window, a process of its own, writes its openings there.
-            IReadOnlyDictionary<WorktreeInfo, DateTimeOffset> opened = WorktreeRow.LastOpened(read,
-                (RecentKept?.Peek() ?? new()).Folders.Select(recent => KeyValuePair.Create(recent.Key, recent.Value.Opened)));
-            return [.. read.Where(w => w.Gone is null && !w.Bare).Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, read), w, vcs.Shows(w),
-                Elsewhere: ShownElsewhere(PathNames.Canonical(w.Folder)), Used: opened.TryGetValue(w, out DateTimeOffset at) ? at : w.Made) { Removal = vcs.RemovalOf(w) })];
-        }
+    /// <summary>The worktrees git lists that are there to open, as Open Worktree… and the Welcome screen show them.</summary>
+    private IReadOnlyList<WorktreeRow> WorktreeRows(IReadOnlyList<WorktreeInfo> read)
+    {
+        // The recent folders as their file has them now: every other window, a process of its own, writes its openings there.
+        IReadOnlyDictionary<WorktreeInfo, DateTimeOffset> opened = WorktreeRow.LastOpened(read,
+            (RecentKept?.Peek() ?? new()).Folders.Select(recent => KeyValuePair.Create(recent.Key, recent.Value.Opened)));
+        return [.. read.Where(w => w.Gone is null && !w.Bare).Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, read), w, Vcs.Shows(w),
+            Elsewhere: ShownElsewhere(PathNames.Canonical(w.Folder)), Used: opened.TryGetValue(w, out DateTimeOffset at) ? at : w.Made) { Removal = Vcs.RemovalOf(w) })];
     }
 
     /// <summary>Whether another window is on the worktree in a folder (a canonical path), whatever folder of it that window
@@ -178,8 +183,10 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(BringWorktreeForwardAsync(folder));
             return;
         }
-        TrustAsRepository(folder, Vcs.Repository?.CommonDir);
-        string opened = SameInWorktree(Session?.Root, Vcs.Repository?.Root, folder);
+        // As this window shows or, its folder gone, showed the repository.
+        Git? tree = LeftTree ?? Vcs.Repository;
+        TrustAsRepository(folder, tree?.CommonDir);
+        string opened = SameInWorktree(LeftTree is null ? Session?.Root : goneFolder?.Folder, tree?.Root, folder);
         if (newWindow)
         {
             IdeErrors.Observe(StartApartAsync(opened));
@@ -259,7 +266,7 @@ public sealed partial class EditorWindow
 
         bool Refused()
         {
-            if (BranchesPanel.WhyNotRemove(worktree, vcs, WhyNotRemoveWorktree) is not { } refused)
+            if ((vcs.Repository is null ? vcs.NoRepository : BranchesPanel.WhyNotRemove(worktree, vcs, WhyNotRemoveWorktree)) is not { } refused)
             {
                 return false;
             }

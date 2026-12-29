@@ -82,7 +82,7 @@ public sealed partial class EditorWindow
     /// <summary>Git's actions and what the window does with what Git says, before the menus are made.</summary>
     private void AddVcs()
     {
-        treeQuiet = new Timer(_ => UiThread.Post(() =>
+        treeQuiet = new Timer(_ => AfterFolderLook(() =>
         {
             List<string>? paths;
             bool overflow;
@@ -110,7 +110,11 @@ public sealed partial class EditorWindow
         Vcs.AskGit = AskGitAsync;
         Vcs.Work = Actions.Registry.Work;
         Vcs.Message += (_, message) => StatusText = message;
-        Vcs.Changed += (_, _) => OnVcsChanged();
+        Vcs.Changed += (_, _) =>
+        {
+            OnVcsChanged();
+            FollowTree();
+        };
         Vcs.ConflictsFound += (_, _) => ShowConflicts();
         // A worktree made or removed: a recent folder in it is kept with its repository, or forgotten.
         Vcs.HistoryChanged += (_, _) => IdeErrors.Observe(LookAtRecentAsync());
@@ -122,6 +126,7 @@ public sealed partial class EditorWindow
         // The stashes a checkout left to unstash on the way back are kept with the folder, so a restart still unstashes them.
         Vcs.ReturningChanged += (_, change) => Session?.GitKept.Change(kept => kept with { Returning = change.Over(kept.Clamped().Returning) });
         AddVcsActions();
+        AddFolderGone();
         AddWorktrees();
         AddStashes();
         AddGetFromBranch();
@@ -391,6 +396,7 @@ public sealed partial class EditorWindow
     /// <summary>A file the window let go of: Git follows it no more and its idle-save restart is taken away.</summary>
     private void DocumentClosed(OpenDocument document)
     {
+        ForgetLeftBehind(document);
         if (idleRestarters.Remove(document, out EventHandler<DocumentChangedEventArgs>? restart))
         {
             document.Text.Changed -= restart;
@@ -431,7 +437,8 @@ public sealed partial class EditorWindow
     {
         TakeTyped();
         bool savedKotlin = false;
-        foreach ((string path, OpenDocument open) in documents.Where(d => d.Value.IsModified).ToList())
+        // One left behind by a folder gone is none a build or Git here would read; its banner says that it is not saved.
+        foreach ((string path, OpenDocument open) in documents.Where(d => d.Value.IsModified && !keptBehind.ContainsKey(d.Value)).ToList())
         {
             if (refuse?.Invoke(open) is { } refused)
             {

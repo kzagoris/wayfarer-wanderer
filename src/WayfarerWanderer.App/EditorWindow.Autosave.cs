@@ -161,7 +161,7 @@ public sealed partial class EditorWindow
     /// <paramref name="session"/> is the session the document belongs to, captured as the autosave began.</summary>
     private bool CanAutosave(OpenDocument document, ProjectSession? session)
     {
-        if (document.IsReadOnly || FileText.IsReadOnly(document.Path) || !File.Exists(document.Path))
+        if (keptBehind.ContainsKey(document) || document.IsReadOnly || FileText.IsReadOnly(document.Path) || !File.Exists(document.Path))
         {
             return false;
         }
