@@ -262,7 +262,7 @@ public sealed partial class EditorWindow
             }
         })
         {
-            WhyNot = c => InExplorer(c) ? RowOf(c) is { } row ? whyNot(row) : NoRow : WhyNotEditText(c),
+            WhyNot = c => InExplorer(c) ? RowOf(c) is { } row ? whyNot(row) : NoRow : WhyNotEditText(c, id),
             InEditor = true,
         });
 

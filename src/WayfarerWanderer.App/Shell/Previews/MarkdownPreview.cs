@@ -19,6 +19,9 @@ namespace WayfarerWanderer.App.Shell.Previews;
 public abstract class PagePreview : FilePreview
 {
     private readonly ScrollViewer scroll;
+    private readonly MarkdownPage links;
+    private List<(Markdown.Placed Placed, Control Control)> drawnPlaced = [];
+    private bool jumping;
 
     /// <summary>The source line the page was last scrolled to follow (the editor's top line), kept across redraws.</summary>
     private int? followedLine;
@@ -26,8 +29,15 @@ public abstract class PagePreview : FilePreview
     /// <summary>The page scrolled: the window follows it back to the editor, where it shows a Markdown file.</summary>
     public event EventHandler? Scrolled;
 
+    /// <summary>Raised as the preview sets a scroll: nothing inside a long block anchors it either.</summary>
+    internal event EventHandler? Jumping;
+
+    /// <summary>Whether parts in sight anchor the scroll now: not while a scroll the preview set is on its way.</summary>
+    internal bool Anchoring => !jumping;
+
     protected PagePreview()
     {
+        links = new MarkdownPage(link => Open(link, ScrollToHeading)) { LocalLinks = true, ImageFile = ImageFile, Load = LoadPicture };
         Page = new StackPanel { Classes = { StyleClasses.MdPage } };
         scroll = new ScrollViewer
         {
@@ -39,14 +49,19 @@ public abstract class PagePreview : FilePreview
         Child = scroll;
     }
 
+    /// <summary>The scroll offset of the preview.</summary>
+    public Vector Offset => scroll.Offset;
+
     /// <summary>The page's blocks, a control each.</summary>
     public StackPanel Page { get; }
 
     /// <summary>The page's blocks of words, as drawn, in order.</summary>
     public IEnumerable<MarkdownText> Blocks => Page.GetLogicalDescendants().OfType<MarkdownText>();
 
-    /// <summary>The page's words, a block a line.</summary>
-    public string Text => string.Join('\n', Blocks.Select(b => b.Shown));
+    /// <summary>The page's words, a block a line, a long block's whole.</summary>
+    public string Text => string.Join('\n', Page.GetLogicalDescendants()
+        .Select(b => b switch { MarkdownText words => words.Shown, LongMarkdownText words => words.Shown, _ => null })
+        .OfType<string>());
 
     /// <summary>The pictures the page draws.</summary>
     public IEnumerable<MarkdownPicture> Pictures => Page.GetLogicalDescendants().OfType<MarkdownPicture>();
@@ -56,40 +71,151 @@ public abstract class PagePreview : FilePreview
 
     /// <summary>The blocks with the source lines each was read from, for following the editor's scroll; null
     /// where the page's blocks carry none (an HTML page's).</summary>
-    private protected virtual IReadOnlyList<Markdown.Placed>? ReadPlaced(string text) => null;
+    private protected virtual IReadOnlyList<Markdown.Placed>? ReadPlaced(TextDocument document, TextSnapshot text) => null;
 
     /// <summary>What the page says above its blocks, null for nothing.</summary>
     private protected virtual Control? Head(string text) => null;
 
     protected override async Task DrawAsync(TextSnapshot text, string path, Func<bool> current)
     {
+        IReadOnlyList<Markdown.Placed>? placed = Document is { } doc ? await BackgroundWork.Run(() => ReadPlaced(doc, text)) : null;
+        if (placed is not null)
+        {
+            if (!current())
+            {
+                return;
+            }
+            ApplyPlaced(placed);
+            if (followedLine is not null)
+            {
+                RestoreScrollAfterLayout();
+            }
+            return;
+        }
         string written = await BackgroundWork.Run(text.ToString);
-        IReadOnlyList<Markdown.Placed>? placed = await BackgroundWork.Run(() => ReadPlaced(written));
-        IReadOnlyList<Markdown.Block> blocks = placed?.Select(p => p.Block).ToList() ?? await BackgroundWork.Run(() => Read(written));
+        IReadOnlyList<Markdown.Block> blocks = await BackgroundWork.Run(() => Read(written));
         if (!current())
         {
             return;
         }
-        MarkdownPage page = new(link => Open(link, ScrollToHeading)) { LocalLinks = true, ImageFile = ImageFile, Load = LoadPicture };
+        drawnPlaced.Clear();
         Page.Children.Clear();
-        int first = 0;
         if (Head(written) is { } head)
         {
             Page.Children.Add(head);
-            first = 1;
         }
-        Markdown.Render(blocks, Page, page);
-        if (placed is not null)
-        {
-            // Each top-level block kept with the source lines it was read from, for the scroll sync.
-            for (int i = 0; i < placed.Count && first + i < Page.Children.Count; i++)
-            {
-                ((Control)Page.Children[first + i]).Tag = placed[i].Line;
-            }
-        }
+        Markdown.Render(blocks, Page, links);
         if (followedLine is not null)
         {
             RestoreScrollAfterLayout();
+        }
+    }
+
+    /// <summary>Updates the page's top-level controls for <paramref name="placed"/>: unchanged blocks keep their control
+    /// in place, changed blocks retake theirs where they can (a long paragraph's parts, a list's items, a quote's blocks),
+    /// and the rest are drawn anew.</summary>
+    private void ApplyPlaced(IReadOnlyList<Markdown.Placed> placed)
+    {
+        Dictionary<string, Queue<(int Index, Control Control)>> byLines = new(StringComparer.Ordinal);
+        for (int i = 0; i < drawnPlaced.Count; i++)
+        {
+            string source = drawnPlaced[i].Placed.Source;
+            if (!byLines.TryGetValue(source, out Queue<(int Index, Control Control)>? same))
+            {
+                byLines[source] = same = [];
+            }
+            same.Enqueue((i, drawnPlaced[i].Control));
+        }
+        (int Index, Control Control)?[] kept = new (int, Control)?[placed.Count];
+        bool[] taken = new bool[drawnPlaced.Count];
+        for (int i = 0; i < placed.Count; i++)
+        {
+            if (byLines.TryGetValue(placed[i].Source, out Queue<(int Index, Control Control)>? same) && same.TryDequeue(out (int Index, Control Control) at))
+            {
+                kept[i] = at;
+                taken[at.Index] = true;
+            }
+        }
+        List<(Markdown.Placed Placed, Control Control)> next = new(placed.Count);
+        int before = -1;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            Control control;
+            if (kept[i] is { } same)
+            {
+                before = same.Index;
+                control = same.Control;
+            }
+            else if (before + 1 < drawnPlaced.Count && !taken[before + 1]
+                && drawnPlaced[before + 1].Placed.Block.GetType() == placed[i].Block.GetType()
+                && Markdown.Retake(drawnPlaced[before + 1].Control, drawnPlaced[before + 1].Placed.Block, placed[i].Block, links))
+            {
+                before++;
+                taken[before] = true;
+                control = drawnPlaced[before].Control;
+            }
+            else
+            {
+                if (before + 1 < drawnPlaced.Count && !taken[before + 1]
+                    && drawnPlaced[before + 1].Placed.Block.GetType() == placed[i].Block.GetType())
+                {
+                    before++;
+                    taken[before] = true;
+                }
+                control = Markdown.Control(placed[i].Block, links);
+            }
+            control.Tag = placed[i].Line;
+            next.Add((placed[i], control));
+        }
+        drawnPlaced = next;
+        SyncChildren(next);
+    }
+
+    /// <summary>Brings <see cref="Page"/>'s children into <paramref name="next"/>'s order without detaching controls that
+    /// stay in place.</summary>
+    private void SyncChildren(IReadOnlyList<(Markdown.Placed Placed, Control Control)> next)
+    {
+        if (Page.Children.Count == next.Count)
+        {
+            bool identical = true;
+            for (int i = 0; i < next.Count; i++)
+            {
+                if (!ReferenceEquals(Page.Children[i], next[i].Control))
+                {
+                    identical = false;
+                    break;
+                }
+            }
+            if (identical)
+            {
+                return;
+            }
+        }
+        HashSet<Control> keeping = new(ReferenceEqualityComparer.Instance);
+        foreach ((_, Control control) in next)
+        {
+            keeping.Add(control);
+        }
+        for (int i = Page.Children.Count - 1; i >= 0; i--)
+        {
+            if (!keeping.Contains(Page.Children[i]))
+            {
+                Page.Children.RemoveAt(i);
+            }
+        }
+        for (int i = 0; i < next.Count; i++)
+        {
+            Control want = next[i].Control;
+            if (i < Page.Children.Count && ReferenceEquals(Page.Children[i], want))
+            {
+                continue;
+            }
+            int existing = Page.Children.IndexOf(want);
+            if (existing >= 0)
+            {
+                Page.Children.RemoveAt(existing);
+            }
+            Page.Children.Insert(i, want);
         }
     }
 
@@ -136,7 +262,21 @@ public abstract class PagePreview : FilePreview
         chosen ??= Page.Children.OfType<Control>().FirstOrDefault(c => c.Tag is int);
         if (chosen?.TranslatePoint(new Point(0, 0), Page) is { } at)
         {
-            scroll.Offset = new Vector(scroll.Offset.X, Math.Max(0, at.Y + Page.Margin.Top - 8));
+            JumpTo(Math.Max(0, at.Y + Page.Margin.Top - 8));
+        }
+    }
+
+    private void JumpTo(double y)
+    {
+        jumping = true;
+        try
+        {
+            Jumping?.Invoke(this, EventArgs.Empty);
+            scroll.Offset = new Vector(scroll.Offset.X, y);
+        }
+        finally
+        {
+            jumping = false;
         }
     }
 
@@ -167,7 +307,11 @@ public abstract class PagePreview : FilePreview
         return top;
     }
 
-    protected override void Clear() => Page.Children.Clear();
+    protected override void Clear()
+    {
+        drawnPlaced.Clear();
+        Page.Children.Clear();
+    }
 
     /// <summary>Scrolls to the heading a <c>#heading</c> link names, as GitHub names its anchor.</summary>
     public void ScrollToHeading(string anchor)
@@ -180,7 +324,7 @@ public abstract class PagePreview : FilePreview
             {
                 if (block.TranslatePoint(new Point(0, 0), Page) is { } at)
                 {
-                    scroll.Offset = new Vector(scroll.Offset.X, Math.Max(0, at.Y + Page.Margin.Top - 8));
+                    JumpTo(Math.Max(0, at.Y + Page.Margin.Top - 8));
                 }
                 return;
             }
@@ -193,5 +337,5 @@ public sealed class MarkdownPreview : PagePreview
 {
     private protected override IReadOnlyList<Markdown.Block> Read(string text) => Markdown.Parse(text);
 
-    private protected override IReadOnlyList<Markdown.Placed> ReadPlaced(string text) => Markdown.ParsePlaced(text);
+    private protected override IReadOnlyList<Markdown.Placed> ReadPlaced(TextDocument document, TextSnapshot text) => Markdown.ReadOf(document, text).Placed;
 }

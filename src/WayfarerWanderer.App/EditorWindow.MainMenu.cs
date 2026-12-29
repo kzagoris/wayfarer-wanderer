@@ -96,7 +96,7 @@ public sealed partial class EditorWindow
                     ? InExplorer(context) ? WhyNotUndoInExplorer(context, again)
                         : context.Focused is not (TextBox or CodeEditor or Passenger.Terminal.TerminalView) && ShownFile?.DatabaseTable is { } table ? table.WhyNotStep(again)
                         : WhyNotEditText(context) ?? NothingToStep(again, context)
-                    : WhyNotEditText(context)
+                    : WhyNotEditText(context, id)
                         ?? (FxmlDesignShown && context.Focused is not TextBox ? "Design has no text to select here" : null),
                 InEditor = true,
             });
@@ -193,6 +193,18 @@ public sealed partial class EditorWindow
             inBox(box);
             return;
         }
+        if (context.Focused is SelectableWords words && id is EditorKeys.Copy or EditorKeys.SelectAll)
+        {
+            if (id == EditorKeys.Copy)
+            {
+                words.Copy();
+            }
+            else
+            {
+                words.SelectWhole();
+            }
+            return;
+        }
         if (FxmlDesignShown || FormDesignShown)
         {
             // The designer edits the hidden editor's text: undo and redo reach it there, the keys staying with the designer.
@@ -206,8 +218,12 @@ public sealed partial class EditorWindow
         Editor.TryExecute(id);
     }
 
-    private string? WhyNotEditText(ActionContext context) =>
+    private string? WhyNotEditText(ActionContext context, string? id = null) =>
         context.Focused is TextBox ? null
+        : context.Focused is SelectableWords words && id is EditorKeys.Copy or EditorKeys.SelectAll
+            ? id == EditorKeys.Copy && words.SelectionStart == words.SelectionEnd
+                && words is not Shell.Previews.MarkdownLines { Parent: Shell.Previews.LongMarkdownText { HasSelection: true } }
+                ? "Nothing is selected" : null
         : context.Focused is Passenger.Terminal.TerminalView ? "The terminal has the keys"
         : context.Focused is CodeEditor other && other != Editor ? (other.IsReadOnly ? other.ReadOnlyWhy?.Shown ?? "The text is read-only" : null)
         : Editor.IsVisible || FxmlDesignShown || FormDesignShown ? null
