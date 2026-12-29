@@ -277,6 +277,10 @@ public sealed class VcsController : IDisposable
     /// history was last read: a worktree made, removed or checked out anew moves no ref, yet the branches and the log list it.</summary>
     private (UInt128 Refs, string? Head, string Worktrees)? knownHistory;
 
+    /// <summary>The repository, and what says its state moved as it was when the last read of the history began
+    /// (<see cref="Git.StateHeld"/>): what is heard of it later says nothing new while it is the same, whoever moved it.</summary>
+    private (Git Repository, UInt128 State)? historyState;
+
     /// <summary>Whether Git's own state moving is heard, by the folder watcher where Git's folder is the open folder's .git
     /// and by <see cref="gitWatchers"/> where it is elsewhere, so files changed alone leave the history unread.</summary>
     private bool historyHeard;
@@ -386,6 +390,8 @@ public sealed class VcsController : IDisposable
     /// <summary>What a lookup found becomes the window's working tree, read from the start.</summary>
     private void Take(string folder, GitLookup found)
     {
+        historyState = null;
+        removals.Clear();
         git = found.Tree;
         if (git is not null)
         {
@@ -417,11 +423,11 @@ public sealed class VcsController : IDisposable
         foreach (string state in new[] { repository.GitDir, repository.CommonDir }.Distinct(PathNames.Comparer).Where(d => !PathNames.Same(d, own)))
         {
             GitWatcher watcher = new(state);
-            watcher.Moved += (_, _) =>
+            watcher.Moved += (_, lost) =>
             {
                 if (git == repository)
                 {
-                    IdeErrors.Observe(FolderChangedAsync(gitMoved: true));
+                    IdeErrors.Observe(FolderChangedAsync(gitMoved: true, lost: lost));
                 }
             };
             gitWatchers.Add(watcher);
@@ -445,6 +451,8 @@ public sealed class VcsController : IDisposable
         opened++;
         lookupStop?.Cancel();
         Unwatch();
+        historyState = null;
+        removals.Clear();
         git = null;
         Refused = null;
         GitMissing = false;
@@ -555,14 +563,40 @@ public sealed class VcsController : IDisposable
         return ReadAsync();
     }
 
-    /// <summary>Another program changed the folder's files (<paramref name="paths"/>, where known), or Git's own state with
-    /// <paramref name="gitMoved"/>: the status read again, paced while changes keep coming (<see cref="ReadPause"/>), and
-    /// the history too where Git's state moved or the folder watcher cannot hear it move; where Git's state moved, the
-    /// working tree is looked for again first, as a repository made, removed or replaced moves it. A change of what git
-    /// ignores alone asks nothing.</summary>
-    public Task FolderChangedAsync(bool gitMoved, IReadOnlyCollection<string>? paths = null)
+    /// <summary>The folder's files heard to change (<paramref name="paths"/>, where known), or Git's own state with
+    /// <paramref name="gitMoved"/>: what they ask is read again (<see cref="ChangedAsync"/>). Git's state heard to move that
+    /// is as last read asks nothing, as a commit of Wayfarer's own told of late on a busy machine, unless changes were
+    /// <paramref name="lost"/>, when anything may have moved.</summary>
+    public Task FolderChangedAsync(bool gitMoved, IReadOnlyCollection<string>? paths = null, bool lost = false)
     {
         UiThread.Check();
+        return gitMoved && !lost && git is { } moved && historyState is { } read && read.Repository == moved
+            ? HeardMovedAsync(moved, paths)
+            : ChangedAsync(gitMoved, paths);
+    }
+
+    /// <summary>Git's state heard to move: the change is what it is without it where the state is as last read.</summary>
+    private async Task HeardMovedAsync(Git repository, IReadOnlyCollection<string>? paths)
+    {
+        string from = lookIn ?? repository.Root;
+        UInt128 state = await BackgroundWork.Run(() => repository.StateHeld(from));
+        if (git != repository)
+        {
+            // Another folder was opened meanwhile: this is the last one's.
+            return;
+        }
+        bool read = historyState is { } last && last.Repository == repository && last.State == state;
+        if (!read || paths is { Count: > 0 })
+        {
+            await ChangedAsync(gitMoved: !read, paths);
+        }
+    }
+
+    /// <summary>The status read again, paced while changes keep coming (<see cref="ReadPause"/>), and the history too where
+    /// Git's state moved or the folder watcher cannot hear it move; where it moved, the working tree is looked for again
+    /// first, as a repository made, removed or replaced moves it. A change of what git ignores alone asks nothing.</summary>
+    private Task ChangedAsync(bool gitMoved, IReadOnlyCollection<string>? paths)
+    {
         if (!gitMoved && paths is { Count: > 0 } && git is { } repository && paths.All(path => Ignores(repository, path)))
         {
             return Task.CompletedTask;
@@ -713,9 +747,17 @@ public sealed class VcsController : IDisposable
         (int Ahead, int Behind)? divergence = null;
         string? failure = null;
         long begun = 0;
+        (UInt128 Written, UInt128 Held)? before = null;
+        if (history) historyState = null;
         try
         {
             await indexed;
+            if (history)
+            {
+                // Before git is asked, so what moves meanwhile is heard as new.
+                string from = lookIn ?? repository.Root;
+                before = await BackgroundWork.Run(() => (repository.StateWritten(), repository.StateHeld(from)));
+            }
             begun = ++readsBegun;
             status = await repository.StatusAsync();
             submodules = await repository.SubmodulesAsync();
@@ -724,10 +766,15 @@ public sealed class VcsController : IDisposable
             refs = history ? await repository.RefsAsync() : null;
             worktrees = history ? repository.LinkedWorktreesStamp : null;
             divergence = await DivergenceAsync(repository, status, refs ?? knownHistory?.Refs);
+            if (before is { } start && await BackgroundWork.Run(repository.StateWritten) != start.Written)
+            {
+                before = null;
+            }
         }
         catch (InvalidOperationException failed)
         {
             failure = failed.Message;
+            historyState = null;
         }
         if (readHeld is { } held)
         {
@@ -752,6 +799,10 @@ public sealed class VcsController : IDisposable
         }
         if (status is not null)
         {
+            if (failure is null && before is { } stable)
+            {
+                historyState = (repository, stable.Held);
+            }
             Branch = status.Branch;
             Upstream = status.Upstream;
             Divergence = divergence;
@@ -1906,8 +1957,22 @@ public sealed class VcsController : IDisposable
             $"Rebased {branch} as planned, making {Plural.Of(made, "commit")} of the {plan.Commits.Count}", "Git rebase", "Rebase stopped due to conflicts");
     }
 
-    /// <summary>The repository's working trees, the main one first; none outside a working tree.</summary>
-    public async Task<IReadOnlyList<WorktreeInfo>> WorktreesAsync() => git is { } repository ? await repository.WorktreesAsync() : [];
+    /// <summary>The repository's working trees, the main one first; none outside a working tree. Where they are not those the
+    /// branches and the log list, these follow at once, not as the system tells of the change.</summary>
+    public async Task<IReadOnlyList<WorktreeInfo>> WorktreesAsync()
+    {
+        if (git is not { } repository)
+        {
+            return [];
+        }
+        IReadOnlyList<WorktreeInfo> read = await repository.WorktreesAsync();
+        string stamp = await BackgroundWork.Run(() => repository.LinkedWorktreesStamp);
+        if (git == repository && knownHistory is { } known && known.Worktrees != stamp)
+        {
+            IdeErrors.Observe(RefreshAsync());
+        }
+        return read;
+    }
 
     /// <summary>Whether a working tree is the one the window shows.</summary>
     public bool Shows(WorktreeInfo worktree) => git is { } repository && PathNames.Same(PathNames.Canonical(worktree.Folder), repository.Root);
@@ -1957,22 +2022,80 @@ public sealed class VcsController : IDisposable
     public async Task<int?> WorktreeChangesAsync(WorktreeInfo worktree) =>
         git is { } repository && worktree.Gone is null ? await repository.WorktreeChangesAsync(worktree.Folder) : null;
 
-    /// <summary>A working tree removed, held as Open Worktree…'s work from the person's yes to its end (a second ask told
-    /// so): its folder moved to the Trash off the window's thread, as a large one takes a while (the Recycle Bin reads every
-    /// file), its changes no commit holds with it (none where the folder is gone already), then forgotten by git; told where
-    /// the folder went. Its branch and commits stay.</summary>
+    /// <summary>The removals of working trees under way, and those that left one there, by its folder.</summary>
+    private readonly Dictionary<string, WorktreeRemoval> removals = new(PathNames.Comparer);
+
+    /// <summary>A working tree's removal, under way or, until it was seen (<see cref="ForgetStayed"/>), why the last left it
+    /// there; null with none.</summary>
+    public WorktreeRemoval? RemovalOf(WorktreeInfo worktree) => removals.GetValueOrDefault(PathNames.Canonical(worktree.Folder));
+
+    /// <summary>Raised as a working tree's removal begins, once it is gone from the working trees git lists, as it stays, and as
+    /// that is forgotten.</summary>
+    public event EventHandler? RemovalsChanged;
+
+    /// <summary>Why the last removal left these working trees there was seen: said no more.</summary>
+    public void ForgetStayed(IEnumerable<WorktreeInfo> seen)
+    {
+        UiThread.Check();
+        int forgotten = 0;
+        foreach (WorktreeInfo worktree in seen.Where(w => RemovalOf(w) is { Stayed: not null }).ToList())
+        {
+            removals.Remove(PathNames.Canonical(worktree.Folder));
+            forgotten++;
+        }
+        if (forgotten > 0)
+        {
+            RemovalsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>A working tree removed (<see cref="TrashWorktreeAsync"/>), its row wherever it is listed saying so until it
+    /// has gone, or why it stayed; one going already is refused, another beside it is not.</summary>
     public async Task<VcsOutcome> RemoveWorktreeAsync(WorktreeInfo worktree)
     {
         UiThread.Check();
+        string folder = PathNames.Canonical(worktree.Folder);
+        // A work of its own, so Open Worktree… opens meanwhile.
+        if (!Begin($"{AppActions.Worktrees} {folder}", $"Removing the worktree {worktree.Name}…", out Working? removal, stoppable: false))
+        {
+            return Report(false, UnderWay($"{AppActions.Worktrees} {folder}"));
+        }
+        using Working? heldRemoval = removal;
+        VcsOutcome? came = null;
+        // The next one asked for: what is said of the last is over.
+        foreach (string stayed in removals.Where(each => !each.Value.IsUnderWay).Select(each => each.Key).ToList())
+        {
+            removals.Remove(stayed);
+        }
+        removals[folder] = new WorktreeRemoval();
+        RemovalsChanged?.Invoke(this, EventArgs.Empty);
+        try
+        {
+            return came = await TrashWorktreeAsync(worktree);
+        }
+        finally
+        {
+            if (came is { Succeeded: false, Message: { } stayed })
+            {
+                removals[folder] = new WorktreeRemoval(stayed);
+            }
+            else
+            {
+                removals.Remove(folder);
+            }
+            RemovalsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>A working tree's folder gone: its folder moved to the Trash off the window's thread, as a large one takes a
+    /// while (the Recycle Bin reads every file), its changes no commit holds with it (none where the folder is gone already),
+    /// then forgotten by git; told where the folder went. Its branch and commits stay.</summary>
+    private async Task<VcsOutcome> TrashWorktreeAsync(WorktreeInfo worktree)
+    {
         if (git is not { } repository)
         {
             return Report(false, NoRepository);
         }
-        if (!Begin(AppActions.Worktrees, $"Removing the worktree {worktree.Name}…", out Working? removal, stoppable: false))
-        {
-            return Report(false, UnderWay(AppActions.Worktrees));
-        }
-        using Working? heldRemoval = removal;
         // Read again as it is now: locked, made the main one, or shown here since the person was asked, it stays.
         IReadOnlyList<WorktreeInfo> now = await repository.WorktreesAsync();
         if (now.FirstOrDefault(w => PathNames.Same(PathNames.Canonical(w.Folder), PathNames.Canonical(worktree.Folder))) is not { } current)

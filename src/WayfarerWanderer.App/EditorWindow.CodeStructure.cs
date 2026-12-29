@@ -343,7 +343,7 @@ public sealed partial class EditorWindow
             return;
         }
         string reference = CodeStructure.QualifiedName(ShownText, Editor.Selections.Primary.Caret, Semicolons, KotlinFile)
-            ?? $"{path}:{Editor.CaretPosition.Line + 1}";
+            ?? LinePlaces.WithLine(LinePlaces.OfFile(path, Session?.Root), Editor.Document.Snapshot, Editor.Selections.Primary.Caret);
         if (await ClipboardText.CopyAsync(this, reference))
         {
             StatusText = $"Copied {reference}";

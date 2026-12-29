@@ -5,7 +5,10 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Passenger.Core;
+using Passenger.Editor;
+using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Settings;
 using EditorKeys = Passenger.Editor.EditorActions;
@@ -58,21 +61,64 @@ public sealed partial class EditorWindow
         AddFind();
 
         // Undo and Redo take the Explorer's last step back (a Delete, an Add Existing Item), or do it again, where its rows
-        // have the keys, a file open or not.
+        // have the keys, a file open or not; a database table tab's pending edits; or a focused editor's/text box's/command's.
         void AddEdit(string id, string title, Action<TextBox> inBox, bool? redo = null) =>
             Actions.Registry.Add(new IdeAction(id, title, "Edit", context =>
             {
-                if (redo is not { } again || (!UndoInExplorer(context, again)
-                    && !(context.Focused is Passenger.Editor.CodeEditor && UndoThere(again))))
+                if (redo is { } again)
                 {
-                    EditText(context, id, inBox);
+                    if (UndoInExplorer(context, again))
+                    {
+                        return;
+                    }
+                    if (context.Focused is not (TextBox or CodeEditor or Passenger.Terminal.TerminalView) && ShownFile?.DatabaseTable is { } table)
+                    {
+                        table.Step(again);
+                        return;
+                    }
+                    if (context.Focused is CodeEditor focused && focused != Editor)
+                    {
+                        if (focused.Document != ShownDocument?.Text || !UndoThere(again))
+                        {
+                            focused.TryExecute(id);
+                        }
+                        return;
+                    }
+                    if (context.Focused is not TextBox && UndoThere(again))
+                    {
+                        return;
+                    }
                 }
+                EditText(context, id, inBox);
             })
             {
-                WhyNot = context => redo is { } again && InExplorer(context) ? WhyNotUndoInExplorer(context, again) : WhyNotEditText(context)
-                    ?? (redo is null && FxmlDesignShown && context.Focused is not TextBox ? "Design has no text to select here" : null),
+                WhyNot = context => redo is { } again
+                    ? InExplorer(context) ? WhyNotUndoInExplorer(context, again)
+                        : context.Focused is not (TextBox or CodeEditor or Passenger.Terminal.TerminalView) && ShownFile?.DatabaseTable is { } table ? table.WhyNotStep(again)
+                        : WhyNotEditText(context) ?? NothingToStep(again, context)
+                    : WhyNotEditText(context)
+                        ?? (FxmlDesignShown && context.Focused is not TextBox ? "Design has no text to select here" : null),
                 InEditor = true,
             });
+    }
+
+    /// <summary>Why Undo (Redo, given true) greys with nothing to take back where it goes: the text box with the keys, another
+    /// editor with them (a diff's side the window's commands too), else those commands and the file shown, where one is. Null
+    /// where there is any, one being made or one that can't be taken back now included, which it says itself; and in a
+    /// form's design, whose Undo is its own.</summary>
+    private string? NothingToStep(bool redo, ActionContext context)
+    {
+        bool commands = Commands.IsMaking || Commands.HasPending(redo);
+        bool any = context.Focused switch
+        {
+            TextBox box => redo ? box.CanRedo : box.CanUndo,
+            CodeEditor other when other != Editor => Has(other.Document)
+                || (commands && other.Document == ShownDocument?.Text),
+            _ => commands || Has(Editor.Document),
+        };
+        return any ? null : redo ? Refusals.NothingToRedo : Refusals.NothingToUndo;
+
+        bool Has(TextDocument? text) => text is not null && (redo ? text.CanRedo : text.CanUndo);
     }
 
     /// <summary>Code › Folding: the editor's folding actions, by level and recursively too, run on the editor shown, which
@@ -147,7 +193,7 @@ public sealed partial class EditorWindow
             inBox(box);
             return;
         }
-        if (FxmlDesignShown)
+        if (FxmlDesignShown || FormDesignShown)
         {
             // The designer edits the hidden editor's text: undo and redo reach it there, the keys staying with the designer.
             if (id is EditorKeys.Undo or EditorKeys.Redo)
@@ -163,7 +209,8 @@ public sealed partial class EditorWindow
     private string? WhyNotEditText(ActionContext context) =>
         context.Focused is TextBox ? null
         : context.Focused is Passenger.Terminal.TerminalView ? "The terminal has the keys"
-        : Editor.IsVisible ? null
+        : context.Focused is CodeEditor other && other != Editor ? (other.IsReadOnly ? other.ReadOnlyWhy?.Shown ?? "The text is read-only" : null)
+        : Editor.IsVisible || FxmlDesignShown || FormDesignShown ? null
         : "No file is open";
 
     /// <summary>File, Exit: every Wayfarer window closes, each ending its folder's session as its own close does, asking

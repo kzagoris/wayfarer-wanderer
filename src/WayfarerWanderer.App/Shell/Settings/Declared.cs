@@ -222,8 +222,9 @@ public static class Declared
 
     public static readonly ToggleSetting Ligatures = new(s => s.Ligatures, (s, v) => s with { Ligatures = v }, new(D.EditorPage, "Enable ligatures", "font arrows"));
 
-    public static readonly ToggleSetting ShowLineNumbers = new(s => s.ShowLineNumbers, (s, v) => s with { ShowLineNumbers = v },
-        new(D.EditorPage, "Show line numbers", "gutter appearance"));
+    public static readonly ChoiceSetting<Passenger.Editor.LineNumbering> LineNumbers = new(s => s.LineNumbers, (s, v) => s with { LineNumbers = v },
+        [(Passenger.Editor.LineNumbering.Off, "Off"), (Passenger.Editor.LineNumbering.On, "On"), (Passenger.Editor.LineNumbering.Relative, "Relative")],
+        new(D.EditorPage, "Line numbers", "gutter appearance relative"));
 
     public static readonly ToggleSetting RainbowBraces = new(s => s.RainbowBraces, (s, v) => s with { RainbowBraces = v },
         new(D.EditorPage, "Rainbow braces", "brackets parentheses colour color nesting"));

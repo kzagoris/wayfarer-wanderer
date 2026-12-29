@@ -33,6 +33,12 @@ public sealed class CommandHistory
     /// is refused rather than interleaving its moves and writes with the first's.</summary>
     private bool putting;
 
+    /// <summary>Whether a multi-file command is being recorded or put back right now.</summary>
+    public bool IsMaking => making is not null || putting;
+
+    /// <summary>Whether any recorded multi-file command stands to be taken back (or done again with <paramref name="redo"/>).</summary>
+    public bool HasPending(bool redo) => (redo ? undone : done).Count > 0;
+
     /// <summary>Follows what a command changes from now until the recording is disposed: the open files it is told to
     /// watch (<see cref="Recording.Watch"/>), the closed files it writes (<see cref="Recording.WroteClosed"/>) and the
     /// files it moves (<see cref="Recording.Move"/>, or <see cref="NoteMove"/> where the move is made inside one).

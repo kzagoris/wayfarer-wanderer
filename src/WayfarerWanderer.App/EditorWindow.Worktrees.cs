@@ -104,8 +104,10 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        WorktreesPopup popup = new("Open Worktree", Listed(worktrees), async chosen =>
-            vcs == Vcs && await RemoveWorktreeAsync(chosen.Worktree) ? Listed(await vcs.WorktreesAsync()) : null);
+        WorktreesPopup popup = new("Open Worktree", Listed(worktrees), chosen =>
+            vcs == Vcs ? BeginRemovalAsync(chosen.Worktree) : Task.CompletedTask);
+        // However it closes, why a worktree stayed was seen.
+        popup.DetachedFromVisualTree += (_, _) => vcs.ForgetStayed(popup.Stayed);
         ShowSearch(popup, popup, chosen =>
         {
             if (chosen is { Here: false })
@@ -121,7 +123,7 @@ public sealed partial class EditorWindow
             IReadOnlyDictionary<WorktreeInfo, DateTimeOffset> opened = WorktreeRow.LastOpened(read,
                 (RecentKept?.Peek() ?? new()).Folders.Select(recent => KeyValuePair.Create(recent.Key, recent.Value.Opened)));
             return [.. read.Where(w => w.Gone is null && !w.Bare).Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, read), w, vcs.Shows(w),
-                Elsewhere: ShownElsewhere(PathNames.Canonical(w.Folder)), Used: opened.TryGetValue(w, out DateTimeOffset at) ? at : w.Made))];
+                Elsewhere: ShownElsewhere(PathNames.Canonical(w.Folder)), Used: opened.TryGetValue(w, out DateTimeOffset at) ? at : w.Made) { Removal = vcs.RemovalOf(w) })];
         }
     }
 
@@ -197,16 +199,30 @@ public sealed partial class EditorWindow
         return same is not null && Directory.Exists(same) ? same : worktree;
     }
 
-    /// <summary>Remove Worktree… in the branches panel, and Delete in Open Worktree…: refused, said, by the one rule
-    /// (<see cref="BranchesPanel.WhyNotRemove"/>) or while another removal is under way, before the question and once it is
-    /// answered; else, the person agreeing, told what goes to the Trash with its folder (its changes no commit holds, the
-    /// files git ignores there), the folder moved there and the worktree forgotten by git. Whether it went.</summary>
+    /// <summary>Remove Worktree… (<see cref="BeginRemovalAsync"/>) to its end: whether it was agreed to.</summary>
     public async Task<bool> RemoveWorktreeAsync(WorktreeInfo worktree)
+    {
+        if (await BeginRemovalAsync(worktree) is not { } removal)
+        {
+            return false;
+        }
+        await removal.Ended;
+        return true;
+    }
+
+    /// <summary>A removal the person agreed to, done once the worktree has gone or stayed.</summary>
+    private sealed record WorktreeRemovalRun(Task Ended);
+
+    /// <summary>Remove Worktree… in the branches panel, and Delete in Open Worktree…: refused, said, by the one rule
+    /// (<see cref="BranchesPanel.WhyNotRemove"/>), before the question and once it is answered; else, the person agreeing,
+    /// told what goes to the Trash with its folder (its changes no commit holds, the files git ignores there), its removal
+    /// begun (<see cref="VcsController.RemoveWorktreeAsync"/>). That, or null where they did not agree.</summary>
+    private async Task<WorktreeRemovalRun?> BeginRemovalAsync(WorktreeInfo worktree)
     {
         VcsController vcs = Vcs;
         if (Refused())
         {
-            return false;
+            return null;
         }
         int? changes = await vcs.WorktreeChangesAsync(worktree);
         int orphaned = await vcs.OrphanedByAsync(worktree);
@@ -235,14 +251,15 @@ public sealed partial class EditorWindow
         // Asked again once answered: a window may have opened the worktree while the question stood.
         if (!agreed || vcs != Vcs || Refused())
         {
-            return false;
+            return null;
         }
-        await vcs.RemoveWorktreeAsync(worktree);
-        return true;
+        Task<VcsOutcome> ended = vcs.RemoveWorktreeAsync(worktree);
+        IdeErrors.Observe(ended);
+        return new WorktreeRemovalRun(ended);
 
         bool Refused()
         {
-            if ((Actions.Registry.Work.Of(AppActions.Worktrees) is { } under ? ActionWork.Busy(under) : BranchesPanel.WhyNotRemove(worktree, vcs, WhyNotRemoveWorktree)) is not { } refused)
+            if (BranchesPanel.WhyNotRemove(worktree, vcs, WhyNotRemoveWorktree) is not { } refused)
             {
                 return false;
             }

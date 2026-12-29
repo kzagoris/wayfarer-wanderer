@@ -85,14 +85,16 @@ public sealed partial class EditorWindow
         treeQuiet = new Timer(_ => UiThread.Post(() =>
         {
             List<string>? paths;
+            bool overflow;
             lock (treePaths)
             {
                 // Changes lost to an overflow: what was kept is not what changed, so Git reads the whole tree.
-                paths = treeOverflow ? null : [.. treePaths];
+                overflow = treeOverflow;
+                paths = overflow ? null : [.. treePaths];
                 treePaths.Clear();
                 treeOverflow = false;
             }
-            IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: false, paths));
+            IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: overflow, paths, lost: overflow));
             DatabaseFilesChanged(paths);
             if (languageClients.GetValueOrDefault("java") is { HasExited: false } java)
             {
@@ -110,6 +112,11 @@ public sealed partial class EditorWindow
         Vcs.Message += (_, message) => StatusText = message;
         Vcs.Changed += (_, _) => OnVcsChanged();
         Vcs.ConflictsFound += (_, _) => ShowConflicts();
+        Vcs.RemovalsChanged += (_, _) =>
+        {
+            gitView?.Log.Branches?.FollowRemovals();
+            (SearchShown as WorktreesPopup)?.Follow(Vcs.RemovalOf);
+        };
         // The stashes a checkout left to unstash on the way back are kept with the folder, so a restart still unstashes them.
         Vcs.ReturningChanged += (_, change) => Session?.GitKept.Change(kept => kept with { Returning = change.Over(kept.Clamped().Returning) });
         AddVcsActions();
@@ -287,7 +294,7 @@ public sealed partial class EditorWindow
         if (Vcs.Repository is { } repository && PathNames.Same(repository.GitDir, Path.Join(root, ".git")))
         {
             ownGit = new GitWatcher(repository.GitDir);
-            ownGit.Moved += (_, _) => IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: true));
+            ownGit.Moved += (_, lost) => IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: true, lost: lost));
         }
         try
         {

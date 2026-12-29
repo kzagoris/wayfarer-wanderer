@@ -100,9 +100,16 @@ public sealed partial class EditorWindow
     // Diffs.
 
     /// <summary>How the window's diffs and merges are made: Highlighting Differences as Settings has it, kept when a diff
-    /// changes it, each pane taking the editor's settings for code, and Soft-Wrap as Settings starts one.</summary>
+    /// changes it, each pane taking the editor's settings for code, Soft-Wrap as Settings starts one, and a diff's sides
+    /// their menu.</summary>
     private DiffPanes Diffs => diffs ??= new(() => SettingsKept.Effective.DiffHighlighting,
-        way => SettingsKept.Update(now => now with { DiffHighlighting = way }), TakeLookOfCode, () => SettingsKept.Value.DiffSoftWrap);
+        way => SettingsKept.Update(now => now with { DiffHighlighting = way }), TakeLookOfCode, () => SettingsKept.Value.DiffSoftWrap, ShowDiffSideMenu);
+
+    /// <summary>A file on disk as Copy Path with Line names its lines.</summary>
+    private string FilePlace(string path) => LinePlaces.OfFile(path, Session?.Root);
+
+    /// <summary>A version of a file as Copy Path with Line names its lines, as git writes it; none outside a repository.</summary>
+    private string? VersionPlace(string revision, string path) => Vcs.Repository is { } repository ? LinePlaces.OfVersion(revision, repository.Relative(path)) : null;
 
     /// <summary>Show Diff: the last commit's text beside the file's, the right side the file's own text, open in a tab or not
     /// (<see cref="WorkingFile"/>), so an edit or a change put back there is the file's. A binary file has no lines to compare: the status line says how
@@ -137,7 +144,8 @@ public sealed partial class EditorWindow
         // Line breaks git converts as it stores the file are no difference (core.autocrlf, a text or eol attribute).
         diff = diff.StoringBreaksAlike(await breaksAlike);
         string[] besides = [.. new[] { await encoding, mode?.Said.Shown }.OfType<string>()];
-        return ShowLocalDiff(path, open, mine, diff, "HEAD", note: besides.Length == 0 ? null : string.Join("; ", besides), noFile: noFile);
+        return ShowLocalDiff(path, open, mine, diff, "HEAD", note: besides.Length == 0 ? null : string.Join("; ", besides), noFile: noFile,
+            leftPlace: noFile == MergeSide.Left ? null : VersionPlace("HEAD", path));
     }
 
     /// <summary>A version of a file beside the file as it is now: <paramref name="revision"/>'s text of it at
@@ -170,7 +178,7 @@ public sealed partial class EditorWindow
         Task<bool> breaksAlike = was is null ? Task.FromResult(false) : Vcs.BreaksStoredAlikeAsync(revision, then, was, path);
         FileDiff diff = (await BackgroundWork.Run(() => FileDiff.Compare(theirs, text))).StoringBreaksAlike(await breaksAlike);
         MergeSide? noFile = was is null ? MergeSide.Left : open is null && !File.Exists(path) ? MergeSide.Right : null;
-        return ShowLocalDiff(path, open, mine, diff, version, noFile: noFile);
+        return ShowLocalDiff(path, open, mine, diff, version, noFile: noFile, leftPlace: was is null ? null : VersionPlace(version, then));
     }
 
     /// <summary>What a commit did to a file: its first parent's text beside its own, both read-only.</summary>
@@ -189,14 +197,18 @@ public sealed partial class EditorWindow
         TextSnapshot text = mine.Snapshot;
         FileDiff diff = await BackgroundWork.Run(() => FileDiff.Compare(before, text));
         return ShowDiff(new DiffContent($"{file.Name}: {commit.Short} {commit.Subject}", $"{commit.Hash}\n{file.From ?? file.Path}\n{file.Path}", file.Path, null,
-            () => Diffs.ForFile(file.Name, diff, mine, null, (leftTitle, commit.Short), file.From ?? file.Path, file.Path, noFile)));
+            () => Diffs.ForFile(file.Name, diff, mine, null, (leftTitle, commit.Short), file.From ?? file.Path, file.Path,
+                (noFile == MergeSide.Left ? null : VersionPlace(GitHashes.Short(parent)!, file.From ?? file.Path),
+                    noFile == MergeSide.Right ? null : VersionPlace(commit.Short, file.Path)),
+                noFile)));
     }
 
     /// <summary>A version's text beside the file's, the right side the open file's own text when it is still open,
     /// <paramref name="note"/> said after the differences, <paramref name="noFile"/> the side whose version has no such
-    /// file; the Commit window's boxes beside each change of HEAD's diff.</summary>
+    /// file, <paramref name="leftPlace"/> where the left side's lines are (<see cref="DiffView.Places"/>); the Commit
+    /// window's boxes beside each change of HEAD's diff.</summary>
     private DiffWindow? ShowLocalDiff(string path, OpenDocument? open, TextDocument mine, FileDiff diff, string version, string? note = null,
-        MergeSide? noFile = null)
+        MergeSide? noFile = null, string? leftPlace = null)
     {
         // Closed while the differences were read, the file's text is one nothing would save: it is shown, not edited.
         if (open is not null && !documents.ContainsValue(open))
@@ -207,7 +219,8 @@ public sealed partial class EditorWindow
         (string Left, string Right) titles = (version, open is not null ? "Your version" : "Your version (read-only)");
         return ShowDiff(new DiffContent(title, $"{version}\n{path}\n{path}", path, open, () =>
         {
-            DiffView view = Diffs.ForFile(Path.GetFileName(path), diff, mine, open, titles, path, path, noFile);
+            DiffView view = Diffs.ForFile(Path.GetFileName(path), diff, mine, open, titles, path, path,
+                (leftPlace, noFile == MergeSide.Right ? null : FilePlace(path)), noFile);
             view.Note = note;
             // A file not open has a read-only copy for its side: a change rolled back there is written to the file on disk.
             if (open is null)
@@ -365,7 +378,7 @@ public sealed partial class EditorWindow
     /// <summary>The actions whose keys a diff's window takes for its diff.</summary>
     private static readonly HashSet<string> DiffActions =
         [AppActions.Stage, AppActions.Unstage, AppActions.RollbackLines, AppActions.DiffSettings, AppActions.DiffJumpToSource, AppActions.GoToDeclaration,
-            AppActions.SoftWrap, AppActions.SaveAll];
+            AppActions.SoftWrap, AppActions.SaveAll, AppActions.CopyPathWithLine];
 
     /// <summary>Routes a Find key pressed in a diff (its own window's, or inline) to the bar bound to the side with
     /// the keys, and Replace where that side takes one: whether the key was taken.</summary>
@@ -741,12 +754,12 @@ public sealed partial class EditorWindow
             }
             return false;
         }
-        MergeView view = Diffs.ForMerge(texts, path);
+        MergeView view = Diffs.ForMerge(texts, path, FilePlace(path));
         MergeWindow window = null!;
         window = new MergeWindow($"Merge Revisions for {repository.Relative(path)}", view, async text => (await Vcs.ResolveAsync(path, text)).Succeeded,
             (title, text, yes, no) => new ConfirmDialog(title, text, yes, no).ShowDialog<bool>(window));
-        // A merge's own of the window's actions: its Settings and Soft-Wrap.
-        HearKeys(window, pressed => pressed is AppActions.DiffSettings or AppActions.SoftWrap
+        // A merge's own of the window's actions: its Settings, Soft-Wrap and Copy Path with Line.
+        HearKeys(window, pressed => pressed is AppActions.DiffSettings or AppActions.SoftWrap or AppActions.CopyPathWithLine
             && Actions.Registry.Run(pressed, new ActionContext(Editor, window.FocusManager?.GetFocusedElement() ?? view.Result)) is null);
         Window owner = over is { IsVisible: true } ? over : this;
         await window.ShowDialog<bool?>(owner);

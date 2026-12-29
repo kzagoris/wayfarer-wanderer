@@ -590,6 +590,10 @@ public static class AppActions
     public const string CollapseSelection = "app.editor.collapseSelection";
     public const string CollapseBlock = "app.editor.collapseBlock";
     public const string CopyReference = "app.copyReference";
+
+    // Copy Path with Line, keyless: a file's path and the caret's line or the selection's lines, what stands at the caret
+    // aside, in the editor, a diff's side and a merge's result.
+    public const string CopyPathWithLine = "app.copyPathWithLine";
     public const string MoveStatementUp = "app.editor.moveStatementUp";
     public const string MoveStatementDown = "app.editor.moveStatementDown";
     public const string MoveElementLeft = "app.editor.moveElementLeft";

@@ -282,7 +282,7 @@ public sealed partial class EditorWindow
         string leftName = Shown(left), rightName = Shown(right);
         (string Left, string Right) titles = (leftName, open is not null ? rightName : $"{rightName} (read-only)");
         return ShowDiff(new DiffContent($"{Path.GetFileName(left)} and {Path.GetFileName(right)}", $"compare\n{left}\n{right}", right, open,
-            () => Diffs.ForFile(Path.GetFileName(right), diff, mine, open, titles, left, right, null)));
+            () => Diffs.ForFile(Path.GetFileName(right), diff, mine, open, titles, left, right, (FilePlace(left), FilePlace(right)))));
 
         string Shown(string path) => Session?.Root is { } root && PathNames.Within(path, root) ? Path.GetRelativePath(root, path) : path;
     }

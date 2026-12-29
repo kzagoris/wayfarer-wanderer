@@ -291,6 +291,10 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        if (ColourQuickFixAt(path, document, caret) is { } pickColour)
+        {
+            fixes = [.. fixes, pickColour];
+        }
         if (fixes.Count == 0)
         {
             StatusText = AssistFor(path) is null && Language(path) is not null && !SemanticAvailable()
@@ -355,6 +359,11 @@ public sealed partial class EditorWindow
         if (SourcePath is not { } path || !PathNames.Same(path, fix.Path) || !Editor.IsVisible)
         {
             return false;
+        }
+        if (fix.InteractiveAction is { } open)
+        {
+            open();
+            return true;
         }
         CodeEditor editor = Editor;
         TextDocument document = editor.Document;

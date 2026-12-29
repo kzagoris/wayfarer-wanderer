@@ -60,7 +60,10 @@ public sealed partial class EditorWindow
         string left = untracked || file.Kind is ChangeKind.Added ? "Not there before" : said.Branch is { } branch ? $"{branch} as it was" : "Before the stash";
         MergeSide? noFile = untracked || file.Kind is ChangeKind.Added ? MergeSide.Left : file.Kind is ChangeKind.Deleted ? MergeSide.Right : null;
         return ShowDiff(new DiffContent($"{file.Name}: stash \"{said.Message}\"", $"{stash.Commit}\n{file.From ?? file.Path}\n{file.Path}", file.Path, null,
-            () => Diffs.ForFile(file.Name, diff, stashed, null, (left, "Stashed"), file.From ?? file.Path, file.Path, noFile)));
+            () => Diffs.ForFile(file.Name, diff, stashed, null, (left, "Stashed"), file.From ?? file.Path, file.Path,
+                (before is null ? null : VersionPlace($"{GitHashes.Short(stash.Commit)}^1", file.From ?? file.Path),
+                    after is null ? null : VersionPlace(untracked ? $"{GitHashes.Short(stash.Commit)}^3" : GitHashes.Short(stash.Commit)!, file.Path)),
+                noFile)));
     }
 
     /// <summary>Drop… of a stash in the Stashes tab: dropped once the person agrees, told it cannot be taken back here.</summary>

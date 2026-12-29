@@ -462,7 +462,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.EditorLineSpacing);
         Add(Declared.CaretWidth);
         Add(Declared.Ligatures);
-        Add(Declared.ShowLineNumbers);
+        Add(Declared.LineNumbers);
         Add(Declared.ShowNavigationBar);
         Add(Declared.RainbowBraces);
         Add(Declared.IndentGuides);

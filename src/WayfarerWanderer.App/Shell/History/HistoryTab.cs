@@ -21,7 +21,7 @@ namespace WayfarerWanderer.App.Shell.History;
 /// back there is the file's), a file's text on disk, the revert of files to versions made under an activity's name, and
 /// how its diffs are made.</summary>
 public sealed record HistoryHost(Func<string, OpenDocument?> OpenOf, Func<string, string?> DiskText,
-    Func<IReadOnlyList<(string Path, string? Version)>, string, Task> Revert, DiffPanes Diffs);
+    Func<IReadOnlyList<(string Path, string? Version)>, string, Task> Revert, DiffPanes Diffs, Func<string?>? Folder = null);
 
 /// <summary>One of the Local History window's tabs: what a file or folder went through, newest first, each change set
 /// with its name and time and the labels among them, narrowed by content (a file's) or by file name (a folder's). A
@@ -394,13 +394,10 @@ public sealed class HistoryTab : DockPanel
         }
         string right = !exists ? FileGone : open is not null ? "Current" : "Current (read-only)";
         DiffView view = host.Diffs.ForFile(System.IO.Path.GetFileName(path), diff, mine, open, (version is null ? FileGone : title, right), path, path,
+            (null, !exists ? null : LinePlaces.OfFile(path, host.Folder?.Invoke())),
             version is null ? MergeSide.Left : !exists ? MergeSide.Right : null);
         diffHost.Content = view;
         shownDiff = (set, path, version);
-        if (diff.Hunks.Count > 0)
-        {
-            view.Right.GoTo(new TextPosition(Math.Min(diff.Hunks[0].NewStart, Math.Max(text.LineCount - 1, 0)), 0));
-        }
     }
 
     private void ShowNothing(string why)

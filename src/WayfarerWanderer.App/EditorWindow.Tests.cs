@@ -801,7 +801,7 @@ public sealed partial class EditorWindow
         string rightPath = path.Length == 0 ? "Actual" : path;
         return ShowDiff(new DiffContent($"{chosen.DisplayName}: Expected and Actual",
             $"test-diff\n{chosen.ClassName}.{chosen.DisplayName}\n{expected}\n{actual}", path, null,
-            () => Diffs.ForFile("Actual", diff, mine, null, ("Expected", "Actual"), leftPath, rightPath, null)));
+            () => Diffs.ForFile("Actual", diff, mine, null, ("Expected", "Actual"), leftPath, rightPath)));
     }
 
     private void StartMark(RunMark mark, LaunchMode mode)

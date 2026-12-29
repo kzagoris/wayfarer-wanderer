@@ -27,6 +27,7 @@ public sealed partial class EditorWindow
     {
         hintsAgain = new Debounce(HintPause, HintsAsync);
         FollowHintCard();
+        AddColours();
     }
 
     /// <summary>Whether the editor draws either kind of hint, so they are worth asking for.</summary>
@@ -35,6 +36,7 @@ public sealed partial class EditorWindow
     /// <summary>Another file shown, or none: its hints asked for at once, the last file's edits no longer followed.</summary>
     private void HintsFollowFile()
     {
+        ColoursFollowFile();
         TextDocument? text = Editor.IsVisible && SourcePath is not null ? Editor.Document : null;
         if (ReferenceEquals(text, hintedText))
         {

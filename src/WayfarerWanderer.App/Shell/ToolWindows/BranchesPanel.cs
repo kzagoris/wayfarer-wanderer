@@ -34,6 +34,7 @@ public enum BranchNodeKind
 public sealed class BranchNode(BranchNodeKind kind, string title, string key, int depth, BranchInfo? branch = null, WorktreeInfo? worktree = null) : Observable, ITreeRow
 {
     private bool isExpanded;
+    private WorktreeRemoval? removal;
 
     public BranchNodeKind Kind { get; } = kind;
 
@@ -48,6 +49,13 @@ public sealed class BranchNode(BranchNodeKind kind, string title, string key, in
 
     /// <summary>The working tree it is, for a row of the Worktrees group.</summary>
     public WorktreeInfo? Worktree { get; } = worktree;
+
+    /// <summary>The working tree's removal, under way or why the last left it there.</summary>
+    public WorktreeRemoval? Removal
+    {
+        get => removal;
+        set => Set(ref removal, value);
+    }
 
     public List<BranchNode> Children { get; } = [];
 
@@ -347,7 +355,7 @@ public sealed class BranchesPanel : DockPanel
     public IReadOnlyList<Control> WorktreeMenu(WorktreeInfo worktree)
     {
         string? here = vcs.Shows(worktree) ? $"This window shows {worktree.Name}" : null;
-        string? gone = worktree.Gone is { } why ? $"{worktree.Name}: {why.Shown}" : null;
+        string? gone = worktree.Gone is { } why ? $"{worktree.Name}: {why.Shown}" : Going(worktree, vcs);
         return
         [
             ListMenus.Item("Open", () => OpenWorktreeRequested?.Invoke(this, (worktree, false)), here ?? gone),
@@ -362,14 +370,43 @@ public sealed class BranchesPanel : DockPanel
     private string? WhyNotRemove(WorktreeInfo worktree) => WhyNotRemove(worktree, vcs, WhyNotRemoveWorktree);
 
     /// <summary>Why a working tree cannot be removed, as its row here and Open Worktree… refuse it: a repository's own
-    /// reasons, then <paramref name="elsewhere"/>'s, another window showing it.</summary>
+    /// reasons, that it is going already, then <paramref name="elsewhere"/>'s, another window showing it.</summary>
     public static string? WhyNotRemove(WorktreeInfo worktree, VcsController vcs, Func<WorktreeInfo, string?>? elsewhere) => worktree switch
     {
+        _ when Going(worktree, vcs) is { } going => going,
         { IsMain: true } => $"{worktree.Name} is the repository's main worktree, which holds the repository itself",
         { Locked: { } reason } => reason.Length > 0 ? $"{worktree.Name} is locked: {reason}" : $"{worktree.Name} is locked",
         _ when vcs.Shows(worktree) => $"This window shows {worktree.Name}: open another to remove it",
         _ => elsewhere?.Invoke(worktree),
     };
+
+    /// <summary>Why nothing more is done with a working tree being removed; null for any other.</summary>
+    private static string? Going(WorktreeInfo worktree, VcsController vcs) =>
+        vcs.RemovalOf(worktree) is { IsUnderWay: true } ? $"Removing the worktree {worktree.Name} is already under way" : null;
+
+    /// <summary>A removal of a working tree began, ended or was given up: its row says so where it stands, and one gone leaves
+    /// the list.</summary>
+    public void FollowRemovals()
+    {
+        List<WorktreeInfo> gone = [];
+        foreach (BranchNode node in roots.SelectMany(root => root.Children).Where(node => node.Worktree is not null))
+        {
+            WorktreeRemoval? now = vcs.RemovalOf(node.Worktree!);
+            if (node.Removal is { IsUnderWay: true } && now is null)
+            {
+                gone.Add(node.Worktree!);
+            }
+            else
+            {
+                node.Removal = now;
+            }
+        }
+        if (gone.Count > 0)
+        {
+            Worktrees = [.. Worktrees.Except(gone)];
+            Show();
+        }
+    }
 
     /// <summary>A working tree's folder as its row here and Open Worktree… name it: its name, told apart from another of the
     /// repository's working trees of the same name by the folder that holds it, "shop (orders)".</summary>
@@ -538,7 +575,7 @@ public sealed class BranchesPanel : DockPanel
         BranchNode worktrees = Group(BranchNodeKind.Group, "Worktrees", "worktrees", 0, Worktrees.Count > 1);
         worktrees.Children.AddRange(Worktrees
             .Where(w => text.Length == 0 || w.Name.Contains(text, StringComparison.OrdinalIgnoreCase) || w.BranchName?.Contains(text, StringComparison.OrdinalIgnoreCase) == true)
-            .Select(w => new BranchNode(BranchNodeKind.Worktree, Named(w, Worktrees), $"worktree/{w.Folder}", 1, worktree: w)));
+            .Select(w => new BranchNode(BranchNodeKind.Worktree, Named(w, Worktrees), $"worktree/{w.Folder}", 1, worktree: w) { Removal = vcs.RemovalOf(w) }));
         foreach (BranchNode group in (BranchNode[])[local, remote, tags, worktrees])
         {
             if (group.Children.Count > 0 || (text.Length == 0 && (group == local || group == worktrees)))
@@ -730,7 +767,7 @@ public sealed class BranchesPanel : DockPanel
         if (node.Worktree is { } worktree)
         {
             return string.Join(", ", ((string?[])[CheckedOut(worktree), vcs.Shows(worktree) ? "this window" : null, worktree.Locked is not null ? "locked" : null,
-                worktree.Gone is not null ? "folder gone" : null]).OfType<string>());
+                worktree.Gone is not null ? "folder gone" : null, WorktreesPopup.Removing(node.Removal)]).OfType<string>());
         }
         if (node.Branch is { Kind: RefKind.Local } branch)
         {
@@ -769,6 +806,7 @@ public sealed class BranchesPanel : DockPanel
             string? detail = Detail(node);
             tracked.IsVisible = detail is not null;
             tracked.Text = detail;
+            ToolTip.SetTip(row, node.Removal?.Stayed);
         });
     }
 }

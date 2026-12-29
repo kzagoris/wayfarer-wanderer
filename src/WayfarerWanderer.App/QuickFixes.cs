@@ -38,6 +38,9 @@ public sealed record QuickFix(string Title, string? Kind, bool Preferred, string
     /// <summary>What the server's answer that it came in is of; null where that is not known. Once that no longer stands the fix changes nothing.</summary>
     internal JvmAnswerMark? Mark { get; init; }
 
+    /// <summary>An interactive-only action (such as opening the colour picker) run in place of edits; never offered to MCP agents.</summary>
+    public Action? InteractiveAction { get; init; }
+
     /// <summary>Whether it fixes a problem, as the card offers, rather than reworks code that is fine.</summary>
     public bool FixesProblem => Kind is null || Kind == "quickfix" || Kind.StartsWith("quickfix.", StringComparison.Ordinal);
 
@@ -56,6 +59,7 @@ public sealed record QuickFix(string Title, string? Kind, bool Preferred, string
         _ when FixesProblem => "Quick fix",
         _ when Kind.StartsWith("refactor", StringComparison.Ordinal) => "Refactor",
         _ when IsSource => "Source",
+        "color" => "Color",
         _ => Kind,
     };
 }

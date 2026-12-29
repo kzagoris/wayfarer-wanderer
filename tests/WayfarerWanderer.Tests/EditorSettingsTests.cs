@@ -80,7 +80,7 @@ public sealed class EditorSettingsTests
 
             window.SettingsKept.Update(s => s with
             {
-                EditorFontSize = 17, EditorLineSpacing = 1.5, ShowLineNumbers = false, RainbowBraces = false, Ligatures = true,
+                EditorFontSize = 17, EditorLineSpacing = 1.5, LineNumbers = Passenger.Editor.LineNumbering.Off, RainbowBraces = false, Ligatures = true,
                 CloseTags = false, SoftWrapIndent = false, WheelZoom = true, FoldXmlTags = true, ParameterHints = false, TypeHints = false,
             });
             Dispatcher.UIThread.RunJobs();

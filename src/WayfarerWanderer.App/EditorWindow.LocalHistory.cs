@@ -161,7 +161,7 @@ public sealed partial class EditorWindow
         bool isFolder = Directory.Exists(full);
         ToolDock.Show(ToolWindowIds.LocalHistory);
         return LocalHistoryWindow.Show(full, Path.GetFileName(Path.TrimEndingDirectorySeparator(full)),
-            () => new HistoryTab(history, new HistoryHost(p => documents.GetValueOrDefault(p), ReadText, (files, activity) => RevertAsync(files, activity), Diffs), full, isFolder));
+            () => new HistoryTab(history, new HistoryHost(p => documents.GetValueOrDefault(p), ReadText, (files, activity) => RevertAsync(files, activity), Diffs, () => Session?.Root), full, isFolder));
     }
 
     /// <summary>Recent Changes: the folder's change sets, newest first; the one chosen opens in the project's history.</summary>

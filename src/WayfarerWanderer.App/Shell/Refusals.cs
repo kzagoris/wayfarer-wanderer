@@ -21,6 +21,15 @@ public static class Refusals
     /// <summary>The editor shows no file.</summary>
     public const string NoFile = "No file is open";
 
+    /// <summary>Copy Path with Line on a diff's side or merge's pane whose lines belong to no file or Git version.</summary>
+    public const string LinesOfNoFile = "These lines are not in a file or a Git version";
+
+    /// <summary>Undo when nothing can be taken back.</summary>
+    public const string NothingToUndo = "Nothing to undo";
+
+    /// <summary>Redo when nothing can be done again.</summary>
+    public const string NothingToRedo = "Nothing to redo";
+
     /// <summary>A regex stopped at its time limit, wherever that cuts an answer short (<see cref="TextSearch.RegexStopped"/>).</summary>
     public static string RegexStopped => TextSearch.RegexStopped.Shown;
 

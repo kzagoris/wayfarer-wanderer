@@ -19,6 +19,7 @@ public sealed class GitWatcher : IDisposable
     private readonly FileSystemWatcher? watcher;
     private readonly Timer pause;
     private int disposed;
+    private int lost;
 
     public GitWatcher(string folder)
     {
@@ -27,7 +28,8 @@ public sealed class GitWatcher : IDisposable
         {
             if (!IsDisposed)
             {
-                Moved?.Invoke(this, EventArgs.Empty);
+                bool missed = Interlocked.Exchange(ref lost, 0) != 0;
+                Moved?.Invoke(this, missed);
             }
         }));
         try
@@ -46,7 +48,11 @@ public sealed class GitWatcher : IDisposable
                 Heard(e.FullPath);
             };
             // Changes lost: anything may have moved.
-            watcher.Error += (_, _) => pause.Change(Quiet, Timeout.InfiniteTimeSpan);
+            watcher.Error += (_, _) =>
+            {
+                Interlocked.Exchange(ref lost, 1);
+                pause.Change(Quiet, Timeout.InfiniteTimeSpan);
+            };
             watcher.EnableRaisingEvents = true;
         }
         catch (Exception error) when (error is IOException or ArgumentException or PlatformNotSupportedException or UnauthorizedAccessException)
@@ -65,8 +71,8 @@ public sealed class GitWatcher : IDisposable
 
     public bool IsDisposed => Volatile.Read(ref disposed) != 0;
 
-    /// <summary>Raised on the UI thread when Git's state moved.</summary>
-    public event EventHandler? Moved;
+    /// <summary>Raised on the UI thread when Git's state moved; true where watcher events were lost.</summary>
+    public event EventHandler<bool>? Moved;
 
     /// <summary>Whether a path below Git's (common) folder is the folder git keeps linked worktrees in, or one worktree's own
     /// there: each is watched where every folder is watched on its own.</summary>

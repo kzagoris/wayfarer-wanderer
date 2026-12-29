@@ -289,12 +289,13 @@ public sealed class Passenger054PortTests
             WorktreeInfo feat = new("/repo-feat", "ghi", "refs/heads/feat", IsMain: false);
             List<WorktreeRow> remaining = [new("main", main.Folder, main, true), new("shop", shop.Folder, shop, false), new("feat", feat.Folder, feat, false)];
             int removed = 0;
-            WorktreesPopup popup = new("Open Worktree", remaining, async chosen =>
+            WorktreesPopup popup = null!;
+            popup = new("Open Worktree", remaining, chosen =>
             {
                 removed++;
-                remaining = [.. remaining.Where(r => r.Worktree != chosen.Worktree)];
-                await Task.CompletedTask;
-                return remaining;
+                popup.Follow(w => w == chosen.Worktree ? new WorktreeRemoval() : null);
+                popup.Follow(_ => null);
+                return Task.CompletedTask;
             });
             host.Content = popup;
             host.Show();

@@ -47,6 +47,7 @@ public static class MainMenuPlaces
         // Paste from History beside Paste, as IntelliJ IDEA's Paste Special lists it before Paste without Formatting.
         [AppActions.PasteFromHistory] = [new("Edit", 1, 3)],
         [EditorKeys.PasteAsPlainText] = [new("Edit", 1, 4)],
+        [AppActions.CopyPathWithLine] = [new("Edit", 1, 5)],
         [EditorKeys.SelectAll] = [new("Edit", 2, 0)],
         [EditorKeys.ToggleColumnMode] = [new("Edit", 2, 1)],
         [AppActions.ExtendSelection] = [new("Edit", 2, 2)],

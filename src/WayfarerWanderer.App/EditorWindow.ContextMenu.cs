@@ -99,7 +99,7 @@ public sealed partial class EditorWindow
         }
         Separator Separator() => new();
 
-        Add(Item(A.QuickFix), Separator(), Clipboard(E.Cut, "Cut"), Clipboard(E.Copy, "Copy"), Clipboard(E.Paste, "Paste"), Separator(),
+        Add(Item(A.QuickFix), Separator(), Clipboard(E.Cut, "Cut"), Clipboard(E.Copy, "Copy"), Clipboard(E.Paste, "Paste"), Item(A.CopyPathWithLine), Separator(),
             Item(A.FindUsages),
             Sub("Go To", Item(A.GoToDeclaration), Item(A.DerivedSymbols), Item(A.GoToImplementation), Item(A.GoToTypeDeclaration), Item(A.BaseSymbols),
                 Separator(), Item(A.CallHierarchy), Item(A.TypeHierarchy)),
@@ -119,7 +119,21 @@ public sealed partial class EditorWindow
         Add(Separator(), Item(A.ToggleBreakpoint),
             Sub("Local History", Item(A.ShowLocalHistory), Separator(), Item(A.ShowProjectHistory), Item(A.RecentChanges), Item(A.PutLabel)));
 
-        ContextMenu menu = new() { ItemsSource = items };
+        OpenEditorMenu(new ContextMenu { ItemsSource = items }, Editor, at);
+    }
+
+    /// <summary>A diff's side's menu, its actions on the side with the keys: Copy Path with Line, Jump to Source and Rollback
+    /// Lines.</summary>
+    private void ShowDiffSideMenu(CodeEditor side, Point? at)
+    {
+        side.Focus();
+        ActionContext context = new(Editor, side);
+        List<Control> items = [.. ((MenuEntry[])[new(A.CopyPathWithLine), new(null), new(A.DiffJumpToSource), new(A.RollbackLines)]).Select(entry => FlyoutEntry(entry, context))];
+        OpenEditorMenu(new ContextMenu { ItemsSource = items }, side, at);
+    }
+
+    private void OpenEditorMenu(ContextMenu menu, CodeEditor editor, Point? at)
+    {
         OpenContextMenu = menu;
         menu.Closed += (_, _) =>
         {
@@ -128,7 +142,7 @@ public sealed partial class EditorWindow
                 OpenContextMenu = null;
             }
         };
-        menu.PlacementTarget = Editor;
+        menu.PlacementTarget = editor;
         if (at is { } point)
         {
             menu.Placement = PlacementMode.Pointer;
@@ -136,10 +150,10 @@ public sealed partial class EditorWindow
         }
         else
         {
-            Point caret = Editor.PointOf(Editor.Selections.Primary.Caret);
+            Point caret = editor.PointOf(editor.Selections.Primary.Caret);
             menu.Placement = PlacementMode.BottomEdgeAlignedLeft;
-            menu.PlacementRect = new Rect(caret, new Size(1, Editor.LineHeight));
+            menu.PlacementRect = new Rect(caret, new Size(1, editor.LineHeight));
         }
-        menu.Open(Editor);
+        menu.Open(editor);
     }
 }

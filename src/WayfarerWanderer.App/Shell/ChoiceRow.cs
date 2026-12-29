@@ -15,8 +15,12 @@ public abstract class ChoiceRow<TKey> : WrapPanel
 {
     private readonly List<(TKey Key, ToggleButton Toggle)> toggles = [];
 
+    /// <summary>The panel its toggles stand in: itself, or the row it holds them in.</summary>
+    private Panel holder;
+
     protected ChoiceRow()
     {
+        holder = this;
         Orientation = Orientation.Horizontal;
         ItemSpacing = Gaps.Hair;
         LineSpacing = Gaps.Hair;
@@ -82,7 +86,28 @@ public abstract class ChoiceRow<TKey> : WrapPanel
     public void Clear()
     {
         toggles.Clear();
+        holder.Children.Clear();
+        TogglesChanged();
+    }
+
+    /// <summary>A toggle came, or every toggle went.</summary>
+    protected virtual void TogglesChanged()
+    {
+    }
+
+    /// <summary>Lays its toggles, those to come too, in <paramref name="row"/>, its one child from then on, where they
+    /// wrapped onto another line: a row that gives way as every row of tabs does. Once only.</summary>
+    protected void HoldIn(Panel row)
+    {
+        if (holder != this)
+        {
+            return;
+        }
+        Control[] held = [.. Children];
         Children.Clear();
+        row.Children.AddRange(held);
+        Children.Add(row);
+        holder = row;
     }
 
     /// <summary>Adds a toggle in the kind's look, standing for <paramref name="key"/>, unchosen, named before it is styled
@@ -92,12 +117,13 @@ public abstract class ChoiceRow<TKey> : WrapPanel
     {
         toggle.Name = name;
         toggles.Add((key, toggle));
-        Children.Add(toggle);
+        holder.Children.Add(toggle);
         toggle.Click += (_, _) =>
         {
             Choice = key;
             Chosen?.Invoke(this, key);
         };
+        TogglesChanged();
         return toggle;
     }
 }
