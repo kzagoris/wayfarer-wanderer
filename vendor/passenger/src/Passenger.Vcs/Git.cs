@@ -1162,14 +1162,22 @@ public sealed partial class Git
     /// keeps none of the file's.</summary>
     public async Task<GitResult?> ReopenConflictAsync(string path)
     {
-        if (!IsInside(PathNames.Canonical(path)))
+        if (string.IsNullOrWhiteSpace(path) || !System.IO.Path.IsPathFullyQualified(path))
+        {
+            return null;
+        }
+        string canonical = PathNames.Canonical(path);
+        string walked = System.IO.Path.GetFullPath(path);
+        if (!IsInside(canonical) || !IsInside(walked))
         {
             return null;
         }
         DiskNames names = new(Root);
-        (string Entry, string Path)[] versions = [.. (await SolvedAsync()).Where(e => PathNames.SameFile(names.Full(e.Path), path))];
+        // Git tracks a symlink and its target independently. Never combine stages from two index paths.
+        (string Entry, string Path)[] versions = [.. (await SolvedAsync()).Where(e => PathNames.Same(names.Full(e.Path), walked))];
         // Git retains resolve-undo entries past the commit. The menu may still reflect the earlier merge.
-        if (versions.Length == 0 || (await MergeStateAsync(null, null)).Operation == MergeOperation.None)
+        if (versions.Length == 0 || versions.Any(v => v.Path != versions[0].Path)
+            || (await MergeStateAsync(null, null)).Operation == MergeOperation.None)
         {
             return null;
         }

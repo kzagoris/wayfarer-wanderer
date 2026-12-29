@@ -24,8 +24,11 @@ public static class ComposedKeys
         }
         if (gives.Invoke(services, [factories]) is { } found and not Before)
         {
-            object binding = binds.Invoke(services, null)!;
-            binding.GetType().GetMethod("ToConstant")!.MakeGenericMethod(factories).Invoke(binding, [Over(factories, found)]);
+            if (binds.Invoke(services, null) is not { } binding || binding.GetType().GetMethod("ToConstant") is not { IsGenericMethodDefinition: true } constant)
+            {
+                return "Letters made by dead keys may be lost because the input method could not be configured";
+            }
+            constant.MakeGenericMethod(factories).Invoke(binding, [Over(factories, found)]);
         }
         return null;
     }

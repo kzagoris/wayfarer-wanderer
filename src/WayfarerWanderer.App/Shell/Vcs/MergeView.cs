@@ -227,7 +227,7 @@ public sealed class MergeView : DockPanel
 
     /// <summary>The conflicts not solved whose lines the result still has as they were before both changes, so that saved as it
     /// is, the file has neither side's.</summary>
-    public IReadOnlyList<MergeChange> LeftAsBefore => [.. Enumerable.Range(0, chunks.Count).Where(IsLeftAsBefore).Select(i => Changes[i])];
+    public IReadOnlyList<MergeChange> LeftAsBefore => [.. Changes.Where((_, i) => IsLeftAsBefore(i))];
 
     private bool IsLeftAsBefore(int index) => chunks[index].IsConflict && !Done(index) && !state[index].Taken && HoldsBase(result.Snapshot, chunks[index], state[index]);
 
