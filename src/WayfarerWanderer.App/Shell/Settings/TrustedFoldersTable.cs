@@ -68,8 +68,7 @@ public sealed class TrustedFoldersTable : EditableTable
         Avalonia.Automation.AutomationProperties.SetLabeledBy(box, name);
         box.HorizontalAlignment = HorizontalAlignment.Center;
         ToolTip.SetTip(box, "Checked: Wayfarer builds and runs code in this folder. Unchecked: opens in Safe Mode without asking again.");
-        Button forget = ToolButtons.Glyph(IconKeys.Close, "Forget: Wayfarer will ask again the next time you open this folder.");
-        forget.VerticalAlignment = VerticalAlignment.Center;
+        Button forget = Remover("Forget: Wayfarer will ask again the next time you open this folder.");
         Border view = Ruled(name, box, forget);
         Row row = new(folder, box, forget, view);
         rows.Add(row);
@@ -78,7 +77,7 @@ public sealed class TrustedFoldersTable : EditableTable
         forget.Click += (_, _) =>
         {
             rows.Remove(row);
-            Table.Children.Remove(view);
+            TakeOut(view);
             SayInstead(rows.Count == 0 ? NoneAnswered : null);
             Tell();
         };

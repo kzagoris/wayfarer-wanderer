@@ -112,7 +112,10 @@ public sealed partial class CellGrid
             {
                 if (line == 0)
                 {
-                    drawn.Add(new Rect(body.X, 0, body.Width, HeaderHeight));
+                    if (grid.HeaderHeight > 0)
+                    {
+                        drawn.Add(new Rect(body.X, 0, body.Width, grid.HeaderHeight));
+                    }
                     continue;
                 }
                 double y = body.Y + ((words.First + line - 1) * RowHeight) - grid.scroll.Y;
@@ -127,7 +130,7 @@ public sealed partial class CellGrid
 
         public override int OffsetAt(Point point)
         {
-            if (grid.table is not { RowCount: > 0 } || point.Y < HeaderHeight)
+            if (grid.table is not { RowCount: > 0 } || point.Y < grid.HeaderHeight)
             {
                 return 0;
             }
@@ -155,14 +158,15 @@ public sealed partial class CellGrid
         }
 
         /// <summary>The words read again where the rows on screen or the table changed since they were read, a reader told.</summary>
-        public void Follow()
+        /// <param name="again">Whether to read them again whatever changed: the words of the same rows changed.</param>
+        public void Follow(bool again = false)
         {
             if (read is not { } was)
             {
                 return;
             }
             (int first, int end) = grid.RowsOnScreen();
-            if (ReferenceEquals(was.Of, grid.table) && was.First == first && was.End == end)
+            if (!again && ReferenceEquals(was.Of, grid.table) && was.First == first && was.End == end)
             {
                 return;
             }
@@ -233,7 +237,7 @@ public sealed partial class CellGrid
                         text.Append('\t');
                     }
                     string title = CellGrid.Shown(read(-1, column));
-                    Cut(text, shown.Sort is { } sort && sort.Column == column ? sort.Descending ? $"{title}, sorted descending" : $"{title}, sorted ascending" : title);
+                    Cut(text, shown.Sort is { } sort && sort.Column == column ? ColumnTitles.SortedSaid(title, sort.Descending) : title);
                 }
                 for (int row = first; row < end; row++)
                 {

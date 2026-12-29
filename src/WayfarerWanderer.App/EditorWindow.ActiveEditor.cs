@@ -26,6 +26,7 @@ public sealed partial class EditorWindow
     private void AddActiveEditor()
     {
         FollowEditorLook(SettingsKept.Effective);
+        Activated += (_, _) => SystemWheel.LookAgain();
         SettingsKept.PreviewChanged += EditorLookChanged;
         Themes.FontsChanged += EditorLookChanged;
         Closed += (_, _) =>
@@ -38,6 +39,7 @@ public sealed partial class EditorWindow
             Look(editor, SettingsKept.Effective);
             editor.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
         });
+        splits.ForEachGroup(group => Zooming(group.MarkdownPreview));
 
         Actions.Registry.Add(new IdeAction(A.SoftWrap, "Soft-Wrap", EditorGroup, context =>
         {
@@ -93,13 +95,25 @@ public sealed partial class EditorWindow
 
     private void EditorLookChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() => FollowEditorLook(SettingsKept.Effective));
 
-    /// <summary>The editors' font at a size, within what Settings allows, kept as Settings keeps it.</summary>
-    private void Zoom(double size)
+    /// <summary>The editors' font at a size (<see cref="Zoomed"/>).</summary>
+    private void Zoom(double size) => Zoomed(size, SettingsKept.Value.CodeSize(), next => SettingsKept.Update(s => s with { EditorFontSize = next }));
+
+    /// <summary>A view of rendered Markdown, its words sized by the wheel's zoom as the editor's code is (<see cref="WheelZoom"/>).</summary>
+    private T Zooming<T>(T view) where T : Avalonia.Input.InputElement
+    {
+        WheelZoom.Over(view, () => SettingsKept.Effective.WheelZoom, points =>
+            Zoomed(SettingsKept.Value.MarkdownSize() + points, SettingsKept.Value.MarkdownSize(), next => SettingsKept.Update(s => s with { MarkdownFontSize = next })));
+        return view;
+    }
+
+    /// <summary>A size Settings keeps, the code's or rendered Markdown's, at another, within what Settings allows, kept as
+    /// Settings keeps it.</summary>
+    private static void Zoomed(double size, double now, Action<double> apply)
     {
         double next = Math.Clamp(Math.Round(size), AppSettings.MinFontSize, AppSettings.MaxFontSize);
-        if (next != SettingsKept.Value.CodeSize())
+        if (next != now)
         {
-            SettingsKept.Update(s => s with { EditorFontSize = next });
+            apply(next);
         }
     }
 

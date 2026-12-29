@@ -193,6 +193,10 @@ public sealed class ToolWindow(string id, string title, string icon, Func<Contro
     /// <summary>Closes every row of its tree but the top ones, for Collapse All, its button in the header.</summary>
     public Action? CollapseAll { get; init; }
 
+    /// <summary>Whether the window now shows a tree that <see cref="ExpandAll"/> and <see cref="CollapseAll"/> act on, for a
+    /// window that shows one on some of its pages alone; null where the window always shows one.</summary>
+    public Func<bool>? TreeShown { get; init; }
+
     /// <summary>Open in the layout the IDE starts with (the Explorer), and so after Restore Default Layout.</summary>
     public bool OpenAtFirst { get; init; }
 

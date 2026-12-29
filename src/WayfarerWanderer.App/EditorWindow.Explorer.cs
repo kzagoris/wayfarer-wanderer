@@ -182,13 +182,13 @@ public sealed partial class EditorWindow
         Actions.Registry.Add(new IdeAction(A.ExpandAll, "Expand All Nodes", "Tool Windows", c => (c.ToolWindow ?? ToolDock.Active)!.ExpandAll!())
         {
             WhyNot = c => (c.ToolWindow ?? ToolDock.Active) is not { } tool ? "No tool window has focus"
-                : tool.ExpandAll is null ? $"{tool.Title} has no tree to open" : null,
+                : tool.ExpandAll is null || tool.TreeShown?.Invoke() == false ? $"{tool.Title} has no tree to open" : null,
             Words = ["Expand All", "Expand Tree"],
         });
         Actions.Registry.Add(new IdeAction(A.CollapseAll, "Collapse All Nodes", "Tool Windows", c => (c.ToolWindow ?? ToolDock.Active)!.CollapseAll!())
         {
             WhyNot = c => (c.ToolWindow ?? ToolDock.Active) is not { } tool ? "No tool window has focus"
-                : tool.CollapseAll is null ? $"{tool.Title} has no tree to close" : null,
+                : tool.CollapseAll is null || tool.TreeShown?.Invoke() == false ? $"{tool.Title} has no tree to close" : null,
             Words = ["Collapse All", "Collapse Tree"],
         });
 

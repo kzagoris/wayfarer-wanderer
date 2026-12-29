@@ -124,7 +124,7 @@ public sealed class Banner : Border
         // A failure's words are told at once as every error's are (WrappingWords).
         if (Said is { } now && now != before && !words.Classes.Contains(StyleClasses.Error))
         {
-            AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
+            Announcer.Of(TopLevel.GetTopLevel(this))?.TellOnceStood(() => IsEffectivelyVisible ? words.Text : null, this);
         }
     }
 

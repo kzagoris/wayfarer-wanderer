@@ -76,7 +76,7 @@ public sealed partial class EditorWindow
         string version = ReleaseNotes.VersionOf(document.Path) ?? OwnVersion.Shown;
         ReleaseNotes notes = new(Path.GetDirectoryName(document.Path) ?? ReleaseNotes.CarriedFolder, version);
         string text = notes.Read() ?? document.Text.Snapshot.ToString();
-        return new ReleaseNotesView(notes, text, BrowseReleaseNotes);
+        return Zooming(new ReleaseNotesView(notes, text, BrowseReleaseNotes));
     }
 
     /// <summary>Shows a release notes document rendered in a group's editor's place, hiding the text editor.</summary>

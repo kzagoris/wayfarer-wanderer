@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 
 namespace WayfarerWanderer.App.Shell;
@@ -50,7 +51,7 @@ public static class FormRows
         if (!string.IsNullOrEmpty(label))
         {
             row.Children.Add(name);
-            AutomationProperties.SetLabeledBy(field is BrowseRow browse ? browse.Field : field, name);
+            Label(field, name);
         }
         Grid.SetColumn(field, 1);
         row.Children.Add(field);
@@ -64,6 +65,23 @@ public static class FormRows
         }
         return row;
     }
+
+    /// <summary>Has a row's label name its field to a screen reader, and each part of a field of several that takes a value
+    /// (a check box before the number it turns on, a drop-down beside its button), but one labelled or named already.</summary>
+    public static void Label(Control field, TextBlock name)
+    {
+        Control whole = field is BrowseRow browse ? browse.Field : field;
+        foreach (Control part in field.GetLogicalDescendants().OfType<Control>().Where(TakesValue).Prepend(whole))
+        {
+            if (AutomationProperties.GetLabeledBy(part) is null && (part == whole || AutomationProperties.GetName(part) is null or ""))
+            {
+                AutomationProperties.SetLabeledBy(part, name);
+            }
+        }
+    }
+
+    /// <summary>Whether a control takes a value it has no words of its own to say what of: a field, a drop-down, a bare box.</summary>
+    public static bool TakesValue(Control control) => control is TextBox or NumericUpDown or ComboBox or CheckBox { Content: null };
 
     /// <summary>A row of words to read where a form has a field (the source a comparison reads), whole, wrapping to the room,
     /// there to select and copy; a <paramref name="look"/> (a style class) gives them a look of their own.</summary>

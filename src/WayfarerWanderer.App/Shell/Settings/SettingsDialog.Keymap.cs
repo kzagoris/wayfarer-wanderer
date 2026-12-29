@@ -1,20 +1,24 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Settings/SettingsDialog.Keymap.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 8a1df7e4 src/Passenger.App/Settings/SettingsDialog.Keymap.cs, MIT (notices/Passenger/LICENSE):
+// the actions listed in a ListBox as in 510ba4dcc. English literals in place of SettingsWords/Words.
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Passenger.Core;
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell.Settings;
 
-/// <summary>Settings' Keymap page: the keymap chosen at its top (Visual Studio's, VS Code's or IntelliJ IDEA's), every
-/// action with its shortcuts in it, each in a box of its own (a chord as "⌘K, ⌘C"), an action the person changed in the
-/// modified colour, its mouse shortcuts after its keys ("⌥Click"). An action's Edit Shortcuts menu (a double-click, a
-/// right-click or its button) has Add Keyboard Shortcut, Add Mouse Shortcut, a Remove for each shortcut and Reset
-/// Shortcuts; Find Actions by Shortcut keeps only the actions a keystroke or chord pressed into it starts.</summary>
+/// <summary>Settings' Keymap page: the keymap chosen at its top (Visual Studio's, VS Code's, IntelliJ IDEA's or Emacs's),
+/// then every action a list's row, its name cut short before its shortcuts, which stand in a column of their own at every
+/// width, each in a box (a chord as "⌘K, ⌘C"), an action the person changed in the modified colour, its mouse shortcuts
+/// after its keys ("⌥Click"). An action's Edit Shortcuts menu (a double click, Enter, a right-click or its button) has Add
+/// Keyboard Shortcut, Add Mouse Shortcut, a Remove for each shortcut and Reset Shortcuts; Find Actions by Shortcut keeps
+/// only the actions a keystroke or chord pressed into it starts.</summary>
 public sealed partial class SettingsDialog
 {
     /// <summary>What the keymap in force does with a keystroke, as Settings names it beside Vim mode's Ctrl keys: the
@@ -25,7 +29,8 @@ public sealed partial class SettingsDialog
 
     private const string ConflictWarning = "This shortcut is already assigned to other actions. Do you want to remove the other assignments?";
 
-    private readonly Dictionary<string, ActionRow> keymapRows = [];
+    /// <summary>Each action the Keymap page lists, by its id.</summary>
+    private readonly Dictionary<string, KeymapAction> keymapActions = [];
     private readonly DockPanel keymapHeader = new() { Margin = new Thickness(0, 0, 0, Gaps.Wide) };
     private readonly TextBlock keymapNote = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false, Classes = { StyleClasses.Muted } };
     private readonly ShortcutPanel filterKeys = new("Second stroke");
@@ -36,6 +41,16 @@ public sealed partial class SettingsDialog
 
     /// <summary>The keymaps Settings offers, in its order.</summary>
     public static readonly KeymapPreset[] KeymapChoices = [KeymapPreset.VisualStudio, KeymapPreset.VSCode, KeymapPreset.IntelliJ, KeymapPreset.Emacs];
+
+    /// <summary>The actions' list's columns, over its rows' words: each action's name, and its
+    /// shortcuts (room for three side by side, more wrapping under them) with its Edit Shortcuts at the column's end.</summary>
+    private readonly ColumnTitles keymapTitles = ColumnTitles.Of("*,232", ["Action", "Shortcuts"], ColumnTitles.OverList, cell: 0);
+
+    /// <summary>The actions a search keeps, in the page's order, as tall as its rows: the page scrolls it with its settings.</summary>
+    private readonly ListBox keymapList = new() { Name = "KeymapActions", Classes = { StyleClasses.Tree } };
+
+    /// <summary>The actions' list, its titles over its rows, after the page's settings.</summary>
+    private readonly StackPanel keymapTable = new();
 
     /// <summary>What a search finds the keymap's choice by, beside the keymaps' names.</summary>
     private const string KeymapWords = "keymap keymaps preset keyboard shortcuts keys bindings visual studio vs code vscode intellij idea emacs";
@@ -60,18 +75,34 @@ public sealed partial class SettingsDialog
     private Keymap Defaults => defaults.TryGetValue(Working.Keymap, out Keymap? made) ? made
         : defaults[Working.Keymap] = AppActions.Keymap(Working.Keymap, new Dictionary<string, string[]>());
 
-    /// <summary>The chosen keymap with the person's shortcuts over it, as the options now stand.</summary>
-    private Keymap Current => AppActions.Keymap(Working);
+    /// <summary>The chosen keymap with the person's shortcuts over it, as the options now stand, made once for each.</summary>
+    private Keymap Current => keymapNow is { } made && ReferenceEquals(made.Of, Working) ? made.Keymap : (keymapNow = (Working, AppActions.Keymap(Working))).Value.Keymap;
 
-    /// <summary>An action's row on the Keymap page, whose menu is Edit Shortcuts.</summary>
-    public Control KeymapRow(string action) => keymapRows[action].Row;
+    private (AppSettings Of, Keymap Keymap)? keymapNow;
 
-    /// <summary>The shortcuts an action's row shows, as it writes them.</summary>
-    public IReadOnlyList<string> ShortcutsShown(string action) =>
-        [.. keymapRows[action].Keys.Children.OfType<Border>().Select(b => ((TextBlock)b.Child!).Text ?? string.Empty)];
+    /// <summary>The list of the page's actions, whose menu is its chosen action's Edit Shortcuts.</summary>
+    public ListBox KeymapList => keymapList;
 
-    /// <summary>Whether an action's row shows it in the colour of one whose shortcuts the person changed.</summary>
-    public bool ShowsChanged(string action) => keymapRows[action].Title.Classes.Contains(StyleClasses.Changed);
+    /// <summary>An action's row as the Keymap page lists it, scrolled into view.</summary>
+    public ListBoxItem KeymapRow(string action)
+    {
+        keymapList.ScrollIntoView(keymapActions[action]);
+        keymapList.UpdateLayout();
+        return keymapList.ContainerFromItem(keymapActions[action]) as ListBoxItem ?? throw new InvalidOperationException(action);
+    }
+
+    /// <summary>The shortcuts an action's row shows, as it writes them; out of sight, those it would.</summary>
+    public IReadOnlyList<string> ShortcutsShown(string action) => RowInSight(action) is { } row
+        ? [.. KeysOf(row).Children.OfType<Border>().Select(b => ((TextBlock)b.Child!).Text ?? string.Empty)] : [.. keymapActions[action].Shown];
+
+    /// <summary>Whether an action's row shows it in the colour of one whose shortcuts the person changed, or would, out of
+    /// sight.</summary>
+    public bool ShowsChanged(string action) => RowInSight(action) is { } row ? row.Children[0].Classes.Contains(StyleClasses.Changed) : IsChanged(action, Current);
+
+    private Panel? RowInSight(string action) => (keymapList.ContainerFromItem(keymapActions[action]) as ListBoxItem)?.Presenter?.Child as Panel;
+
+    /// <summary>A row's shortcuts, beside its button in its second column.</summary>
+    private static WrapPanel KeysOf(Panel row) => ((Panel)row.Children[1]).Children.OfType<WrapPanel>().Single();
 
     /// <summary>Gives an action exactly these shortcuts and mouse shortcuts (keymap notation, "meta shift K", "alt button1");
     /// none unbinds it. Each other action's shortcut one clashes with (<see cref="Keymap.Conflicts"/>,
@@ -154,27 +185,91 @@ public sealed partial class SettingsDialog
     /// <summary>An action's name as the page and its dialogs say it: the IDE's, else the editor's for its mouse's own.</summary>
     private string TitleOf(string id) => actions[id]?.Title ?? Passenger.Editor.EditorActions.Gestures.FirstOrDefault(g => g.Id == id).Title?.Shown ?? id;
 
-    /// <summary>The Keymap page: its header (the keymap, Find Actions by Shortcut) and a row for every action.</summary>
+    /// <summary>The Keymap page: its header (the keymap, Find Actions by Shortcut) and every action in its list, each found by a
+    /// search from its words.</summary>
     private void AddKeymap()
     {
         AddKeymapHeader();
+        keymapTable.Children.Add(keymapTitles);
+        keymapTable.Children.Add(keymapList);
         Keymap current = Current;
         foreach (IdeAction action in actions.All.OrderBy(a => a.Title, StringComparer.Ordinal))
         {
-            WrapPanel keys = new() { VerticalAlignment = VerticalAlignment.Center };
-            Button edit = ToolButtons.Of(IconKeys.More, "Edit Shortcuts");
-            NarrowingField editor = new(keys, edit) { MaxWidth = OptionRow.EditorWidth };
-            Panel row = (Panel)Add(KeymapPage, action.Title, editor, RowWords(action, ShownOf(current, action.Id)), action: action.Id);
-            // Transparent so a click anywhere along the row is the row's.
-            row.Background = Brushes.Transparent;
-            ContextMenu menu = new();
-            menu.Opening += (_, _) => FillEditShortcuts(action.Id, menu);
-            row.ContextMenu = menu;
-            row.DoubleTapped += (_, _) => OpenEditShortcuts(action.Id, menu, row, row);
-            edit.Click += (_, _) => OpenEditShortcuts(action.Id, menu, row, edit);
-            keymapRows[action.Id] = new ActionRow(action, row, (TextBlock)row.Children[0], keys);
+            string[] shown = ShownOf(current, action.Id);
+            keymapActions[action.Id] = new KeymapAction(action, AddListed(action.Title, RowWords(action, shown), action.Id), shown);
         }
-        ShowShortcuts();
+        ReusedRows.Use(keymapList, KeymapRowView);
+        ListKeys.Act(keymapList, new ListActs { Open = () => MenuKeys.Open(keymapList.ContainerFromIndex(keymapList.SelectedIndex)) });
+        ContextMenu menu = new();
+        menu.Opening += (_, e) =>
+        {
+            if (keymapList.SelectedItem is KeymapAction chosen)
+            {
+                FillEditShortcuts(chosen.Action.Id, menu);
+            }
+            else
+            {
+                e.Cancel = true;
+            }
+        };
+        keymapList.ContextMenu = menu;
+        // Tab gives the keys to a row without choosing it, where every key here is the chosen row's.
+        keymapList.GotFocus += (_, e) =>
+        {
+            if (keymapList.SelectedItem is null && e.Source is ListBoxItem row)
+            {
+                keymapList.SelectedItem = keymapList.ItemFromContainer(row);
+            }
+        };
+    }
+
+    /// <summary>An action's row: its name, then its shortcuts, each in its box, with Edit Shortcuts at their column's end.</summary>
+    private Control KeymapRowView()
+    {
+        TextBlock title = new() { Margin = new Thickness(0, 0, Gaps.Normal, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        WrapPanel keys = new() { VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetLabeledBy(keys, title);
+        // A glyph's button inside the row it acts on, so the row stands a list's row high.
+        Button edit = ToolButtons.Small(IconKeys.More, "Edit Shortcuts");
+        edit.Focusable = false;
+        edit.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(edit, Dock.Right);
+        Grid row = keymapTitles.Growing(title, new DockPanel { HorizontalSpacing = Gaps.Normal, Children = { edit, keys } });
+        edit.Click += (_, _) =>
+        {
+            keymapList.SelectedItem = row.DataContext;
+            OpenEditShortcuts(edit);
+        };
+        return row.Showing<KeymapAction>(listed =>
+        {
+            title.Text = listed.Action.Title;
+            title.Classes.Set(StyleClasses.Changed, IsChanged(listed.Action.Id, Current));
+            keys.Children.Clear();
+            keys.Children.AddRange(listed.Shown.Select(KeyBox));
+            // Each shortcut a clause of its own, as a chord's keys have a comma between them.
+            AutomationProperties.SetName(row, listed.Shown.Length == 0 ? null : $"{listed.Action.Title}, {string.Join("; ", listed.Shown)}");
+        });
+    }
+
+    /// <summary>Lists the actions kept, the one chosen staying chosen where it is among them; whether there is any.</summary>
+    private bool ListActions(IReadOnlyList<string> kept)
+    {
+        KeymapAction[] listed = [.. kept.Select(id => keymapActions[id])];
+        if (listed.Length > 0 && !(keymapList.ItemsSource as KeymapAction[] ?? []).SequenceEqual(listed))
+        {
+            object? chosen = keymapList.SelectedItem;
+            keymapList.ItemsSource = listed;
+            keymapList.SelectedItem = listed.FirstOrDefault(l => l == chosen);
+        }
+        return listed.Length > 0;
+    }
+
+    /// <summary>The search over the pages says what it finds: on the Keymap page an action, by its name or a shortcut.</summary>
+    private void SaySearch()
+    {
+        string finds = Page == KeymapPage ? "Action name or shortcut" : "Search settings";
+        search.PlaceholderText = finds;
+        AutomationProperties.SetName(search, finds);
     }
 
     /// <summary>The keymap drop-down: another keymap shows its own shortcuts with the person's kept over it, and Reset
@@ -222,6 +317,7 @@ public sealed partial class SettingsDialog
     {
         KeymapChoice.ItemsSource = KeymapChoices.Select(DefaultKeymaps.NameOf).ToArray();
         KeymapChoice.SelectedIndex = Array.IndexOf(KeymapChoices, Working.Keymap);
+        AutomationProperties.SetName(KeymapChoice, "Keymap");
         KeymapChoice.HorizontalAlignment = HorizontalAlignment.Left;
         KeymapChoice.SelectionChanged += (_, _) => ChooseKeymap(KeymapChoices[Math.Max(0, KeymapChoice.SelectedIndex)]);
 
@@ -297,22 +393,14 @@ public sealed partial class SettingsDialog
         menu.ItemsSource = items;
     }
 
-    /// <summary>The row's Edit Shortcuts menu, under what was clicked (the row, or its ⋮): a menu opens only on the
-    /// control it belongs to, the row, so it is placed at the ⋮ until it closes.</summary>
-    private void OpenEditShortcuts(string action, ContextMenu menu, Control row, Control at)
+    /// <summary>The chosen action's Edit Shortcuts menu, under its row's ⋮ until it closes, as a menu opens only on the control
+    /// it belongs to, the list.</summary>
+    private void OpenEditShortcuts(Control at)
     {
-        FillEditShortcuts(action, menu);
-        menu.PlacementTarget = at;
-        menu.Placement = PlacementMode.BottomEdgeAlignedLeft;
-        menu.Closed += Reset;
-        menu.Open(row);
-
-        void Reset(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-        {
-            menu.Closed -= Reset;
-            menu.ClearValue(ContextMenu.PlacementTargetProperty);
-            menu.ClearValue(ContextMenu.PlacementProperty);
-        }
+        ContextMenu menu = keymapList.ContextMenu!;
+        FillEditShortcuts(((KeymapAction)keymapList.SelectedItem!).Action.Id, menu);
+        ToolWindows.ListMenus.PlaceForKeys(menu, at);
+        menu.Open(keymapList);
     }
 
     /// <summary>The shortcuts a change gives the other actions: each one's list without the shortcuts and mouse
@@ -372,21 +460,14 @@ public sealed partial class SettingsDialog
     private void ShowShortcuts()
     {
         Keymap current = Current;
-        foreach (ActionRow row in keymapRows.Values)
+        foreach (KeymapAction listed in keymapActions.Values)
         {
-            string id = row.Action.Id;
-            string[] shown = ShownOf(current, id);
-            if (!shown.SequenceEqual(ShortcutsShown(id)))
+            string[] shown = ShownOf(current, listed.Action.Id);
+            if (!shown.SequenceEqual(listed.Shown))
             {
-                row.Keys.Children.Clear();
-                foreach (string keys in shown)
-                {
-                    row.Keys.Children.Add(KeyBox(keys));
-                }
-                int option = options.FindIndex(o => o.Page == KeymapPage && o.Action == id);
-                options[option] = options[option] with { Words = $"{KeymapPage} {row.Action.Title} {RowWords(row.Action, shown)}" };
+                listed.Option.Words = $"{KeymapPage} {listed.Action.Title} {RowWords(listed.Action, shown)}";
             }
-            row.Title.Classes.Set(StyleClasses.Changed, IsChanged(id, current));
+            listed.Show(shown);
         }
         if (shortcutFilter is not null)
         {
@@ -448,5 +529,20 @@ public sealed partial class SettingsDialog
         return new Grid { Width = 18, Height = 18, Children = { keyboard, magnifier } };
     }
 
-    private sealed record ActionRow(IdeAction Action, Control Row, TextBlock Title, WrapPanel Keys);
+    /// <summary>An action the Keymap page lists: its option, by which a search finds it, and the shortcuts its row shows.</summary>
+    private sealed class KeymapAction(IdeAction action, Option option, string[] shown) : Observable
+    {
+        public IdeAction Action { get; } = action;
+
+        public Option Option { get; } = option;
+
+        public string[] Shown { get; private set; } = shown;
+
+        /// <summary>Has its row show these shortcuts, and whether they are the person's own.</summary>
+        public void Show(string[] now)
+        {
+            Shown = now;
+            Raise(nameof(Shown));
+        }
+    }
 }

@@ -46,6 +46,7 @@ public partial class EditorApplication : Application
         WindowFonts.Use(this, WindowFonts.Carried);
         InterfaceScale.Use(this, 1);
         Carets.UseWidth(this, Carets.DefaultWidth);
+        SystemWheel.LookAgain();
         if (StandsStill)
         {
             Carets.UseBlink(this, CaretBlink.Steady);

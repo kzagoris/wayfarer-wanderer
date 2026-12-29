@@ -7,6 +7,9 @@ namespace WayfarerWanderer.App;
 /// play while (<see cref="ScreenReaders"/>).</summary>
 public sealed partial class EditorWindow
 {
+    /// <summary>The window's screen reader announcer.</summary>
+    internal Announcer Announcer { get; private set; } = null!;
+
     private void AddAccessibility()
     {
         Activated += (_, _) =>

@@ -21,8 +21,8 @@ background reading. Left out:
 ## Editor display options (2026-12-19)
 
 The editor now supports indentation guides and the line-length ruler (`24ddc10d3`).
-Relative line numbers (`61b20c4f3`) still need a setting and window wiring. The existing
-Show line numbers toggle switches between On and Off.
+Relative line numbers (`61b20c4f3`) are done: a setting in Settings › Editor. How many lines a
+wheel notch scrolls and the Markdown text size are settings there too.
 
 ## Type Declaration, Base and Derived Symbols: what Item 4 left out (2026-12-18)
 
@@ -215,6 +215,9 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
 - `LinkedListTests.AnEntryThatChangedIsAnotherLink`, `LinkedWindowTests.NoClosedFileOfAnUnavailableBuildIsAskedAbout` and the standalone SIGTERM check in `McpPhase5Tests` each failed once.
 - `SelfUpdateTests.RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain` (0 where it expects 1) and `LinkedBuildsStateTests.ALinkThatDoesNotReadAndOneWhoseFolderIsGoneAreThere`
   (the link taken away was still listed) each failed once in a 34-minute affected run, and passed when their classes were run again.
+- `KotlinVariantImportTests.TheConfigurationCacheAndParallelProjectsChangeNothing` (`kotlin-multiplatform`) found the root project with "task :rootPackageJson: its configuration failed
+  (TaskCreationException)" in a 43-minute affected run and in one of two reruns with two other classes; alone, and on `main`, it passed. `SelfUpdateTests`' rate limit test above failed again in that long run, and
+  `GitCompletenessTests.GetFromBranchTakesTheBranchsVersionOnceAgreed` missed the file it had sent to the Trash; both passed when run again.
 - `KotlinCutoverTests.ProblemsThatWaitAreDroppedWithWhatTheyAreOf` (held, nothing) waits in vain for the problems it held. It failed in two worktrees that day, and once more in a rerun of eight classes.
 - `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone` (Maven, evaluating) saw the build write twice after its end, `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays`
   (`maven-layouts`) could not confirm the process as the JVM it started, and `ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName` had its tip placed another way.
@@ -768,8 +771,9 @@ Left to do, roughly in order of use:
 
 ## Step 7d: what it left out (2026-12-12)
 
-- **Next and Previous Region tell no screen reader which region was entered.** Upstream announces it; Wayfarer
-  has no announcer yet, so the keys move silently, as they did before the actions existed.
+- **Next and Previous Region's announcement has not been heard in a real screen reader.** The region entered, banners, a
+  search's choice and a dialog's refusal are told through each window's `Announcer`; tests cover what it tells, not what
+  Orca, NVDA, Narrator or VoiceOver say of it.
 
 ## Concurrent runs: what a copy cannot do (2026-12-29)
 

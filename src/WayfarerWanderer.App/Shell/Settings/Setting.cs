@@ -111,12 +111,12 @@ public sealed class NumberSetting(Func<AppSettings, double> get, Func<AppSetting
         CheckBox check = new() { Content = follows.Words, IsChecked = !given!(now), VerticalAlignment = VerticalAlignment.Center };
         box.IsEnabled = !check.IsChecked.Value;
         ToolTip.SetShowOnDisabled(box, true);
-        ToolTip.SetTip(box, check.IsChecked.Value ? $"Clear {follows.Words} to set a size of its own" : null);
+        ToolTip.SetTip(box, check.IsChecked.Value ? $"Clear {follows.Words} to set a number of its own" : null);
         check.IsCheckedChanged += (_, _) =>
         {
             bool following = check.IsChecked == true;
             box.IsEnabled = !following;
-            ToolTip.SetTip(box, following ? $"Clear {follows.Words} to set a size of its own" : null);
+            ToolTip.SetTip(box, following ? $"Clear {follows.Words} to set a number of its own" : null);
             change(s => latest = following ? follows.Unset(s) : set(s, get(s)));
             showing = true;
             box.Value = (decimal)get(latest);

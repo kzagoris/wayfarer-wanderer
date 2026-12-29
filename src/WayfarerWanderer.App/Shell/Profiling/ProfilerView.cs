@@ -1,7 +1,7 @@
-// From Passenger ebfb2ddc0514 src/Passenger.App/Profiling/ProfilerView.cs, MIT (notices/Passenger/LICENSE): the
-// profiler's bar, timeline and tabs. Call Tree, Hot Spots (back traces and merged callees), Flame Graph,
-// Allocations, GC, Events, Memory and Snapshots. Whatever adds samples up is done off the UI thread on what was asked as it was
-// asked, and the newest ask gives up the one still running. A tab is filled as it is first looked at.
+// From Passenger ebfb2ddc0514 src/Passenger.App/Profiling/ProfilerView.cs, MIT (notices/Passenger/LICENSE), adapted with
+// Passenger 3707ff180 and 2077f1b6a: Hot Spots, Allocations, GC, Events and Snapshots on CellGrid.Under(ColumnTitles)
+// over ListedTable with sortable titles, and Call Tree / Back Traces / Merged Callees on MeasuredTree with Expand All
+// and Collapse All.
 using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Passenger.Core;
+using WayfarerWanderer.App.Shell.Tables;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm.Profiling;
 
@@ -59,6 +60,12 @@ public sealed class ProfilerView : DockPanel
 
     private const int MostDetails = 32;
 
+    private const double ShareWidth = 76;
+    private const double NumberWidth = 104;
+    private const double SmallNumberWidth = 88;
+    private const string SmallNumberColumn = "88";
+    private const string NumberColumn = "104";
+
     private const string Nothing = "Open a .jfr recording to look at it. Heap dumps (.hprof) open in Memory.";
 
     private readonly Button open = new() { Content = "Open Snapshot…" };
@@ -79,23 +86,50 @@ public sealed class ProfilerView : DockPanel
     private readonly ToolTabs.Strip<ProfilerPage> tabs = new();
     private readonly TextBox callFilter = SearchBox.Finding("Filter call tree");
     private readonly CallTreePane callTree = new("Call tree");
-    private readonly ListBox hotSpots;
-    private readonly CallTreePane backTraces = new("Back traces");
-    private readonly CallTreePane merged = new("Merged callees");
+
+    private readonly CellGrid hotSpots;
+    private readonly DockPanel hotSpotsTable;
+    private readonly CallTreePane backTraces = new("Back traces", withSelf: false);
+    private readonly CallTreePane merged = new("Merged callees", withSelf: false);
+    private (int Column, bool Descending)? hotSpotsSort;
+    private JvmMethodId? detailedSpot;
+
     private readonly TextBox flameQuery = SearchBox.Of("Find in flame graph");
     private readonly Button resetZoom = new() { Content = "Reset" };
     private readonly TextBlock flameSummary = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly FlameGraph flame = new();
-    private readonly ListBox allocations = WordsRow.List("Allocated types");
-    private readonly CallTreePane allocationTraces = new("Allocation back traces");
+
+    private readonly CellGrid allocations;
+    private readonly DockPanel allocationsTable;
+    private readonly CallTreePane allocationTraces = new("Allocation back traces", withSelf: false);
+    private (int Column, bool Descending)? allocationsSort;
+    private AllocationTypeSummary? tracedAllocation;
+
     private readonly TextBlock gcSummary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(Gaps.Normal, Gaps.Small) };
-    private readonly ListBox collections = WordsRow.List("Collections");
-    private readonly ListBox phases = WordsRow.List("Pause phases");
+    private readonly CellGrid collections;
+    private readonly DockPanel collectionsTable;
+    private readonly CellGrid phases;
+    private readonly DockPanel phasesTable;
+    private (int Column, bool Descending)? collectionsSort;
+    private (int Column, bool Descending)? phasesSort;
+    private GcId? detailedCollection;
+    private bool detailedCollectionSet;
+
     private readonly TextBox eventFilter = SearchBox.Of("Find an event");
-    private readonly ListBox eventTypes = WordsRow.List("Event types");
-    private readonly ListBox eventRows = WordsRow.List("Events");
+    private readonly CellGrid eventTypes;
+    private readonly DockPanel eventTypesTable;
+    private readonly CellGrid eventRows;
+    private readonly DockPanel eventRowsTable;
     private readonly TextBlock eventNotice = new() { Margin = new Thickness(Gaps.Normal, Gaps.Tight), Classes = { StyleClasses.Muted }, IsVisible = false };
-    private readonly ListBox snapshots;
+    private (int Column, bool Descending)? eventTypesSort;
+    private (int Column, bool Descending)? eventRowsSort;
+    private string? detailedEventType;
+
+    private readonly CellGrid snapshots;
+    private readonly DockPanel snapshotsTable;
+    private (int Column, bool Descending)? snapshotsSort;
+    private IReadOnlyList<SnapshotFile> snapshotFiles = [];
+
     private readonly MemoryView memory = new();
     private readonly TextBlock noSnapshots = new() { Text = "No recordings yet.", Classes = { StyleClasses.Muted }, Margin = new Thickness(Gaps.Normal), IsVisible = false };
     private readonly TextBlock notice = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
@@ -119,7 +153,7 @@ public sealed class ProfilerView : DockPanel
     /// <summary>Set while the bar's controls are put to what is shown, which is no choice of the person's.</summary>
     private bool applying;
 
-    /// <summary>Set while a list is given its rows.</summary>
+    /// <summary>Set while a grid's table is being replaced.</summary>
     private bool putting;
 
     /// <summary>Set where leaving the window gave up work that coming back is to do.</summary>
@@ -127,8 +161,45 @@ public sealed class ProfilerView : DockPanel
 
     public ProfilerView()
     {
-        hotSpots = WordsRow.List("Hot spots", of => Request(of is HotSpot spot ? new ProfileOpenRequest(spot.Method, spot.Location) : default));
-        snapshots = WordsRow.List("Snapshots", of => SnapshotChosen?.Invoke(this, ((SnapshotFile)of).Path));
+        hotSpots = TableOf("Hot spots", ColumnTitles.OfNumbers(("Method", 0), ("Share", ShareWidth), ("Self", NumberWidth), ("Total", NumberWidth))
+            .Sorting(SortHotSpots), out hotSpotsTable);
+        hotSpots.RowActed += (_, row) => OpenHotSpot(row);
+        hotSpots.RowSourced += (_, row) => OpenHotSpot(row);
+        hotSpots.RowMenu = () => ChosenIn<HotSpot>(hotSpots) is { } spot
+            ? [ListMenus.Source(() => Request(new ProfileOpenRequest(spot.Method, spot.Location)))]
+            : [];
+        hotSpots.CaretMoved += (_, _) => { if (!putting) { FillHotDetails(); } };
+
+        allocations = TableOf("Allocated types", ColumnTitles.OfNumbers(("Type", 0), ("Share", ShareWidth), ("Size", NumberWidth))
+            .Sorting(SortAllocations), out allocationsTable);
+        allocations.CaretMoved += (_, _) => { if (!putting) { FillAllocationTraces(); } };
+
+        collections = TableOf("Collections", ColumnTitles.Of($"{SmallNumberColumn},116,{SmallNumberColumn},{SmallNumberColumn},{SmallNumberColumn},{SmallNumberColumn},*",
+            ["Collection", "Collector", "Pause", "Duration", "Before", "After", "Cause"], ColumnTitles.OverList, cell: 0,
+            numbersAt: column => column is 0 or 2 or 3 or 4 or 5).Sorting(SortCollections), out collectionsTable);
+        collections.CaretMoved += (_, _) => { if (!putting) { FillPhases(); } };
+
+        phases = TableOf("Pause phases", ColumnTitles.OfNumbers(("Phase", 0), ("Duration", NumberWidth))
+            .Sorting(SortPhases), out phasesTable);
+
+        eventTypes = TableOf("Event types", ColumnTitles.OfNumbers(("Event", 0), ("Count", SmallNumberWidth))
+            .Sorting(SortEventTypes), out eventTypesTable);
+        eventTypes.CaretMoved += (_, _) => { if (!putting) { FillEventRows(); } };
+        ListFilter.Over(eventFilter, eventTypes);
+
+        eventRows = TableOf("Events", ColumnTitles.Of($"{SmallNumberColumn},{SmallNumberColumn},*", ["When", "Duration", "Details"],
+            ColumnTitles.OverList, cell: 0, numbersAt: column => column < 2).Sorting(SortEventRows), out eventRowsTable);
+
+        snapshots = TableOf("Snapshots", ColumnTitles.Of($"*,148,{NumberColumn}", ["Snapshot", "When", "Size"],
+            ColumnTitles.OverList, cell: 0, numbersAt: column => column == 2).Sorting(SortSnapshots), out snapshotsTable);
+        snapshots.RowActed += (_, row) =>
+        {
+            if (RowsOf<SnapshotFile>(snapshots) is { } files && row >= 0 && row < files.Count)
+            {
+                SnapshotChosen?.Invoke(this, files[row].Path);
+            }
+        };
+
         AutomationProperties.SetName(open, "Open Snapshot…");
         AutomationProperties.SetName(metric, "Metric");
         AutomationProperties.SetName(status, "Profiler status");
@@ -145,6 +216,7 @@ public sealed class ProfilerView : DockPanel
             Update();
         };
         callFilter.TextChanged += (_, _) => FillCallTree();
+        ListFilter.Over(callFilter, callTree.List);
         flameQuery.TextChanged += (_, _) => flame.Query = flameQuery.Text ?? "";
         resetZoom.Click += (_, _) => flame.Reset();
         flame.Changed += (_, _) => ShowFlameChoice();
@@ -153,23 +225,19 @@ public sealed class ProfilerView : DockPanel
         {
             pane.OpenRequested += (_, request) => Request(request);
         }
-        Follow(hotSpots, FillHotDetails);
-        Follow(allocations, FillAllocationTraces);
-        Follow(collections, FillPhases);
-        Follow(eventTypes, FillEventRows);
         eventFilter.TextChanged += (_, _) => FillEvents();
         foreach ((ProfilerPage page, string title, Control content) in new (ProfilerPage, string, Control)[]
         {
-            (ProfilerPage.CallTree, "Call Tree", Under(callFilter, callTree.List)),
-            (ProfilerPage.HotSpots, "Hot Spots", new PaneSplit(hotSpots,
-                new PaneSplit(Titled("Back Traces", backTraces.List), Titled("Merged Callees", merged.List), "*,4,*"), "*,4,*")),
+            (ProfilerPage.CallTree, "Call Tree", Under(callFilter, callTree.View)),
+            (ProfilerPage.HotSpots, "Hot Spots", new PaneSplit(hotSpotsTable,
+                new PaneSplit(Titled("Back Traces", backTraces.View), Titled("Merged Callees", merged.View), "*,4,*"), "*,4,*")),
             (ProfilerPage.FlameGraph, "Flame Graph", Under(FlameBar(),
                 new ScrollViewer { Content = flame, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled })),
-            (ProfilerPage.Allocations, "Allocations", new PaneSplit(allocations, Titled("Back Traces", allocationTraces.List), "*,4,*")),
-            (ProfilerPage.Gc, "GC", Under(gcSummary, new PaneSplit(Titled("Collections", collections), Titled("Phases", phases), "*,4,*"))),
-            (ProfilerPage.Events, "Events", new PaneSplit(Under(eventFilter, eventTypes), Under(eventNotice, eventRows), "*,4,2*")),
+            (ProfilerPage.Allocations, "Allocations", new PaneSplit(allocationsTable, Titled("Back Traces", allocationTraces.View), "*,4,*")),
+            (ProfilerPage.Gc, "GC", Under(gcSummary, new PaneSplit(Titled("Collections", collectionsTable), Titled("Phases", phasesTable), "*,4,*"))),
+            (ProfilerPage.Events, "Events", new PaneSplit(Under(eventFilter, eventTypesTable), Under(eventNotice, eventRowsTable), "*,4,2*")),
             (ProfilerPage.Memory, "Memory", memory),
-            (ProfilerPage.Snapshots, "Snapshots", Under(noSnapshots, snapshots)),
+            (ProfilerPage.Snapshots, "Snapshots", Under(noSnapshots, snapshotsTable)),
         })
         {
             tabs.Add(page, title);
@@ -230,6 +298,84 @@ public sealed class ProfilerView : DockPanel
     public int FlameMatches => flame.MatchCount;
 
     public CallNode? FocusedFrame => flame.Zoomed;
+
+    public CellGrid HotSpotsGrid => hotSpots;
+
+    public CellGrid AllocationsGrid => allocations;
+
+    public CellGrid CollectionsGrid => collections;
+
+    public CellGrid PhasesGrid => phases;
+
+    public CellGrid EventTypesGrid => eventTypes;
+
+    public CellGrid EventRowsGrid => eventRows;
+
+    public CellGrid SnapshotsGrid => snapshots;
+
+    /// <summary>Whether the page now shown holds a tree that Expand All and Collapse All act on.</summary>
+    public bool HasTree => Page switch
+    {
+        ProfilerPage.CallTree => shown is not null && callTree.Rows.Count > 0,
+        ProfilerPage.HotSpots => shown is not null && (backTraces.Rows.Count > 0 || merged.Rows.Count > 0),
+        ProfilerPage.Allocations => shown is not null && allocationTraces.Rows.Count > 0,
+        ProfilerPage.Memory => memory.HasTree,
+        _ => false,
+    };
+
+    /// <summary>Opens every row of the active page's tree.</summary>
+    public void ExpandAll()
+    {
+        switch (Page)
+        {
+            case ProfilerPage.CallTree:
+                callTree.ExpandAll();
+                break;
+            case ProfilerPage.HotSpots:
+                if (merged.List.IsKeyboardFocusWithin)
+                {
+                    merged.ExpandAll();
+                }
+                else
+                {
+                    backTraces.ExpandAll();
+                }
+                break;
+            case ProfilerPage.Allocations:
+                allocationTraces.ExpandAll();
+                break;
+            case ProfilerPage.Memory:
+                memory.ExpandAll();
+                break;
+        }
+    }
+
+    /// <summary>Closes every row of the active page's tree.</summary>
+    public void CollapseAll()
+    {
+        switch (Page)
+        {
+            case ProfilerPage.CallTree:
+                callTree.CollapseAll();
+                break;
+            case ProfilerPage.HotSpots:
+                if (merged.List.IsKeyboardFocusWithin)
+                {
+                    merged.CollapseAll();
+                }
+                else
+                {
+                    backTraces.CollapseAll();
+                }
+                break;
+            case ProfilerPage.Allocations:
+                allocationTraces.CollapseAll();
+                break;
+            case ProfilerPage.Memory:
+                memory.CollapseAll();
+                break;
+        }
+    }
 
     internal FlameGraph Flame => flame;
 
@@ -430,6 +576,11 @@ public sealed class ProfilerView : DockPanel
         shown = null;
         details.Clear();
         filled.Clear();
+        detailedSpot = null;
+        tracedAllocation = null;
+        detailedCollection = null;
+        detailedCollectionSet = false;
+        detailedEventType = null;
         notice.Text = why;
         Say(why);
         timeline.Show(null);
@@ -498,6 +649,11 @@ public sealed class ProfilerView : DockPanel
         detailing.Cancel();
         details.Clear();
         filled.Clear();
+        detailedSpot = null;
+        tracedAllocation = null;
+        detailedCollection = null;
+        detailedCollectionSet = false;
+        detailedEventType = null;
         shown = view.Shown;
         Say(StatusOf(view.Shown));
         timeline.Show(view.Full, interval);
@@ -617,21 +773,55 @@ public sealed class ProfilerView : DockPanel
         return kept;
     }
 
+    private void SortHotSpots(int column)
+    {
+        hotSpotsSort = ToggleSort(hotSpotsSort, column, defaultDescending: column > 0);
+        Mark(hotSpots, hotSpotsSort);
+        if (shown is not null)
+        {
+            FillHotSpots();
+        }
+    }
+
     private void FillHotSpots()
     {
         JvmProfileSnapshot view = shown!;
         ProfileMetricKind kind = view.Metric ?? ProfileMetricKind.ExecutionSamples;
-        JvmMethodId? chosen = Chosen<HotSpot>(hotSpots)?.Method;
-        Put(hotSpots, view.HotSpots.Select(spot => new WordsRow(spot, () => spot.Name,
-            () => MetricText.Weight(kind, spot.Self, view.Weight) + " self, " + MetricText.Weight(kind, spot.Total, view.Weight) + " total")),
-            of => ((HotSpot)of).Method == chosen);
-        FillHotDetails();
+        IReadOnlyList<HotSpot> ordered = OrderBy(view.HotSpots, hotSpotsSort, (col, desc, items) => col switch
+        {
+            0 => desc ? items.OrderByDescending(s => s.Name, Collation.Shown) : items.OrderBy(s => s.Name, Collation.Shown),
+            1 or 2 => (desc ? items.OrderByDescending(s => s.Self) : items.OrderBy(s => s.Self)).ThenBy(s => s.Name, Collation.Shown),
+            _ => (desc ? items.OrderByDescending(s => s.Total) : items.OrderBy(s => s.Total)).ThenBy(s => s.Name, Collation.Shown),
+        });
+        TableColumn<HotSpot>[] columns =
+        [
+            new("Method", spot => spot.Name, Strong: _ => true, MutedBefore: spot => MetricText.OwnerEnd(spot.Name)),
+            new("Share", spot => MetricText.Share(spot.Self, view.Weight), Number: true, Muted: spot => spot.Self <= 0),
+            new("Self", spot => MetricText.Amount(kind, spot.Self), Number: true, Muted: spot => spot.Self <= 0),
+            new("Total", spot => MetricText.Amount(kind, spot.Total), Number: true, Muted: spot => spot.Total <= 0),
+        ];
+        PutGrid(hotSpots, hotSpotsTable, new ListedTable<HotSpot>(columns, ordered, tip: spot => spot.Name, key: spot => spot.Method), chooseFirst: true);
+        FillHotDetails(force: true);
     }
 
-    private void FillHotDetails()
+    private void OpenHotSpot(int row)
     {
+        if (RowsOf<HotSpot>(hotSpots) is { } items && row >= 0 && row < items.Count)
+        {
+            Request(new ProfileOpenRequest(items[row].Method, items[row].Location));
+        }
+    }
+
+    private void FillHotDetails(bool force = false)
+    {
+        HotSpot? spot = ChosenIn<HotSpot>(hotSpots);
+        if (!force && spot?.Method == detailedSpot)
+        {
+            return;
+        }
+        detailedSpot = spot?.Method;
         detailing.Cancel();
-        if (shown is not { } view || Chosen<HotSpot>(hotSpots) is not { } spot)
+        if (shown is not { } view || spot is null)
         {
             backTraces.Show(null, default, 0);
             merged.Show(null, default, 0);
@@ -660,20 +850,53 @@ public sealed class ProfilerView : DockPanel
         }
     }
 
+    private void SortAllocations(int column)
+    {
+        allocationsSort = ToggleSort(allocationsSort, column, defaultDescending: column > 0);
+        Mark(allocations, allocationsSort);
+        if (shown is not null)
+        {
+            FillAllocations();
+        }
+    }
+
     private void FillAllocations()
     {
         JvmProfileSnapshot view = shown!;
-        string? chosen = Chosen<AllocationTypeSummary>(allocations)?.TypeName;
-        Put(allocations, view.Allocations.Select(row => new WordsRow(row, () => row.TypeName,
-            () => MetricText.Weight(ProfileMetricKind.AllocatedBytes, row.Bytes, view.AllocatedBytes))),
-            of => ((AllocationTypeSummary)of).TypeName == chosen);
-        FillAllocationTraces();
+        IReadOnlyList<AllocationTypeSummary> ordered = OrderBy(view.Allocations, allocationsSort, (col, desc, items) => col switch
+        {
+            0 => desc ? items.OrderByDescending(a => a.TypeName, Collation.Shown) : items.OrderBy(a => a.TypeName, Collation.Shown),
+            _ => (desc ? items.OrderByDescending(a => a.Bytes) : items.OrderBy(a => a.Bytes)).ThenBy(a => a.TypeName, Collation.Shown),
+        });
+        TableColumn<AllocationTypeSummary>[] columns =
+        [
+            new("Type", row => row.TypeName, Strong: _ => true),
+            new("Share", row => MetricText.Share(row.Bytes, view.AllocatedBytes), Number: true, Muted: row => row.Bytes <= 0),
+            new("Size", row => Sizes.Said(row.Bytes), Number: true, Muted: row => row.Bytes <= 0),
+        ];
+        PutGrid(allocations, allocationsTable, new ListedTable<AllocationTypeSummary>(columns, ordered, tip: row => row.TypeName, key: row => row.TypeName), chooseFirst: true);
+        FillAllocationTraces(force: true);
     }
 
-    private void FillAllocationTraces()
+    private void FillAllocationTraces(bool force = false)
     {
-        AllocationTypeSummary? type = Chosen<AllocationTypeSummary>(allocations);
+        AllocationTypeSummary? type = ChosenIn<AllocationTypeSummary>(allocations);
+        if (!force && ReferenceEquals(type, tracedAllocation))
+        {
+            return;
+        }
+        tracedAllocation = type;
         allocationTraces.Show(type?.BackTraces, ProfileMetricKind.AllocatedBytes, type?.Bytes ?? 0);
+    }
+
+    private void SortCollections(int column)
+    {
+        collectionsSort = ToggleSort(collectionsSort, column, defaultDescending: column is 2 or 3 or 4 or 5);
+        Mark(collections, collectionsSort);
+        if (shown is not null)
+        {
+            FillGc();
+        }
     }
 
     private void FillGc()
@@ -682,44 +905,138 @@ public sealed class ProfilerView : DockPanel
         gcSummary.Text = gc.Collections.Count == 0 ? "No collections"
             : (gc.Collections.Count == 1 ? "1 collection" : Numbers.Said(gc.Collections.Count) + " collections")
                 + ", pauses " + MetricText.Time(gc.PausedNs) + ", collector time " + MetricText.Time(gc.CollectorNs);
-        GcId? chosen = ChosenCollection();
-        Put(collections, gc.Collections.Select(collection => new WordsRow(collection,
-            () => collection.Id.Value.ToString(CultureInfo.InvariantCulture) + "  " + collection.Collector + "  " + collection.Cause,
-            () => "pause " + MetricText.Time(collection.SumOfPausesNs) + "  duration " + MetricText.Time(collection.CollectorDurationNs)
-                + "  before " + SizeText(collection.HeapBeforeBytes) + "  after " + SizeText(collection.HeapAfterBytes))),
-            of => ((GcCollection)of).Id == chosen);
-        FillPhases();
+        IReadOnlyList<GcCollection> ordered = OrderBy(gc.Collections, collectionsSort, (col, desc, items) => col switch
+        {
+            0 => desc ? items.OrderByDescending(c => c.Id.Value) : items.OrderBy(c => c.Id.Value),
+            1 => (desc ? items.OrderByDescending(c => c.Collector, Collation.Shown) : items.OrderBy(c => c.Collector, Collation.Shown)).ThenBy(c => c.Id.Value),
+            2 => (desc ? items.OrderByDescending(c => c.SumOfPausesNs) : items.OrderBy(c => c.SumOfPausesNs)).ThenBy(c => c.Id.Value),
+            3 => (desc ? items.OrderByDescending(c => c.CollectorDurationNs) : items.OrderBy(c => c.CollectorDurationNs)).ThenBy(c => c.Id.Value),
+            4 => (desc ? items.OrderByDescending(c => c.HeapBeforeBytes ?? -1) : items.OrderBy(c => c.HeapBeforeBytes ?? -1)).ThenBy(c => c.Id.Value),
+            5 => (desc ? items.OrderByDescending(c => c.HeapAfterBytes ?? -1) : items.OrderBy(c => c.HeapAfterBytes ?? -1)).ThenBy(c => c.Id.Value),
+            _ => (desc ? items.OrderByDescending(c => c.Cause, Collation.Shown) : items.OrderBy(c => c.Cause, Collation.Shown)).ThenBy(c => c.Id.Value),
+        });
+        TableColumn<GcCollection>[] columns =
+        [
+            new("Collection", c => Numbers.Said(c.Id.Value), Number: true),
+            new("Collector", c => c.Collector),
+            new("Pause", c => MetricText.Time(c.SumOfPausesNs), Number: true),
+            new("Duration", c => MetricText.Time(c.CollectorDurationNs), Number: true),
+            new("Before", c => SizeText(c.HeapBeforeBytes), Number: true, Muted: c => c.HeapBeforeBytes is null),
+            new("After", c => SizeText(c.HeapAfterBytes), Number: true, Muted: c => c.HeapAfterBytes is null),
+            new("Cause", c => c.Cause, Muted: _ => true),
+        ];
+        PutGrid(collections, collectionsTable, new ListedTable<GcCollection>(columns, ordered, tip: c => $"{c.Collector}: {c.Cause}", key: c => c.Id), chooseFirst: true);
+        FillPhases(force: true);
 
         static string SizeText(long? bytes) => bytes is { } known ? Sizes.Said(known) : "—";
     }
 
-    private void FillPhases()
+    private void SortPhases(int column)
     {
-        GcId? id = ChosenCollection();
-        Put(phases, (shown?.Gc.Pauses ?? []).Where(pause => id is null || pause.GcId == id)
-            .Select(pause => new WordsRow(pause, () => pause.Name, () => MetricText.Time(pause.DurationNs))), null);
+        phasesSort = ToggleSort(phasesSort, column, defaultDescending: column == 1);
+        Mark(phases, phasesSort);
+        if (shown is not null)
+        {
+            FillPhases(force: true);
+        }
+    }
+
+    private void FillPhases(bool force = false)
+    {
+        GcId? id = ChosenValueIn<GcCollection>(collections)?.Id;
+        if (!force && detailedCollectionSet && id == detailedCollection)
+        {
+            return;
+        }
+        detailedCollection = id;
+        detailedCollectionSet = true;
+        List<GcPhasePause> matching = [.. (shown?.Gc.Pauses ?? []).Where(pause => id is null || pause.GcId == id)];
+        IReadOnlyList<GcPhasePause> ordered = OrderBy(matching, phasesSort, (col, desc, items) => col switch
+        {
+            0 => desc ? items.OrderByDescending(p => p.Name, Collation.Shown) : items.OrderBy(p => p.Name, Collation.Shown),
+            _ => (desc ? items.OrderByDescending(p => p.DurationNs) : items.OrderBy(p => p.DurationNs)).ThenBy(p => p.Name, Collation.Shown),
+        });
+        TableColumn<GcPhasePause>[] columns =
+        [
+            new("Phase", p => p.Name),
+            new("Duration", p => MetricText.Time(p.DurationNs), Number: true),
+        ];
+        PutGrid(phases, phasesTable, new ListedTable<GcPhasePause>(columns, ordered, tip: p => p.Name), chooseFirst: false);
+    }
+
+    private void SortEventTypes(int column)
+    {
+        eventTypesSort = ToggleSort(eventTypesSort, column, defaultDescending: column == 1);
+        Mark(eventTypes, eventTypesSort);
+        if (shown is not null)
+        {
+            FillEvents();
+        }
     }
 
     private void FillEvents()
     {
         string filter = eventFilter.Text ?? "";
-        string? chosen = Chosen<JfrEventTypeSummary>(eventTypes)?.Type;
-        Put(eventTypes, (shown?.Events ?? [])
-            .Where(type => type.Type.Contains(filter, StringComparison.OrdinalIgnoreCase) || type.Label.Contains(filter, StringComparison.OrdinalIgnoreCase))
-            .Select(type => new WordsRow(type, () => type.Label, () => Numbers.Said(type.Count), type.Type)),
-            of => ((JfrEventTypeSummary)of).Type == chosen);
-        FillEventRows();
+        List<JfrEventTypeSummary> matching = [.. (shown?.Events ?? [])
+            .Where(type => type.Type.Contains(filter, StringComparison.OrdinalIgnoreCase) || type.Label.Contains(filter, StringComparison.OrdinalIgnoreCase))];
+        IReadOnlyList<JfrEventTypeSummary> ordered = OrderBy(matching, eventTypesSort, (col, desc, items) => col switch
+        {
+            0 => desc ? items.OrderByDescending(t => t.Label, Collation.Shown) : items.OrderBy(t => t.Label, Collation.Shown),
+            _ => (desc ? items.OrderByDescending(t => t.Count) : items.OrderBy(t => t.Count)).ThenBy(t => t.Label, Collation.Shown),
+        });
+        TableColumn<JfrEventTypeSummary>[] columns =
+        [
+            new("Event", t => t.Label),
+            new("Count", t => Numbers.Said(t.Count), Number: true),
+        ];
+        PutGrid(eventTypes, eventTypesTable, new ListedTable<JfrEventTypeSummary>(columns, ordered, tip: t => t.Type, key: t => t.Type), chooseFirst: true);
+        FillEventRows(force: true);
     }
 
-    private void FillEventRows()
+    private void SortEventRows(int column)
     {
-        JfrEventTypeSummary? type = Chosen<JfrEventTypeSummary>(eventTypes);
+        eventRowsSort = ToggleSort(eventRowsSort, column, defaultDescending: column == 1);
+        Mark(eventRows, eventRowsSort);
+        if (shown is not null)
+        {
+            FillEventRows(force: true);
+        }
+    }
+
+    private void FillEventRows(bool force = false)
+    {
+        JfrEventTypeSummary? type = ChosenIn<JfrEventTypeSummary>(eventTypes);
+        if (!force && type?.Type == detailedEventType)
+        {
+            return;
+        }
+        detailedEventType = type?.Type;
         IReadOnlyList<JfrEventEntry> rows = type?.Rows ?? [];
         int listed = Math.Min(rows.Count, MostEvents);
         long all = Math.Max(type?.Count ?? 0, rows.Count);
         eventNotice.Text = $"Showing {Numbers.Said(listed)} of {Numbers.Said(all)} events";
         eventNotice.IsVisible = all > listed;
-        Put(eventRows, rows.Take(listed).Select(row => new WordsRow(row, () => MetricText.Time(row.TimestampNanos) + "  " + MetricText.Time(row.DurationNs), () => row.Fields)), null);
+        List<JfrEventEntry> slice = [.. rows.Take(listed)];
+        IReadOnlyList<JfrEventEntry> ordered = OrderBy(slice, eventRowsSort, (col, desc, items) => col switch
+        {
+            0 => desc ? items.OrderByDescending(r => r.TimestampNanos) : items.OrderBy(r => r.TimestampNanos),
+            1 => desc ? items.OrderByDescending(r => r.DurationNs) : items.OrderBy(r => r.DurationNs),
+            _ => desc ? items.OrderByDescending(r => r.Fields, Collation.Shown) : items.OrderBy(r => r.Fields, Collation.Shown),
+        });
+        TableColumn<JfrEventEntry>[] columns =
+        [
+            new("When", r => MetricText.Time(r.TimestampNanos), Number: true),
+            new("Duration", r => MetricText.Time(r.DurationNs), Number: true, Muted: r => r.DurationNs <= 0),
+            new("Details", r => r.Fields, Muted: _ => true),
+        ];
+        PutGrid(eventRows, eventRowsTable, new ListedTable<JfrEventEntry>(columns, ordered, tip: r => r.Fields), chooseFirst: false);
+    }
+
+    private void SortSnapshots(int column)
+    {
+        snapshotsSort = ToggleSort(snapshotsSort, column, defaultDescending: column > 0);
+        Mark(snapshots, snapshotsSort);
+        ShowSnapshots(snapshotFiles);
     }
 
     private void FillSnapshots()
@@ -727,10 +1044,27 @@ public sealed class ProfilerView : DockPanel
         string? folder = RecordingsFolder?.Invoke();
         IdeErrors.Observe(listing.Start(cancel => Task.Run(() => folder is null ? [] : Snapshots.List(folder), cancel), files =>
         {
-            noSnapshots.IsVisible = files.Count == 0;
-            Put(snapshots, files.Select(file => new WordsRow(file, () => file.Name,
-                () => file.Written.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) + "  " + Sizes.Said(file.Bytes), file.Path)), null);
+            snapshotFiles = files;
+            ShowSnapshots(files);
         }));
+    }
+
+    private void ShowSnapshots(IReadOnlyList<SnapshotFile> files)
+    {
+        noSnapshots.IsVisible = files.Count == 0;
+        IReadOnlyList<SnapshotFile> ordered = OrderBy(files, snapshotsSort, (col, desc, items) => col switch
+        {
+            0 => desc ? items.OrderByDescending(f => f.Name, Collation.Shown) : items.OrderBy(f => f.Name, Collation.Shown),
+            1 => desc ? items.OrderByDescending(f => f.Written) : items.OrderBy(f => f.Written),
+            _ => desc ? items.OrderByDescending(f => f.Bytes) : items.OrderBy(f => f.Bytes),
+        });
+        TableColumn<SnapshotFile>[] columns =
+        [
+            new("Snapshot", file => file.Name, Strong: _ => true),
+            new("When", file => file.Written.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), Muted: _ => true),
+            new("Size", file => Sizes.Said(file.Bytes), Number: true),
+        ];
+        PutGrid(snapshots, snapshotsTable, new ListedTable<SnapshotFile>(columns, ordered, tip: file => file.Path, key: file => file.Path), chooseFirst: false);
     }
 
     private void ShowFlameChoice()
@@ -748,30 +1082,49 @@ public sealed class ProfilerView : DockPanel
         }
     }
 
-    private GcId? ChosenCollection() => collections.SelectedItem is WordsRow { Of: GcCollection collection } ? collection.Id : null;
-
-    private static T? Chosen<T>(ListBox list)
-        where T : class => (list.SelectedItem as WordsRow)?.Of as T;
-
-    /// <summary>Fills what stands beside a list for the row the person chooses in it.</summary>
-    private void Follow(ListBox list, Action fill) => list.SelectionChanged += (_, _) =>
+    /// <summary>A tool window's table of the page's rows (<see cref="CellGrid.Under"/>), named for a screen reader as its tab
+    /// is, its <paramref name="titles"/> over it in <paramref name="table"/>.</summary>
+    private static CellGrid TableOf(string named, ColumnTitles titles, out DockPanel table)
     {
-        if (!putting)
-        {
-            fill();
-        }
-    };
-
-    /// <summary>Gives a list its rows and chooses one: the one that was chosen, where it is still there, else the first.
-    /// What stands beside the list is its caller's to fill.</summary>
-    private void Put(ListBox list, IEnumerable<WordsRow> rows, Func<object, bool>? was)
-    {
-        WordsRow[] made = [.. rows];
-        putting = true;
-        list.ItemsSource = made;
-        list.SelectedIndex = made.Length == 0 ? -1 : Math.Max(0, was is null ? 0 : Array.FindIndex(made, row => was(row.Of)));
-        putting = false;
+        CellGrid grid = CellGrid.Under(titles.Fitting(_ => { }));
+        AutomationProperties.SetName(grid, named);
+        table = new DockPanel { Children = { titles, grid } };
+        return grid;
     }
+
+    private void PutGrid<T>(CellGrid grid, DockPanel table, ListedTable<T> data, bool chooseFirst)
+    {
+        putting = true;
+        try
+        {
+            grid.Table = data;
+            table.IsVisible = data.RowCount > 0;
+            if (chooseFirst && grid.ChosenRows.Count == 0 && data.RowCount > 0)
+            {
+                grid.Choose((0, 0), (0, 0));
+            }
+        }
+        finally
+        {
+            putting = false;
+        }
+    }
+
+    private static IReadOnlyList<T> RowsOf<T>(CellGrid grid) => (grid.Table as ListedTable<T>)?.Items ?? [];
+
+    private static T? ChosenIn<T>(CellGrid grid)
+        where T : class => grid.ChosenRows.Count > 0 && RowsOf<T>(grid) is { } rows && grid.Caret.Row < rows.Count ? rows[grid.Caret.Row] : null;
+
+    private static T? ChosenValueIn<T>(CellGrid grid)
+        where T : struct => grid.ChosenRows.Count > 0 && RowsOf<T>(grid) is { } rows && grid.Caret.Row < rows.Count ? rows[grid.Caret.Row] : null;
+
+    private static void Mark(CellGrid grid, (int Column, bool Descending)? sort) => grid.Titled?.SortedBy(sort?.Column ?? -1, sort?.Descending == true);
+
+    private static (int Column, bool Descending) ToggleSort((int Column, bool Descending)? current, int column, bool defaultDescending) =>
+        current is { Column: var col, Descending: var desc } && col == column ? (column, !desc) : (column, defaultDescending);
+
+    private static IReadOnlyList<T> OrderBy<T>(IReadOnlyList<T> items, (int Column, bool Descending)? sort, Func<int, bool, IReadOnlyList<T>, IEnumerable<T>> apply) =>
+        sort is { } s ? [.. apply(s.Column, s.Descending, items)] : items;
 
     private DockPanel FlameBar()
     {

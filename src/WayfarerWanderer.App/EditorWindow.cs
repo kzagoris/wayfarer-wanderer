@@ -152,7 +152,9 @@ public sealed partial class EditorWindow : Window
         Notices.Add(GeneratedSourcesNotice());
         Notices.Add(MakeGradleRunsNotice());
         frame = new DockPanel { Children = { bar, TrustBanner, UnsavedTextBanner, GoneBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
-        Content = new Panel { Children = { frame, searchLayer } };
+        Panel root = new() { Children = { frame, searchLayer } };
+        Content = root;
+        Announcer = new Announcer(this, root);
         // A chord's second keystroke completing a window action (Ctrl+K, Ctrl+Right: Next Split in VS Code's keymap), which
         // the editor's own keys resolve but cannot run and the window's single keystrokes never see whole.
         AddHandler(KeyDownEvent, RunChord, RoutingStrategies.Bubble, handledEventsToo: true);

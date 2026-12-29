@@ -166,7 +166,7 @@ public sealed partial class SettingsDialog
             + $"For long builds and test runs, set {Product.Name} up in each agent instead, as above: T3 Code's sessions load each agent's own setup as it is.",
             "t3 code t3code theo settings.json");
         // The heading shows over whichever setups a search keeps: an agent's name finds its own, the words they share all.
-        options[options.IndexOf(setUp)] = setUp with { Words = string.Join(' ', found) };
+        setUp.Words = string.Join(' ', found);
         AgentSetups = setups;
     }
 

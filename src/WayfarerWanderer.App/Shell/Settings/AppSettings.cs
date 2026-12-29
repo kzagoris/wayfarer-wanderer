@@ -21,6 +21,9 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>Passenger's own size for the code, where neither the person nor the theme gives one.</summary>
     public const double OwnCodeSize = 13;
 
+    /// <summary>Wayfarer's own size for rendered Markdown's words, where the person gives none.</summary>
+    public const double OwnMarkdownSize = 14;
+
     /// <summary>The names that soft-wrap at first.</summary>
     public const string DefaultSoftWrapFiles = "*.md; *.txt; *.rst; *.adoc";
 
@@ -93,6 +96,11 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>The code's size in points as the person set it, or null where they set none: the theme's, else
     /// <see cref="OwnCodeSize"/> (<see cref="CodeSize"/>).</summary>
     public double? EditorFontSize { get; init; }
+
+    /// <summary>The size in points of rendered Markdown's words (What's New, a Markdown file's preview) as the person set it,
+    /// by hand or with the wheel's zoom over them, or null where they set none: <see cref="OwnMarkdownSize"/>
+    /// (<see cref="MarkdownSize"/>).</summary>
+    public double? MarkdownFontSize { get; init; }
     public double EditorLineSpacing { get; init; } = 1.2;
 
     /// <summary>How broad the editor's caret is, and the terminal's line and underline cursors, in the window's units.</summary>
@@ -233,6 +241,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>"Change font size with Ctrl+Mouse Wheel" (Command on macOS): off at first, so the wheel only
     /// scrolls.</summary>
     public bool WheelZoom { get; init; }
+
+    /// <summary>The lines a notch of the mouse wheel scrolls as the person set them, or null for the system's
+    /// (<see cref="SystemWheel"/>).</summary>
+    public int? WheelLines { get; init; }
 
     /// <summary>"Middle click": what a middle click on the editor's text does with no modifier held, the keymap's gesture at
     /// first (Go to Declaration, a column's drag), or autoscroll.</summary>
@@ -646,6 +658,9 @@ public sealed record AppSettings : IStateDocument<AppSettings>
 
     /// <summary>The code's size in force: the person's, else the theme's, else Passenger's own.</summary>
     public double CodeSize() => EditorFontSize ?? Themes.Fonts.CodeSize ?? OwnCodeSize;
+
+    /// <summary>Rendered Markdown's words' size in force: the person's, else Wayfarer's own.</summary>
+    public double MarkdownSize() => MarkdownFontSize ?? OwnMarkdownSize;
 
     /// <summary>The consoles' text size in force: the person's, else the code's.</summary>
     public double ConsoleSize() => ConsoleFontSize ?? CodeSize();

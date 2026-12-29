@@ -2,8 +2,8 @@
 // regions in one fixed order, as they stand on the screen, and Next and Previous Region round them - here over
 // the editor splits (each its own region, worked in as its editor takes the keys), toolbar, docked
 // tool windows, the edges' tabs of hidden ones and the status bar, tool windows taking their keys back to where
-// they last had them (ToolWindow.TakeKeys) and the bars to where they last had them here. No announcer: Wayfarer
-// has none yet, so a region entered is not told. English literals in place of Words.
+// they last had them (ToolWindow.TakeKeys) and the bars to where they last had them here. English literals in
+// place of Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -16,10 +16,10 @@ using WayfarerWanderer.App.Shell.Editors;
 namespace WayfarerWanderer.App;
 
 /// <summary>The window's regions, which Next Region and Previous Region take the keys round in one order: the
-/// toolbar, the left edge's tabs, the tool windows docked on the left, each editor split in its tree order, those
+/// toolbar, each banner shown over the window's middle, the left edge's tabs, the tool windows docked on the left, each editor split in its tree order, those
 /// on the right, the right edge's tabs, those along the bottom, the bottom edge's tabs, the status bar, and round
 /// to the toolbar again. A region where nothing can take the keys (no file open in a split, a status bar with
-/// nothing to press, a tool window closed) is passed over, and wrapping goes round both ways. Works from the
+/// nothing to press, a tool window closed) is passed over, and wrapping goes round both ways. A region entered is told to a screen reader by its name. Works from the
 /// terminal and from tool windows; an open popup keeps its keys, and a dialog (its own window) never sees them.</summary>
 public sealed partial class EditorWindow
 {
@@ -60,6 +60,18 @@ public sealed partial class EditorWindow
     internal List<Region> Regions()
     {
         List<Region> regions = [new("Toolbar", toolbar, () => FirstTakingWithMemory(toolbar))];
+        if (TrustBanner.IsVisible && Laid(TrustBanner))
+        {
+            regions.Add(new(trustBannerTitle.Text ?? "Safe Mode", TrustBanner, () => FirstTakingWithMemory(TrustBanner)));
+        }
+        foreach (Banner banner in (Banner[])[UnsavedTextBanner, GoneBanner])
+        {
+            if (banner.Said is { } said && Laid(banner))
+            {
+                Banner shown = banner;
+                regions.Add(new(said, shown, () => FirstTakingWithMemory(shown)));
+            }
+        }
         regions.AddRange(EdgeRegion(ToolAnchor.LeftTop));
         regions.AddRange(ToolDock.ShownAt(RegionLeftPlaces).Where(shown => Laid(shown.Place)).Select(ToolRegion));
         foreach (EditorGroup group in splits.Groups)
@@ -119,6 +131,7 @@ public sealed partial class EditorWindow
                 : (((at + (step * tried)) % regions.Count) + regions.Count) % regions.Count;
             if (regions[next].TakeKeys())
             {
+                Announcer?.Tell(regions[next].Name, Urgency.Polite, this);
                 return;
             }
         }

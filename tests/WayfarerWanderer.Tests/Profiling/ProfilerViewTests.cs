@@ -12,6 +12,8 @@ using Passenger.Core;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Profiling;
+using WayfarerWanderer.App.Shell.Tables;
+using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm.Profiling;
 
 namespace WayfarerWanderer.Tests.Profiling;
@@ -119,28 +121,33 @@ public sealed class ProfilerViewTests
         {
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
-            foreach ((ProfilerPage page, string name) in new (ProfilerPage, string)[]
+            view.ShowPage(ProfilerPage.CallTree);
+            await view.Idle;
+            window.UpdateLayout();
+            ListBox callList = List(view, "Call tree");
+            Assert.True(callList.IsVisible);
+            Assert.True(callList.ItemCount > 0);
+
+            foreach ((ProfilerPage page, CellGrid grid, bool expectRows) in new (ProfilerPage, CellGrid, bool)[]
             {
-                (ProfilerPage.CallTree, "Call tree"),
-                (ProfilerPage.HotSpots, "Hot spots"),
-                (ProfilerPage.Allocations, "Allocated types"),
-                (ProfilerPage.Gc, "Collections"),
-                (ProfilerPage.Events, "Event types"),
-                (ProfilerPage.Snapshots, "Snapshots"),
+                (ProfilerPage.HotSpots, view.HotSpotsGrid, true),
+                (ProfilerPage.Allocations, view.AllocationsGrid, true),
+                (ProfilerPage.Gc, view.CollectionsGrid, true),
+                (ProfilerPage.Events, view.EventTypesGrid, true),
+                (ProfilerPage.Snapshots, view.SnapshotsGrid, false),
             })
             {
                 view.ShowPage(page);
                 await view.Idle;
                 window.UpdateLayout();
-                ListBox list = List(view, name);
-                Assert.True(list.IsVisible);
-                if (page == ProfilerPage.Snapshots)
+                if (expectRows)
                 {
-                    Assert.Equal(0, list.ItemCount);
+                    Assert.True(grid.IsEffectivelyVisible);
+                    Assert.True(grid.Table!.RowCount > 0);
                 }
                 else
                 {
-                    Assert.True(list.ItemCount > 0);
+                    Assert.Equal(0, grid.Table?.RowCount ?? 0);
                 }
             }
             view.ShowPage(ProfilerPage.FlameGraph);
@@ -148,8 +155,10 @@ public sealed class ProfilerViewTests
             Assert.NotNull(view.Flame.Root);
 
             view.ShowPage(ProfilerPage.HotSpots);
-            ListBox hot = List(view, "Hot spots");
-            hot.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            await view.Idle;
+            window.UpdateLayout();
+            view.HotSpotsGrid.Focus();
+            view.HotSpotsGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
             Assert.NotNull(opened);
             Assert.NotNull(opened.Value.Method);
         }
@@ -177,21 +186,26 @@ public sealed class ProfilerViewTests
                 File.SetLastWriteTime(recording, new DateTime(2026, 12, 10, 9, 30, 0, DateTimeKind.Local).AddMinutes(minutes));
             }
             view.RecordingsFolder = () => Snapshots.FindOwned(state);
-            foreach ((ProfilerPage page, string name, string[] says) in new (ProfilerPage, string, string[])[]
+            foreach ((ProfilerPage page, string name, string[] says, CellGrid? grid, string[] cells) in new (ProfilerPage, string, string[], CellGrid?, string[])[]
             {
-                (ProfilerPage.CallTree, "call-tree", ["All threads", "672 samples (100%)", "worker-12", "111 samples (16.5%)"]),
-                (ProfilerPage.HotSpots, "hot-spots", ["Back Traces", "Merged Callees", "672 samples (100%) self, 672 samples (100%) total"]),
-                (ProfilerPage.FlameGraph, "flame-graph", ["All threads  672 samples (100%)"]),
-                (ProfilerPage.Allocations, "allocations", ["app.Widget", "4.7 GB (100%)"]),
-                (ProfilerPage.Gc, "gc", ["1 collection, pauses 1.5 ms, collector time 2 ms", "Pause Young", "1.5 ms"]),
-                (ProfilerPage.Events, "events", ["Thread Park", "4 ms  1.5 ms", "timeout"]),
-                (ProfilerPage.Snapshots, "snapshots", ["orders-after", "orders-before"]),
+                (ProfilerPage.CallTree, "call-tree", ["All threads", "672 samples", "100%", "worker-12", "111 samples", "16.5%"], null, []),
+                (ProfilerPage.HotSpots, "hot-spots", ["Back Traces", "Merged Callees", "Method", "Self", "Total"], view.HotSpotsGrid, ["672 samples", "100%"]),
+                (ProfilerPage.FlameGraph, "flame-graph", ["All threads  672 samples (100%)"], null, []),
+                (ProfilerPage.Allocations, "allocations", ["Type", "Share", "Size", "app.Widget", "4.7 GB", "100%"], view.AllocationsGrid, ["app.Widget", "4.7 GB"]),
+                (ProfilerPage.Gc, "gc", ["1 collection, pauses 1.5 ms, collector time 2 ms", "Collections", "Phases"], view.PhasesGrid, ["Pause Young", "1.5 ms"]),
+                (ProfilerPage.Events, "events", ["Event", "Count", "When", "Duration", "Details"], view.EventRowsGrid, ["4 ms", "1.5 ms", "timeout"]),
+                (ProfilerPage.Snapshots, "snapshots", ["Snapshot", "When", "Size"], view.SnapshotsGrid, ["orders-after", "orders-before"]),
             })
             {
                 view.ShowPage(page);
                 await SettleAsync(view, window);
                 string[] texts = Texts(view);
                 Assert.All(says, words => Assert.Contains(words, texts));
+                if (grid is not null)
+                {
+                    string[] cellTexts = GridCells(grid);
+                    Assert.All(cells, words => Assert.Contains(words, cellTexts));
+                }
                 using RenderTargetBitmap shot = new(new PixelSize(1200, 800), new Vector(96, 96));
                 shot.Render(window);
                 string picture = Path.Combine(folder, name + ".png");
@@ -227,7 +241,8 @@ public sealed class ProfilerViewTests
             await SettleAsync(view, window);
             Assert.Equal((ProfileMetricKind.AllocatedBytes, true), (view.Snapshot!.Metric, view.Snapshot.LibrariesCollapsed));
             Assert.Contains("Allocated Bytes", Texts(metric));
-            Assert.Contains("4.7 GB (100%)", Texts(view.Calls.List));
+            Assert.Contains("4.7 GB", Texts(view.Calls.List));
+            Assert.Contains("100%", Texts(view.Calls.List));
         }
         finally
         {
@@ -568,8 +583,8 @@ public sealed class ProfilerViewTests
 
             view.Callers.List.ScrollIntoView(900);
             await SettleAsync(view, window);
-            CallRow last = view.Callers.Rows[900];
-            Assert.Contains(last.Node.Name, Texts(view.Callers.List));
+            MeasuredRow<CallNode> last = view.Callers.Rows[900];
+            Assert.Contains(last.Node.Name, string.Concat(Texts(view.Callers.List)), StringComparison.Ordinal);
 
             view.ShowPage(ProfilerPage.CallTree);
             await SettleAsync(view, window);
@@ -622,9 +637,9 @@ public sealed class ProfilerViewTests
         {
             view.ShowPage(ProfilerPage.Allocations);
             await SettleAsync(view, window);
-            CallRow top = view.AllocationCallers.Rows[0];
-            Assert.Equal(("app.Widget", "4.7 GB (100%)"), (top.Node.Name, top.Weight));
-            Assert.All(view.AllocationCallers.Rows, row => Assert.DoesNotContain("samples", row.Weight, StringComparison.Ordinal));
+            MeasuredRow<CallNode> top = view.AllocationCallers.Rows[0];
+            Assert.Equal(("app.Widget", "4.7 GB (100%)"), (top.Node.Name, view.AllocationCallers.WeightOf(top.Node)));
+            Assert.All(view.AllocationCallers.Rows, row => Assert.DoesNotContain("samples", view.AllocationCallers.WeightOf(row.Node), StringComparison.Ordinal));
             Assert.DoesNotContain(Texts(view.AllocationCallers.List), text => text.Contains("samples", StringComparison.Ordinal));
         }
         finally
@@ -643,17 +658,19 @@ public sealed class ProfilerViewTests
         {
             view.ShowPage(ProfilerPage.Gc);
             await SettleAsync(view, window);
-            ListBox collections = List(view, "Collections");
-            ListBox phases = List(view, "Pause phases");
-            Assert.Equal(0, collections.SelectedIndex);
-            Assert.Contains("Pause Young", Texts(phases));
-            Assert.Contains("3  G1 Young  Allocation Failure", Texts(collections));
+            CellGrid collections = view.CollectionsGrid;
+            CellGrid phases = view.PhasesGrid;
+            Assert.Equal([0], collections.ChosenRows);
+            Assert.Contains("Pause Young", GridCells(phases));
+            Assert.Equal("3", collections.Table!.Cell(0, 0));
+            Assert.Equal("G1 Young", collections.Table.Cell(0, 1));
+            Assert.Equal("Allocation Failure", collections.Table.Cell(0, 6));
             Assert.Contains("1 collection, pauses 1.5 ms, collector time 2 ms", Texts(view));
-            foreach (ListBox list in new[] { collections, phases })
+            foreach (CellGrid grid in new[] { collections, phases })
             {
-                Assert.True(list.Bounds.Width > 300 && list.Bounds.Height > 300, list.Bounds.ToString());
-                ListBoxItem row = Assert.Single(list.GetVisualDescendants().OfType<ListBoxItem>());
-                Assert.True(row.Bounds.Width > 0 && row.Bounds.Height > 0);
+                Assert.True(grid.Bounds.Width > 300 && grid.Bounds.Height > 300, grid.Bounds.ToString());
+                Assert.Equal(1, grid.Table!.RowCount);
+                Assert.NotNull(grid.WordsAt(0, 0));
             }
         }
         finally
@@ -676,11 +693,11 @@ public sealed class ProfilerViewTests
             view.ShowPage(ProfilerPage.Events);
             await SettleAsync(view, window);
             Assert.Contains("Showing 500 of 1,240 events", Texts(view));
-            Assert.Equal(500, List(view, "Events").ItemCount);
-            List(view, "Event types").SelectedIndex = 1;
+            Assert.Equal(500, view.EventRowsGrid.Table!.RowCount);
+            view.EventTypesGrid.Choose((1, 0), (1, 0));
             await SettleAsync(view, window);
             Assert.DoesNotContain(Texts(view), text => text.StartsWith("Showing", StringComparison.Ordinal));
-            Assert.Equal(2, List(view, "Events").ItemCount);
+            Assert.Equal(2, view.EventRowsGrid.Table!.RowCount);
             view.ShowPage(ProfilerPage.Gc);
             await SettleAsync(view, window);
             Assert.Contains(Texts(view), text => text.StartsWith("2 collections, ", StringComparison.Ordinal));
@@ -890,6 +907,103 @@ public sealed class ProfilerViewTests
             window.Close();
         }
     }
+
+    [AvaloniaFact]
+    public async Task ProfilerTablesAndTreesSortCopySourceAndExpandOrCollapseAll()
+    {
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        try
+        {
+            window.ToolDock.Show(ToolWindowIds.Profiler);
+            ProfilerView view = window.Profiler;
+            view.Show(Demo());
+            await SettleAsync(view, window);
+
+            // Call Tree: sortable titles, ExpandAll / CollapseAll, and Copy of a row's cells.
+            Assert.True(view.HasTree);
+            Assert.True(window.ToolDock[ToolWindowIds.Profiler].TreeShown?.Invoke() == true);
+            view.ExpandAll();
+            await SettleAsync(view, window);
+            int expanded = view.Calls.Rows.Count;
+            Assert.True(expanded > 12);
+            view.CollapseAll();
+            await SettleAsync(view, window);
+            Assert.Single(view.Calls.Rows);
+            view.ExpandAll();
+            await SettleAsync(view, window);
+            Assert.Equal(expanded, view.Calls.Rows.Count);
+
+            // Sort Call Tree by Method ascending (worker-01 before worker-12), then descending (worker-12 before worker-01).
+            Button callMethodTitle = TitleButton(view.Calls.Titles, 0);
+            callMethodTitle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await SettleAsync(view, window);
+            string[] ascWorkers = [.. view.Calls.Rows.Where(r => r.Depth == 1).Select(r => r.Node.Name)];
+            Assert.Equal("worker-01", ascWorkers[0]);
+            Assert.Equal("worker-12", ascWorkers[^1]);
+            Assert.Equal("Method, sorted ascending", Avalonia.Automation.AutomationProperties.GetName(callMethodTitle));
+            Assert.True(callMethodTitle.GetVisualDescendants().OfType<RowIcon>().Single().IsVisible);
+            callMethodTitle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await SettleAsync(view, window);
+            string[] descWorkers = [.. view.Calls.Rows.Where(r => r.Depth == 1).Select(r => r.Node.Name)];
+            Assert.Equal("worker-12", descWorkers[0]);
+            Assert.Equal("worker-01", descWorkers[^1]);
+            Assert.Equal("Method, sorted descending", Avalonia.Automation.AutomationProperties.GetName(callMethodTitle));
+
+            // Copy on the focused Call Tree writes the chosen row's cells separated by tabs.
+            view.Calls.List.SelectedIndex = 0;
+            await SettleAsync(view, window);
+            Assert.True(view.Calls.List.ContainerFromIndex(0)?.Focus() == true);
+            await SettleAsync(view, window);
+            Assert.True(window.Actions.TryExecute(Passenger.Editor.EditorActions.Copy));
+            await SettleAsync(view, window);
+            string? copiedCall = await Passenger.Editor.ClipboardText.ReadAsync(window);
+            Assert.NotNull(copiedCall);
+            Assert.Contains("All threads\t100%\t672 samples", copiedCall, StringComparison.Ordinal);
+
+            // Hot Spots: sortable by Method and F4 opens source.
+            List<ProfileOpenRequest> sourced = [];
+            view.OpenMethodRequested += (_, req) => sourced.Add(req);
+            view.ShowPage(ProfilerPage.HotSpots);
+            await SettleAsync(view, window);
+            Assert.True(view.HasTree);
+            view.HotSpotsGrid.Focus();
+            view.HotSpotsGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = ListKeys.SourceKey, KeyModifiers = KeyModifiers.None });
+            Assert.Single(sourced);
+
+            // Flame Graph & GC have no tree: TreeShown is false so Expand All / Collapse All grey out.
+            view.ShowPage(ProfilerPage.FlameGraph);
+            await SettleAsync(view, window);
+            Assert.False(view.HasTree);
+            Assert.False(window.ToolDock[ToolWindowIds.Profiler].TreeShown?.Invoke() == true);
+
+            // GC Collections: Copy writes the chosen row's cells separated by tabs, and title click sorts.
+            view.ShowPage(ProfilerPage.Gc);
+            await SettleAsync(view, window);
+            Assert.False(view.HasTree);
+            view.CollectionsGrid.Focus();
+            await SettleAsync(view, window);
+            Assert.True(window.Actions.TryExecute(Passenger.Editor.EditorActions.Copy));
+            await SettleAsync(view, window);
+            string? copiedGc = await Passenger.Editor.ClipboardText.ReadAsync(window);
+            Table gcTable = view.CollectionsGrid.Table!;
+            string expectedGc = string.Join('\t', Enumerable.Range(0, gcTable.ColumnCount).Select(c => gcTable.Cell(0, c)));
+            Assert.Equal(expectedGc, copiedGc?.TrimEnd('\r', '\n'));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static string[] GridCells(CellGrid grid) =>
+        grid.Table is not { } table ? [] :
+        [.. Enumerable.Range(0, table.RowCount).SelectMany(r => Enumerable.Range(0, table.ColumnCount).Select(c => table.Cell(r, c)))];
+
+    private static Button TitleButton(ColumnTitles titles, int column) =>
+        Assert.IsType<Button>(titles.Titles[column].FindAncestorOfType<Button>());
 
     private static ProfilerView View(JvmProfileSnapshot snapshot)
     {

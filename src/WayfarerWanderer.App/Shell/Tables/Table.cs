@@ -102,6 +102,19 @@ public abstract class Table
     /// is listed again; null where its rows are known by their places alone.</summary>
     public virtual object? StandsFor(int row) => null;
 
+    /// <summary>The row standing for <paramref name="kept"/> (<see cref="StandsFor"/>), -1 for none.</summary>
+    public virtual int RowStandingFor(object kept)
+    {
+        for (int row = 0; row < RowCount; row++)
+        {
+            if (Equals(StandsFor(row), kept))
+            {
+                return row;
+            }
+        }
+        return -1;
+    }
+
     /// <summary>A spreadsheet's name of a column: A to Z, then AA.</summary>
     public static string Letters(int column)
     {

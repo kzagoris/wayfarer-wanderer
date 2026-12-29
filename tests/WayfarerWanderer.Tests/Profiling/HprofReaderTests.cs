@@ -711,6 +711,15 @@ public sealed class HprofReaderTests : IDisposable
         Assert.Equal("0x1005", Assert.Single(items.ObjectsHolding(["item", "0x1005"], Cancel)).Id);
         Assert.Empty(items.ObjectsHolding(["note"], Cancel));
         Assert.Equal(40, items.ObjectsHolding(["APP"], Cancel).Count);
+
+        // Ordered another way, the objects are the same, still found by the list itself.
+        ulong[] addresses = [.. items.Objects.Select(o => o.Address).Order()];
+        IReadOnlyList<HeapObject> least = items.Ordered(items.Objects, HeapObjectOrder.Address, reversed: false, Cancel);
+        Assert.Equal(addresses, least.Select(o => o.Address));
+        Assert.Equal(addresses.Reverse(), items.Ordered(least, HeapObjectOrder.Address, reversed: true, Cancel).Select(o => o.Address));
+        Assert.Equal(7, ((System.Collections.IList)least).IndexOf(least[7]));
+        Assert.Equal(items.Objects, items.Ordered(least, HeapObjectOrder.Retained, reversed: false, Cancel));
+        Assert.Throws<OperationCanceledException>(() => items.Ordered(least, HeapObjectOrder.Bytes, reversed: false, new CancellationToken(canceled: true)));
         Assert.Equal(40, items.KeyRetentionPaths(Cancel).Sum(path => path.Objects));
     }
 

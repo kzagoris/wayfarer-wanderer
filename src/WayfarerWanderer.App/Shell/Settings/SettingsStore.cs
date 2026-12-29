@@ -241,6 +241,14 @@ public sealed class SettingsStore : IDisposable
             Explorer.FileIcons.ShowPlainFolders(after.PlainFolderIcons, after.FilledFolderIcons);
         }
         FontsInForce(after);
+        if (Avalonia.Application.Current is { } read && (before is null || before.MarkdownSize() != after.MarkdownSize()))
+        {
+            Previews.MarkdownSizes.UseSize(read, after.MarkdownSize());
+        }
+        if (before is null || before.WheelLines != after.WheelLines)
+        {
+            SystemWheel.Choose(after.WheelLines);
+        }
         if (Avalonia.Application.Current is { } careted && (before is null || before.CaretWidth != after.CaretWidth))
         {
             Passenger.Editor.Carets.UseWidth(careted, after.CaretWidth);

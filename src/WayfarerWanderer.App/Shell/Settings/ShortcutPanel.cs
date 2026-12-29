@@ -1,6 +1,7 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Settings/ShortcutPanel.cs, MIT (notices/Passenger/LICENSE).
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -20,6 +21,8 @@ public sealed class ShortcutPanel : StackPanel
         First = new StrokeField(passesDialogKeys: true);
         Second = new StrokeField(passesDialogKeys: false) { IsEnabled = false };
         SecondStroke = new CheckBox { Content = secondLabel, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, Gaps.Normal, 0) };
+        AutomationProperties.SetName(First, "Keyboard shortcut");
+        AutomationProperties.SetLabeledBy(Second, SecondStroke);
         DockPanel second = new();
         DockPanel.SetDock(SecondStroke, Dock.Left);
         second.Children.Add(SecondStroke);

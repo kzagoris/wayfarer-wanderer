@@ -107,8 +107,8 @@ public sealed class DiffView : DockPanel, IOwnKeys
         sides = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), RowDefinitions = new RowDefinitions("Auto,*") };
         Left.ReadOnlyWhy = Refusals.ReadOnly(named.Left);
         Right.ReadOnlyWhy = editable ? null : Refusals.ReadOnly(named.Right);
-        (leftTitle, leftAlone) = SideTitle(named.Left, "Deleted file", TokenKeys.Vcs_File_Deleted, 0);
-        (rightTitle, rightAlone) = SideTitle(named.Right, "New file", TokenKeys.Vcs_File_Added, 2);
+        (leftTitle, leftAlone) = SideTitle(named.Left, "Deleted file", TokenKeys.Vcs_File_Deleted, 0, Left);
+        (rightTitle, rightAlone) = SideTitle(named.Right, "New file", TokenKeys.Vcs_File_Added, 2, Right);
         sides.Children.Add(leftTitle);
         sides.Children.Add(rightTitle);
         Grid.SetRow(Left, 1);
@@ -476,13 +476,13 @@ public sealed class DiffView : DockPanel, IOwnKeys
 
     /// <summary>A side's title over it in its column, with a tag in a change's colour after it saying its file is the
     /// only one of the two, shown while it is (<see cref="ShowFiles"/>).</summary>
-    private static (Control Title, Border Alone) SideTitle(string text, string alone, string colour, int column)
+    private static (Control Title, Border Alone) SideTitle(string text, string alone, string colour, int column, CodeEditor side)
     {
         Border tag = Tags.Of(alone, colour);
         tag.IsVisible = false;
         tag.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
         ShrinkingRow.SetKeepsWidth(tag, true);
-        ShrinkingRow title = new() { Children = { DiffLines.Title(text, column), tag } };
+        ShrinkingRow title = new() { Children = { DiffLines.Title(text, column, side), tag } };
         Grid.SetColumn(title, column);
         return (title, tag);
     }

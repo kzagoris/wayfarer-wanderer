@@ -19,6 +19,7 @@ using WayfarerWanderer.App;
 using WayfarerWanderer.App.Debugging;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Profiling;
+using WayfarerWanderer.App.Shell.Tables;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm;
 using WayfarerWanderer.Jvm.Profiling;
@@ -87,6 +88,15 @@ public sealed class MemorySnapshotsTests : IDisposable
             Settle(window);
             Assert.False(hub.IsExpanded);
             Assert.DoesNotContain(view.BiggestRows, row => row.Depth > 0);
+
+            // Expand All opens every level of a small tree in one listing; Collapse All leaves its top rows alone.
+            view.ExpandAll();
+            Settle(window);
+            Assert.True(view.BiggestRows.Count < MemoryView.MostExpanded);
+            Assert.All(view.BiggestRows, row => Assert.Equal(row.Expands, row.IsExpanded));
+            view.CollapseAll();
+            Settle(window);
+            Assert.All(view.BiggestRows, row => Assert.Equal((0, false), (row.Depth, row.IsExpanded)));
         }
         finally
         {
@@ -129,12 +139,37 @@ public sealed class MemorySnapshotsTests : IDisposable
             view.Filter = "";
             Settle(window);
             HeapType node = Assert.Single(view.TypeRows, type => type.BinaryName == "app/Node");
-            view.TypeList.SelectedItem = node;
-            Settle(window);
-            view.TypeList.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = ListKeys.SourceKey, KeyModifiers = KeyModifiers.None });
+            Focus(view.TypesGrid, node, window);
+            view.TypesGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = ListKeys.SourceKey, KeyModifiers = KeyModifiers.None });
             Assert.Equal(["app/Node"], opened);
             Assert.Equal("app/Node", MemoryView.SourceClass("[Lapp/Node;"));
             Assert.Null(MemoryView.SourceClass("[I"));
+
+            // Clicking the Type title sorts Types ascending then descending.
+            ColumnTitles typeTitles = view.TypesGrid.FindAncestorOfType<ScrollViewer>()!.GetVisualDescendants().OfType<ColumnTitles>().Single();
+            Button typeTitle = Assert.IsType<Button>(typeTitles.Titles[0].FindAncestorOfType<Button>());
+            typeTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await view.Idle;
+            Settle(window);
+            string firstAsc = view.TypeRows[0].Name;
+            Assert.Equal("Type, sorted ascending", AutomationProperties.GetName(typeTitle));
+            typeTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await view.Idle;
+            Settle(window);
+            Assert.NotEqual(firstAsc, view.TypeRows[0].Name);
+            Assert.Equal(view.TypeRows.Select(t => t.Label).OrderDescending(StringComparer.Ordinal), view.TypeRows.Select(t => t.Label));
+
+            // With the chosen row filtered out nothing is chosen, so Copy leaves the clipboard as it is.
+            view.TypesGrid.Choose((0, 0), (0, 0));
+            view.Filter = view.TypeRows[^1].Label;
+            await view.Idle;
+            Settle(window);
+            Assert.NotEmpty(view.TypeRows);
+            Assert.Empty(view.TypesGrid.ChosenText());
+            await Passenger.Editor.ClipboardText.CopyAsync(window, "kept");
+            view.TypesGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.C, KeyModifiers = Keystroke.Command });
+            Settle(window);
+            Assert.Equal("kept", await Passenger.Editor.ClipboardText.ReadAsync(window));
         }
         finally
         {
@@ -154,8 +189,8 @@ public sealed class MemorySnapshotsTests : IDisposable
             window.Show();
             Settle(window);
 
-            view.TypeList.SelectedItem = Assert.Single(view.TypeRows, type => type.BinaryName == "app/Node");
-            view.TypeList.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            Focus(view.TypesGrid, Assert.Single(view.TypeRows, type => type.BinaryName == "app/Node"), window);
+            view.TypesGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
             await view.Idle;
             Settle(window);
 
@@ -165,29 +200,53 @@ public sealed class MemorySnapshotsTests : IDisposable
             Assert.Equal(2, view.ObjectRows.Count);
             Assert.False(view.PolicyBox.IsEnabled);
 
+            // Objects table has Address column and sorts by Address when clicked.
+            Assert.Equal("Address", view.ObjectsGrid.Table!.Header(1));
+            ulong firstAddress = view.ObjectRows[0].Address;
+            ColumnTitles objectTitles = view.ObjectsGrid.FindAncestorOfType<ScrollViewer>()!.GetVisualDescendants().OfType<ColumnTitles>().Single();
+            Button addressTitle = Assert.IsType<Button>(objectTitles.Titles[1].FindAncestorOfType<Button>());
+            addressTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Settle(window);
+            addressTitle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Settle(window);
+            Assert.NotEqual(firstAddress, view.ObjectRows[0].Address);
+            Assert.Equal(view.ObjectRows.Select(o => o.Address).OrderDescending(), view.ObjectRows.Select(o => o.Address));
+            Assert.Equal("Address, sorted descending", AutomationProperties.GetName(addressTitle));
+
             view.Filter = "0x";
+            Settle(window);
             await view.Idle;
             Settle(window);
             Assert.Equal(2, view.ObjectRows.Count);
 
             view.Filter = "zzzz";
+            Settle(window);
             await view.Idle;
             Settle(window);
             Assert.Empty(view.ObjectRows);
             Assert.Equal("No object fits the filter", view.NoneFits);
 
             view.Filter = "";
+            Settle(window);
             await view.Idle;
             Settle(window);
 
-            // Shortest Paths to Roots: built lazily off-thread, opened down to a GC root.
+            // Shortest Paths to Roots: built lazily off-thread, opened down to a GC root, supports ExpandAll / CollapseAll.
             view.ShowTab(1);
             await view.Idle;
             Settle(window);
             Assert.Equal(1, view.SetTab);
             Assert.False(view.FilterBox.IsVisible);
+            Assert.True(view.HasTree);
             Assert.Contains(view.PathRows, row => row.Node.Root is not null);
             Assert.Contains(view.PathRows, row => row.Node.Text.Contains("Static field: app.Node.held", StringComparison.Ordinal));
+            int pathRowsBefore = view.PathRows.Count;
+            view.CollapseAll();
+            Settle(window);
+            Assert.True(view.PathRows.Count < pathRowsBefore);
+            view.ExpandAll();
+            Settle(window);
+            Assert.True(view.PathRows.Count >= pathRowsBefore);
 
             Picture(window, "memory-object-set", 1200, 800);
 
@@ -242,8 +301,8 @@ public sealed class MemorySnapshotsTests : IDisposable
 
             // Opening an object set locks the policy until returning to the snapshot.
             view.ShowTab(1);
-            view.TypeList.SelectedItem = Assert.Single(view.TypeRows, type => type.BinaryName == "app/Node");
-            view.TypeList.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            Focus(view.TypesGrid, Assert.Single(view.TypeRows, type => type.BinaryName == "app/Node"), window);
+            view.TypesGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
             await view.Idle;
             Settle(window);
             Assert.False(view.PolicyBox.IsEnabled);
@@ -353,7 +412,7 @@ public sealed class MemorySnapshotsTests : IDisposable
             Assert.Equal(("app.Item", 6, 5, 11), (merged.Name, merged.ObjectsDelta, merged.OlderObjects, merged.NewerObjects));
 
             // Drill down into the newer snapshot's objects.
-            view.DeltaList.SelectedItem = merged;
+            Focus(view.DeltasGrid, merged, window);
             view.OpenDelta(newer: true);
             await view.Idle;
             Settle(window);
@@ -391,18 +450,19 @@ public sealed class MemorySnapshotsTests : IDisposable
             Assert.Equal(("app.Leak", 1500, 120, 1620), (leaks.Name, leaks.ObjectsDelta, leaks.OlderObjects, leaks.NewerObjects));
             Assert.Equal("app.AnEntryWhoseTypeNameRunsLongerThanTheTypeColumnHasRoomForAtAnyWidth", view.DeltaRows[1].Name);
 
-            Grid row = DeltaRow(view, leaks);
-            ScrollViewer across = view.DeltaList.FindAncestorOfType<ScrollViewer>()!;
-            ScrollBar upright = ((ScrollViewer)view.DeltaList.Scroll!).GetTemplateDescendants().OfType<ScrollBar>().Single(b => b.Orientation == Orientation.Vertical);
+            CellGrid grid = view.DeltasGrid;
+            ScrollViewer across = grid.FindAncestorOfType<ScrollViewer>()!;
+            ScrollBar upright = grid.GetVisualChildren().OfType<ScrollBar>().Single(b => b.Orientation == Orientation.Vertical);
             ColumnTitles deltaTitles = across.GetVisualDescendants().OfType<ColumnTitles>().Single();
-            Control lastCell = row.Children.Single(c => Grid.GetColumn(c) == 7);
-            Control lastTitle = (Control?)(deltaTitles.Titles[7].Parent as Button) ?? deltaTitles.Titles[7];
+            Control lastTitle = TitleOf(deltaTitles, 7);
+            int leaking = view.DeltaRows.ToList().IndexOf(leaks);
+            double[] edges = deltaTitles.Edges(across);
 
             // At a narrow window, the Type column keeps its minimum width, long names do not widen the table, and the vertical scrollbar stays at the right edge.
-            Assert.True(row.ColumnDefinitions[0].ActualWidth >= MemoryView.NameLeast - 1,
-                $"At 960 wide the comparison's Type column has {row.ColumnDefinitions[0].ActualWidth:0.#} pixels, under its least {MemoryView.NameLeast}");
-            Assert.True(AsWideAsItsPlace(row, across),
-                $"At 960 wide the comparison is {across.Extent.Width:0.#} wide in {across.Viewport.Width:0.#} with its Type column at {row.ColumnDefinitions[0].ActualWidth:0.#}, past its least {MemoryView.NameLeast}");
+            Assert.True(edges[1] - edges[0] >= MemoryView.NameLeast - 1,
+                $"At 960 wide the comparison's Type column has {edges[1] - edges[0]:0.#} pixels, under its least {MemoryView.NameLeast}");
+            Assert.True(across.Extent.Width <= across.Viewport.Width + 0.5 || Math.Abs(edges[1] - edges[0] - MemoryView.NameLeast) < 1,
+                $"At 960 wide the comparison is {across.Extent.Width:0.#} wide in {across.Viewport.Width:0.#} with its Type column at {edges[1] - edges[0]:0.#}, past its least {MemoryView.NameLeast}");
             Assert.True(AtRightEdge(upright, across),
                 "At 960 wide the comparison's vertical scroll bar is not visible at the table's right edge");
             SaveOutputPicture(window, "memory-compare-unscrolled");
@@ -410,8 +470,8 @@ public sealed class MemorySnapshotsTests : IDisposable
             // A 3-pixel scroll keeps every column shown because the frozen names' edge has not reached any column's right-aligned words yet.
             across.Offset = new Vector(3, 0);
             Settle(window);
-            Assert.All(row.Children.Concat(deltaTitles.Titles.Select(t => (Control?)(t.Parent as Button) ?? t)).Where(c => Grid.GetColumn(c) > 0),
-                cell => Assert.True(cell.Clip is null, $"Scrolled sideways 3 pixels, column {Grid.GetColumn(cell)} clipped early while its words were still clear of the names"));
+            Assert.All(Enumerable.Range(1, 7), column => Assert.True(grid.WordsAt(leaking, column) is not null && TitleOf(deltaTitles, column).Clip is null,
+                $"Scrolled sideways 3 pixels, column {column} clipped early while its words were still clear of the names"));
 
             // Partly scrolled: frozen column & title stay at the left edge, earlier columns drop whole, remaining columns stand whole clear of the names, and chosen mark stays in sight.
             double maxOffset = across.Extent.Width - across.Viewport.Width;
@@ -419,12 +479,12 @@ public sealed class MemorySnapshotsTests : IDisposable
             across.Offset = new Vector(Math.Round(maxOffset / 2), 0);
             Settle(window);
             SaveOutputPicture(window, "memory-compare-partly-scrolled");
-            AssertFrozenAndWhole(view.DeltaList, DeltaRow(view, leaks), deltaTitles, across, expectSomeHidden: true, expectSomeShown: true);
-            AssertChosenMarkBesideName(view.DeltaList, across, columnCount: 8);
+            AssertGridFrozenAndWhole(grid, leaking, deltaTitles, across, expectSomeHidden: true, expectSomeShown: true);
+            AssertGridChosenMarkBesideName(grid, leaking, across);
 
             // Fully scrolled to the very end via wheel: last column and title clear the vertical scrollbar, and Down does not shift the table sideways.
-            Focus(view.DeltaList, leaks, window);
-            Point over = CentreOf(view.DeltaList, window);
+            Focus(grid, leaks, window);
+            Point over = CentreOf(grid, window);
             for (int turn = 0; turn < 40 && across.Offset.X < across.Extent.Width - across.Viewport.Width - 0.5; turn++)
             {
                 window.MouseWheel(over, new Vector(-1, 0));
@@ -432,23 +492,25 @@ public sealed class MemorySnapshotsTests : IDisposable
             }
             Assert.True(across.Offset.X >= across.Extent.Width - across.Viewport.Width - 0.5,
                 $"Expected sideways scroll to reach end {across.Extent.Width - across.Viewport.Width:0.#}, stopped at {across.Offset.X:0.#}");
-            Assert.True(InSight(lastCell, across) && InSight(lastTitle, across),
+            Assert.True(InSight(Drawn(grid, leaking, 7, across), across) && InSight(lastTitle, across),
                 $"Scrolled to {across.Offset.X:0.#}, the last column is not whole in sight");
             Assert.True(AtRightEdge(upright, across),
                 $"Scrolled to {across.Offset.X:0.#}, the vertical scroll bar left the right edge");
-            Assert.True(ClearOf(lastCell, upright, across) && ClearOf(lastTitle, upright, across),
-                $"Scrolled to end at 960 wide, the last column ends at {EndOf(lastCell, across):0.#} and its title at {EndOf(lastTitle, across):0.#}, under the vertical scroll bar at {upright.TranslatePoint(default, across)?.X:0.#}");
+            Assert.True(ClearOf(Drawn(grid, leaking, 7, across).Right, upright, across) && ClearOf(EndOf(lastTitle, across), upright, across),
+                $"Scrolled to end at 960 wide, the last column ends at {Drawn(grid, leaking, 7, across).Right:0.#} and its title at {EndOf(lastTitle, across):0.#}, under the vertical scroll bar at {upright.TranslatePoint(default, across)?.X:0.#}");
             SaveOutputPicture(window, "memory-compare-fully-scrolled");
 
             double scrolled = across.Offset.X;
             window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
             Settle(window);
-            Assert.Equal(1, view.DeltaList.SelectedIndex);
+            Assert.Equal([1], grid.ChosenRows);
             Assert.True(Math.Abs(across.Offset.X - scrolled) < 0.5,
                 $"A key down shifted the comparison sideways from {scrolled:0.#} to {across.Offset.X:0.#}");
+            window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+            Settle(window);
 
-            AssertFrozenAndWhole(view.DeltaList, DeltaRow(view, leaks), deltaTitles, across, expectSomeHidden: true, expectSomeShown: true);
-            AssertChosenMarkBesideName(view.DeltaList, across, columnCount: 8);
+            AssertGridFrozenAndWhole(grid, leaking, deltaTitles, across, expectSomeHidden: true, expectSomeShown: true);
+            AssertGridChosenMarkBesideName(grid, leaking, across);
 
             // Where the first column would take more than half the table's viewport, it does not freeze: the table scrolls as one so every column shows whole.
             window.Width = 560;
@@ -457,24 +519,22 @@ public sealed class MemorySnapshotsTests : IDisposable
                 $"Expected viewport ({across.Viewport.Width:0.#}) under 2 * NameLeast ({2 * MemoryView.NameLeast})");
             across.Offset = new Vector(across.Extent.Width - across.Viewport.Width, 0);
             Settle(window);
-            Grid narrowRow = DeltaRow(view, leaks);
-            Assert.All(narrowRow.Children.Concat(deltaTitles.Titles.Select(t => (Control?)(t.Parent as Button) ?? t)).Where(c => Grid.GetColumn(c) > 0),
-                cell => Assert.True(cell.Clip is null, $"At a very narrow viewport where the first column does not freeze, column {Grid.GetColumn(cell)} should not be clipped"));
-            Rect scrolledName = Shown(narrowRow.Children.Single(c => Grid.GetColumn(c) == 0), across);
+            Assert.All(Enumerable.Range(1, 7), column => Assert.True(grid.WordsAt(leaking, column) is not null && TitleOf(deltaTitles, column).Clip is null,
+                $"At a very narrow viewport where the first column does not freeze, column {column} should not be clipped"));
+            Rect scrolledName = Drawn(grid, leaking, 0, across);
             Assert.True(scrolledName.Left < -1, $"At a very narrow viewport, the first column should scroll off the left edge instead of freezing, but stood at {scrolledName.Left:0.#}");
-            Control narrowLast = narrowRow.Children.Single(c => Grid.GetColumn(c) == 7);
-            Assert.True(InSight(narrowLast, across) && ClearOf(narrowLast, upright, across),
+            Rect narrowLast = Drawn(grid, leaking, 7, across);
+            Assert.True(InSight(narrowLast, across) && ClearOf(narrowLast.Right, upright, across),
                 $"At a very narrow viewport scrolled to end, the last column should be whole in sight and clear of the vertical scroll bar");
 
             // At a wide window, every column is whole in sight with no clipping, and the last column clears the vertical scroll bar.
             window.Width = 1400;
             Settle(window);
-            Grid wide = DeltaRow(view, leaks);
-            Assert.All(wide.Children, c => Assert.True(InSight(c, across) && c.Clip is null, $"At 1400 wide, column {Grid.GetColumn(c)} is out of sight or clipped"));
+            Assert.All(Enumerable.Range(0, 8), column => Assert.True(grid.WordsAt(leaking, column) is not null && InSight(Drawn(grid, leaking, column, across), across),
+                $"At 1400 wide, column {column} is out of sight or clipped"));
             Assert.True(AtRightEdge(upright, across), "At 1400 wide the vertical scroll bar is not at the right edge");
-            Control wideLast = wide.Children.Single(c => Grid.GetColumn(c) == 7);
-            Assert.True(ClearOf(wideLast, upright, across) && ClearOf(lastTitle, upright, across),
-                $"At 1400 wide, the last column ends at {EndOf(wideLast, across):0.#} and its title at {EndOf(lastTitle, across):0.#}, under the vertical scroll bar at {upright.TranslatePoint(default, across)?.X:0.#}");
+            Assert.True(ClearOf(Drawn(grid, leaking, 7, across).Right, upright, across) && ClearOf(EndOf(lastTitle, across), upright, across),
+                $"At 1400 wide, the last column ends at {Drawn(grid, leaking, 7, across).Right:0.#} and its title at {EndOf(lastTitle, across):0.#}, under the vertical scroll bar at {upright.TranslatePoint(default, across)?.X:0.#}");
         }
         finally
         {
@@ -502,7 +562,7 @@ public sealed class MemorySnapshotsTests : IDisposable
             // Types, including EmptyState staying in sight while scrolled sideways
             view.ShowTab(1);
             Settle(window);
-            ScrollViewer typesAcross = AssertSidewaysTableFreezes(view.TypeList, window);
+            ScrollViewer typesAcross = AssertSidewaysGridFreezes(view.TypesGrid, window);
             view.Filter = "no-such-class";
             Settle(window);
             Assert.Equal("No type fits the filter", view.NoneFits);
@@ -512,11 +572,11 @@ public sealed class MemorySnapshotsTests : IDisposable
             Settle(window);
 
             // Drill into ObjectSet: Objects, Shortest Paths to Roots, Key Retention Paths
-            view.TypeList.SelectedItem = Assert.Single(view.TypeRows, type => type.BinaryName == "app/Node");
-            view.TypeList.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
+            Focus(view.TypesGrid, Assert.Single(view.TypeRows, type => type.BinaryName == "app/Node"), window);
+            view.TypesGrid.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = KeyModifiers.None });
             await view.Idle;
             Settle(window);
-            AssertSidewaysTableFreezes(view.ObjectList, window);
+            AssertSidewaysGridFreezes(view.ObjectsGrid, window);
 
             view.ShowTab(1);
             await view.Idle;
@@ -526,7 +586,7 @@ public sealed class MemorySnapshotsTests : IDisposable
             view.ShowTab(2);
             await view.Idle;
             Settle(window);
-            AssertSidewaysTableFreezes(view.KeyPathList, window);
+            AssertSidewaysGridFreezes(view.KeyPathsGrid, window);
         }
         finally
         {
@@ -948,12 +1008,16 @@ public sealed class MemorySnapshotsTests : IDisposable
         return await HprofReader.ReadAsync(path, cancel: Cancel);
     }
 
-    private static Grid DeltaRow(MemoryView view, TypeDelta item)
+    private static ScrollViewer AssertSidewaysGridFreezes(CellGrid grid, Window window)
     {
-        int index = view.DeltaRows.ToList().IndexOf(item);
-        Assert.True(index >= 0, $"Row {item.Name} not found");
-        Control container = view.DeltaList.ContainerFromIndex(index) ?? throw new InvalidOperationException($"Row {item.Name} is not realized");
-        return container.GetVisualDescendants().OfType<Grid>().First(g => g.ColumnDefinitions.Count == 8);
+        ScrollViewer across = grid.FindAncestorOfType<ScrollViewer>() ?? throw new InvalidOperationException($"{grid.Name ?? "grid"} is not wrapped in ColumnTitles.Across");
+        ColumnTitles titles = across.GetVisualDescendants().OfType<ColumnTitles>().Single();
+        Assert.True(across.Extent.Width > across.Viewport.Width + 0.5,
+            $"Expected {AutomationProperties.GetName(grid)} to overflow horizontally (extent {across.Extent.Width:0.#}, viewport {across.Viewport.Width:0.#})");
+        across.Offset = new Vector(across.Extent.Width - across.Viewport.Width, 0);
+        Settle(window);
+        AssertGridFrozenAndWhole(grid, 0, titles, across, expectSomeHidden: false, expectSomeShown: true);
+        return across;
     }
 
     private static ScrollViewer AssertSidewaysTableFreezes(ListBox list, Window window)
@@ -970,10 +1034,60 @@ public sealed class MemorySnapshotsTests : IDisposable
         return across;
     }
 
+    private static void AssertGridFrozenAndWhole(CellGrid grid, int row, ColumnTitles titles, ScrollViewer across, bool expectSomeHidden, bool expectSomeShown)
+    {
+        Rect name = Drawn(grid, row, 0, across);
+        Rect title = Shown(TitleOf(titles, 0), across);
+        foreach (Rect frozen in new[] { name, title })
+        {
+            Assert.True(frozen.Left >= -0.5 && frozen.Left <= ListRow.TextStart + Gaps.Wide && frozen.Width > 0,
+                $"Scrolled sideways to {across.Offset.X:0.#}, {AutomationProperties.GetName(grid)}'s first column stands at {frozen.Left:0.#}, off the table's left edge");
+        }
+        int hidden = 0;
+        int shown = 0;
+        for (int column = 1; column < titles.Titles.Count; column++)
+        {
+            Rect? cellWords = grid.WordsAt(row, column);
+            Control cellTitle = TitleOf(titles, column);
+            Rect shownTitle = Shown(cellTitle, across);
+            if (cellWords is null)
+            {
+                hidden++;
+                Assert.True(shownTitle.Width <= 0,
+                    $"Scrolled sideways to {across.Offset.X:0.#}, column {column} is gone in the rows but shown in the titles");
+            }
+            else
+            {
+                shown++;
+                Rect drawn = Drawn(grid, row, column, across);
+                Assert.True(drawn.Left >= name.Right - 1,
+                    $"Scrolled sideways to {across.Offset.X:0.#}, column {column}'s words stand from {drawn.Left:0.#}, over the first column ending at {name.Right:0.#}");
+                Assert.True(shownTitle.Width >= cellTitle.Bounds.Width - 0.5 && WordsFrom(cellTitle, across) >= title.Right - 1,
+                    $"Scrolled sideways to {across.Offset.X:0.#}, column {column}'s title draws {shownTitle.Width:0.#} of {cellTitle.Bounds.Width:0.#}, words from {WordsFrom(cellTitle, across):0.#}, beside first title ending at {title.Right:0.#}");
+            }
+        }
+        if (expectSomeHidden)
+        {
+            Assert.True(hidden > 0, $"Expected at least one scrolled-past column to be hidden at offset {across.Offset.X:0.#}");
+        }
+        if (expectSomeShown)
+        {
+            Assert.True(shown > 0, $"Expected at least one column to remain shown at offset {across.Offset.X:0.#}");
+        }
+    }
+
+    private static void AssertGridChosenMarkBesideName(CellGrid grid, int row, ScrollViewer across)
+    {
+        Rect name = Drawn(grid, row, 0, across);
+        Rect mark = grid.ChosenMarkAt(row) is { } bar && grid.TranslatePoint(bar.TopLeft, across) is { } at ? new Rect(at, bar.Size) : default;
+        Assert.True(mark.Width > 0 && mark.X >= -0.5 && mark.Right <= name.Left + 0.5,
+            $"Scrolled sideways to {across.Offset.X:0.#}, the chosen row's mark stands at {mark.X:0.#}, not beside its name at {name.Left:0.#}");
+    }
+
     private static void AssertFrozenAndWhole(ListBox list, Grid row, ColumnTitles titles, ScrollViewer across, bool expectSomeHidden, bool expectSomeShown)
     {
         Control rowFirst = row.Children.Single(c => Grid.GetColumn(c) == 0);
-        Control titleFirst = (Control?)(titles.Titles[0].Parent as Button) ?? titles.Titles[0];
+        Control titleFirst = TitleOf(titles, 0);
         foreach (Control frozen in new[] { rowFirst, titleFirst })
         {
             Rect name = Shown(frozen, across);
@@ -1007,33 +1121,31 @@ public sealed class MemorySnapshotsTests : IDisposable
         }
     }
 
-    private static void AssertChosenMarkBesideName(ListBox list, ScrollViewer across, int columnCount)
+    private static void Focus(CellGrid grid, object row, Window window)
     {
-        ListBoxItem chosen = Assert.IsType<ListBoxItem>(list.ContainerFromIndex(list.SelectedIndex));
-        ChosenMark mark = chosen.GetTemplateDescendants().OfType<ChosenMark>().Single();
-        Rect chosenName = Shown(chosen.GetVisualDescendants().OfType<Grid>().First(g => g.ColumnDefinitions.Count == columnCount).Children.Single(c => Grid.GetColumn(c) == 0), across);
-        Assert.True(mark.Bar.Width > 0 && mark.TranslatePoint(mark.Bar.TopLeft, across) is { } marked && marked.X >= -0.5 && marked.X + mark.Bar.Width <= chosenName.Left + 0.5,
-            $"Scrolled sideways to {across.Offset.X:0.#}, the chosen row's mark stands at {mark.TranslatePoint(mark.Bar.TopLeft, across)?.X:0.#}, not beside its name at {chosenName.Left:0.#}");
-    }
-
-    private static void Focus(ListBox list, object row, Window window)
-    {
-        list.SelectedItem = row;
-        list.ScrollIntoView(row);
+        int at = Enumerable.Range(0, grid.Table!.RowCount).First(i => Equals(grid.Table.StandsFor(i), row));
+        grid.Choose((at, 0), (at, 0));
         Settle(window);
-        Assert.True(list.ContainerFromItem(row)?.Focus() == true, "The chosen row could not take keyboard focus");
+        Assert.True(grid.Focus(), "The chosen row's table could not take keyboard focus");
     }
 
     private static Point CentreOf(Control control, Visual root) =>
         control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), root) ?? throw new InvalidOperationException("Control is off the window");
 
+    private static Control TitleOf(ColumnTitles titles, int column) => (Control?)titles.Titles[column].FindAncestorOfType<Button>() ?? titles.Titles[column];
+
+    private static Rect Drawn(CellGrid grid, int row, int column, Visual view) =>
+        grid.WordsAt(row, column) is { } words && grid.TranslatePoint(words.TopLeft, view) is { } at ? new Rect(at, words.Size) : default;
+
     /// <summary>Whether a table's part lies whole within what its sideways scroller shows.</summary>
     private static bool InSight(Control part, ScrollViewer across) =>
-        part.TranslatePoint(default, across) is { } at && at.X >= -0.5 && at.X + part.Bounds.Width <= across.Viewport.Width + 0.5;
+        part.TranslatePoint(default, across) is { } at && InSight(new Rect(at, part.Bounds.Size), across);
+
+    private static bool InSight(Rect drawn, ScrollViewer across) => drawn.X >= -0.5 && drawn.Right <= across.Viewport.Width + 0.5;
 
     /// <summary>Whether a cell ends left of the rows' upright scroll bar, which lies over what reaches it.</summary>
-    private static bool ClearOf(Control cell, ScrollBar upright, ScrollViewer across) =>
-        upright.TranslatePoint(default, across) is { } bar && EndOf(cell, across) <= bar.X + 0.5;
+    private static bool ClearOf(double end, ScrollBar upright, ScrollViewer across) =>
+        upright.TranslatePoint(default, across) is { } bar && end <= bar.X + 0.5;
 
     /// <summary>Where a cell's words begin in the table's view, as its text is laid.</summary>
     private static double WordsFrom(Control cell, Visual view)
@@ -1053,10 +1165,6 @@ public sealed class MemorySnapshotsTests : IDisposable
         Point from = cell.TranslatePoint(drawn.TopLeft, view) ?? throw new InvalidOperationException("The cell is off the table");
         return new Rect(from, drawn.Size);
     }
-
-    /// <summary>Whether a table is as wide as its place, or wider only by its first column's least, whatever the names in view.</summary>
-    private static bool AsWideAsItsPlace(Grid row, ScrollViewer across) =>
-        across.Extent.Width <= across.Viewport.Width + 0.5 || Math.Abs(row.ColumnDefinitions[0].ActualWidth - MemoryView.NameLeast) < 1;
 
     /// <summary>Whether a table's rows' upright scroll bar stands whole at the right edge of what its sideways scroller shows.</summary>
     private static bool AtRightEdge(ScrollBar upright, ScrollViewer across) =>

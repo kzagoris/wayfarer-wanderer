@@ -397,9 +397,21 @@ public static class Declared
         new(D.EditorPage, "Show whitespaces", "whitespace spaces tabs dots arrows invisible characters appearance",
             "Spaces drawn as dots and tabs as arrows in every file; View | Active Editor | Show Whitespaces turns it on or off for one."));
 
+    public static readonly NumberSetting WheelLines = new(s => s.WheelLines ?? SystemWheel.System.Lines, (s, v) => s with { WheelLines = (int)v },
+        1, SystemWheel.Most, 1,
+        new(D.EditorPage, "Lines a wheel notch scrolls", "mouse wheel scroll lines notch speed system",
+            "How far a notch scrolls the editor, the Terminal, consoles, tables, completion's list and the tabs: as the system's mouse settings say (3 lines where they say nothing), or the lines set here."),
+        given: s => s.WheelLines is not null, same: ("From the system", s => s with { WheelLines = null }));
+
     public static readonly ToggleSetting WheelZoom = new(s => s.WheelZoom, (s, v) => s with { WheelZoom = v },
         new(D.EditorPage, $"Change font size with {KeyWords.Held(Passenger.Editor.Keystroke.Command, "Mouse Wheel")}",
             "zoom font size mouse wheel scroll ctrl control command cmd"));
+
+    public static readonly NumberSetting MarkdownFontSize = new(s => s.MarkdownSize(), (s, v) => s with { MarkdownFontSize = v },
+        AppSettings.MinFontSize, AppSettings.MaxFontSize, 1,
+        new(D.EditorPage, "Markdown font size", "markdown preview what's new release notes font size text zoom larger smaller reading",
+            $"The size in points of the words in a Markdown file's preview and in What's New, their headings and code keeping their proportions. Where {KeyWords.Held(Passenger.Editor.Keystroke.Command, "Mouse Wheel")} changes the font size, it changes this over them."),
+        given: s => s.MarkdownFontSize is not null);
 
     public static readonly ChoiceSetting<MiddleClick> MiddleClick = new(s => s.MiddleClick, (s, v) => s with { MiddleClick = v },
         [(WayfarerWanderer.App.Shell.Settings.MiddleClick.Gesture, "Keymap's gesture"), (WayfarerWanderer.App.Shell.Settings.MiddleClick.Autoscroll, "Autoscroll")],

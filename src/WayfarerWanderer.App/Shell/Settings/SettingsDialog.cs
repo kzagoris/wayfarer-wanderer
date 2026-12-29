@@ -279,7 +279,7 @@ public sealed partial class SettingsDialog : IdeWindow
     }
 
     /// <summary>The options the chosen page shows now, by their labels.</summary>
-    public IReadOnlyList<string> Shown => [.. options.Where(o => o.Page == Page && o.Row.IsVisible).Select(o => o.Label)];
+    public IReadOnlyList<string> Shown => [.. options.Where(o => o.Page == Page && o.Kept).Select(o => o.Label)];
 
     /// <summary>The pages the page chosen lists, each with the words under its link.</summary>
     public IReadOnlyList<(string Page, string Said)> Links =>
@@ -330,13 +330,17 @@ public sealed partial class SettingsDialog : IdeWindow
         Func<Option, bool> byShortcut = ShortcutFiltered();
         foreach (Option option in options)
         {
-            option.Row.IsVisible = words.All(w => option.Words.Contains(w, StringComparison.OrdinalIgnoreCase)
+            option.Kept = words.All(w => option.Words.Contains(w, StringComparison.OrdinalIgnoreCase)
                 || PathOf(option.Page).Any(p => p.Contains(w, StringComparison.OrdinalIgnoreCase))) && byShortcut(option);
+            if (option.Row is { } row)
+            {
+                row.IsVisible = option.Kept;
+            }
         }
         string? was = Page;
         searching = words.Length > 0 || shortcutFilter is not null;
         bool keymapsOwn = shortcutFilter is not null || FindsKeymapChoice(words);
-        kept = !searching ? [.. EveryPage] : [.. EveryPage.Where(p => options.Any(o => o.Page == p && o.Row.IsVisible) || (p == KeymapPage && keymapsOwn))];
+        kept = !searching ? [.. EveryPage] : [.. EveryPage.Where(p => options.Any(o => o.Page == p && o.Kept) || (p == KeymapPage && keymapsOwn))];
         // A search opens the pages above what it keeps, the person's own opening coming back once it is cleared.
         if (searching)
         {
@@ -359,7 +363,7 @@ public sealed partial class SettingsDialog : IdeWindow
         nothing.IsVisible = kept.Length == 0;
         // A search lands on the first page a setting's row is kept on; the keymap's actions rank after.
         Page = was is not null && kept.Contains(was) && (!searching || Pages.Contains(was)) ? was
-            : searching ? Pages.FirstOrDefault(p => p == KeymapPage ? keymapsOwn : options.Any(o => o.Page == p && o.Row.IsVisible && o.Action is null)) ?? Pages.FirstOrDefault()
+            : searching ? Pages.FirstOrDefault(p => p == KeymapPage ? keymapsOwn : options.Any(o => o.Page == p && o.Kept && o.Action is null)) ?? Pages.FirstOrDefault()
             : was ?? EveryPage[0];
         ShowPage();
     }
@@ -369,9 +373,18 @@ public sealed partial class SettingsDialog : IdeWindow
         body.Children.Clear();
         heading.Text = Page ?? string.Empty;
         pageTop.Child = Page == KeymapPage ? keymapHeader : null;
-        foreach (Option option in options.Where(o => o.Page == Page))
+        SaySearch();
+        Option[] keeps = [.. options.Where(o => o.Page == Page && o.Kept)];
+        foreach (Option option in keeps.Where(o => o.Action is null))
         {
-            body.Children.Add(option.Row);
+            if (option.Row is { } row)
+            {
+                body.Children.Add(row);
+            }
+        }
+        if (ListActions([.. keeps.Select(o => o.Action).OfType<string>()]))
+        {
+            body.Children.Add(keymapTable);
         }
         // A page of its own rows says first what it is for, as the page above it says under its link.
         if (!searching && body.Children.Count > 0 && Page is { } own && AboutOf(own) is { } about)
@@ -396,7 +409,7 @@ public sealed partial class SettingsDialog : IdeWindow
         go.Click += (_, _) => Page = page;
         string? about = searching ? null : AboutOf(page);
         string[] holds = about is not null ? [about]
-            : [.. options.Where(o => o.Row.IsVisible && PathOf(o.Page).Contains(page)).Select(o => o.Label).Distinct().Take(4)];
+            : [.. options.Where(o => o.Kept && PathOf(o.Page).Contains(page)).Select(o => o.Label).Distinct().Take(4)];
         TextBlock said = new() { Text = holds.Length == 0 ? null : string.Join(", ", holds), TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Muted } };
         return new StackPanel { Spacing = Gaps.Tight, Children = { go, said } };
     }
@@ -515,7 +528,9 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ShowPassedTests);
         Add(Declared.ShowIgnoredTests);
         Add(Declared.ShowWhitespaces);
+        Add(Declared.WheelLines);
         Add(Declared.WheelZoom);
+        Add(Declared.MarkdownFontSize);
         Add(Declared.MiddleClick);
 
         Add(Declared.FoldComments);
@@ -623,12 +638,7 @@ public sealed partial class SettingsDialog : IdeWindow
             Padding = new Thickness(0, 0, Gaps.Group, 0),
             TextWrapping = TextWrapping.Wrap,
         };
-        AutomationProperties.SetLabeledBy(editor, name);
-        // The one field of an editor of several parts (a check box before it, its problem under it) is heard by the row's words.
-        if (editor is not TextBox && editor.GetLogicalDescendants().OfType<TextBox>().ToList() is [{ } field] && AutomationProperties.GetName(field) is null or "")
-        {
-            AutomationProperties.SetLabeledBy(field, name);
-        }
+        FormRows.Label(editor, name);
         TextBlock? said = note is null ? null : new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left, Classes = { StyleClasses.Muted } };
         OptionRow row = new(name, editor, said, firstLine, null);
         options.Add(new Option(page, label, row, $"{page} {label} {keywords}", action));
@@ -659,6 +669,14 @@ public sealed partial class SettingsDialog : IdeWindow
             + "read-only file and a file in a folder that is not trusted are left unsaved.");
     }
 
+    /// <summary>An action of the Keymap page's list, found by a search from its title and words as an option is.</summary>
+    private Option AddListed(string label, string keywords, string action)
+    {
+        Option option = new(KeymapPage, label, null, $"{KeymapPage} {label} {keywords}", action);
+        options.Add(option);
+        return option;
+    }
+
     private static CheckBox Check(bool value, Action<bool> changed)
     {
         CheckBox box = new() { IsChecked = value };
@@ -666,5 +684,18 @@ public sealed partial class SettingsDialog : IdeWindow
         return box;
     }
 
-    private sealed record Option(string Page, string Label, Control Row, string Words, string? Action = null);
+    private sealed class Option(string page, string label, Control? row, string words, string? action = null)
+    {
+        public string Page { get; } = page;
+
+        public string Label { get; } = label;
+
+        public Control? Row { get; } = row;
+
+        public string Words { get; set; } = words;
+
+        public string? Action { get; } = action;
+
+        public bool Kept { get; set; } = true;
+    }
 }

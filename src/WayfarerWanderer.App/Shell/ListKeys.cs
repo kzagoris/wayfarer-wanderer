@@ -1,5 +1,6 @@
 // From Passenger 72f86ac4 src/Passenger.App/ListKeys.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -160,6 +161,29 @@ public static class ListKeys
         }
     }, RoutingStrategies.Tunnel);
 
+    /// <summary>What a screen reader hears of a list's choice while its field keeps the keys: the row's words and which it is
+    /// of those <paramref name="choosable"/> (no heading among them); a tree's row by its own words, which say its place.
+    /// Null with none chosen or shown.</summary>
+    public static string? ChosenSaid(ListBox list, Func<int, bool>? choosable = null)
+    {
+        if (list.SelectedIndex < 0 || list.ContainerFromIndex(list.SelectedIndex) is not { } row)
+        {
+            return null;
+        }
+        list.UpdateLayout();
+        string words = ControlAutomationPeer.CreatePeerForElement(row).GetName();
+        if (string.IsNullOrWhiteSpace(words))
+        {
+            return null;
+        }
+        if (list is TreeList)
+        {
+            return words;
+        }
+        int Counted(int before) => choosable is null ? before : Enumerable.Range(0, before).Count(choosable);
+        return $"{words}, {Counted(list.SelectedIndex) + 1} of {Counted(list.ItemCount)}";
+    }
+
     /// <summary>Moves the list's choice for a key pressed in its field, with no modifier held; true when the key was the
     /// list's, which the caller marks handled.</summary>
     public static bool Move(ListBox list, KeyEventArgs e, Func<int, bool>? choosable = null)
@@ -186,6 +210,11 @@ public static class ListKeys
         if (list.SelectedIndex >= 0)
         {
             list.ScrollIntoView(list.SelectedIndex);
+            // A list with the keys is heard by the row that takes them.
+            if (!list.IsKeyboardFocusWithin)
+            {
+                Announcer.Of(TopLevel.GetTopLevel(list))?.Tell(ChosenSaid(list, choosable), Urgency.Assertive, list);
+            }
         }
         return true;
 

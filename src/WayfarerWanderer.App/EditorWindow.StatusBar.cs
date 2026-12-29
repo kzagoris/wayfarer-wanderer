@@ -115,12 +115,17 @@ public sealed partial class EditorWindow
         statusText.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(statusWorking, Dock.Left);
         statusMessage.Content = new DockPanel { Children = { statusWorking, statusText } };
-        // The whole of what was said on hover, which a narrow bar cuts.
+        // The whole of what was said on hover, which a narrow bar cuts; a button to a screen reader only while clickable.
+        Avalonia.Automation.AutomationProperties.SetAccessibilityView(statusMessage, Avalonia.Automation.AccessibilityView.Raw);
         statusText.PropertyChanged += (_, e) =>
         {
             if (e.Property == TextBlock.TextProperty)
             {
-                ToolTip.SetTip(statusMessage, string.IsNullOrEmpty(statusText.Text) ? null : statusText.Text);
+                string? said = statusText.Text;
+                bool clickable = javaImportCompletionMessage is not null && said == javaImportCompletionMessage;
+                Avalonia.Automation.AutomationProperties.SetAccessibilityView(statusMessage, clickable ? Avalonia.Automation.AccessibilityView.Default : Avalonia.Automation.AccessibilityView.Raw);
+                Avalonia.Automation.AutomationProperties.SetName(statusMessage, said);
+                ToolTip.SetTip(statusMessage, string.IsNullOrEmpty(said) ? null : said);
             }
         };
         StackPanel widgets = new()

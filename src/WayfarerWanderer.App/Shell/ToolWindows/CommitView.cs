@@ -411,7 +411,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
         // A window shorter than the form scrolls it, so Commit is still reached sharing a column with another window.
         form = new Border
         {
-            [DockProperty] = Dock.Bottom,
+            [Grid.RowProperty] = 1,
             BorderThickness = Hairlines.Above,
             Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, pushed, unsigned, movesOffer, message, buttons } } },
         };
@@ -440,11 +440,12 @@ public sealed class CommitView : DockPanel, IOwnKeys
         };
         Border top = ToolBars.Top(tools);
 
+        // The files first, so Tab goes from them to the form under them, whose message still takes the keys as the window shows.
+        Grid body = new() { RowDefinitions = new RowDefinitions("*,Auto"), Children = { new Panel { Children = { list, placeholder }, [PaneSplit.AsideProperty] = true }, form } };
         Children.Add(top);
-        Children.Add(form);
-        Children.Add(new Panel { Children = { list, placeholder } });
+        Children.Add(body);
         // However short the window, three rows of the changes stay in sight: the form scrolls first.
-        SizeChanged += (_, e) => form.MaxHeight = Math.Max(0, e.NewSize.Height - top.Bounds.Height - (ListRow.Height * 3));
+        body.SizeChanged += (_, e) => form.MaxHeight = Math.Max(0, e.NewSize.Height - (ListRow.Height * 3));
         vcs.HistoryChanged += OnHistoryChanged;
         vcs.Changed += OnChanged;
         vcs.BusyChanged += OnBusyChanged;
@@ -1304,6 +1305,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
         DockPanel.SetDock(toggle, Dock.Left);
         DockPanel.SetDock(box, Dock.Left);
         DockPanel row = new() { Height = ListRow.Height, Children = { toggle, box, content } };
+        RowPeer.Ticks(row, box);
         bool setting = false;
         string? nameColour = null;
         box.IsCheckedChanged += (_, _) =>
