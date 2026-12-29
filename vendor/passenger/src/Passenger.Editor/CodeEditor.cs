@@ -35,6 +35,11 @@ public sealed partial class CodeEditor : Control
     public static readonly StyledProperty<CaretBlink> CaretBlinkProperty =
         AvaloniaProperty.Register<CodeEditor, CaretBlink>(nameof(CaretBlink), CaretBlink.Default);
 
+    /// <summary>Whether what the editor fades (the code map under the pointer) eases, or switches at once where the system
+    /// asks for less motion (Passenger.App's StillMotion styles set it off).</summary>
+    public static readonly StyledProperty<bool> EasesProperty =
+        AvaloniaProperty.Register<CodeEditor, bool>(nameof(Eases), true);
+
     public static readonly StyledProperty<double> CaretWidthProperty =
         AvaloniaProperty.Register<CodeEditor, double>(nameof(CaretWidth), Carets.DefaultWidth);
 
@@ -90,6 +95,8 @@ public sealed partial class CodeEditor : Control
         ClipToBounds = true;
         Cursor = IbeamCursor;
         stripe = new ErrorStripe(this);
+        codeMap = new CodeMap(this) { IsVisible = false };
+        sticky = new StickyRows(this);
         overlay = new Painted(DrawOverlay);
         activeGuide = new Painted(DrawActiveGuide);
         rulerBelow = new Painted(DrawRulerBelow);
@@ -99,9 +106,11 @@ public sealed partial class CodeEditor : Control
         VisualChildren.Add(vertical);
         VisualChildren.Add(horizontal);
         VisualChildren.Add(stripe);
+        VisualChildren.Add(codeMap);
         LogicalChildren.Add(vertical);
         LogicalChildren.Add(horizontal);
         LogicalChildren.Add(stripe);
+        LogicalChildren.Add(codeMap);
         vertical.PropertyChanged += OnScrollBarChanged;
         horizontal.PropertyChanged += OnScrollBarChanged;
         // Started only while focused: a timer running holds the editor, and all it shows, from the dispatcher.
@@ -369,6 +378,13 @@ public sealed partial class CodeEditor : Control
         set => SetValue(CaretBlinkProperty, value);
     }
 
+    /// <summary>Whether what the editor fades eases (<see cref="EasesProperty"/>).</summary>
+    public bool Eases
+    {
+        get => GetValue(EasesProperty);
+        set => SetValue(EasesProperty, value);
+    }
+
     /// <summary>The line caret's width: the one in force (<see cref="Carets"/>) unless given.</summary>
     public double CaretWidth
     {
@@ -542,11 +558,14 @@ public sealed partial class CodeEditor : Control
         document.Changed -= OnDocumentChanged;
         ForgetSplitBlocks();
         ForgetTypedClosers();
-        guides.Edited(0);
+        guides.Forget();
+        sought.Forget();
+        caretSeen = false;
         document = value;
         document.ChangedFirst += OnChangedFirst;
         document.Changed += OnDocumentChanged;
         lineShape++;
+        codeMap.Forget();
         // A template's places, a composition, a GoTo waiting for layout and the folds are offsets in the text left behind.
         EndSnippet();
         CancelChoices();
@@ -595,6 +614,9 @@ public sealed partial class CodeEditor : Control
             }
             toldShowing = null;
             colouring++;
+            guides.Forget();
+            sought.Forget();
+            codeMap.Forget();
             Redraw();
         }
     }
@@ -656,7 +678,7 @@ public sealed partial class CodeEditor : Control
     private void BringAcross(TextRange range)
     {
         TextSnapshot text = document.Snapshot;
-        double width = Viewport.Width - TextPadLeft - vertical.DesiredSize.Width;
+        double width = Viewport.Width - TextPadLeft - RightRoom;
         if (range.Length == 0 || Bounds.Width <= 0 || Place(text, range.End, LeansBack(range.End)).X <= scroll.X + width)
         {
             return;
@@ -678,8 +700,8 @@ public sealed partial class CodeEditor : Control
     /// text beyond them.</summary>
     private const int StillMargin = 2;
 
-    /// <summary>Whether an offset's row stands in a view whose top is at <paramref name="top"/>, clear of its edges by
-    /// <see cref="StillMargin"/> rows (fewer in a view too short for them).</summary>
+    /// <summary>Whether an offset's row stands in a view whose top is at <paramref name="top"/>, clear of the lines pinned
+    /// there and of its edges by <see cref="StillMargin"/> rows (fewer in a view too short for them).</summary>
     private bool StandsInView(int offset, double top)
     {
         if (Bounds.Height <= 0 || pendingGoTo is not null || awaitedY is not null)
@@ -688,8 +710,10 @@ public sealed partial class CodeEditor : Control
         }
         double row = RowOfOffset(document.Snapshot, offset, LeansBack(offset)).Row * metrics.LineHeight;
         double usable = Viewport.Height - horizontal.DesiredSize.Height;
-        double margin = Math.Min(StillMargin * metrics.LineHeight, Math.Max(0, (usable - metrics.LineHeight) / 2));
-        double above = top > 0 ? margin : 0;
+        Span<int> lines = stackalloc int[MostStickyLines];
+        double pinned = StickyAt(top, lines) * metrics.LineHeight;
+        double margin = Math.Min(StillMargin * metrics.LineHeight, Math.Max(0, (usable - pinned - metrics.LineHeight) / 2));
+        double above = pinned + (top > 0 ? margin : 0);
         double below = top < MaxScrollY ? margin : 0;
         return row >= top + above && row + metrics.LineHeight <= top + usable - below;
     }
@@ -885,6 +909,7 @@ public sealed partial class CodeEditor : Control
         {
             return;
         }
+        viewScrolled |= clamped.Y != scroll.Y;
         scroll = clamped;
         awaitedY = null;
         HideFoldPreview();
@@ -899,6 +924,7 @@ public sealed partial class CodeEditor : Control
         vertical.Measure(availableSize);
         horizontal.Measure(availableSize);
         standing.Measure(availableSize);
+        sticky.Measure(availableSize);
         double width = double.IsInfinity(availableSize.Width) ? 600 : availableSize.Width;
         double height = double.IsInfinity(availableSize.Height) ? 400 : availableSize.Height;
         return new Size(width, height);
@@ -912,7 +938,9 @@ public sealed partial class CodeEditor : Control
         vertical.Arrange(bar);
         stripe.Arrange(bar);
         standing.Arrange(new Rect(finalSize));
-        horizontal.Arrange(new Rect(GutterWidth, finalSize.Height - barHeight, Math.Max(0, finalSize.Width - GutterWidth - barWidth), barHeight));
+        sticky.Arrange(new Rect(finalSize));
+        ArrangeCodeMap(bar);
+        horizontal.Arrange(new Rect(GutterWidth, finalSize.Height - barHeight, Math.Max(0, finalSize.Width - GutterWidth - RightRoom), barHeight));
         UpdateScrollBars();
         if (pendingEnd && finalSize.Height > 0)
         {
@@ -1063,11 +1091,9 @@ public sealed partial class CodeEditor : Control
         double y = scroll.Y;
         Size viewport = Viewport;
         double usable = viewport.Height - horizontal.DesiredSize.Height;
-        if (top < y)
+        if (top < y || (top < y + (StickyRoom * metrics.LineHeight) && top < y + StickyHeight))
         {
-            // Come up to a line's first row, the rows above it come into view with it.
-            int line = text.GetLineFromOffset(offset);
-            y = Rows.RowOf(line) == row ? Math.Max(0, top - (Rows.AboveOf(line) * metrics.LineHeight)) : top;
+            y = TopShowing(row, text.GetLineFromOffset(offset));
         }
         else if (top + metrics.LineHeight > y + usable)
         {
@@ -1079,12 +1105,13 @@ public sealed partial class CodeEditor : Control
         {
             x = Math.Max(0, caretX - room);
         }
-        else if (caretX + room > x + viewport.Width - TextPadLeft - vertical.DesiredSize.Width)
+        else if (caretX + room > x + viewport.Width - TextPadLeft - RightRoom)
         {
-            x = caretX + room - (viewport.Width - TextPadLeft - vertical.DesiredSize.Width);
+            x = caretX + room - (viewport.Width - TextPadLeft - RightRoom);
         }
         widestLine = Math.Max(widestLine, caretX);
         ScrollTo(new Vector(x, y));
+        HoldClear(offset);
     }
 
     private void RestartBlink()
@@ -1102,6 +1129,8 @@ public sealed partial class CodeEditor : Control
     {
         FollowLineShape(e);
         guides.Edited(e.Edits.Count > 0 ? e.Edits[0].Start : 0);
+        sought.Edited(e.Edits.Count > 0 ? e.Edits[0].Start : 0);
+        codeMap.Follow(e);
         // What was offered to choose among is the text left behind.
         CancelChoices();
         FollowUsages();
@@ -1186,17 +1215,27 @@ public sealed partial class CodeEditor : Control
         }
         // What the highlighter tells of brackets and strings may have moved with its colours: the guides are read again.
         guides.Recoloured(within?.Start ?? 0);
+        sought.Recoloured(within?.Start ?? 0);
+        sticky.Recolour();
         if (within is { } range)
         {
-            // Only the rows the change reached are made again, their colours asked anew; the rest stand as drawn.
-            if (views.Drop(document.Snapshot, range))
+            // Only the rows the change reached are made again; the map, showing more lines than the view, paints its own.
+            codeMap.Forget(document.Snapshot.GetLineFromOffset(range.Start), document.Snapshot.GetLineFromOffset(Math.Min(range.End, document.Snapshot.Length)));
+            RefreshMap();
+            if (views.Drop(document.Snapshot, range) || PinsMoved())
             {
                 RedrawChanged();
             }
             return;
         }
+        codeMap.Forget();
+        RefreshMap();
         if (views.Keep(document.Snapshot, Colours))
         {
+            if (PinsMoved())
+            {
+                RedrawChanged();
+            }
             return;
         }
         colouring++;
@@ -1226,7 +1265,7 @@ public sealed partial class CodeEditor : Control
         vertical.IsVisible = ShowScrollBars && (showErrorStripe || softWrap || RowCount * metrics.LineHeight > viewport.Height);
         double maxX = MaxScrollX;
         horizontal.Maximum = maxX;
-        horizontal.ViewportSize = viewport.Width;
+        horizontal.ViewportSize = viewport.Width - MapRoom;
         horizontal.LargeChange = viewport.Width;
         horizontal.SmallChange = metrics.CharWidth * 4;
         horizontal.Value = scroll.X;
@@ -1258,7 +1297,7 @@ public sealed partial class CodeEditor : Control
 
     /// <summary>How far the view scrolls sideways: to the widest line drawn and a little more, or nowhere while the lines
     /// wrap to the view.</summary>
-    private double MaxScrollX => softWrap && Wraps is not null ? 0 : Math.Max(0, widestLine + TextPadLeft + metrics.CharWidth * 4 - Viewport.Width);
+    private double MaxScrollX => softWrap && Wraps is not null ? 0 : Math.Max(0, widestLine + TextPadLeft + metrics.CharWidth * 4 - Viewport.Width + MapRoom);
 
     private void RefreshStyle()
     {
@@ -1276,8 +1315,9 @@ public sealed partial class CodeEditor : Control
         annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error), ItalicRunWith(palette.ChangedValue), ItalicRunWith(palette.Warning));
         ForgetGutterLook();
         ForgetLines();
-        // The stripe paints with the palette too, so it is drawn again with the next frame.
+        // The stripe and the map paint with the palette too, so they are drawn again with the next frame.
         stripeDrawn = default;
+        codeMap.Forget();
         InvalidateArrange();
         Redraw();
     }

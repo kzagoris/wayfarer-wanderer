@@ -42,8 +42,9 @@ public enum BlockReading
 }
 
 /// <summary>A block and its opening line, shared by views of the document. Columns count expanded tabs; the depth is its
-/// opening bracket's where the highlighter colours brackets by depth (as rainbow braces count it), else how many blocks hold it.</summary>
-public readonly record struct CodeBlock(int Opening, int Last, int Column, int Depth);
+/// opening bracket's where the highlighter colours brackets by depth (as rainbow braces count it), else how many blocks hold it.
+/// <paramref name="Body"/> where the language's folds say it is a member's body.</summary>
+public readonly record struct CodeBlock(int Opening, int Last, int Column, int Depth, bool Body = false);
 
 /// <summary>The blocks of a stretch of lines, the one reader of them: the language's folds, each a block however far above
 /// it begins and whatever the lines before it read as, and its own reading (<see cref="BlockReading"/>) between them, from
@@ -57,6 +58,11 @@ public sealed class CodeBlocks
     private readonly List<int> stack = [];
     private readonly List<int> widths = [];
     private readonly List<int> holding = [];
+
+    /// <summary>The line each block's heading begins on, by the block's place, and whether a member's declaration begins there;
+    /// <see cref="Unsought"/> until asked for.</summary>
+    private readonly List<(int Line, bool Member)> headings = [];
+    private const int Unsought = -2;
     private int first;
 
     /// <summary>The blocks read by indentation that begin above the first line read and hold it, outermost first, and what
@@ -70,12 +76,108 @@ public sealed class CodeBlocks
 
     public IReadOnlyList<CodeBlock> Blocks => blocks;
 
+    /// <summary>The lines the headings of the blocks holding a line begin on, outermost first: the member's (the outermost
+    /// <paramref name="members"/> tells, or the folds where it can't), then as many of the innermost as <paramref name="into"/>
+    /// has room for. Blocks with one heading between them count once, one with none not at all.</summary>
+    public int Headings(TextSnapshot text, int line, int tab, Span<int> into, IMemberTeller? members = null)
+    {
+        int count = 0;
+        int inner = -1;
+        int member = -1;
+        bool kept = false;
+        for (int i = blocks.Count - 1; i >= 0 && into.Length > 0; i--)
+        {
+            CodeBlock block = blocks[i];
+            if (block.Opening >= line || line > block.Last || HeadingOf(text, i, tab, members) is not { Line: >= 0 } heading)
+            {
+                continue;
+            }
+            if (heading.Line != inner && count < into.Length)
+            {
+                into[count++] = heading.Line;
+            }
+            inner = heading.Line;
+            if (heading.Member)
+            {
+                (member, kept) = (heading.Line, into[count - 1] == heading.Line);
+            }
+        }
+        if (member >= 0 && !kept)
+        {
+            // Further out than every heading there was room for, so in the outermost one's place.
+            into[count - 1] = member;
+        }
+        into[..count].Reverse();
+        return count;
+    }
+
+    /// <summary>The most lines a heading is looked for above its block's opening.</summary>
+    private const int MostHeading = 64;
+
+    /// <summary>The line a block's heading begins on, looked for once a reading: its opening line, or above one that only
+    /// goes on or closes what a line before began (a signature over several lines, a brace of its own) the nearest indented
+    /// no deeper than the block that does not; -1 for a block with none (a bare pair of brackets).</summary>
+    private (int Line, bool Member) HeadingOf(TextSnapshot text, int index, int tab, IMemberTeller? members)
+    {
+        while (headings.Count < blocks.Count)
+        {
+            headings.Add((Unsought, false));
+        }
+        if (headings[index].Line == Unsought)
+        {
+            int line = FindHeading(text, blocks[index], tab);
+            headings[index] = (line, line >= 0 && (members?.BeginsMember(text, line) ?? blocks[index].Body));
+        }
+        return headings[index];
+    }
+
+    private static int FindHeading(TextSnapshot text, CodeBlock block, int tab)
+    {
+        Span<char> buffer = stackalloc char[PrefixLength];
+        bool bare = false;
+        for (int line = block.Opening; line >= Math.Max(0, block.Opening - MostHeading); line--)
+        {
+            LineSpan span = text.GetLine(line);
+            ReadOnlySpan<char> code = CodeOf(text, span, tab, buffer, out int width);
+            code = code.TrimEnd();
+            if (code.IsEmpty)
+            {
+                continue;
+            }
+            if (bare && code[^1] is ';' or ',' or '{' or '}' or '[' or ']')
+            {
+                return -1;
+            }
+            bare = code is "{" or "[";
+            if (!bare && width <= block.Column && !GoesOn(code))
+            {
+                return line;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>Whether a line begins by closing what a line above opened, with nothing of its own after it: a signature's
+    /// or a call's last line, where <c>} else {</c> is a heading itself.</summary>
+    private static bool GoesOn(ReadOnlySpan<char> code)
+    {
+        if (code[0] is ')' or ']' or '>' || code.StartsWith("/>"))
+        {
+            return true;
+        }
+        ReadOnlySpan<char> after = code[0] == '}' ? code[1..].TrimStart() : code;
+        return code[0] == '}' && (after.IsEmpty || !char.IsLetter(after[0]));
+    }
+
     /// <summary>A line's indent in columns, where it is read (int.MaxValue for a blank line, which every guide passes).</summary>
     public int Width(int line) => widths[line - first];
 
     /// <summary>The text changed from an offset on: the blocks found above the lines read stand where it changed below
     /// them, for the text as it stands next, and are found again where it reached them.</summary>
     public void Edited(int offset) => aboveFor = offset < aboveFor.Start ? aboveFor with { From = -1 } : aboveFor with { Text = null };
+
+    /// <summary>Lets go of the text the blocks above were found in.</summary>
+    public void Forget() => aboveFor = (-1, 0, BlockReading.None, 0, null);
 
     /// <summary>Reads the blocks of lines <paramref name="start"/> to <paramref name="end"/>. Where the highlighter
     /// (<paramref name="matcher"/>) knows them, the lines the reading begins on inside a string are no code, and by
@@ -89,6 +191,7 @@ public sealed class CodeBlocks
         widths.Clear();
         stack.Clear();
         blocks.Clear();
+        headings.Clear();
         if (reading == BlockReading.None)
         {
             return;
@@ -113,11 +216,13 @@ public sealed class CodeBlocks
                 int opening = text.GetLineFromOffset(region.Start);
                 int closing = text.GetLineFromOffset(region.End);
                 Add(opening, closing, Math.Min(Indent(text, text.GetLine(opening), tab), Shallowest(text, closing, tab)),
-                    (braces ? Level(text, depths, opening, EndsOpen(text, opening)) : null) ?? stack.Count);
+                    (braces ? Level(text, depths, opening, EndsOpen(text, opening)) : null) ?? stack.Count, region.Kind == FoldKind.Body);
             }
         }
 
-        if (from > 0 && reading is BlockReading.Indentation or BlockReading.Colons or BlockReading.Yaml)
+        // A language of brackets or elements whose folds hold nothing here (Groovy's, or Java's before its server has answered)
+        // has its blocks begun far above looked for as one read by indentation has.
+        if (from > 0 && (reading is BlockReading.Indentation or BlockReading.Colons or BlockReading.Yaml || ((braces || markup) && blocks.Count == 0)))
         {
             // Read by indentation, a language has no folds to tell the blocks begun far above: they are looked for once.
             if (aboveFor.From != from || aboveFor.Reading != reading || aboveFor.Tab != tab || (aboveFor.Text is not null && !ReferenceEquals(aboveFor.Text, text)))
@@ -127,7 +232,7 @@ public sealed class CodeBlocks
             aboveFor = (from, fromStart, reading, tab, text);
             foreach ((int opening, int column) in above)
             {
-                Add(opening, int.MaxValue, column, stack.Count);
+                Add(opening, int.MaxValue, column, (braces ? Level(text, depths, opening, ends: true) : null) ?? stack.Count);
             }
         }
 
@@ -144,13 +249,10 @@ public sealed class CodeBlocks
         for (int line = from; line <= end; line++)
         {
             LineSpan span = text.GetLine(line);
-            Span<char> part = buffer[..Math.Min(span.Length, buffer.Length)];
-            text.CopyTo(span.Start, part);
-            ReadOnlySpan<char> code = part.TrimStart(" \t");
-            int width = Columns(part[..(part.Length - code.Length)], tab);
+            ReadOnlySpan<char> code = CodeOf(text, span, tab, buffer, out int width);
             if (line >= start)
             {
-                widths.Add(code.IsEmpty && span.Length == part.Length ? int.MaxValue : width);
+                widths.Add(code.IsEmpty && span.Length <= buffer.Length ? int.MaxValue : width);
             }
             while (stack.Count > 0 && blocks[stack[^1]].Last < line)
             {
@@ -184,12 +286,14 @@ public sealed class CodeBlocks
                 fold++;
             }
             int last = -1;
+            bool body = false;
             for (; fold < folds.Count && folds[fold].Start <= span.End; fold++)
             {
                 FoldRegion region = folds[fold];
                 if (Structural(region) && region.End <= text.Length && region.End > span.End)
                 {
                     last = Math.Max(last, text.GetLineFromOffset(region.End));
+                    body |= region.Kind == FoldKind.Body;
                 }
             }
             if (last > line)
@@ -246,7 +350,9 @@ public sealed class CodeBlocks
                 : reading == BlockReading.Colons ? code[^1] == ':'
                 : !code.EndsWith(",") && !code.EndsWith("(") && !code.StartsWith(".");
             // A fold begun on the last line of a heading that runs over lines stands where its last line does.
-            int column = last > line ? Math.Min(width, Shallowest(text, last, tab)) : width;
+            // Where no fold tells its end, a block of brackets whose heading goes on from lines above stands where that begins.
+            int column = last > line ? Math.Min(width, Shallowest(text, last, tab))
+                : braces && opens ? Math.Min(width, HeadingWidth(text, line, width, tab)) : width;
             if (last > line)
             {
                 // The language's own fold: a block ending on its line is beside it, one read by indentation it stands left of ends.
@@ -259,11 +365,11 @@ public sealed class CodeBlocks
                     CloseOne(line + 1, line);
                 }
             }
-            if (last > line || (opens && (stack.Count == 0 || blocks[stack[^1]].Column < width)))
+            if (last > line || (opens && (stack.Count == 0 || blocks[stack[^1]].Column < column)))
             {
                 // A fold ending above the lines asked for draws no guide there: its depth is asked of nobody.
                 bool reaches = last < line || last >= start;
-                Add(line, last > line ? last : int.MaxValue, column, (braces && reaches ? Level(text, depths, line, code[^1] is '{' or '[') : null) ?? stack.Count);
+                Add(line, last > line ? last : int.MaxValue, column, (braces && reaches ? Level(text, depths, line, code[^1] is '{' or '[') : null) ?? stack.Count, body);
             }
         }
         Close(end + 1, lastCode);
@@ -281,23 +387,42 @@ public sealed class CodeBlocks
         Span<char> buffer = stackalloc char[PrefixLength];
         int limit = int.MaxValue;
         bool item = false;
+        bool braces = reading == BlockReading.Brackets;
+        bool markup = reading == BlockReading.Elements;
+        bool comment = false;
         for (int line = from - 1; line >= Math.Max(0, from - MostAbove) && limit > 0; line--)
         {
             LineSpan span = text.GetLine(line);
-            Span<char> part = buffer[..Math.Min(span.Length, buffer.Length)];
-            text.CopyTo(span.Start, part);
-            ReadOnlySpan<char> code = part.TrimStart(" \t");
+            ReadOnlySpan<char> code = CodeOf(text, span, tab, buffer, out int width);
             if (NoCode(code) || code[0] == '#' || code.StartsWith("//") || code.Contains("\"\"\"", StringComparison.Ordinal) || matcher?.BeginsInString(text, line) == true)
             {
                 continue;
             }
-            int width = Columns(part[..(part.Length - code.Length)], tab);
+            if (braces || markup)
+            {
+                // A comment over several lines, met from its foot, is passed to its head: its lines stand where they like.
+                (string head, string foot) = braces ? ("/*", "*/") : ("<!--", "-->");
+                bool heads = code.Contains(head, StringComparison.Ordinal);
+                bool commented = comment;
+                comment = comment ? !heads : !heads && code.TrimEnd().EndsWith(foot);
+                if (commented || comment || code.StartsWith(head))
+                {
+                    continue;
+                }
+            }
+            if (braces && width >= limit && code.TrimEnd()[^1] is '{' or '[')
+            {
+                // An opening line indented as deep as what it holds, or deeper, may end a heading that began further out.
+                width = Math.Min(width, HeadingWidth(text, line, width, tab));
+            }
             bool listed = code.StartsWith("- ");
             bool parent = reading == BlockReading.Yaml && width == limit && item && !listed;
             if (width < limit || parent)
             {
                 code = code.TrimEnd();
-                if (reading == BlockReading.Colons ? code[^1] == ':' : !code.EndsWith(",") && !code.EndsWith("(") && !code.StartsWith("."))
+                if (braces ? code[^1] is '{' or '['
+                    : markup ? code[0] == '<' && !code.StartsWith("</") && !code.StartsWith("<!") && !code.StartsWith("<?") && !code.EndsWith("/>") && !code.Contains("</", StringComparison.Ordinal)
+                    : reading == BlockReading.Colons ? code[^1] == ':' : !code.EndsWith(",") && !code.EndsWith("(") && !code.StartsWith("."))
                 {
                     above.Insert(0, (line, width));
                 }
@@ -381,11 +506,82 @@ public sealed class CodeBlocks
         return false;
     }
 
+    /// <summary>The indent of the line a heading that ends with a bracket on <paramref name="line"/> begins on: a line above where
+    /// this one closes a parenthesis it did not open, or begins as a heading goes on (<c>throws</c>, <c>&amp;&amp;</c>); its own
+    /// <paramref name="width"/> where it stands alone or none is found near.</summary>
+    private static int HeadingWidth(TextSnapshot text, int line, int width, int tab)
+    {
+        Span<char> buffer = stackalloc char[PrefixLength];
+        int open = 0;
+        for (int at = line; at >= Math.Max(0, line - MostHeading); at--)
+        {
+            ReadOnlySpan<char> code = CodeOf(text, text.GetLine(at), tab, buffer, out int indent).TrimEnd();
+            if (code.IsEmpty || code.StartsWith("//") || (at < line && code[^1] is ';' or '{' or '}'))
+            {
+                break;
+            }
+            open += Parentheses(code);
+            if (open >= 0 && !Continues(code))
+            {
+                return indent;
+            }
+        }
+        return width;
+    }
+
+    private static bool Continues(ReadOnlySpan<char> code)
+    {
+        if (code.StartsWith("&&") || code.StartsWith("||"))
+        {
+            return true;
+        }
+        int end = 0;
+        while (end < code.Length && char.IsLetter(code[end]))
+        {
+            end++;
+        }
+        return end < code.Length && code[end] == ' ' && code[..end] is "throws" or "extends" or "implements" or "permits" or "where";
+    }
+
+    /// <summary>How many more parentheses a line opens than it closes, those in its quotes left out.</summary>
+    private static int Parentheses(ReadOnlySpan<char> code)
+    {
+        int open = 0;
+        char quote = '\0';
+        for (int i = 0; i < code.Length; i++)
+        {
+            char c = code[i];
+            if (quote != '\0')
+            {
+                i += c == '\\' ? 1 : 0;
+                quote = c == quote ? '\0' : quote;
+            }
+            else if (c is '"' or '\'' or '`')
+            {
+                quote = c;
+            }
+            else
+            {
+                open += c == '(' ? 1 : c == ')' ? -1 : 0;
+            }
+        }
+        return open;
+    }
+
+    /// <summary>A line's text after its indent, as far as the buffer holds the line, and the indent's width in columns.</summary>
+    private static ReadOnlySpan<char> CodeOf(TextSnapshot text, LineSpan line, int tab, Span<char> buffer, out int width)
+    {
+        Span<char> prefix = buffer[..Math.Min(line.Length, buffer.Length)];
+        text.CopyTo(line.Start, prefix);
+        ReadOnlySpan<char> code = prefix.TrimStart(" \t");
+        width = Columns(prefix[..(prefix.Length - code.Length)], tab);
+        return code;
+    }
+
     private static int Indent(TextSnapshot text, LineSpan line, int tab)
     {
-        Span<char> prefix = stackalloc char[Math.Min(PrefixLength, line.Length)];
-        text.CopyTo(line.Start, prefix);
-        return Columns(prefix[..(prefix.Length - prefix.TrimStart(" \t").Length)], tab);
+        CodeOf(text, line, tab, stackalloc char[Math.Min(PrefixLength, line.Length)], out int width);
+        return width;
     }
 
     /// <summary>A line's indent in columns, int.MaxValue where it holds no code.</summary>
@@ -408,10 +604,10 @@ public sealed class CodeBlocks
         return column;
     }
 
-    private void Add(int opening, int last, int column, int depth)
+    private void Add(int opening, int last, int column, int depth, bool body = false)
     {
         stack.Add(blocks.Count);
-        blocks.Add(new(opening, last, column, depth));
+        blocks.Add(new(opening, last, column, depth, body));
     }
 
     private void Close(int line, int before)

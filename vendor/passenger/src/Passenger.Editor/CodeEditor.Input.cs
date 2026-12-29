@@ -393,6 +393,12 @@ public sealed partial class CodeEditor
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        if (drag.Mode == DragMode.None && e.Source is CodeMap or StickyRows)
+        {
+            // The text goes on under the map and the sticky lines: a pointer over them is over no code.
+            LeaveText();
+            return;
+        }
         Point position = e.GetPosition(this);
         RestartHover(position);
         Cursor = position.X < GutterWidth || drag.Mode == DragMode.Gutter ? GutterCursorAt(position) : IbeamCursor;
@@ -419,6 +425,12 @@ public sealed partial class CodeEditor
         if (overshoot != 0)
         {
             ScrollTo(scroll + new Vector(0, overshoot));
+        }
+        if (drag.Mode == DragMode.Gutter && position.Y < StickyHeight)
+        {
+            // A mark dragged up to the sticky lines goes to the lines in sight below them, a row at a time.
+            ScrollTo(scroll - new Vector(0, metrics.LineHeight));
+            position = position.WithY(StickyHeight);
         }
         TextSnapshot text = document.Snapshot;
         int offset = OffsetAt(position, out bool beforeWrap);
@@ -489,6 +501,12 @@ public sealed partial class CodeEditor
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
+        LeaveText();
+    }
+
+    /// <summary>The pointer is no longer over the text or the gutter: what followed it there ends.</summary>
+    private void LeaveText()
+    {
         if (overGutter)
         {
             overGutter = false;
