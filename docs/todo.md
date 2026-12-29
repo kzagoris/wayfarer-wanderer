@@ -192,6 +192,12 @@ to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no 
 
 ## Tests that failed once under load: what is still open (2026-12-28)
 
+On 2026-12-29 these also failed in a parallel run and passed on the same code in the failed-class run with JDK 24. Check for recurrence before changing their time limits.
+
+- Font discovery outlived window teardown in the settings tests in `EditorSettingsTests`, `WelcomeTests`, `AgentConnectTests` and `Passenger054PortTests`.
+- `KotlinCutoverTests` (older model actions, another route, failed start), `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands` and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` saw an unexpected publication or cancellation state.
+- `LinkedBuildsStateTests` (link cancellation and reload), `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder`, `LinkedWorkTests.ABuildThatWaitedForAStoppedImportBeginsNoOther` and `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords` disagreed with the observed order of events or missed the host's last output.
+
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
 - `EditorHostTests.PasteShortcutUsesWindowClipboard`: `The calling thread cannot access this object because a different thread owns it`, from `HeadlessUnitTestSession.EnsureIsolatedApplication`

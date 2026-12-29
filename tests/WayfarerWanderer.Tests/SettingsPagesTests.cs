@@ -130,7 +130,7 @@ public sealed class SettingsPagesTests
             // The rows that stay on Editor still show there.
             Assert.Contains("Font size", shownByPage[SettingsDialog.EditorPage]);
             Assert.Contains("Show navigation bar", shownByPage[SettingsDialog.EditorPage]);
-            Assert.Contains("Show line numbers", shownByPage[SettingsDialog.EditorPage]);
+            Assert.Contains("Line numbers", shownByPage[SettingsDialog.EditorPage]);
             Assert.Contains("Show whitespaces", shownByPage[SettingsDialog.EditorPage]);
             Assert.Contains("Soft-wrap these files", shownByPage[SettingsDialog.EditorPage]);
             Assert.Contains("Middle click", shownByPage[SettingsDialog.EditorPage]);

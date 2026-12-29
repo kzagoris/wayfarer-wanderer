@@ -320,11 +320,11 @@ public sealed partial class LinkedWorkTests
         {
             await closing.DisposeAsync();
         }
-        Assert.DoesNotContain(first, Lives);
+        await Wait.UntilAsync(() => !first.Any(Lives), "the first program and its child to exit");
         Assert.All(second, pid => Assert.True(Lives(pid)));
         Directory.Delete(In("server"), recursive: true);
         await Session.DisposeAsync();
-        Assert.DoesNotContain(second, Lives);
+        await Wait.UntilAsync(() => !second.Any(Lives), "the second program and its child to exit");
         Directory.Delete(In("desktop"), recursive: true);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => one);
         await two;

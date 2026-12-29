@@ -232,6 +232,7 @@ public sealed class ContainersTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
+            await Wait.UntilAsync(() => window.ImportShown is null && window.Session?.IsImporting != true, "the initial import to finish");
             ContainersView view = await ShowAsync(window);
             Assert.Empty(view.Rows);
             Assert.StartsWith("Docker isn't running", view.Placeholder, StringComparison.Ordinal);

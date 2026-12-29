@@ -219,9 +219,12 @@ public sealed partial class LinkedWorkTests
         });
         try
         {
+            // Unix can start the terminal successfully before the child reports a missing executable.
+            bool started = false;
+            debugWindow.Console.Started += (_, _) => started = true;
             string said = await SaidOfAsync(Work.Debug, Owner("server"), maven: true);
             Assert.Equal(1, came);
-            Assert.True(starts == said.Contains(JavaOf("server"), StringComparison.Ordinal), said);
+            Assert.True(starts == (started || said.Contains(JavaOf("server"), StringComparison.Ordinal)), said);
             Assert.True(starts == (Refused(said) is null), said);
         }
         finally

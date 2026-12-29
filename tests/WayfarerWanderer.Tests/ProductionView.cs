@@ -147,7 +147,7 @@ internal static partial class ProductionView
     {
         string gradle = Environment.GetEnvironmentVariable("GRADLE_USER_HOME") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gradle");
         foreach ((string path, string name) in new[] { (Path.GetFullPath(root), "<root>"), (PathNames.Canonical(root), "<root>"), (Path.GetFullPath(gradle), "<gradle>") })
-            foreach (string form in new[] { JsonSerializer.Serialize(path)[1..^1], new Uri(path).AbsoluteUri, path, path.Replace('\\', '/') })
+            foreach (string form in new[] { new Uri(path).AbsoluteUri, JsonSerializer.Serialize(path)[1..^1], path, path.Replace('\\', '/') })
                 line = line.Replace(form, name, PathNames.Comparison);
         return line.Replace("\\\\", "/", StringComparison.Ordinal).Replace('\\', '/');
     }

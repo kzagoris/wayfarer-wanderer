@@ -813,7 +813,8 @@ public sealed class KotlinVariantImportTests
         await check(session, TestContext.Current.CancellationToken);
         await session.WhenWrittenAsync();
         if (secret is not var (password, beside)) return;
-        Assert.Contains(said, line => line.Contains(beside, StringComparison.Ordinal));
+        // The cache write can finish before the Prepared callback publishes the final diagnostics.
+        await Wait.UntilAsync(() => said.Any(line => line.Contains(beside, StringComparison.Ordinal)), "the variant diagnostic to be published");
         Assert.All(said, line => Assert.DoesNotContain(password, line, StringComparison.Ordinal));
         string kept = File.ReadAllText(cache);
         Assert.Contains(beside, kept, StringComparison.Ordinal);

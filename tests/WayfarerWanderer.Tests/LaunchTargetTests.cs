@@ -298,7 +298,7 @@ public sealed class LaunchTargetTests : IDisposable
         WorkspaceSnapshot now = Of(JvmBuildSystem.Gradle, Module("app", "app", Sets(sets)) with { Tasks = tasks.Split(' ') });
         JvmBuildRequest request = JvmBuildRequest.Of(tests ? JvmTarget.ForTests(before, TestSelector.ForClass(JvmBuildSystem.Gradle, "app", "demo.Flow") with { SourceSet = "integration" }).Target!
             : JvmTarget.Resolve(before, App("app", "jmh")));
-        Task<ProcessResult> asked = new JvmBuild(runs).RunAsync(before, request, cancellationToken: Cancel, now: () => now);
+        Task<ProcessResult> asked = runs.WithoutLocalJdks(root).RunAsync(before, request, cancellationToken: Cancel, now: () => now);
         if (starts) await asked;
         else await Assert.ThrowsAsync<TargetChangedException>(() => asked);
         Assert.Equal(starts ? [tests ? ":app:integration" : ":app:jmhClasses"] : [], runs.Starts.Select(start => start.ArgumentList[0]));
@@ -886,6 +886,14 @@ public sealed class LaunchTargetTests : IDisposable
 /// <summary>A runner that starts nothing: it keeps what it was asked to start, and answers as it is told to, success by itself.</summary>
 internal sealed class RecordedRuns : IChildProcessRunner
 {
+    /// <summary>Keep machine-specific JDK arguments out of tests that assert the requested tasks.</summary>
+    public JvmBuild WithoutLocalJdks(string root)
+    {
+        JdkRegistry empty = new(null, () => [], Path.Combine(root, "no-intellij"));
+        return new JvmBuild(this, [new MavenJvmBuildAdapter { Registry = empty },
+            new GradleJvmBuildAdapter { Registry = empty }, new IdeaJvmBuildAdapter()]);
+    }
+
     public List<ProcessStartInfo> Starts { get; } = [];
 
     /// <summary>What each start comes to, in place of a success.</summary>

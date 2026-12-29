@@ -89,7 +89,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
     private async Task OpenAsync(JvmBuildSystem system, bool console, params JvmModule[] modules)
     {
         models.System = system;
-        open = new(root, () => buildWindow, () => testWindow, () => debugWindow, console ? () => runWindow : null, () => models, new JvmBuild(runs))
+        open = new(root, () => buildWindow, () => testWindow, () => debugWindow, console ? () => runWindow : null, () => models, runs.WithoutLocalJdks(root))
         {
             DebugTransports = adapter,
             ProfilerState = Path.Combine(root, "state"),
@@ -554,7 +554,7 @@ public sealed class SessionTargetTests : IAsyncDisposable
         bool told = false;
         runs.Answer = async (start, cancel) =>
         {
-            if (start.ArgumentList[0] != ":app:reload") return await program.Task.WaitAsync(cancel);
+            if (!start.ArgumentList.Contains(":app:reload")) return await program.Task.WaitAsync(cancel);
             using (cancel.Register(() => told = true)) return await wrapper.Task;
         };
         Task running = Session.HotRunAsync(App, Cancel);
