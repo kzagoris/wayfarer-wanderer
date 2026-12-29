@@ -26,6 +26,7 @@ public sealed partial class EditorWindow
     private IReadOnlyList<IFileAssist> FileAssists => fileAssists ??=
         [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository), new EditorConfigAssist(),
             new Fxml.FxmlAssist(FxmlJavaControllerFor, FxmlClassNamesAsync),
+            new Shell.Http.HttpAssist(() => Session?.Root, path => HttpSent.Of(path), TypedHttpEnvironments),
             .. new[] { Shell.Languages.Language.Sql, Shell.Languages.Language.Cql, Shell.Languages.Language.MongoDb, Shell.Languages.Language.Redis }
                 .Select(l => new Shell.Database.SqlAssist(l, LiveSql))];
 

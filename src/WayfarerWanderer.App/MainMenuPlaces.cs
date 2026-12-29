@@ -273,6 +273,12 @@ public static class MainMenuPlaces
         [AppActions.ShowContainers] = [new("Tools", 2, 0)],
         [AppActions.ComposeUp] = [new("Tools", 2, 1)],
         [AppActions.ComposeDown] = [new("Tools", 2, 2)],
+        [AppActions.ShowEndpoints] = [new("Tools/HTTP Client", 0, 0)],
+        [AppActions.TestEndpoint] = [new("Tools/HTTP Client", 1, 0)],
+        [AppActions.HttpSendAgain] = [new("Tools/HTTP Client", 1, 1)],
+        [AppActions.HttpCancel] = [new("Tools/HTTP Client", 1, 2)],
+        [AppActions.HttpSaveBody] = [new("Tools/HTTP Client", 2, 0)],
+        [AppActions.HttpClearSent] = [new("Tools/HTTP Client", 2, 1)],
         // The Containers window's own actions, on the row chosen there.
         [AppActions.ContainerStart] = [new("Tools/Container", 0, 0)],
         [AppActions.ContainerStop] = [new("Tools/Container", 0, 1)],

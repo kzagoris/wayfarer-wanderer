@@ -3,16 +3,19 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Passenger.Editor;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell.Http;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Testing;
 
-/// <summary>What a gutter run mark stands beside: a test method, a test class, or a <c>main</c> method.</summary>
+/// <summary>What a gutter run mark stands beside: a test method, a test class, a <c>main</c> method, or a request of an
+/// .http file, which it sends.</summary>
 public enum RunMarkKind
 {
     TestMethod,
     TestClass,
     Main,
+    Request,
 }
 
 /// <summary>One run mark beside a line of the file shown: the class (and method, for a method mark) it runs, in the
@@ -43,6 +46,7 @@ public sealed record RunMark(int Line, RunMarkKind Kind, string ClassName, strin
     {
         RunMarkKind.TestMethod => $"{SimpleClassName}.{MethodName}()",
         RunMarkKind.Main => $"{SimpleClassName}.main()",
+        RunMarkKind.Request => ClassName,
         _ => SimpleClassName,
     };
 }
@@ -120,6 +124,10 @@ public sealed class RunMarkColumn(
                 });
             }
             marks.Sort((a, b) => a.Line != b.Line ? a.Line.CompareTo(b.Line) : ((int)b.Kind).CompareTo((int)a.Kind));
+        }
+        else if (path is not null && text is not null && HttpFile.Is(path))
+        {
+            marks.AddRange(HttpFile.Parse(path, text).Requests.Select(r => new RunMark(r.Line, RunMarkKind.Request, r.Title, null, string.Empty, path) { StartLine = r.From, EndLine = r.To }));
         }
         if (!marks.SequenceEqual(Marks))
         {
@@ -228,7 +236,7 @@ public sealed class RunMarkColumn(
         }
     }
 
-    private string OutcomeToken(RunMark mark, bool highlighted) => mark.Kind == RunMarkKind.Main
+    private string OutcomeToken(RunMark mark, bool highlighted) => mark.Kind is RunMarkKind.Main or RunMarkKind.Request
         ? (highlighted ? TokenKeys.Accent : TokenKeys.Editor_LineNumber)
         : outcomeOf(mark) switch
         {

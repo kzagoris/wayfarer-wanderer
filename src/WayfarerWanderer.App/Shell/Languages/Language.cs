@@ -130,6 +130,10 @@ public sealed class Language
     public static readonly Language Sql = new("sql", "SQL", ["*.sql"], line: "--", block: ("/*", "*/"),
         grammar: new("source.sql", "sql.tmLanguage.json"));
 
+    /// <summary>HTTP requests to send (the HTTP client's), coloured by REST Client's grammar.</summary>
+    public static readonly Language Http = new("http", "HTTP", ["*.http", "*.rest"], line: "#",
+        grammar: new("source.http", "http.tmLanguage.json"));
+
     /// <summary>MongoDB's shell, as a console of a MongoDB connection is written (db.orders.find(…)), coloured by JavaScript's
     /// grammar, which its calls and values are.</summary>
     public static readonly Language MongoDb = new("mongodb", "MongoDB", ["*.mongodb"], line: "//", block: ("/*", "*/"),

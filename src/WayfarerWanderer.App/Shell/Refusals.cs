@@ -558,6 +558,21 @@ public static class Refusals
     /// <summary>Show DDL or a script with no table, view, routine, trigger, index or column chosen in DB Deck, the databases' tool window.</summary>
     public const string NoDatabaseObject = "Choose a table, view, routine, trigger, index or column first";
 
+    /// <summary>The HTTP client's: a request, or a secret of one, asked for by an agent.</summary>
+    public const string HttpByThePerson = "Sending a request is the person's alone";
+    public const string HttpSecretsByThePerson = "Showing a request's secrets is the person's alone";
+    public const string NoHttpFile = "Open an .http or .rest file first";
+    public const string NoHttpRequestHere = "Put the caret in a request first";
+    public const string NoHttpRequest = "No request is being sent";
+    public const string NoHttpSent = "No request was sent";
+    public const string NoHttpChosen = "Choose a request sent in the HTTP Client window first";
+    public const string NoHttpBody = "The response has no body to save";
+    public const string HttpBodyLetGo = "This body is no longer held: send the request again first";
+
+    public static string HttpBodyCut(string read) => $"Only the first {read} of the body were read";
+
+    public static string HttpFileOutside(string file) => $"{file} is outside the open folder: only the folder's own requests are sent";
+
     /// <summary>An action that asks the person in a popup or dialog (Go to File, Rename, Settings), asked for by an agent, whose own tools do what those ask for.</summary>
     public const string AsksThePerson = "It asks the person in a popup or dialog, which would take their keys: the agent's own tools do its work";
 

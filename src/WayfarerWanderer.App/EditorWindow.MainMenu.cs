@@ -306,6 +306,7 @@ public sealed partial class EditorWindow
         UnbindBookmarks();
         UnbindUnsavedTexts();
         UnbindDatabase();
+        ResetHttpClient();
         localHistoryView?.CloseAll();
         AgentsGoTo(null);
         try

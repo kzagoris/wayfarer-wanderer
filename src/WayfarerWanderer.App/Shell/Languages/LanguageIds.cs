@@ -8,5 +8,6 @@ public static class LanguageIds
     [
         "plaintext", "java", "kotlin", "groovy", "xml", "yaml", "json", "properties", "markdown", "shellscript", "dockerfile", "ignore",
         "gitattributes", "graphql", "sql", "mongodb", "redis", "cql", "html", "css", "scss", "less", "javascript", "typescript", "typescriptreact",
+        "http",
     ];
 }

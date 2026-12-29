@@ -25,6 +25,8 @@ public sealed class SyntaxColourTests
     [InlineData("pom.xml", "xml")]
     [InlineData("app.iml", "xml")]
     [InlineData("application.yml", "yaml")]
+    [InlineData("orders.http", "http")]
+    [InlineData("orders.rest", "http")]
     [InlineData("gradle.properties", "properties")]
     [InlineData(".editorconfig", "properties")]
     [InlineData("package.json", "json")]
@@ -116,6 +118,8 @@ public sealed class SyntaxColourTests
     [InlineData("Dockerfile", "# base\nFROM eclipse-temurin:21\nRUN echo \"hi\"", "FROM", TokenKind.Keyword)]
     [InlineData("Dockerfile", "# base\nFROM eclipse-temurin:21\nRUN echo \"hi\"", "\"hi\"", TokenKind.String)]
     [InlineData("Dockerfile", "# base\nFROM eclipse-temurin:21\nRUN echo \"hi\"", "# base", TokenKind.Comment)]
+    [InlineData("orders.http", "# list\nGET http://localhost/orders\nAccept: text/plain", "# list", TokenKind.Comment)]
+    [InlineData("orders.http", "# list\nGET http://localhost/orders\nAccept: text/plain", "GET", TokenKind.Keyword)]
     public async Task GrammarsColourTheirFiles(string path, string text, string needle, TokenKind kind)
     {
         TextDocument document = new(text);

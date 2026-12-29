@@ -253,6 +253,7 @@ public sealed partial class EditorWindow
         LightBulbFollowFile();
         DiagnosticsFollowFile();
         RunMarksFollowFile();
+        HttpFollowsFile();
     }
 
     /// <summary>A group's editor indents as its file does, with its guides, and keeps from changes one that is read-only, as

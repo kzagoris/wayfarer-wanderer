@@ -385,6 +385,24 @@ DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
 - **Compose files:** no quick fixes, and no hints of what a `${VAR}` or an override file comes to.
 - **Docker Scout** checks an image from its Details. A Dockerfile's `FROM` lines are not marked with what it finds.
 
+## HTTP client: what the port left out (2026-12-29)
+
+Ported from Passenger's unreleased `origin/1.0.0` at `72381699e`.
+
+- **Finding requests:** no list of the folder's requests, and no routes. Reading Spring, Quarkus or Micronaut routes from
+  Java and Kotlin sources would be new work, since upstream's discovery rests on Roslyn. Requests are not made from an
+  OpenAPI document either: upstream's generator rests on its routes and reads JSON only.
+- **Agents** cannot send a request, show its secrets or save a body. Upstream has a tool that sends, asking the person per
+  host; that is later work.
+- **File syntax not read:** `# @expect` criteria and response handler scripts (`> {% … %}`, passed over), and `<@ file`
+  (refused: a body's file goes as it is).
+- **Sending:** one request at a time in a window; only from a file under the open folder, so not from a linked build
+  elsewhere. A body's file is read from the disk, not from an unsaved editor. No cookies are kept, and HTTP/2 cannot be
+  asked for. The limits are 16 MiB sent, 16 MiB read and 256 K characters shown.
+- **Kept in memory alone:** requests sent, their answers, the chosen environment, trusted certificates and allowed
+  environment variables all go as the folder closes.
+- Nothing warns when `http-client.private.env.json` is not ignored by Git.
+
 ## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)
 
 HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more, but for the

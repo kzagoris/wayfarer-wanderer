@@ -304,6 +304,12 @@ public static class AppActions
     public const string ShowEndpoints = "app.showEndpoints";
     public const string TestEndpoint = "app.endpoints.test";
 
+    // The HTTP Client window's own, on the request under way or the one chosen among those sent.
+    public const string HttpCancel = "app.endpoints.cancel";
+    public const string HttpSendAgain = "app.endpoints.sendAgain";
+    public const string HttpSaveBody = "app.endpoints.saveBody";
+    public const string HttpClearSent = "app.endpoints.clearSent";
+
     /// <summary>Requests for a web project's .http file from its app's OpenAPI document: no key of Rider's.</summary>
     public const string GenerateOpenApiRequests = "app.endpoints.openApiRequests";
 

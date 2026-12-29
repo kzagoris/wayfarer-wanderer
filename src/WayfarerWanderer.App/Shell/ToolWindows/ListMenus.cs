@@ -22,8 +22,8 @@ public static class ListMenus
 
     /// <summary>Gives a list a right-click menu for its chosen row, so a right-click or the menu key finds it ready, and none
     /// with nothing to offer. One open stays as it opened while the list is read again (its rows made anew, the same one
-    /// chosen), and is made again as it closes.</summary>
-    public static void Attach(SelectingItemsControl list, Func<IReadOnlyList<Control>> items)
+    /// chosen), and is made again as it closes. It answers what makes the menu again, for a list whose rows change.</summary>
+    public static Action Attach(SelectingItemsControl list, Func<IReadOnlyList<Control>> items)
     {
         void Make()
         {
@@ -41,6 +41,7 @@ public static class ListMenus
         }
         list.SelectionChanged += (_, _) => Make();
         Make();
+        return Make;
     }
 
     /// <summary>A menu item with keys written beside it (in KeyGesture's words), as the menus not yet caught up with

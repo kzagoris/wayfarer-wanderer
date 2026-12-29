@@ -177,6 +177,11 @@ public sealed partial class EditorWindow
 
     private void ShowRunMarkMenu(CodeEditor editor, RunMarkColumn column, RunMark mark, Point at)
     {
+        if (mark.Kind == RunMarkKind.Request)
+        {
+            OpenRunMarkMenu(new ContextMenu { Items = { HttpMarkItem(mark) } }, editor, column, mark, at);
+            return;
+        }
         ContextMenu menu = new();
         MenuItem run = new() { Header = $"Run '{mark.Label}'" };
         run.Click += (_, _) => StartMark(mark, LaunchMode.Run);
@@ -194,6 +199,12 @@ public sealed partial class EditorWindow
         menu.Items.Add(run);
         menu.Items.Add(debug);
         menu.Items.Add(profile);
+        OpenRunMarkMenu(menu, editor, column, mark, at);
+    }
+
+    /// <summary>A run mark's menu opened under it, the mark kept highlighted until it closes.</summary>
+    private void OpenRunMarkMenu(ContextMenu menu, CodeEditor editor, RunMarkColumn column, RunMark mark, Point at)
+    {
         column.ActiveLine = mark.Line;
         menu.Closed += (_, _) =>
         {
