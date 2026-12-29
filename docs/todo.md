@@ -24,6 +24,17 @@ The editor now supports indentation guides and the line-length ruler (`24ddc10d3
 Relative line numbers (`61b20c4f3`) are done: a setting in Settings › Editor. How many lines a
 wheel notch scrolls and the Markdown text size are settings there too.
 
+Sticky lines and the code map (2026-12-30) have these limits:
+
+- With no folds from a language server (Groovy, CSS, JavaScript, HTML, or Java and Kotlin before their server has answered),
+  a block's heading is found by indentation, at most 4,096 lines above the view. Code that is not indented by its blocks can
+  pin fewer lines, or none.
+- Which line begins a method comes from the grammar (Java, Groovy, JavaScript, TypeScript) or the line's first words (Kotlin). In other
+  languages, and in a Gradle script's own blocks, the innermost blocks are pinned.
+- Diffs, merges, search previews and Markdown files have no sticky lines.
+- The map's blocks fade in 0.3 s under the pointer. Passenger turns that off where the system asks for less motion;
+  Wayfarer does not read that setting yet (`CodeEditor.Eases` is there for it).
+
 ## Type Declaration, Base and Derived Symbols: what Item 4 left out (2026-12-18)
 
 - **Kotlin places with no source.** kotlin-lsp gives a JDK type as `jrt:///…/String.class`, and a library without a
