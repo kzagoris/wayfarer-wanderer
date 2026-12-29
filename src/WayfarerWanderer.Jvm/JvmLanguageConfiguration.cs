@@ -222,7 +222,7 @@ public sealed class JvmLanguageConfiguration
     }
 
     /// <summary>The Kotlin section as VS Code hands it over, its dotted names nested, and with each dotted name as
-    /// well, so the server finds an option however it looks one up.</summary>
+    /// well, so the server finds an option however it looks one up. Until 271.4960 four of them were under <c>hints.settings</c>; a server since then passes those names over.</summary>
     private static Dictionary<string, object> BuildKotlin()
     {
         (string Name, bool On)[] options =
@@ -230,13 +230,13 @@ public sealed class JvmLanguageConfiguration
             ("hints.parameters", true),
             ("hints.parameters.compiled", true),
             ("hints.parameters.excluded", false),
-            ("hints.settings.types.property", true),
-            ("hints.settings.types.variable", true),
+            ("hints.types.property", true),
+            ("hints.types.variable", true),
             ("hints.type.function.return", true),
             ("hints.type.function.parameter", true),
             ("hints.lambda.receivers.parameters", true),
-            ("hints.settings.lambda.return", false),
-            ("hints.settings.value.ranges", false),
+            ("hints.lambda.return", false),
+            ("hints.value.ranges", false),
             ("hints.value.kotlin.time", false),
             ("hints.call.chains", false),
         ];

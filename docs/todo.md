@@ -84,8 +84,8 @@ spring-boot 136 / 22 on a first open and 17 / 26 on a reopen; jadx 17 / 24 and 1
 - **No fallback to the server's own import.** JetBrains calls the format temporary but likely to stay for a while, and to
   support multiplatform as Gradle import does (Kotlin/kotlin-lsp issue 153). A model the server refuses is said as a problem.
   An expired server is replaced by JetBrains' latest (`LatestKotlinAsync`), so each new release is to be tried with the format: run the Kotlin classes with `WAYFARER_LANGUAGE_ACCEPTANCE=1`.
-  271.3588.0 and 271.4960.0 take it. The first stopped starting in the afternoon of 2026-12-23, 30 days after `majorVersionReleaseDate` in its `product-info.json`. By that 271.4960.0,
-  the default since, ends on about 2027-01-09, and the real-server tests with it.
+  271.3588.0, 271.4960.0 and 271.6135.0 take it. The first stopped starting in the afternoon of 2026-12-23, 30 days after `majorVersionReleaseDate` in its `product-info.json`. By that 271.4960.0
+  ends on about 2027-01-09. 271.6135.0, the default since 2026-12-29, ends in the afternoon of 2027-01-23, seen by starting it with a later clock, and the real-server tests end with it.
 - **Kotlin compiler settings in the model:** there
   (`JvmCompilation.Kotlin`), read in the one import: versions, JVM target, opt-ins, arguments, compiler plugins and their options, and whose
   `internal` a compile sees, each with where it is from or why it is not known.
@@ -119,8 +119,8 @@ spring-boot 136 / 22 on a first open and 17 / 26 on a reopen; jadx 17 / 24 and 1
   had read the model, on a small Maven project (271.4960.0). It says so with `intellij/ready-for-test`, which no documentation names. Until then it is asked for no problems, and nothing found is asked again
   (`KotlinServerInstall.FirstLook`); a server that does not say it is believed after two minutes, so on a project that takes longer a file with errors may then be called clean. After a reload the message does not come
   again: nothing found is asked again until a declaration was found (problems: not by that) or 5 s are over (`Settling`), a guess from small projects.
-- **271.4960.0 cannot import a Maven project by itself here:** `mvnw install:install-file` of its own helper plugin ends with 1 at once, for a reason it does not pass on. Wayfarer gives it the model, so only
-  `KotlinWorkspaceModelTests.TheServersOwnExportIsTheOneKept` for Maven is skipped, `maven.json` is still 271.3588.0's, and the Maven timings of its own import cannot be repeated. Try it with the next release.
+- **271.4960.0 could not import a Maven project by itself on Windows:** `mvnw install:install-file` of its own helper plugin ended with 1 at once. 271.6135.0 can on Linux, and writes the `maven.json` that is kept, so
+  `KotlinWorkspaceModelTests.TheServersOwnExportIsTheOneKept` runs for Maven again. It was not tried on Windows. Wayfarer gives the server the model, so only that test needs it.
 - **271.4960.0 is slower to its first problems on a warm start** than 271.3588.0 was, by either way (24 s for 10 to 14).
 - **A refusal is said without the server's reason,** as its words may hold a repository's address or a compiler argument.
 - **Files that go quiet in the middle of a build in a terminal** may have the model given early; it is given again after.
@@ -802,4 +802,4 @@ One model of the build serves the editor, both language servers, launches and an
 
 - **Linux and macOS.** The workspace model was tested on Windows alone, its pinned answers were made there, and no real language server ran with it elsewhere. Run the full suite and the real-server classes on both.
 - **Kotlin's guard of trust.** Nobody has shown by mutation that a test fails when the last look at trust, before the Kotlin server is given a model, is taken out. Take it out, see a test fail, or write that test.
-- **The Kotlin server 271.4960.0 ends on about 2027-01-09.** After that it does not start. Before a release, try the newest one with Wayfarer's model: `WAYFARER_LANGUAGE_ACCEPTANCE=1` and the Kotlin classes.
+- **The Kotlin server 271.6135.0 ends on 2027-01-23,** in the afternoon. After that it does not start, and Wayfarer offers JetBrains' latest, whichever that is then. Before a release, and before that day, try the newest one with Wayfarer's model: `WAYFARER_LANGUAGE_ACCEPTANCE=1` and the Kotlin classes.

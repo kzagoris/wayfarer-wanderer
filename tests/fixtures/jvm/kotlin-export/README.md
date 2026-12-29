@@ -5,7 +5,7 @@ with nothing of a machine left in them: folders are placeholders, a jar is `<JAR
 `KotlinWorkspaceModelTests.WhatIsMadeOfAnImportIsWhatTheServersOwnImportHas` compares Wayfarer's with them, field by field and in order; each difference is in `KotlinExportDifferences`. With `WAYFARER_LANGUAGE_ACCEPTANCE=1`,
 `TheServersOwnExportIsTheOneKept` has the installed server export again, fails where that differs, and leaves what it saw in `artifacts/test-results/kotlin-export-<name>.json`.
 
-`maven.json` is still that server's, as 271.4960.0 cannot import a Maven project by itself here (`docs/todo.md`); `gradle.json` is the same from both.
+271.6135.0 writes the same of all five (Linux, 2026-12-29). 271.4960.0 could not import a Maven project by itself on Windows (`docs/todo.md`); its `gradle.json` was the same.
 
 `multiplatform.json` and `android.json` are what kotlin-lsp 271.4960.0 wrote of `../kotlin-multiplatform` and `../kotlin-android` as they are kept, with nothing built, and `ANDROID_HOME` set for the
 second: Gradle 9.7.1 on JDK 24, Kotlin 2.4.20 (Android's own is 2.2.10), Android's plugin 9.5.3, platform 36 and build-tools 36.0.0. They are cleaned as the others are, and three things more:

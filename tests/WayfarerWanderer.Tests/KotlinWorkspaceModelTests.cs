@@ -78,7 +78,7 @@ public sealed class KotlinWorkspaceModelTests
     /// evaluates the build, and what counts that for the other tests sees it.</summary>
     [Theory(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests), Skip = NoServer)]
     [InlineData("gradle")]
-    [InlineData("maven", Skip = "kotlin-lsp 271.4960.0 cannot import a Maven project by itself here: docs/todo.md, Kotlin server.")]
+    [InlineData("maven")]
     public Task TheServersOwnExportIsTheOneKept(string system) => InAsync(system, async project =>
     {
         KotlinSdk ours = Assert.Single(KotlinWorkspaceModels.Of((await project.ImportAsync()).Snapshot.Queries).Workspace!.Sdks);

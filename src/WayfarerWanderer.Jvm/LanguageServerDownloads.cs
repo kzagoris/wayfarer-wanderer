@@ -35,7 +35,7 @@ public static class LanguageServerCatalogue
     public const string JdtlsSha256 = "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd";
     public static Uri DefaultJdtlsBaseUri { get; } = new($"https://download.eclipse.org/jdtls/milestones/{JdtlsVersion}/");
 
-    public const string KotlinVersion = "271.4960.0";
+    public const string KotlinVersion = "271.6135.0";
     private const string KotlinDownloadRoot = "https://download.jetbrains.com/language-server/kotlin-server/";
     private static readonly Uri KotlinLatestRelease = new("https://api.github.com/repos/Kotlin/kotlin-lsp/releases/latest");
 

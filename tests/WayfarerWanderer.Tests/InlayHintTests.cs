@@ -92,11 +92,11 @@ public sealed class InlayHintTests
         JsonElement section = JsonSerializer.SerializeToElement(kotlin.Section(JvmLanguageConfiguration.KotlinSection));
         // Each option by its dotted name, and nested as VS Code nests them.
         Assert.True(section.GetProperty("hints.parameters").GetBoolean());
-        Assert.True(section.GetProperty("hints.settings.types.variable").GetBoolean());
-        Assert.False(section.GetProperty("hints.settings.lambda.return").GetBoolean());
+        Assert.True(section.GetProperty("hints.types.variable").GetBoolean());
+        Assert.False(section.GetProperty("hints.lambda.return").GetBoolean());
         JsonElement nested = section.GetProperty("hints");
         Assert.True(nested.GetProperty("parameters").GetBoolean());
-        Assert.True(nested.GetProperty("settings").GetProperty("types").GetProperty("variable").GetBoolean());
+        Assert.True(nested.GetProperty("types").GetProperty("variable").GetBoolean());
         Assert.True(nested.GetProperty("type").GetProperty("function").GetProperty("parameter").GetBoolean());
         Assert.False(nested.GetProperty("call").GetProperty("chains").GetBoolean());
         // The Kotlin server is never sent JDT LS's settings.
