@@ -1,4 +1,5 @@
-"""Inventory a Wayfarer publish and reject IDE, language-server and debugger payloads."""
+"""Inventory a Wayfarer publish, reject IDE, language-server and debugger payloads, and check that the preview packages,
+the one Skia and HarfBuzz they draw with, and their notices are there."""
 import argparse
 import json
 import re
@@ -27,9 +28,21 @@ forbidden = re.compile(
     r"|Microsoft\.Diagnostics\.DbgShim|(?:lib)?dbgshim\.|netcoredbg\b|vsdbg\b)", re.I)
 matches = sorted(name for name in set(files) | set(libraries) | assets if forbidden.search(name)
                  and not name.startswith("notices/Passenger/"))
+# The HTML preview's web view and the SVG preview's drawing are managed: they use the system's web view and Avalonia's own Skia
+# and HarfBuzz, so a second native library of either is a mistake.
+required = ["Avalonia.Controls.WebView.dll", "Svg.Skia.dll", "Svg.Model.dll", "Svg.SceneGraph.dll", "Svg.Animation.dll",
+            "Svg.Custom.dll", "ExCSS.dll", "ShimSkiaSharp.dll", "SkiaSharp.dll", "HarfBuzzSharp.dll",
+            "notices/Previews/NOTICES.md", "notices/Previews/MIT.txt", "notices/Previews/MS-PL.txt"]
+missing = [name for name in required if name not in files]
+for native in ("SkiaSharp", "HarfBuzzSharp"):
+    copies = [name for name in files if re.fullmatch(rf"lib{native}\.(?:so|dll|dylib)", name.rsplit("/", 1)[-1])]
+    if len(copies) != 1:
+        missing.append(f"one native {native} (found {copies})")
 args.inventory.parent.mkdir(parents=True, exist_ok=True)
 args.inventory.write_text(json.dumps(dict(publish=str(publish), files=files, libraries=libraries,
-                                          runtime_assets=sorted(assets), forbidden=matches), indent=2) + "\n")
+                                          runtime_assets=sorted(assets), forbidden=matches, missing=missing), indent=2) + "\n")
 if matches:
     raise SystemExit(f"Forbidden payloads: {matches}")
+if missing:
+    raise SystemExit(f"Missing from the publish: {missing}")
 print(f"{len(files)} files, {len(libraries)} libraries, {len(assets)} runtime assets, 0 forbidden")
