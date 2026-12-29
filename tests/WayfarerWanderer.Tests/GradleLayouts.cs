@@ -20,7 +20,7 @@ internal static class GradleLayouts
     public static (string Root, int Java) CopyForAJdkThatIsHere()
     {
         string root = WorkspaceImportTests.Copy(Fixture);
-        int java = JdkEnvironment.Current.FindTooling().Feature;
+        int java = TestRun.GradleJava;
         void Ask(string file, string pattern, int times)
         {
             string path = Path.Combine(root, file), text = File.ReadAllText(path);

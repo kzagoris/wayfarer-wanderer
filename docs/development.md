@@ -305,6 +305,9 @@ What the tests share is in `Rig/`:
 - **A hang** ends the run after ten minutes in which no test began or ended, naming the test (`tests.runsettings`).
 - **The JDK.** Without `JAVA_HOME`, a run sets it to the newest JDK installed that the bundled Gradle runs on (Java 26
   for Gradle 9.7.1), so a newer system JDK fails no Gradle import. A `JAVA_HOME` you give is kept.
+  The Gradle fixtures need one compatible JDK (21–26). Their copies use it for the daemon and inherited language
+  levels. The mixed layout still asks for Java 8 and 22, and a second copy uses the daemon JDK for both modules
+  to check the complete import even where those toolchains are missing.
 
 ### Database servers
 

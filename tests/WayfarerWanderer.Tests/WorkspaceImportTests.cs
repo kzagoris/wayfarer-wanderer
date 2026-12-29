@@ -1730,6 +1730,9 @@ public sealed class WorkspaceImportTests
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target);
         }
+        // Keep the daemon criterion in the build inputs, independent of the app and core toolchains.
+        if (fixture == GradleLayouts.Fixture)
+            File.WriteAllText(Path.Combine(destination, "gradle", "gradle-daemon-jvm.properties"), $"toolchainVersion={TestRun.GradleJava}\n");
         return destination;
     }
 

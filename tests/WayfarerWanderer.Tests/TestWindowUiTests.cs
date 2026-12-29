@@ -534,7 +534,7 @@ public sealed class TestWindowUiTests : IDisposable
     [AvaloniaFact]
     public async Task RerunFailedRunsOnlyTheFailedMethodOnTheGradleFixture()
     {
-        string folder = WorkspaceImportTests.Copy("gradle-layouts");
+        string folder = GradleLayouts.CopyForAJdkThatIsHere().Root;
         if (!OperatingSystem.IsWindows() && File.Exists(Path.Combine(folder, "gradlew")))
         {
             File.SetUnixFileMode(Path.Combine(folder, "gradlew"),
@@ -542,7 +542,6 @@ public sealed class TestWindowUiTests : IDisposable
                 UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                 UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         }
-        TestRunAndDebugTests.RelaxGradleLayoutJdks(folder);
         string testFile = Path.Combine(folder, "app", "src", "test", "java", "example", "app", "AppTest.java");
         string text = File.ReadAllText(testFile);
         File.WriteAllText(testFile, text.Replace(

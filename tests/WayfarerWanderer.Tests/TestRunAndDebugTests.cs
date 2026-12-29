@@ -483,7 +483,7 @@ public sealed class TestRunAndDebugTests
 
     private async Task RunAndDebugFixtureAsync(string fixture, int assertLine)
     {
-        string folder = WorkspaceImportTests.Copy(fixture);
+        string folder = fixture == GradleLayouts.Fixture ? GradleLayouts.CopyForAJdkThatIsHere().Root : WorkspaceImportTests.Copy(fixture);
         if (!OperatingSystem.IsWindows())
         {
             foreach (string wrapper in new[] { "mvnw", "gradlew" })
@@ -497,10 +497,6 @@ public sealed class TestRunAndDebugTests
                         UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
                 }
             }
-        }
-        if (fixture == "gradle-layouts")
-        {
-            RelaxGradleLayoutJdks(folder);
         }
         WorkspaceTrust.Trust(folder);
         EditorWindow window = EditorApplication.CreateWindow(null);
@@ -585,80 +581,6 @@ public sealed class TestRunAndDebugTests
             WorkspaceTrust.TakeBack(folder);
             TestFolders.Delete(folder);
         }
-    }
-
-    /// <summary>The gradle-layouts fixture pins exact JDKs (daemon 24, app 22, core 8) this machine need not have:
-    /// the copy's pins are relaxed to the JDK on PATH, which compiles the same sources, so the run and debug
-    /// exercise Gradle itself rather than the machine's JDK shelf.</summary>
-    internal static void RelaxGradleLayoutJdks(string folder)
-    {
-        int feature = RelaxedJdkFeature();
-        string daemonCriteria = Path.Combine(folder, "gradle", "gradle-daemon-jvm.properties");
-        Directory.CreateDirectory(Path.GetDirectoryName(daemonCriteria)!);
-        File.WriteAllText(daemonCriteria, $"toolchainVersion={feature}\n");
-        foreach (string buildFile in new[]
-        {
-            Path.Combine(folder, "app", "build.gradle.kts"),
-            Path.Combine(folder, "core", "build.gradle"),
-        })
-        {
-            if (!File.Exists(buildFile))
-            {
-                continue;
-            }
-            string text = File.ReadAllText(buildFile);
-            text = System.Text.RegularExpressions.Regex.Replace(text, @"JavaLanguageVersion\.of\(\d+\)", $"JavaLanguageVersion.of({feature})");
-            File.WriteAllText(buildFile, text);
-        }
-    }
-
-    /// <summary>The JDK feature the relaxed copy pins: 26 when a JDK 26 is installed (Gradle's Groovy cannot run
-    /// build scripts on a newer JVM than its daemon supports, and this machine's PATH Java is newer), else the
-    /// PATH JDK's own feature.</summary>
-    private static int RelaxedJdkFeature()
-    {
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        foreach (string root in new[]
-        {
-            Path.Combine(home, ".local", "share", "mise", "installs", "java"),
-            Path.Combine(home, ".sdkman", "candidates", "java"),
-        })
-        {
-            if (Directory.Exists(root) && Directory.EnumerateDirectories(root).Any(dir =>
-                    Path.GetFileName(dir).Contains("-26", StringComparison.Ordinal)
-                    || Path.GetFileName(dir).Contains("26.", StringComparison.Ordinal)
-                    || Path.GetFileName(dir).EndsWith("26", StringComparison.Ordinal)))
-            {
-                return 26;
-            }
-        }
-        int onPath = InstalledJdkFeature();
-        return onPath > 26 ? 26 : onPath;
-    }
-
-    private static int InstalledJdkFeature()
-    {
-        if (JdkScanner.OnPath() is { } home)
-        {
-            string release = Path.Combine(home, "release");
-            if (File.Exists(release))
-            {
-                foreach (string line in File.ReadLines(release))
-                {
-                    if (line.StartsWith("JAVA_VERSION=", StringComparison.Ordinal))
-                    {
-                        string version = line["JAVA_VERSION=".Length..].Trim('"');
-                        string head = version.Split('.')[0];
-                        if (int.TryParse(head, out int major))
-                        {
-                            return major == 1 ? 8 : major;
-                        }
-                    }
-                }
-            }
-        }
-        int[] known = [.. JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Feature)];
-        return known.Length > 0 ? known.Max() : 21;
     }
 
     [AvaloniaFact]

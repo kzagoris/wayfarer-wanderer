@@ -86,13 +86,21 @@ internal static class TestRun
     /// docs/validation/jvm-backends.md).</summary>
     private const int GradleRunsOnAtMost = 26;
 
+    /// <summary>The daemon and default language level of fixtures without their own Java target.</summary>
+    public static int GradleJava => gradleJava ?? throw new InvalidOperationException(
+        $"Gradle fixtures need a JDK {Jvm.JdkEnvironment.Minimum}–{GradleRunsOnAtMost}. Set JAVA_HOME to one.");
+
+    private static int? gradleJava;
+
     /// <summary>Without JAVA_HOME, Gradle runs on the java on PATH, as the wrapper would (ImportJvms.forGradle), and a system
     /// JDK newer than Gradle runs on fails every Gradle import: so a run without JAVA_HOME takes the newest JDK installed that
     /// Gradle runs on, where there is one. A JAVA_HOME given is the run's.</summary>
     private static void PickJavaHome()
     {
-        if (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 })
+        string? home = Environment.GetEnvironmentVariable("JAVA_HOME");
+        if (home is { Length: > 0 } && Jvm.JdkRelease.At(home) is { Feature: >= Jvm.JdkEnvironment.Minimum and <= GradleRunsOnAtMost } chosen)
         {
+            gradleJava = chosen.Feature;
             return;
         }
         Jvm.ToolingJvm? newest = Jvm.JdkScanner.Installed()
@@ -100,7 +108,8 @@ internal static class TestRun
             .OfType<Jvm.ToolingJvm>()
             .Where(jvm => jvm.Feature is >= Jvm.JdkEnvironment.Minimum and <= GradleRunsOnAtMost)
             .MaxBy(jvm => jvm.Feature);
-        if (newest is not null)
+        gradleJava = newest?.Feature;
+        if (newest is not null && string.IsNullOrEmpty(home))
         {
             Environment.SetEnvironmentVariable("JAVA_HOME", newest.Home);
         }
