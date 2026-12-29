@@ -21,6 +21,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Completion documentation card (2026-12-29)** — The chosen suggestion's signature and documentation stand beside the completion list, for Java, Kotlin and files with their own help, drawn by `QuickDocCard`. Left out: scrolling it by keyboard, telling a screen reader, and Passenger's list of overloads.
+- **Several programs at once (`RunAnotherCopy`, `DebugAnotherCopy`, `StopAll`, 2026-12-29)** — Each program has its own tab, console, input, exit state and Stop, and each debug session its own stepping and values (`ProgramRun`, `DebugRun`). At most 16. Refused with a reason: a second `bootRun`, Gradle task, Hot Reload module or fixed debug port, and another program of a module that is running.
+- **Java refactoring dialogs (`Change Signature`, `Move`, `Safe Delete`, `Extract Interface`, `Pull Members Up`, `Push Members Down`, 2026-12-29)** — Worked out in Wayfarer's own JDT LS extension, with a preview and one Undo step; a change that adds compile errors is refused. Java only. The remaining limits are in `docs/todo.md`.
+- **HTML in the system's web view and SVG by Svg.Skia (2026-12-29)** — `Avalonia.Controls.WebView` shows a trusted folder's page from a loopback server (`ServedPage`, `PageServer`), with the drawn text and structure where there is no web view. `SvgGuard` bounds an SVG and reads its pictures from the open folder alone before Svg.Skia draws it, with `ZoomedPicture`'s keys. Theme icons keep Wayfarer's own reader (`SvgDrawing`). Run on Linux only so far; the remaining limits are in `docs/todo.md`.
 - **The open folder gone from disk (`0f3ff4f05`, 2026-12-29)** — Looked at twice, 2 s apart (10 s where its drive went too), then left as Close Project leaves one. Files with unsaved changes stay open under a banner (Save Elsewhere, Close Without Saving, Open Worktree) and terminals stay. For a removed worktree the Welcome screen offers the repository's others. Differences: a watch of the folder above hears the folder go, every file with changes is kept rather than those elsewhere being saved first, and uncommitted DB Deck changes are asked about. Close Project now also puts the import notice away and does not empty a folder opened while it ends.
 - **Recent projects that are gone (`b32804b1e`, `14ca8be72`, 2026-12-29)** — `RecentDisk` looks at recent folders off the window's thread. Missing ones are marked in every list, Remove Missing takes them off, and one whose worktree Git no longer lists is forgotten. A start gives a drive 2 s before it tries the next folder.
 - **`--mcp-attach` joins the right window (`1f938cdb2`, `b3d6ff421`, 2026-12-29)** — An agent joins the window on the folder it names and brings none forward. Left out: `AppSocket`'s answer for a window started with `--no-mcp` and the refusal inside a window of a folder that another has open, as Wayfarer runs one window a process and its lock is per Git worktree; and the `PASSENGER_RELAY_MEET_READ` test hook.
@@ -107,7 +111,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **XAML value diagnostics (`8b7362dab`, `22a8a4b39`, `8e429cbe4`)** — .NET designers only.
 - **Solution, `dotnet new` and ASP.NET changes (`999ac4e88`, `003259fb8`, `cb5343711`, `0a914e641`, `56e4dded7`, `c615a2046`)** — Wayfarer has its own JVM templates and builds.
 - **`--click-name` by action id (`0d337e388`)** — the launch option is already declined.
-- **Svg.Skia 6.0.0 (`12c3f4a75`)** — not a Wayfarer dependency.
+- **Svg.Skia 6.0.0 (`12c3f4a75`)** — not a Wayfarer dependency then; it is since 2026-12-29 (Section 1).
 - **Upstream’s website, glossaries, `CLAUDE.md`, flake notes, version pins and test-only commits** — nothing to port.
 
 ### Reviewed in `d346150f2..32c967849` (2026-12-23)
@@ -179,10 +183,6 @@ Upstream’s unreleased branch, `0.6.0` above, is now named `1.0.0`. Its databas
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
-- **Completion documentation card** beside the completion popup.
-- **Multiple concurrent runs** (`RunAnotherCopy`, `DebugAnotherCopy`, `StopAll` — `ProjectSession` currently runs one program at a time).
-- **Dialog-driven JDT LS refactorings** (`Change Signature`, `Move`, `Safe Delete`, `Extract Interface`, `Pull Members Up`, `Push Members Down` — JDT LS does not return plain workspace edits for these).
-- **System WebView HTML preview & `Svg.Skia`** — currently uses lightweight Markdown/custom SVG renderers without WebView/Svg.Skia dependencies.
 
 ---
 
