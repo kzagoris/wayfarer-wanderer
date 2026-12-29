@@ -6,6 +6,11 @@
          <command id="wayfarer.applyWorkspaceModel"/>
          <command id="wayfarer.refreshDiagnostics"/>
       </delegateCommandHandler>
+      <delegateCommandHandler class="wayfarer.jdtls.Refactorings">
+         <command id="wayfarer.refactor.describe"/>
+         <command id="wayfarer.refactor.change"/>
+         <command id="wayfarer.refactor.fitting"/>
+      </delegateCommandHandler>
    </extension>
    <extension point="org.eclipse.jdt.ls.core.buildSupport">
       <buildSupport id="wayfarerBuildSupport" order="100" class="wayfarer.jdtls.WayfarerBuildSupport"/>
