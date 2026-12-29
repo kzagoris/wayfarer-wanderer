@@ -16,7 +16,7 @@ public sealed class FileOwnerParityTests
     {
         { "maven", 17, 17, null },
         // The root project has no Java, and no level.
-        { "gradle", null, 24, null },
+        { "gradle", null, null, null },
         { "maven-layouts", 8, null, "Mixed: core 8 and app 22" },
         { "gradle-layouts", null, null, "Mixed: app 22 and core 8" },
         { "idea/course", 25, 25, null }, { "idea/multi", 17, 17, null }, { "idea/library", 21, 21, null }, { "idea/forms", 17, 17, null },
@@ -55,6 +55,8 @@ public sealed class FileOwnerParityTests
             foreach (JvmModule module in snapshot.Modules)
                 Assert.Equal((module.Id, module.CompileToolchain.LanguageVersion), (module.Id, JvmProjectStructure.LanguageLevel(module)));
             if (snapshot.Modules[0].SourceSets.Count > 0) Assert.Equal(first, snapshot.Modules[0].CompileToolchain.LanguageVersion);
+            // Both Java modules in gradle inherit the daemon's level.
+            if (fixture == "gradle") level = TestRun.GradleJava;
             Assert.Equal((level, mixed), (JvmProjectStructure.LanguageLevel(snapshot), JvmProjectStructure.MixedLevels(snapshot)));
             // What the build tool writes for itself as it is asked differs by its version: the folder it writes to is asked of by a file that is always asked.
             string[] pinned = [.. files.Zip(early).Where(at => own.Contains(at.First, PathNames.Comparer) || Path.GetFileNameWithoutExtension(at.First) is "Asked" or "asked").Select(at =>
