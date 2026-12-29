@@ -197,6 +197,9 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
 - `KotlinCutoverTests` (older model actions, another route), `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands` and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` saw an unexpected publication or cancellation state.
 - `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` disagreed with the observed order of events. `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords` missed the host's last output.
 - `LinkedListTests.AnEntryThatChangedIsAnotherLink`, `LinkedWindowTests.NoClosedFileOfAnUnavailableBuildIsAskedAbout` and the standalone SIGTERM check in `McpPhase5Tests` each failed once.
+- `KotlinCutoverTests.ProblemsThatWaitAreDroppedWithWhatTheyAreOf` (held, nothing) waits in vain for the problems it held. It failed in two worktrees that day, and once more in a rerun of eight classes.
+- `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone` (Maven, evaluating) saw the build write twice after its end, `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays`
+  (`maven-layouts`) could not confirm the process as the JVM it started, and `ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName` had its tip placed another way.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
@@ -697,10 +700,12 @@ most; Stop All ends them all. The workspace's one operation is still the ordinar
 - **A copy cannot be started where two would be one another's trouble**, and the action says so: the build's own task
   (`bootRun`, a Gradle task configuration), a module Hot Reload holds, and VM options with a debug port of their own.
   Giving each copy a port, or a daemon, of its own would let them in.
+- **Nothing is compiled under a program that runs.** A copy of what runs starts on the classes there are, so an edit since
+  is not in it, and neither is it in the first one run again beside a copy. Another program that shares a module with one
+  that runs is refused (`JvmTarget.WritesClassesOf`), as is a debugged copy beside `bootRun`, whose build is not known to
+  be over: classes of each program's own, copied as it starts, would let them in.
 - **An ordinary Run, a build, tests, profiling and attaching to a program are refused while any program runs**, a copy
-  included: each may rewrite the classes the programs run on, or needs the main debugger. A copy's Rerun starts it again
-  on the classes there are.
-- **A copy starts on the build already made** when a program of the same configuration runs, so an edit since is not in it.
+  included, for the same reason, or as they need the main debugger.
 - **The profiler and the inspectors look at one program**, the one selected in the Run or Debug window.
 
 ## Saving and closing: unsaved changes still discarded or overwritten without asking (2026-12-12)
