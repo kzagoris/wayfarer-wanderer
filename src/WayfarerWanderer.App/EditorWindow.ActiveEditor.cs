@@ -38,6 +38,8 @@ public sealed partial class EditorWindow
         {
             Look(editor, SettingsKept.Effective);
             editor.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
+            // A drag of the code map's edge sets the width for every editor, as Settings does.
+            editor.CodeMapResized += (_, width) => SettingsKept.Update(s => s with { CodeMapWidth = width });
         });
         splits.ForEachGroup(group => Zooming(group.MarkdownPreview));
 
@@ -159,6 +161,9 @@ public sealed partial class EditorWindow
         LookOfCode(editor, next);
         editor.LineNumbers = next.LineNumbers;
         editor.ClosesTags = next.CloseTags;
+        editor.StickyLineLimit = next.StickyLines ? next.StickyLineCount : 0;
+        editor.ShowCodeMap = next.ShowCodeMap;
+        editor.CodeMapWidth = next.CodeMapWidth;
         editor.TabStepsOverClosers = next.TabStepsOverClosers;
         editor.ShowParameterHints = next.ParameterHints;
         editor.ShowTypeHints = next.TypeHints;

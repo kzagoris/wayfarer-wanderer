@@ -1,5 +1,6 @@
 // From Passenger 8a1df7e4 src/Passenger.Languages/TextMate/TextMateHighlighter.cs, MIT (notices/Passenger/LICENSE).
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
@@ -12,7 +13,7 @@ namespace WayfarerWanderer.App.Shell.Languages;
 /// line again and goes on only while a line ends in another state than before (a comment opened, a fence closed); until a
 /// pass lands, its colours are carried through the edits since. A long pass shows what it has read as it goes, and a
 /// newer key ends it a little way on, the next pass going on from there.</summary>
-public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, IDisposable
+public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, IMemberTeller, IDisposable
 {
     /// <summary>A line longer than this (minified, generated) is left plain, read only for the state it ends in, once a pass
     /// within <see cref="LongLineTime"/>, and once more where that runs out.</summary>
@@ -158,6 +159,78 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
         }
         return inside;
     }
+
+    /// <summary>Whether a line begins inside one of the grammar's strings, by the state the line above it ended in; null
+    /// until the grammar has read the lines above it, or where a change since reaches them.</summary>
+    public bool? BeginsInString(TextSnapshot text, int line) =>
+        !ReadBefore(text, line) ? null : line > 0 && InScope(table![line - 1].End, IsRunningString);
+
+    /// <summary>Whether the lines above a line are read as they stand.</summary>
+    private bool ReadBefore(TextSnapshot text, int line)
+    {
+        if (table is not { } lines || !ReferenceEquals(text, document.Snapshot) || line > lines.StaleFrom)
+        {
+            return false;
+        }
+        foreach (Batch batch in since)
+        {
+            if (batch.First < line)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Whether a member's declaration begins on a line, as its grammar tells it (<see cref="Members"/>): by the states
+    /// the line above and the line itself ended in, null until they are read as they stand, or by its first words.</summary>
+    public bool? BeginsMember(TextSnapshot text, int line) => grammar.Members switch
+    {
+        Members.Scopes => line < 0 || line >= text.LineCount || !ReadBefore(text, line + 1) ? null
+            : OpensFunction(line > 0 ? table![line - 1].End : null, table![line].End),
+        Members.Kotlin => line >= 0 && line < text.LineCount && KotlinMember().IsMatch(FirstWords(text, line)),
+        _ => null,
+    };
+
+    /// <summary>As much of a line as its first words may take: a long one's are asked for as it scrolls by.</summary>
+    private static string FirstWords(TextSnapshot text, int line)
+    {
+        LineSpan span = text.GetLine(line);
+        return text.GetText(span.Start, Math.Min(span.Length, WordsLength));
+    }
+
+    private const int WordsLength = 256;
+
+    /// <summary>Whether a line that began in one state and ended in another opened a function or method, or an arrow function or
+    /// function expression with the variable or field it is given to; one a call is given (a test's body) is a block.</summary>
+    private static bool OpensFunction(StateStack? before, StateStack? after)
+    {
+        bool Opened(Func<string, bool> scope) => ScopesIn(after, scope) > ScopesIn(before, scope);
+        return Opened(IsFunction) || (Opened(IsFunctionValue) && Opened(IsDeclared));
+    }
+
+    private static bool IsFunction(string scope) => scope is "meta.method.java" or "meta.definition.method.groovy"
+        || scope.StartsWith("meta.method.declaration.", StringComparison.Ordinal)
+        || (scope.StartsWith("meta.function.", StringComparison.Ordinal) && !scope.StartsWith("meta.function.expression.", StringComparison.Ordinal));
+
+    private static bool IsFunctionValue(string scope) => scope.StartsWith("meta.arrow.", StringComparison.Ordinal)
+        || scope.StartsWith("meta.function.expression.", StringComparison.Ordinal);
+
+    private static bool IsDeclared(string scope) => scope.StartsWith("meta.var.expr.", StringComparison.Ordinal)
+        || scope.StartsWith("meta.field.declaration.", StringComparison.Ordinal);
+
+    private static int ScopesIn(StateStack? state, Func<string, bool> matches)
+    {
+        int count = 0;
+        for (AttributedScopeStack? scope = state?.Scopes; scope is not null; scope = scope.Parent)
+        {
+            count += matches(scope.ScopeName) ? 1 : 0;
+        }
+        return count;
+    }
+
+    [GeneratedRegex(@"^\s*(?:@[\w.:]+(?:\([^)]*\))?\s+|(?:public|private|protected|internal|override|open|final|abstract|suspend|inline|noinline|tailrec|operator|infix|external|actual|expect)\s+)*(?:fun\b(?!\s*interface\b)|constructor\b|init\s*(?:\{|$)|get\s*\(\s*\)|set\s*\(\s*\w+\s*\))", RegexOptions.NonBacktracking)]
+    private static partial Regex KotlinMember();
 
     private static bool InScope(StateStack? state, Func<string, bool> matches)
     {

@@ -481,6 +481,10 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.IndentGuides);
         Add(Declared.ShowRuler);
         Add(Declared.RulerColumn);
+        Add(Declared.StickyLines);
+        Add(Declared.StickyLineCount);
+        Add(Declared.ShowCodeMap);
+        Add(Declared.CodeMapWidth);
         Add(Declared.CloseTags);
         Add(Declared.TabStepsOverClosers);
         Add(Declared.ParameterInfoOnTyping);

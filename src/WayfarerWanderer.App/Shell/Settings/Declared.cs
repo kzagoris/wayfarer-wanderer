@@ -243,6 +243,28 @@ public static class Declared
             When = new(s => s.ShowRuler, "Show line length guide is off"),
         }, "columns");
 
+    public static readonly ToggleSetting StickyLines = new(s => s.StickyLines, (s, v) => s with { StickyLines = v },
+        new(D.EditorPage, "Show sticky lines", "sticky lines scroll pinned headers scope enclosing blocks class method top",
+            "The type, member and blocks you are inside stay at the editor's top as you scroll. Click one to go to it."));
+
+    public static readonly NumberSetting StickyLineCount = new(s => s.StickyLineCount, (s, v) => s with { StickyLineCount = (int)v }, 1, Passenger.Editor.CodeEditor.MostStickyLines, 1,
+        new(D.EditorPage, "Maximum sticky lines", "sticky lines scroll limit number pinned headers",
+            "The member you are in always shows, then the innermost blocks. They never take more than a third of the editor.")
+        {
+            When = new(s => s.StickyLines, "Sticky lines are off"),
+        });
+
+    public static readonly ToggleSetting ShowCodeMap = new(s => s.ShowCodeMap, (s, v) => s with { ShowCodeMap = v },
+        new(D.EditorPage, "Show code map", "code map minimap overview scroll bar scrollbar blocks",
+            "The file's lines drawn as coloured blocks beside the scroll bar: a click takes the editor there."));
+
+    public static readonly NumberSetting CodeMapWidth = new(s => s.CodeMapWidth, (s, v) => s with { CodeMapWidth = v },
+        Passenger.Editor.CodeEditor.LeastCodeMapWidth, Passenger.Editor.CodeEditor.MostCodeMapWidth, 10,
+        new(D.EditorPage, "Code map width", "code map minimap width size pixels")
+        {
+            When = new(s => s.ShowCodeMap, "The code map is off"),
+        }, "pixels");
+
     public static readonly ToggleSetting CloseTags = new(s => s.CloseTags, (s, v) => s with { CloseTags = v },
         new(D.TypingPage, "Close tags on '>' and '</'", "auto close closing end tags markup xml pom maven elements",
             "In XML (a POM, an .iml, a JavaFX layout), a start tag's '>' writes its end tag after the caret, and '</' the open element's name."));

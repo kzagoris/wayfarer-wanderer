@@ -24,9 +24,10 @@ internal sealed class Grammar
     private readonly Lazy<Tokenizer> longRules;
     private TokenKind[] kinds = [];
 
-    private Grammar(string scope, Tags tags)
+    private Grammar(string scope, Tags tags, Members members)
     {
         Tags = tags;
+        Members = members;
         CodeBrackets = scope is "source.java" or "source.kotlin" or "source.groovy" or "source.json" or "source.yaml" or "source.shell";
         compiled = new(() => Load(scope), LazyThreadSafetyMode.ExecutionAndPublication);
         rules = new(() =>
@@ -45,7 +46,7 @@ internal sealed class Grammar
         {
             if (!Loaded.TryGetValue(file.Scope, out Lazy<Grammar>? grammar))
             {
-                Loaded[file.Scope] = grammar = new Lazy<Grammar>(() => new Grammar(file.Scope, file.Tags));
+                Loaded[file.Scope] = grammar = new Lazy<Grammar>(() => new Grammar(file.Scope, file.Tags, file.Members));
             }
             return grammar.Value;
         }
@@ -55,6 +56,8 @@ internal sealed class Grammar
     public object Gate { get; } = new();
 
     public Tags Tags { get; }
+
+    public Members Members { get; }
 
     public bool CodeBrackets { get; }
 
@@ -216,8 +219,9 @@ internal sealed class Grammar
     }
 }
 
-/// <summary>A grammar carried here: the scope it names, its file under <c>TextMate/Grammars</c>, and how its tags pair.</summary>
-internal sealed record GrammarFile(string Scope, string File, Tags Tags = Tags.None);
+/// <summary>A grammar carried here: the scope it names, its file under <c>TextMate/Grammars</c>, how its tags pair and what
+/// tells its members.</summary>
+internal sealed record GrammarFile(string Scope, string File, Tags Tags = Tags.None, Members Members = Members.Untold);
 
 /// <summary>Whether a language's tags pair, and how: HTML's void elements (<c>br</c>, <c>img</c>) never close.</summary>
 internal enum Tags
@@ -225,4 +229,19 @@ internal enum Tags
     None,
     Xml,
     Html,
+}
+
+/// <summary>What of a grammar's reading tells that a member's declaration begins on a line (<see cref="Passenger.Editor.IMemberTeller"/>).</summary>
+internal enum Members
+{
+    /// <summary>Nothing: the language's folds do, where they know.</summary>
+    Untold,
+
+    /// <summary>The scopes the line opens: a method's or constructor's (Java's and Groovy's), a function's, a method's, a
+    /// variable's or field's arrow function's (JavaScript's and TypeScript's).</summary>
+    Scopes,
+
+    /// <summary>The words it begins with, after its annotations and modifiers: <c>fun</c>, <c>constructor</c>, <c>init</c>, a
+    /// property's <c>get()</c> and <c>set(value)</c>. Kotlin's grammar ends a function's scope with its first line.</summary>
+    Kotlin,
 }

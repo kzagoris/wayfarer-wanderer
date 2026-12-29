@@ -124,6 +124,19 @@ public sealed record AppSettings : IStateDocument<AppSettings>
 
     public int RulerColumn { get; init; }
 
+    /// <summary>"Show sticky lines": the headings of the blocks the first line in sight is inside stay at the editor's top as
+    /// it scrolls, on at first.</summary>
+    public bool StickyLines { get; init; } = true;
+
+    /// <summary>"Maximum sticky lines": the member's heading and the innermost of the others, never more than a third of the view.</summary>
+    public int StickyLineCount { get; init; } = 3;
+
+    /// <summary>"Show code map": the lines drawn as coloured blocks beside the scroll bar, off at first.</summary>
+    public bool ShowCodeMap { get; init; }
+
+    /// <summary>The code map's width, in pixels, which a drag of its left edge sets too.</summary>
+    public double CodeMapWidth { get; init; } = Passenger.Editor.CodeEditor.DefaultCodeMapWidth;
+
     /// <summary>Vim mode: the code editors take keys by Vim's normal and insert modes before the keymap.</summary>
     public bool VimMode { get; init; }
 

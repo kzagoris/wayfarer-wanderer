@@ -86,16 +86,16 @@ public sealed class Language
 
     /// <summary>Java, folded as its server answers (<see cref="ServerFolds"/>) where it offers folding ranges.</summary>
     public static readonly Language Java = new("java", "Java", ["*.java"], line: "//", block: ("/*", "*/"),
-        grammar: new("source.java", "java.tmLanguage.json"), serverFolds: true);
+        grammar: new("source.java", "java.tmLanguage.json", Members: Members.Scopes), serverFolds: true);
 
     /// <summary>Kotlin, its scripts too (a Gradle build's <c>.gradle.kts</c>), folded as its server answers where it offers
     /// folding ranges.</summary>
     public static readonly Language Kotlin = new("kotlin", "Kotlin", ["*.kt", "*.kts"], line: "//", block: ("/*", "*/"),
-        grammar: new("source.kotlin", "Kotlin.tmLanguage.json"), serverFolds: true);
+        grammar: new("source.kotlin", "Kotlin.tmLanguage.json", Members: Members.Kotlin), serverFolds: true);
 
     /// <summary>Groovy, Gradle's Groovy builds (<c>build.gradle</c>, <c>settings.gradle</c>) and Jenkins pipelines too.</summary>
     public static readonly Language Groovy = new("groovy", "Groovy", ["*.groovy", "*.gradle", "*.gvy", "Jenkinsfile"],
-        line: "//", block: ("/*", "*/"), grammar: new("source.groovy", "groovy.tmLanguage.json"));
+        line: "//", block: ("/*", "*/"), grammar: new("source.groovy", "groovy.tmLanguage.json", Members: Members.Scopes));
 
     /// <summary>XML: Maven's POMs and settings, IntelliJ's modules and GUI Designer forms, JavaFX's layouts and the rest.</summary>
     public static readonly Language Xml = new("xml", "XML",
@@ -137,7 +137,7 @@ public sealed class Language
     /// <summary>MongoDB's shell, as a console of a MongoDB connection is written (db.orders.find(…)), coloured by JavaScript's
     /// grammar, which its calls and values are.</summary>
     public static readonly Language MongoDb = new("mongodb", "MongoDB", ["*.mongodb"], line: "//", block: ("/*", "*/"),
-        grammar: new("source.js", "JavaScript.tmLanguage.json"));
+        grammar: new("source.js", "JavaScript.tmLanguage.json", Members: Members.Scopes));
 
     /// <summary>Redis's commands, as a console of a Redis connection is written (a command a line, a line of # a comment),
     /// coloured by the shell's grammar, whose words, quotes and comments they are.</summary>
@@ -165,15 +165,15 @@ public sealed class Language
         grammar: new("source.css.less", "less.tmLanguage.json"));
 
     public static readonly Language JavaScript = new("javascript", "JavaScript", ["*.js", "*.mjs", "*.cjs", "*.jsx"],
-        line: "//", block: ("/*", "*/"), grammar: new("source.js", "JavaScript.tmLanguage.json"));
+        line: "//", block: ("/*", "*/"), grammar: new("source.js", "JavaScript.tmLanguage.json", Members: Members.Scopes));
 
     public static readonly Language TypeScript = new("typescript", "TypeScript", ["*.ts", "*.mts", "*.cts"],
-        line: "//", block: ("/*", "*/"), grammar: new("source.ts", "TypeScript.tmLanguage.json"));
+        line: "//", block: ("/*", "*/"), grammar: new("source.ts", "TypeScript.tmLanguage.json", Members: Members.Scopes));
 
     /// <summary>TypeScript with JSX (a .tsx file), coloured by a grammar that reads its elements as markup, and named
     /// TypeScript.</summary>
     public static readonly Language TypeScriptReact = new("typescriptreact", "TypeScript", ["*.tsx"],
-        line: "//", block: ("/*", "*/"), grammar: new("source.tsx", "TypeScriptReact.tmLanguage.json"));
+        line: "//", block: ("/*", "*/"), grammar: new("source.tsx", "TypeScriptReact.tmLanguage.json", Members: Members.Scopes));
 
     /// <summary>Dockerfiles, Quarkus's <c>Dockerfile.jvm</c> too; the last declared, as a class named Dockerfile
     /// (<c>Dockerfile.java</c>) is in its extension's language.</summary>
