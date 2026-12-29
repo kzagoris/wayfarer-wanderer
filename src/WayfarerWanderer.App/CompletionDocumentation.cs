@@ -8,7 +8,7 @@ internal static class CompletionDocumentation
 {
     /// <summary>The most characters of documentation laid out: a class's longest Javadoc runs to a hundred thousand, which
     /// a card passed by with the arrows has no use for.</summary>
-    internal const int MostWords = 16_000;
+    internal const int MostCharacters = 16_000;
 
     private const int MostSignature = 1_000;
 
@@ -30,7 +30,7 @@ internal static class CompletionDocumentation
         }
         words = Shortened(words);
         (string? owner, string? signature) = Header(choice, item, language);
-        if (signature is not { Length: > 0 } || OpensWithItsOwn(words, choice))
+        if (signature is not { Length: > 0 })
         {
             QuickDoc alone = QuickDocParser.Parse(words, language);
             return alone.IsEmpty ? null : alone;
@@ -40,26 +40,21 @@ internal static class CompletionDocumentation
         return doc.Body.Count == 0 ? null : doc with { Owner = owner, Signature = signature, SignatureLanguage = language };
     }
 
-    /// <summary>Whether the documentation begins with the item's signature itself, in a fence, as a hover's does.</summary>
-    private static bool OpensWithItsOwn(string words, CompletionChoice choice)
-    {
-        if (!words.StartsWith("```", StringComparison.Ordinal))
-        {
-            return false;
-        }
-        int close = words.IndexOf("\n```", StringComparison.Ordinal);
-        return words[..(close < 0 ? words.Length : close)].Contains(CompletionModel.Bare(choice.Label), StringComparison.Ordinal);
-    }
+    /// <summary>Whether two items' documentation is the same as sent, links included.</summary>
+    public static bool SaysTheSame(JsonElement one, JsonElement other) => Sent(one) == Sent(other);
+
+    private static string? Sent(JsonElement item) =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty("documentation", out JsonElement words) ? words.GetRawText() : null;
 
     /// <summary>Documentation no longer than is laid out, cut where a line ends.</summary>
     private static string Shortened(string words)
     {
-        if (words.Length <= MostWords)
+        if (words.Length <= MostCharacters)
         {
             return words;
         }
-        int line = words.LastIndexOf('\n', MostWords - 1);
-        int end = line > MostWords / 2 ? line : char.IsHighSurrogate(words[MostWords - 1]) ? MostWords - 1 : MostWords;
+        int line = words.LastIndexOf('\n', MostCharacters - 1);
+        int end = line > MostCharacters / 2 ? line : char.IsHighSurrogate(words[MostCharacters - 1]) ? MostCharacters - 1 : MostCharacters;
         return words[..end] + "\n\n…";
     }
 

@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.Jvm;
@@ -62,15 +63,16 @@ public sealed class CompletionDocumentationTests
     }
 
     [Fact]
-    public void AnExampleTheDocumentationOpensWithStaysInItsBodyAndItsOwnSignatureIsNotRepeated()
+    public void AnExampleTheDocumentationOpensWithStaysInItsBody()
     {
         QuickDoc example = Of("""{ "label": "run() : void", "kind": 2, "detail": "A.run() : void", "documentation": { "kind": "markdown", "value": "```java\nstart();\n```\nThen waits." } }""", "java")!;
         Assert.Equal("void run()", example.Signature);
         Assert.Equal("start();", Assert.IsType<QuickDocCodeBlock>(example.Body[0]).Code);
 
-        QuickDoc own = Of("""{ "label": "run", "kind": 2, "documentation": { "kind": "markdown", "value": "```kotlin\nfun run(): Unit\n```\nRuns." } }""", "kotlin")!;
-        Assert.Equal("fun run(): Unit", own.Signature);
-        Assert.Equal("Runs.", Assert.Single(own.Body).PlainText());
+        // Also one that calls the suggestion itself.
+        QuickDoc call = Of("""{ "label": "run() : void", "kind": 2, "detail": "A.run() : void", "documentation": { "kind": "markdown", "value": "```java\nworker.run();\n```\nRuns it." } }""", "java")!;
+        Assert.Equal(("A", "void run()"), (call.Owner, call.Signature));
+        Assert.Equal("worker.run();", Assert.IsType<QuickDocCodeBlock>(call.Body[0]).Code);
     }
 
     [Theory]
@@ -85,7 +87,7 @@ public sealed class CompletionDocumentationTests
     {
         string item = JsonSerializer.Serialize(new { label = "x", kind = 6, documentation = new { kind = "markdown", value = string.Concat(Enumerable.Repeat("Some words of it.\n\n", 50_000)) } });
         string said = Of(item, "java")!.PlainText();
-        Assert.InRange(said.Length, 1_000, CompletionDocumentation.MostWords + 100);
+        Assert.InRange(said.Length, 1_000, CompletionDocumentation.MostCharacters + 100);
         Assert.EndsWith("…", said, StringComparison.Ordinal);
         // One line without an end is cut too, never inside a character of two halves.
         Assert.DoesNotContain('\uFFFD', Of(JsonSerializer.Serialize(new { label = "x", documentation = "a" + string.Concat(Enumerable.Repeat("😀", 20_000)) }), "java")!.PlainText());
@@ -94,7 +96,7 @@ public sealed class CompletionDocumentationTests
     /// <summary>A window on a Java file whose server lists three suggestions and documents each as <paramref name="resolve"/> says, or where
     /// it is null leaves that unanswered (<see cref="Answer"/>).</summary>
     private static async Task InWindowAsync(Func<string, string?>? resolve, Func<EditorWindow, InMemoryLanguageTransport, Task> test,
-        double width = 1400, double height = 700)
+        double width = 1400, double height = 700, string[]? names = null)
     {
         string root = TestFolders.Create("wayfarer-completion-card-");
         string file = Path.Combine(root, "A.java");
@@ -103,11 +105,8 @@ public sealed class CompletionDocumentationTests
         (window.Width, window.Height) = (width, height);
         InMemoryLanguageTransport transport = TestLanguageSession.Install(window, root, responder: TestLanguageSession.For(new Dictionary<string, Func<JsonElement, JsonElement?>>
         {
-            ["textDocument/completion"] = _ => Json("""
-                [ { "label": "greet() : void", "kind": 2, "detail": "A.greet() : void", "sortText": "1", "insertText": "greet", "data": { "rid": 1 } },
-                  { "label": "grow() : void", "kind": 2, "detail": "A.grow() : void", "sortText": "2", "insertText": "grow", "data": { "rid": 2 } },
-                  { "label": "grin() : void", "kind": 2, "detail": "A.grin() : void", "sortText": "3", "insertText": "grin", "data": { "rid": 3 } } ]
-                """),
+            ["textDocument/completion"] = _ => JsonSerializer.SerializeToElement((names ?? ["greet", "grow", "grin"]).Select((name, i) =>
+                new { label = name + "() : void", kind = 2, detail = $"A.{name}() : void", sortText = $"{i}", insertText = name, data = new { rid = i } })),
             ["completionItem/resolve"] = request => Documented(request, resolve!(NameIn(request))),
         }));
         transport.Unanswered = method => resolve is null && method == "completionItem/resolve";
@@ -227,6 +226,22 @@ public sealed class CompletionDocumentationTests
         Assert.True(window.CompletionCard!.IsOpen);
         Assert.Equal(2, Resolved(transport).Length);
     });
+
+    /// <summary>Two rows that read alike are two suggestions: the first's card goes at once, and the second's has its own links.</summary>
+    [AvaloniaFact]
+    public Task AnotherSuggestionThatReadsAlikeHasItsOwnCard() => InWindowAsync(null, async (window, transport) =>
+    {
+        await Wait.UntilAsync(() => Resolved(transport).Length == 1, "the first to be asked");
+        Answer(transport, 0, "See [it](https://example.com/one)");
+        await Wait.UntilAsync(() => Said(window).Length > 0, "the first's card");
+        Press(window, Key.Down, PhysicalKey.ArrowDown);
+        Assert.False(window.CompletionCard!.IsOpen);
+        await Wait.UntilAsync(() => Resolved(transport).Length == 2, "the second to be asked");
+        Answer(transport, 1, "See [it](https://example.com/two)");
+        await Wait.UntilAsync(() => Said(window).Length > 0, "the second's card");
+        QuickDocParagraph words = Assert.IsType<QuickDocParagraph>(Assert.Single(window.CompletionCard!.Document!.Body));
+        Assert.Equal("https://example.com/two", Assert.Single(words.Inlines.OfType<QuickDocLink>()).Target);
+    }, names: ["greet", "greet", "grin"]);
 
     [AvaloniaFact]
     public Task AnAnswerAfterTheListClosedIsNotShown() => InWindowAsync(null, async (window, transport) =>

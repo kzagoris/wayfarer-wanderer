@@ -755,7 +755,7 @@ Java or Kotlin suggestion through `completionItem/resolve`, and one of a file's 
   list. A screen reader is not told of it: Passenger says it on Quick Documentation while the list is open
   (`CodeCompletion.SayDocumentation`), where Wayfarer closes the list and documents the caret.
 - **Overloads have a row each**, so Passenger's list of a suggestion's overloads in the card was not ported.
-- **At most 16,000 characters are laid out** (`CompletionDocumentation.MostWords`); Quick Documentation still shows the whole.
+- **At most 16,000 characters are laid out** (`CompletionDocumentation.MostCharacters`); Quick Documentation still shows the whole.
 
 ## Refresh Problems: Kotlin language server limits (2026-12-20)
 

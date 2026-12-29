@@ -17,6 +17,10 @@ public sealed partial class EditorWindow
     /// <summary>The suggestion the card is of, or was asked for.</summary>
     private CompletionChoice? described;
 
+    /// <summary>The list that suggestion is in, and the item whose documentation the card shows.</summary>
+    private CompletionSession? describedIn;
+    private JsonElement describedItem;
+
     /// <summary>The card beside the open suggestion list, or null where none showed yet: for tests.</summary>
     internal QuickDocCard? CompletionCard => Cards.CompletionDocumentation;
 
@@ -48,6 +52,8 @@ public sealed partial class EditorWindow
         describing?.Cancel();
         describing = null;
         described = null;
+        describedIn = null;
+        describedItem = default;
         card.Close();
     }
 
@@ -64,10 +70,12 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        // A list asked for again has the same suggestion anew: its card stays until the new answer comes.
-        bool isSame = described is { } was && (was.Label, was.Detail, was.Kind) == (choice.Label, choice.Detail, choice.Kind);
+        // A list asked for again has the same suggestion anew: its card stays until the new answer comes. Another row of the
+        // one list is another suggestion, however alike.
+        bool isSame = described is { } was && (ReferenceEquals(was, choice) || !ReferenceEquals(describedIn, session)) && (was.Label, was.Detail, was.Kind) == (choice.Label, choice.Detail, choice.Kind);
         describing?.Cancel();
         described = choice;
+        describedIn = session;
         if (!isSame)
         {
             card.Close();
@@ -85,20 +93,21 @@ public sealed partial class EditorWindow
         bool IsCurrent() => !cancel.IsCancellationRequested && ReferenceEquals(completing, session) && ReferenceEquals(popup.Selected, choice)
             && SourcePath == session.Path && ReferenceEquals(session.Document.Snapshot, text) && session.Mark?.WhyNot is null;
         QuickDoc? doc = null;
+        JsonElement item = choice.Item;
         try
         {
             await Task.Delay(CompletionDocumentationDelay, cancel);
-            JsonElement item = choice.Item;
             if (session.Client is { HasExited: false } client && session.Mark?.WhyNot is null && CompletionDocumentation.NeedsResolving(item))
             {
                 JsonElement resolved = await client.RequestAsync("completionItem/resolve", item, cancel);
                 if (resolved.ValueKind == JsonValueKind.Object)
                 {
-                    item = resolved;
+                    item = resolved.Clone();
                 }
             }
             string language = Language(session.Path) ?? string.Empty;
-            doc = await Task.Run(() => CompletionDocumentation.Of(choice, item, language), cancel);
+            JsonElement whole = item;
+            doc = await Task.Run(() => CompletionDocumentation.Of(choice, whole, language), cancel);
         }
         catch (OperationCanceledException)
         {
@@ -123,9 +132,10 @@ public sealed partial class EditorWindow
         {
             card.Close();
         }
-        else if (card.Document?.PlainText() != doc.PlainText())
+        else if (!card.IsOpen || !CompletionDocumentation.SaysTheSame(describedItem, item))
         {
-            // The same words again leave the card where its reader scrolled it.
+            // The same documentation again leaves the card where its reader scrolled it.
+            describedItem = item;
             card.ShowBesideList(doc);
         }
     }
