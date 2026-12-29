@@ -172,19 +172,33 @@ public sealed partial class KotlinCutoverTests
         on.Window.KotlinModelOptions = new(Parent: models);
         await on.OpenAsync("bad");
         WorkspaceSnapshot first = on.Window.Session!.Snapshot!;
-        bool isHeard = false;
+        // A fast write can complete inline and put Connecting on the UI thread, which the reimport needs.
+        // Hold the write until the initial request has yielded, then pause the connector while the UI imports.
+        TaskCompletionSource write = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        on.Window.LanguageSession.KotlinModel.Writing = () => write.Task;
+        TaskCompletionSource connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim resume = new();
         // The file goes as the server's process is there and is about to be told of it.
         on.Stand.Connecting = at =>
         {
             if (at > 0 && isGood) return;
             foreach (string file in Directory.GetFiles(models, "workspace.json", SearchOption.AllDirectories)) File.Delete(file);
             if (at > 0) return;
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => UnawaitedWork.Observe(on.ImportAsync("better")));
-            Assert.True(SpinWait.SpinUntil(() => on.Window.Session!.Snapshot is { } now && !ReferenceEquals(now, first) && !on.Window.Session!.IsImporting, TimeSpan.FromSeconds(20)));
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => Volatile.Write(ref isHeard, true), Avalonia.Threading.DispatcherPriority.Background);
-            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref isHeard), TimeSpan.FromSeconds(20)));
+            connected.SetResult();
+            Assert.True(resume.Wait(TimeSpan.FromSeconds(20), Cancel));
         };
-        KotlinAnswerNotCurrentException none = await Assert.ThrowsAsync<KotlinAnswerNotCurrentException>(on.AskAsync);
+        Task<JvmLanguageClient> starting = on.AskAsync();
+        write.SetResult();
+        try
+        {
+            await connected.Task.WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+            await on.ImportAsync("better");
+            Assert.NotNull(on.Window.Session.Snapshot);
+            Assert.NotSame(first, on.Window.Session.Snapshot);
+            Assert.False(on.Window.Session.IsImporting);
+        }
+        finally { resume.Set(); }
+        KotlinAnswerNotCurrentException none = await Assert.ThrowsAsync<KotlinAnswerNotCurrentException>(() => starting);
         Assert.Same(first, none.Of);
         await Wait.UntilAsync(() => on.Stand.Count == 2, "the newer one to be tried", cancel: Cancel);
         if (isGood) await on.HasAsync("better", "the server to start by itself");
