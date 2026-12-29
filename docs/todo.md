@@ -192,15 +192,11 @@ to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no 
 
 ## Tests that failed once under load: what is still open (2026-12-28)
 
-On 2026-12-29 these also failed in a parallel run and passed on the same code in the failed-class run with JDK 24. Check for recurrence before changing their time limits.
+These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their causes are still open.
 
-- Font discovery outlived window teardown in the settings tests in `EditorSettingsTests`, `WelcomeTests`, `AgentConnectTests` and `Passenger054PortTests`.
 - `KotlinCutoverTests` (older model actions, another route, failed start), `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands` and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` saw an unexpected publication or cancellation state.
-- `LinkedBuildsStateTests` (link cancellation and reload), `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder`, `LinkedWorkTests.ABuildThatWaitedForAStoppedImportBeginsNoOther` and `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords` disagreed with the observed order of events or missed the host's last output.
-- A second parallel run also saw font discovery outlive settings tests in `AccessibilityTests`, `WindowFeaturesTests` and `RegionsAndRelatedTests`. `RepeatedWorkTests.APreviewerIsBehindByItsModelOrItsClasses`, `LinkedListTests.AnEntryThatChangedIsAnotherLink` and the standalone SIGTERM check in `McpPhase5Tests` failed once and passed in the unchanged rerun.
-- The final run also saw `KotlinModelLifecycleTests.AWriteThatIsGivenUpLeavesTheServerWhatItHas`, `LinkedBuildsStateTests.ACancelledReloadOfTheOpenedBuildAndItsRowAgree` and `LinkedWindowTests.NoClosedFileOfAnUnavailableBuildIsAskedAbout` fail and then pass unchanged. The link cancellation and reload checks above failed again in parallel. Investigate when the row and its command become ready relative to the import ending.
-- The full run at `2196bdf8` also saw `KotlinModelLifecycleTests.WhatIsPublishedIsOfTheModelInForceAndOfTheTextThereIs`, `LinkedWorkTests.AProgramThatRunsPrintsOnAfterItsLinkWent` and `LinkedBuildsStateTests.AReloadThatTheRowOffersIsNotRefusedForTheLast` fail and then pass unchanged, and font discovery outlive `DiagnosticsDelayTests` and `McpConsentTests`.
-- Without a JDK 24, eleven tests of the `gradle`, `gradle-layouts` and `multiplatform` fixtures fail every time. Give one in `JAVA_HOME`. `KotlinServerIndexesTests.TheInstalledServerKeepsItsIndexThere` fails where the newest Kotlin server installed has expired.
+- `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` disagreed with the observed order of events. `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords` missed the host's last output.
+- `LinkedListTests.AnEntryThatChangedIsAnotherLink`, `LinkedWindowTests.NoClosedFileOfAnUnavailableBuildIsAskedAbout` and the standalone SIGTERM check in `McpPhase5Tests` each failed once.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
