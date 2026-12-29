@@ -10,7 +10,8 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 |---|---|
 | Vendored copy (`vendor/passenger.json`) | `32c967849db0276f3a747be89519fbb65e3e63ab` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
-| Last commit triage | `ebff048d9` (2026-12-29, v0.5.10 + 11 commits; 40 commits after `32c967849`, with editor and merge changes checked against Wayfarer) |
+| Last commit triage | `33a182be9` (2026-12-29, `main`; the four commits after `ebff048d9` are .NET or German text only) |
+| Last look at the unreleased `1.0.0` | `72381699e` (2026-12-29; its 1,187 own commits filtered by path and title, not read one by one) |
 | Last targeted review (databases) | `7a4897f90` (2026-12-27, v0.5.10 + 4 commits) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
@@ -21,6 +22,12 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **A failed Git read is never "not there" (`37e241d1f`, `fe141fbbf`, from `1.0.0`, 2026-12-29)** — `GitAnswers` tells a file or commit that is not there from one Git could not read; Unstage, commit, merge, push, rebase, update, stash and Amend refuse and say why. Left out: Held Back, which Wayfarer lacks.
+- **Typed text kept across a crash (`3d402594b`, from `1.0.0`, 2026-12-29)** — `UnsavedTexts` keeps any open file's unsaved text in owner-only drafts and offers it at the next start. It took over DB Deck's `ConsoleRecovery`.
+- **Safer Git questions (`6c6ed2bad`, `4fcdbc7a7`, `b5dee9be5`, `1a3a76bd0`, from `1.0.0`, 2026-12-29)** — Undo and Redo of a rollback, what Abort Merge loses, a warning before a pushed commit is amended, and Update offered where a push is behind.
+- **HTTP Client (`Endpoints/` at `1.0.0` `72381699e`, asked for by the user, 2026-12-29)** — `.http` and `.rest` files with variables and environments, sent by the person alone from a trusted folder, with answers, saved bodies and a list of what was sent. Left out: OpenAPI, route discovery, `@expect`, response scripts, cookies and an agents' tool.
+- **CSV and TSV as tables (`Tables/` at `33a182be9`, asked for by the user, 2026-12-29)** — `TableFile` and `TableViewer` over DB Deck's grid, read-only, with sorting, filtering, search and a Table/Text switch. Files over 10 million characters open as text. Left out: workbooks, `.resx` and writing cells.
+- **Queued interface work (2026-12-29)** — Long Markdown paragraphs in parts (`9eec3b3c5`, `f5aa10f95`), Markdown zoom (`89ff5d80c`), wheel lines (`77a46c04c`), the Keymap page as a list (`510ba4dcc`), sortable profiler tables and trees (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`) and screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
 - **Completion documentation card (2026-12-29)** — The chosen suggestion's signature and documentation stand beside the completion list, for Java, Kotlin and files with their own help, drawn by `QuickDocCard`. Left out: scrolling it by keyboard, telling a screen reader, and Passenger's list of overloads.
 - **Several programs at once (`RunAnotherCopy`, `DebugAnotherCopy`, `StopAll`, 2026-12-29)** — Each program has its own tab, console, input, exit state and Stop, and each debug session its own stepping and values (`ProgramRun`, `DebugRun`). At most 16. Refused with a reason: a second `bootRun`, Gradle task, Hot Reload module or fixed debug port, and another program of a module that is running.
 - **Java refactoring dialogs (`Change Signature`, `Move`, `Safe Delete`, `Extract Interface`, `Pull Members Up`, `Push Members Down`, 2026-12-29)** — Worked out in Wayfarer's own JDT LS extension, with a preview and one Undo step; a change that adds compile errors is refused. Java only. The remaining limits are in `docs/todo.md`.
@@ -134,8 +141,8 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 |---|---|---|
 | Containers: running programs in them | `ContainerRun`, `ContainerTools` (~4k lines) | The window is ported (Section 1). Runs and debugging are .NET-specific and need a JVM design |
 | Dev Containers | none | Only a proposal upstream (issue 589, open, no code on `main`, `0.6.0` or any pull request on 2026-12-24). Would be new work |
-| HTTP Requests | `Endpoints/` (~5.8k lines) | Endpoint discovery is ASP.NET-specific; Spring would be new |
-| Table Viewer | `Tables/` (~1.5k lines left) | CSV and workbook files as tables; the grid itself came with DB Deck; `Collation.ShownNumbered` already vendored if ever needed |
+| HTTP: route discovery and OpenAPI | `Endpoints/` | The client is ported (Section 1). Discovery is ASP.NET-specific; Spring, Quarkus and Micronaut would be new |
+| Table Viewer: workbooks and `.resx` | `Workbook.cs`, `ResourceTable.cs` | CSV and TSV are ported (Section 1) |
 | Discord Rich Presence | `Discord/` (~0.6k lines) | Low priority unless requested |
 | Web / JSON / YAML Language Servers | ~6.7k lines | Wayfarer focuses on JVM languages; web files have TextMate colouring |
 | Code Coverage | `Testing/Coverage*` | Upstream instruments .NET; JVM requires JaCoCo agent + XML report integration |
@@ -152,7 +159,6 @@ Suggested for the next sync, not yet approved. Compare each diff with Wayfarer�
 
 | Change | Commits |
 |---|---|
-| Long Markdown paragraphs scroll and edit faster, with selection and accessibility kept | `9eec3b3c5`, `f5aa10f95` |
 | Cubicle’s bottom tool windows share one place | `4a7f8882d` |
 
 Needs a product decision:
@@ -162,13 +168,12 @@ Needs a product decision:
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 
 ### Left from `d346150f2..32c967849` (2026-12-23)
-Later: Keymap page as a list (`510ba4dcc`), wheel lines setting (`77a46c04c`), Markdown zoom (`89ff5d80c`), profiler tables with sortable titles (`6aba4d719`, `3707ff180`, `863d7cdac`, `dd1b169ab`, `8cbf56985`, `2077f1b6a`), screen reader words (`8c42aaa7c`, `5a6d058e8`, `417267b53`, `ebf34a257`).
 
 Needs a product decision:
 - **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.
 - **Agents in several worktrees over one connection** (`d0f3e6ce7`, `92c0fbf23`) — about 2,100 added lines; starts a headless Wayfarer for each worktree.
 
-Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`). Watch `37e241d1f` and `fe141fbbf`, which stop a failed git read from being taken for “not there”.
+Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`).
 
 ### Left from the database review of `32c967849..7a4897f90` (2026-12-27)
 
@@ -180,6 +185,25 @@ Upstream’s unreleased branch, `0.6.0` above, is now named `1.0.0`. Its databas
 | Tables filtered with a SQL condition | `7c6e244b1` |
 | Object definitions and alter scripts opened from SQL | `28b954446` |
 | Filter query results off the UI thread (`1.0.0` spot check at `ac94e72c8`) | `9159b9d19` |
+
+### Found on the unreleased `1.0.0` (2026-12-29)
+
+Not in Wayfarer when checked, and not yet approved. The branch is unreleased, so look for later fixes to the same code first.
+
+| Change | Commits |
+|---|---|
+| The enclosing class and method stay at the editor's top | `ff4561ad1`, `1fcc5089e`, `4eb6ea6cb` |
+| Run before and Run after, and shell command configurations | `4bdb44154`, `f8c9fd472`, `b448f9f24` |
+| Mermaid diagrams in the Markdown preview (new package) | `40b073372`, `601183cde` |
+| Lines added and removed beside each change | `2290346ba` |
+| Delete local branches gone from the remote | `9fdc93e39` |
+| Code map beside the error stripe | `730d9e454` and what follows (#3112) |
+| A pasted block moves to the level it lands on | `fab15bc8f`, `0b7ef6938` |
+| Back after a click far from the caret | `3ef5169f2` |
+| Popups under Hyprland | `a0fa4317e` |
+| Restore Defaults on each Settings page | `38af4b6eb` |
+| Terminal tabs named for what runs in them | `a7db99f61` |
+| Orca reads the code editor on Linux | `ff3e0ea3b`, `9e7f78f92` |
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
