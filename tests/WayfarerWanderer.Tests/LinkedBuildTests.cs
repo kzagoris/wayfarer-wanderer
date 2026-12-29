@@ -146,6 +146,14 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         Write(In("desktop"), "app/build.gradle", "plugins { id 'java' }\ndependencies {\n    implementation project(':core')\n    testImplementation testFixtures(project(':core'))\n}\n");
         Maven(In("server"), "core");
         LinkedImports imports = Imports();
+        // The first import discovers the subproject scripts. A timestamp within the watcher's
+        // clock tolerance makes it read desktop again to rule out a concurrent edit.
+        DateTime beforeImport = DateTime.UtcNow.AddMinutes(-1);
+        foreach (string module in new[] { "core", "app" })
+        {
+            File.SetLastWriteTimeUtc(In("desktop", module, "build.gradle"), beforeImport);
+            Directory.SetLastWriteTimeUtc(In("desktop", module), beforeImport);
+        }
         Assert.Null((await imports.LinkAsync(In("desktop"), null, Cancel)).Refusal?.Reason);
         await EvaluatedAsync();
         WorkspaceSlice server = await LinkAsync(imports, "server"), desktop = Slice(imports, "desktop")!;
