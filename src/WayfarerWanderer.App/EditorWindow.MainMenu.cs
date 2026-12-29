@@ -205,6 +205,16 @@ public sealed partial class EditorWindow
             }
             return;
         }
+        if (context.Focused is Shell.Tables.CellGrid grid && id is EditorKeys.Copy or EditorKeys.SelectAll)
+        {
+            grid.Execute(id);
+            return;
+        }
+        if (id == EditorKeys.Copy && context.Focused is Avalonia.Visual visual && Shell.ToolWindows.MeasuredTrees.CopiedFrom(visual) is { } copied)
+        {
+            IdeErrors.Observe(ClipboardText.CopyAsync(this, copied));
+            return;
+        }
         if (FxmlDesignShown || FormDesignShown)
         {
             // The designer edits the hidden editor's text: undo and redo reach it there, the keys staying with the designer.
@@ -224,6 +234,9 @@ public sealed partial class EditorWindow
             ? id == EditorKeys.Copy && words.SelectionStart == words.SelectionEnd
                 && words is not Shell.Previews.MarkdownLines { Parent: Shell.Previews.LongMarkdownText { HasSelection: true } }
                 ? "Nothing is selected" : null
+        : context.Focused is Shell.Tables.CellGrid grid && id is EditorKeys.Copy or EditorKeys.SelectAll
+            ? id == EditorKeys.Copy ? grid.WhyNotCopy(id) : grid.Table is { RowCount: > 0 } ? null : Refusals.NoCells
+        : id == EditorKeys.Copy && context.Focused is Avalonia.Visual visual && Shell.ToolWindows.MeasuredTrees.CopiedFrom(visual) is not null ? null
         : context.Focused is Passenger.Terminal.TerminalView ? "The terminal has the keys"
         : context.Focused is CodeEditor other && other != Editor ? (other.IsReadOnly ? other.ReadOnlyWhy?.Shown ?? "The text is read-only" : null)
         : Editor.IsVisible || FxmlDesignShown || FormDesignShown ? null

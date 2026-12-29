@@ -68,6 +68,98 @@ public static class ListFilter
         }
     }
 
+    /// <summary>Gives <paramref name="filter"/> its keys over a grid of a tool window's rows (<see cref="Tables.CellGrid.Under"/>),
+    /// as over a list: Down gives the grid the keys on its chosen row, else its first; Enter does that and acts on the row;
+    /// Escape empties the filter and gives the grid back its keys; words typed on the grid go on in the filter.</summary>
+    public static void Over(TextBox filter, Tables.CellGrid grid, Action? enter = null) =>
+        Over(filter, [grid], () => grid, enter);
+
+    /// <summary>Gives <paramref name="filter"/> its keys over whichever of <paramref name="views"/> (grids or lists)
+    /// <paramref name="shown"/> says it narrows now; words typed on any go on in the filter.</summary>
+    public static void Over(TextBox filter, IReadOnlyList<Control> views, Func<Control> shown, Action? enter = null)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(views);
+        ArgumentNullException.ThrowIfNull(shown);
+        filter.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.KeyModifiers != KeyModifiers.None)
+            {
+                return;
+            }
+            Control active = shown();
+            switch (e.Key)
+            {
+                case Key.Down or Key.Enter:
+                    if (active is Tables.CellGrid { Table.RowCount: > 0 } grid)
+                    {
+                        e.Handled = true;
+                        grid.HoldKeys();
+                        if (e.Key == Key.Enter)
+                        {
+                            if (enter is not null)
+                            {
+                                enter();
+                            }
+                            else
+                            {
+                                grid.ActOnChosen();
+                            }
+                        }
+                    }
+                    else if (active is ListBox { ItemCount: > 0 } list)
+                    {
+                        e.Handled = true;
+                        Take(list, null);
+                        if (e.Key == Key.Enter)
+                        {
+                            enter?.Invoke();
+                        }
+                    }
+                    break;
+                case Key.Escape when filter.Text is { Length: > 0 }:
+                    e.Handled = true;
+                    filter.Text = string.Empty;
+                    UiThread.Post(() =>
+                    {
+                        if (!filter.IsKeyboardFocusWithin)
+                        {
+                            return;
+                        }
+                        if (shown() is Tables.CellGrid g)
+                        {
+                            g.HoldKeys();
+                        }
+                        else if (shown() is ListBox l)
+                        {
+                            ListKeys.Hold(l, chooseFirst: true);
+                        }
+                    });
+                    break;
+            }
+        }, RoutingStrategies.Tunnel);
+        foreach (Control view in views)
+        {
+            if (view is Tables.CellGrid grid)
+            {
+                grid.AddHandler(InputElement.TextInputEvent, (_, e) =>
+                {
+                    if (e.Text is { Length: > 0 } text && !char.IsWhiteSpace(text[0]) && !text.Any(char.IsControl) && filter.IsEffectivelyVisible && filter.IsEffectivelyEnabled)
+                    {
+                        filter.Focus();
+                        filter.Text = (filter.Text ?? string.Empty) + e.Text;
+                        filter.CaretIndex = filter.Text.Length;
+                        e.Handled = true;
+                    }
+                }, RoutingStrategies.Tunnel);
+            }
+            else if (view is ListBox list)
+            {
+                TypedOn(filter, list);
+            }
+        }
+    }
+
     /// <summary>Words typed on <paramref name="list"/> go on in <paramref name="filter"/>, which takes the keys.</summary>
     public static void TypedOn(TextBox filter, ListBox list) =>
         list.AddHandler(InputElement.TextInputEvent, (_, e) =>

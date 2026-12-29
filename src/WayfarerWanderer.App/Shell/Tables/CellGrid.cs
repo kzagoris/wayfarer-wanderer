@@ -117,6 +117,9 @@ public sealed partial class CellGrid : Control, IOwnKeys
     /// <summary>The cells' menu while it is open.</summary>
     public ContextMenu? Menu { get; private set; }
 
+    /// <summary>The rows' upright scroll bar, which a tool window's table scrolled sideways keeps at its place's right edge.</summary>
+    internal ScrollBar UprightBar => vertical;
+
     /// <summary>A sort asked for, by a column's arrow or the header's menu, for the file to sort its rows so: a column and
     /// which way, or null for the file's order.</summary>
     public event EventHandler<(int Column, bool Descending)?>? SortRequested;
@@ -272,17 +275,24 @@ public sealed partial class CellGrid : Control, IOwnKeys
     /// <summary>A cell's text as its box is given it: a field the row lacks as nothing at all.</summary>
     private static string Shown(Table table, int row, int column) => table.IsAbsent(row, column) ? string.Empty : table.Cell(row, column);
 
-    /// <summary>While a cell is written its box takes Enter, Tab and Escape, but Enter with Ctrl or Cmd, a table's Submit; else Enter and F2 open a cell for writing.</summary>
+    /// <summary>While a cell is written its box takes Enter, Tab and Escape, but Enter with Ctrl or Cmd, a table's Submit; else Enter and F2 open a cell for writing, and
+    /// a tool window's table takes Enter and F4 on its chosen row where its window acts on them.</summary>
     public bool TakesKey(KeyEventArgs e) => box is not null
         ? e.Key is Key.Tab or Key.Escape || e.Key == Key.Enter && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0
-        : e.KeyModifiers == KeyModifiers.None && table is { RowCount: > 0 } shown
-            && e.Key is Key.Enter or Key.F2 && shown.IsEditable(caret.Row, caret.Column);
+        : e.KeyModifiers == KeyModifiers.None && table is { RowCount: > 0 } shown && (Lists
+            ? rowChosen && ((e.Key == Key.Enter && RowActed is not null) || (e.Key == ListKeys.SourceKey && RowSourced is not null))
+            : e.Key is Key.Enter or Key.F2 && shown.IsEditable(caret.Row, caret.Column));
 
     /// <summary>The cells' menu, Copy and Select All with their keys, at the pointer, or from the keys (the menu key,
     /// Shift+F10) under the caret's cell; first the sorts of the column it opened on (the pointer's, or the caret's from the
     /// keys), the one in force checked.</summary>
     private void ShowMenu(Point? at)
     {
+        if (Lists)
+        {
+            ShowListMenu(at);
+            return;
+        }
         if (table is null)
         {
             return;
@@ -335,6 +345,9 @@ public sealed partial class CellGrid : Control, IOwnKeys
         {
             // The same rows in another order keep the columns as they were sized.
             bool resorted = value is not null && table is not null && ReferenceEquals(value.Unsorted, table.Unsorted);
+            object? kept = rowChosen && table is { RowCount: > 0 } was && caret.Row < was.RowCount ? was.StandsFor(caret.Row) : null;
+            object? under = hovered >= 0 && table is not null && hovered < table.RowCount ? table.StandsFor(hovered) : null;
+            int keptAt = caret.Row;
             if (box is not null && !resorted)
             {
                 EndWriting(keep: false, focus: false);
@@ -347,18 +360,56 @@ public sealed partial class CellGrid : Control, IOwnKeys
             }
             table = value;
             texts.Clear();
+            ForgetRowTexts();
             if (!resorted)
             {
                 Fit();
             }
+            if (Lists)
+            {
+                KeepChosenRow(kept);
+                hovered = RowStandingFor(under);
+                FitColumns();
+                RingMoved();
+            }
             SetCaret(Clamp(caret));
             anchor = Clamp(anchor);
+            if (Lists && rowChosen && caret.Row != keptAt)
+            {
+                // A chosen row the table moved (its titles ordered it anew) is brought into sight, as a list brings its own.
+                Reveal((caret.Row, 0));
+            }
             scroll = ClampScroll(scroll);
             InvalidateArrange();
             InvalidateVisual();
             ReaderFollows();
             TableChanged?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    /// <summary>The row standing for <paramref name="kept"/> chosen in the table now shown, else none.</summary>
+    private void KeepChosenRow(object? kept)
+    {
+        int found = RowStandingFor(kept);
+        rowChosen = found >= 0;
+        if (rowChosen)
+        {
+            anchor = (found, 0);
+            caret = (found, Math.Max(0, table!.ColumnCount - 1));
+        }
+    }
+
+    /// <summary>The row of the table shown standing for <paramref name="kept"/>, -1 for none.</summary>
+    private int RowStandingFor(object? kept)
+    {
+        for (int row = 0; kept is not null && table is not null && row < table.RowCount; row++)
+        {
+            if (Equals(table.StandsFor(row), kept))
+            {
+                return row;
+            }
+        }
+        return -1;
     }
 
     /// <summary>Raised when the table shown is replaced (read again, another sheet, none).</summary>
@@ -403,6 +454,11 @@ public sealed partial class CellGrid : Control, IOwnKeys
     /// <summary>Chooses a range, from <paramref name="from"/> to <paramref name="to"/>, and scrolls to its end.</summary>
     public void Choose((int Row, int Column) from, (int Row, int Column) to)
     {
+        if (Lists)
+        {
+            ChooseRows(from.Row, to.Row);
+            return;
+        }
         anchor = Clamp(from);
         SetCaret(Clamp(to));
         Reveal(caret);
@@ -465,7 +521,7 @@ public sealed partial class CellGrid : Control, IOwnKeys
 
     /// <summary>Why the chosen cells cannot be copied as <paramref name="action"/> asks: no cells, or inserts of a table that is
     /// no database's; null where they can.</summary>
-    public string? WhyNotCopy(string action) => table is not { RowCount: > 0, ColumnCount: > 0 } ? Refusals.NoCells
+    public string? WhyNotCopy(string action) => table is not { RowCount: > 0, ColumnCount: > 0 } || (Lists && !rowChosen) ? Refusals.NoCells
         : action == AppActions.CopyAsInserts && table.Inserts(TextWriter.Null, Environment.NewLine) is null ? Refusals.NoInsertTable : null;
 
     /// <summary>The chosen cells' rows (the one standing empty for a new row left out) as Copy As writes them: CSV with their
@@ -537,7 +593,8 @@ public sealed partial class CellGrid : Control, IOwnKeys
     {
         get
         {
-            double right = Bounds.Width - (vertical.IsVisible ? vertical.DesiredSize.Width : 0);
+            // A list's upright bar stands over its rows, as a list box's does.
+            double right = Bounds.Width - (vertical.IsVisible && !Lists ? vertical.DesiredSize.Width : 0);
             double bottom = Bounds.Height - (horizontal.IsVisible ? horizontal.DesiredSize.Height : 0);
             return new Rect(gutter, HeaderHeight, Math.Max(0, right - gutter), Math.Max(0, bottom - HeaderHeight));
         }
@@ -545,8 +602,8 @@ public sealed partial class CellGrid : Control, IOwnKeys
 
     private double ContentWidth => lefts[^1];
 
-    /// <summary>The header's height: its row of titles.</summary>
-    private const double HeaderHeight = RowHeight;
+    /// <summary>The header's height: a sheet's own row of titles, none under a tool window's titles.</summary>
+    private double HeaderHeight => Lists ? 0 : RowHeight;
 
     private double ContentHeight => (table?.RowCount ?? 0) * RowHeight;
 
@@ -565,6 +622,10 @@ public sealed partial class CellGrid : Control, IOwnKeys
     /// row's number.</summary>
     private void Fit()
     {
+        if (Lists)
+        {
+            return;
+        }
         int columns = table?.ColumnCount ?? 0;
         widths = new double[columns];
         Func<int, int, string>? cells = table?.Cells();
@@ -659,6 +720,11 @@ public sealed partial class CellGrid : Control, IOwnKeys
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
+        if (Lists)
+        {
+            ListPressed(e);
+            return;
+        }
         PointerPoint point = e.GetCurrentPoint(this);
         if (table is not null && point.Properties.IsRightButtonPressed)
         {
@@ -759,6 +825,11 @@ public sealed partial class CellGrid : Control, IOwnKeys
     {
         base.OnPointerMoved(e);
         Point at = e.GetPosition(this);
+        if (Lists)
+        {
+            ListMoved(at);
+            return;
+        }
         if (sizing >= 0)
         {
             Resize(sizing, at.X - gutter + scroll.X - lefts[sizing]);
@@ -780,6 +851,11 @@ public sealed partial class CellGrid : Control, IOwnKeys
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
+        if (Lists)
+        {
+            Hover(-1);
+            return;
+        }
         over = null;
         Point(-1);
     }
@@ -817,6 +893,13 @@ public sealed partial class CellGrid : Control, IOwnKeys
     {
         base.OnPointerWheelChanged(e);
         Vector rows = WheelSteps.Rows(e, new Size(charWidth, RowHeight), Body.Height / RowHeight);
+        if (Lists)
+        {
+            ScrollTo(scroll - new Vector(0, rows.Y * RowHeight));
+            // A sideways turn belongs to the Sideways ScrollViewer around a wide list table.
+            e.Handled = rows.X == 0;
+            return;
+        }
         ScrollTo(scroll - new Vector(rows.X * charWidth, rows.Y * RowHeight));
         e.Handled = true;
     }
@@ -824,6 +907,11 @@ public sealed partial class CellGrid : Control, IOwnKeys
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (Lists)
+        {
+            ListKey(e);
+            return;
+        }
         if (table is null || table.RowCount == 0 || table.ColumnCount == 0 || box is not null)
         {
             return;
@@ -883,9 +971,21 @@ public sealed partial class CellGrid : Control, IOwnKeys
     protected override void OnTextInput(TextInputEventArgs e)
     {
         base.OnTextInput(e);
-        if (box is null && !e.Handled && e.Text is { Length: > 0 } typed && !char.IsControl(typed[0]) && BeginWriting(typed))
+        if (!Lists && box is null && !e.Handled && e.Text is { Length: > 0 } typed && !char.IsControl(typed[0]) && BeginWriting(typed))
         {
             e.Handled = true;
+        }
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        // A list's words are drawn in the window's typeface, which it inherits.
+        if (change.Property == TextElement.FontFamilyProperty)
+        {
+            palette = null;
+            ForgetRowTexts();
+            InvalidateVisual();
         }
     }
 
@@ -905,13 +1005,17 @@ public sealed partial class CellGrid : Control, IOwnKeys
     protected override void OnGotFocus(FocusChangedEventArgs e)
     {
         base.OnGotFocus(e);
+        keysShown = Lists && e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional;
         InvalidateVisual();
+        RingMoved();
     }
 
     protected override void OnLostFocus(FocusChangedEventArgs e)
     {
         base.OnLostFocus(e);
+        keysShown = false;
         InvalidateVisual();
+        RingMoved();
     }
 
     private void Resize(int column, double width)
@@ -929,6 +1033,7 @@ public sealed partial class CellGrid : Control, IOwnKeys
     {
         vertical.Measure(availableSize);
         horizontal.Measure(availableSize);
+        ring?.Measure(availableSize);
         if (boxFrame is not null && written.Column < widths.Length)
         {
             boxFrame.Measure(new Size(Math.Max(charWidth * 8, widths[written.Column] - 1), RowHeight * BoxRows));
@@ -944,10 +1049,13 @@ public sealed partial class CellGrid : Control, IOwnKeys
         double barHeight = horizontal.DesiredSize.Height;
         // Whether each bar is needed, given the room the other takes.
         bool tall = HeaderHeight + ContentHeight > finalSize.Height;
-        bool wide = gutter + ContentWidth > finalSize.Width - (tall ? barWidth : 0);
+        // A list's columns are its titles', which fit its width.
+        bool wide = !Lists && gutter + ContentWidth > finalSize.Width - (tall ? barWidth : 0);
         tall |= HeaderHeight + ContentHeight > finalSize.Height - (wide ? barHeight : 0);
         vertical.IsVisible = tall;
         horizontal.IsVisible = wide;
+        titled?.KeepBarRoom(tall ? barWidth : 0);
+        ring?.Arrange(new Rect(finalSize));
         vertical.Arrange(new Rect(finalSize.Width - barWidth, HeaderHeight, barWidth, Math.Max(0, finalSize.Height - HeaderHeight - (wide ? barHeight : 0))));
         horizontal.Arrange(new Rect(gutter, finalSize.Height - barHeight, Math.Max(0, finalSize.Width - gutter - (tall ? barWidth : 0)), barHeight));
         scroll = ClampScroll(scroll);
@@ -991,6 +1099,7 @@ public sealed partial class CellGrid : Control, IOwnKeys
     {
         palette = null;
         texts.Clear();
+        ForgetRowTexts();
         FollowFont();
         InvalidateVisual();
     }
@@ -1015,6 +1124,11 @@ public sealed partial class CellGrid : Control, IOwnKeys
     {
         drawn = null;
         Palette colours = palette ??= Palette.From(this);
+        if (Lists)
+        {
+            RenderList(context, colours);
+            return;
+        }
         Rect bounds = new(Bounds.Size);
         context.FillRectangle(colours.Background, bounds);
         if (table is null)
@@ -1236,7 +1350,8 @@ public sealed partial class CellGrid : Control, IOwnKeys
     /// <summary>The theme's brushes the table draws with, read once per look.</summary>
     private sealed record Palette(IBrush Background, IBrush Text, IBrush Number, IBrush Header, IBrush HeaderText, IBrush HeaderChosen,
         IBrush RowNumber, IBrush Grid, IBrush Edge, IBrush Selection, IBrush SelectionInactive, IBrush SearchMatch, IBrush SearchCurrent, IPen CaretPen, IPen UnfitPen,
-        Geometry? Up, Geometry? Down, IBrush Changed, IBrush Added, IBrush Deleted, IBrush ChangedMark, IBrush AddedMark, IBrush DeletedMark, IBrush Muted)
+        Geometry? Up, Geometry? Down, IBrush Changed, IBrush Added, IBrush Deleted, IBrush ChangedMark, IBrush AddedMark, IBrush DeletedMark, IBrush Muted,
+        IBrush RowText, IBrush Hover, CornerRadius Corners, Typeface WordsFace, Typeface StrongFace)
     {
         /// <summary>A cell's ground for a change not yet written, as a diff's lines show theirs.</summary>
         public IBrush? Pending(CellMark mark) => mark switch
@@ -1283,7 +1398,12 @@ public sealed partial class CellGrid : Control, IOwnKeys
                 Brush(TokenKeys.Vcs_Modified),
                 Brush(TokenKeys.Vcs_Added),
                 Brush(TokenKeys.Vcs_Deleted),
-                Brush(TokenKeys.TextMuted));
+                Brush(TokenKeys.TextMuted),
+                Brush(TokenKeys.Text),
+                Brush(TokenKeys.Hover),
+                control.TryFindResource(TokenKeys.ControlRadius, control.ActualThemeVariant, out object? radius) && radius is CornerRadius corners ? corners : default,
+                new Typeface(TextElement.GetFontFamily(control)),
+                new Typeface(TextElement.GetFontFamily(control), FontStyle.Normal, FontWeight.SemiBold));
         }
     }
 }

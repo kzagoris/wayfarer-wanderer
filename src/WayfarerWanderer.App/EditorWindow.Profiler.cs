@@ -33,6 +33,9 @@ public sealed partial class EditorWindow
         {
             Action = AppActions.ShowProfiler,
             ActionTitle = "Profiler Tool Window",
+            ExpandAll = () => Profiler.ExpandAll(),
+            CollapseAll = () => Profiler.CollapseAll(),
+            TreeShown = () => profilerMade is { HasTree: true },
         });
         Actions.Add(new EditorAction(AppActions.OpenProfileSnapshot, "Open Snapshot…", () => true,
             () => UnawaitedWork.Observe(OpenProfileSnapshotAsync()))

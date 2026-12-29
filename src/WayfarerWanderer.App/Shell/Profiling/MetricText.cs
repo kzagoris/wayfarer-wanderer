@@ -21,18 +21,28 @@ internal static class MetricText
 
     public static string Weight(ProfileMetricKind kind, long weight, long total)
     {
-        string amount = kind switch
-        {
-            ProfileMetricKind.AllocatedBytes => Sizes.Said(weight),
-            ProfileMetricKind.ContentionNs => Time(weight),
-            _ => weight == 1 ? "1 sample" : Numbers.Said(weight) + " samples",
-        };
-        if (total <= 0 || weight <= 0)
-        {
-            return amount;
-        }
-        double share = 100.0 * weight / total;
-        return amount + " (" + share.ToString("0.#", CultureInfo.InvariantCulture) + "%)";
+        string amount = Amount(kind, weight);
+        string share = Share(weight, total);
+        return share.Length == 0 ? amount : amount + " (" + share + ")";
+    }
+
+    public static string Amount(ProfileMetricKind kind, long weight) => kind switch
+    {
+        ProfileMetricKind.AllocatedBytes => Sizes.Said(weight),
+        ProfileMetricKind.ContentionNs => Time(weight),
+        _ => weight == 1 ? "1 sample" : Numbers.Said(weight) + " samples",
+    };
+
+    public static string Share(long weight, long total) =>
+        total <= 0 || weight <= 0 ? string.Empty : (100.0 * weight / total).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>Characters at the start of a method name belonging to its package and class (muted before the method's own name).</summary>
+    public static int OwnerEnd(string name)
+    {
+        int parens = name.IndexOf('(', StringComparison.Ordinal);
+        int end = parens >= 0 ? parens : name.Length;
+        int dot = name.LastIndexOf('.', end - 1);
+        return dot > 0 ? dot + 1 : 0;
     }
 
     public static string Time(long nanoseconds)
