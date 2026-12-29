@@ -73,7 +73,7 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The Welcome screen shows while no folder and no tab (file or release notes) is open.</summary>
-    private void ShowWelcomeWhenEmpty() => Welcome.IsVisible = Session is null && !Editor.IsVisible && WhatsNewShown is null && !reopening;
+    private void ShowWelcomeWhenEmpty() => Welcome.IsVisible = Session is null && !Editor.IsVisible && !splits.Active.ShowsTable && WhatsNewShown is null && !reopening;
 
     /// <summary>The recent folders as this window's lists last showed them.</summary>
     private IReadOnlyList<RecentRow> recentShown = [];

@@ -1,8 +1,8 @@
 // From Passenger 72f86ac4 src/Passenger.App/Editors/FindBar.axaml.cs, MIT (notices/Passenger/LICENSE).
-// Cut: a table's cells searched in its place, a diff's other side marked too, agents' refusal and the screen reader's
-// announcement, which Wayfarer has no copy of; its words are C# literals, not resources. Taken from v0.5.2 (914d39e52):
-// the terminal searched in place of an editor (Attach(TerminalView), SearchTerminal, StepTerminal); left at the stamp
-// otherwise.
+// Cut: a diff's other side marked too, agents' refusal and the screen reader's announcement, which Wayfarer has no copy of;
+// its words are C# literals, not resources. Taken from v0.5.2 (914d39e52): the terminal searched in place of an editor
+// (Attach(TerminalView), SearchTerminal, StepTerminal). Taken from 33a182be9: a table's cells searched in place of its text
+// (Attach with CellGrid, SearchCells, StepCells, ShowCells).
 using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
@@ -14,6 +14,7 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Terminal;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell.Tables;
 using WayfarerWanderer.App.Shell.ToolWindows;
 
 namespace WayfarerWanderer.App.Shell.Editors;
@@ -149,6 +150,10 @@ public partial class FindBar : UserControl
     /// <summary>Whether the search off the UI thread selects the match it lands on: one typed, which stopped on it.</summary>
     private bool jumpApart;
     private int current = -1;
+    private int textSearchGeneration;
+    private CellGrid? grid;
+    private TableSearch cells = TableSearch.None;
+    private CancellationTokenSource? searching;
 
     /// <summary>Why the file shown takes no replacement (it is read-only), or null.</summary>
     private string? unchangeable;
@@ -186,10 +191,10 @@ public partial class FindBar : UserControl
         ActionTips.Set(PreviousButton, AppActions.FindPrevious, "Previous occurrence");
         ActionTips.Set(NextButton, AppActions.FindNext, "Next occurrence");
         // On the way down, so an option's key never types into the field it is pressed in.
-        // Over a terminal In Selection has nothing to keep the search inside, so its key does nothing there.
+        // Over a terminal or table In Selection has nothing to keep the search inside, so its key does nothing there.
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (terminal is null)
+            if (grid is null && terminal is null)
             {
                 OptionToggles.Hear(e, (OptionToggles.MatchCase, MatchCase), (OptionToggles.Words, WholeWords), (OptionToggles.Regex, UseRegex),
                     (OptionToggles.InSelection, InSelection));
@@ -235,20 +240,24 @@ public partial class FindBar : UserControl
     /// <summary>Whether the bar searches a terminal, which has no word at a caret nor In Selection to find in.</summary>
     public bool SearchesTerminal => terminal is not null;
 
+    /// <summary>The table grid the bar searches in place of the editor's text, or null.</summary>
+    public CellGrid? Table => grid;
+
     /// <summary>Follows whichever document the editor shows; called as a file is shown and as its read-only state changes.
     /// A file shown read-only says why (<paramref name="readOnly"/>) on its replace row, greyed.</summary>
-    public void Attach(CodeEditor shown, string? readOnly = null)
+    public void Attach(CodeEditor shown, string? readOnly = null) => Attach(shown, null, readOnly);
+
+    /// <summary>Follows whichever document the editor shows, or the table over it when <paramref name="table"/> is set;
+    /// called when a tab is activated and when a table file switches between Table and Text.</summary>
+    public void Attach(CodeEditor shown, CellGrid? table, string? readOnly = null)
     {
         if (document != shown.Document)
         {
             Unscope();
         }
         editor = shown;
-        // In Selection keeps a search inside an editor's text alone: a terminal's output has none.
-        InSelection.IsVisible = true;
         unchangeable = readOnly;
-        ReplaceWith.IsEnabled = ReplaceButton.IsEnabled = ReplaceAllButton.IsEnabled = Replaces;
-        ToolTip.SetTip(ReplaceRow, unchangeable);
+        Follow(table);
         if (document is not null)
         {
             document.Changed -= OnDocumentChanged;
@@ -258,6 +267,45 @@ public partial class FindBar : UserControl
         if (IsVisible)
         {
             Search(jump: false);
+        }
+    }
+
+    private void Follow(CellGrid? table)
+    {
+        textSearchGeneration++;
+        if (grid is not null)
+        {
+            grid.TableChanged -= OnTableChanged;
+            grid.SetMatches([], -1);
+        }
+        CancelTableSearch();
+        grid = table;
+        cells = TableSearch.None;
+        current = -1;
+        if (grid is not null)
+        {
+            editor?.SetHighlights([], -1);
+            grid.TableChanged += OnTableChanged;
+        }
+        ReplaceWith.IsEnabled = ReplaceButton.IsEnabled = ReplaceAllButton.IsEnabled = Replaces;
+        // In Selection keeps a search inside an editor's text alone: a table's cells and a terminal's output have none.
+        InSelection.IsVisible = grid is null && terminal is null;
+        ToolTip.SetTip(ReplaceRow, unchangeable ?? (grid is null ? null : "Show Text to replace"));
+    }
+
+    private void CancelTableSearch()
+    {
+        if (searching is { } currentSearch)
+        {
+            searching = null;
+            try
+            {
+                currentSearch.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            currentSearch.Dispose();
         }
     }
 
@@ -302,6 +350,7 @@ public partial class FindBar : UserControl
     {
         IsVisible = false;
         Unscope();
+        Follow(null);
         if (document is not null)
         {
             document.Changed -= OnDocumentChanged;
@@ -370,7 +419,8 @@ public partial class FindBar : UserControl
         }
         IsVisible = true;
         ReplaceRow.IsVisible = replace && terminal is null;
-        TextRange? at = seeded && editor is not null ? Seeding(editor) : null;
+        // A table's chosen cell seeds nothing: the query typed last is looked for again.
+        TextRange? at = grid is null && seeded && editor is not null ? Seeding(editor) : null;
         if (at is { } word && editor!.Selections.Primary.IsEmpty)
         {
             // The copy the caret is on chosen, wherever in the word it stands, so the search lands on it first.
@@ -419,10 +469,27 @@ public partial class FindBar : UserControl
 
     public void Close()
     {
+        textSearchGeneration++;
         IsVisible = false;
         Unscope();
         Untell();
         terminalMoved?.Stop();
+        CancelTableSearch();
+        if (grid is not null)
+        {
+            cells = TableSearch.None;
+            current = -1;
+            grid.SetMatches([], -1);
+            if (grid.IsVisible)
+            {
+                grid.Focus();
+            }
+            else
+            {
+                (grid.Parent as Control)?.Focus();
+            }
+            return;
+        }
         if (terminal is not null)
         {
             terminal.ShowMatches([], -1, reveal: false);
@@ -500,6 +567,11 @@ public partial class FindBar : UserControl
 
     private void Search(bool jump)
     {
+        if (grid is not null && IsVisible)
+        {
+            IdeErrors.Observe(SearchCellsAsync(grid, jump));
+            return;
+        }
         if (terminal is not null && IsVisible)
         {
             SearchTerminal(terminal, jump);
@@ -516,6 +588,58 @@ public partial class FindBar : UserControl
         {
             jumpApart |= jump;
             SearchApart();
+        }
+    }
+
+    /// <summary>Searches the table's cells off the UI thread, a newer search or table ending this one's; the match at or
+    /// after the chosen cell is the current one.</summary>
+    private async Task SearchCellsAsync(CellGrid shown, bool jump)
+    {
+        CancelTableSearch();
+        cells = TableSearch.None;
+        current = -1;
+        shown.SetMatches([], -1);
+        CancellationTokenSource cancel = searching = new CancellationTokenSource();
+        CancellationToken token = cancel.Token;
+        SearchQuery query = CurrentQuery;
+        TableSearch found = shown.Table is { } table && !query.IsEmpty
+            ? await BackgroundWork.Run(() => TableSearch.Find(table, query, token))
+            : TableSearch.None;
+        if (token.IsCancellationRequested || shown != grid || !IsVisible)
+        {
+            return;
+        }
+        cells = found;
+        current = cells.NextFrom(shown.Caret, including: true);
+        if (jump && current >= 0)
+        {
+            shown.Choose(cells.Matches[current], cells.Matches[current]);
+        }
+        ShowCells();
+    }
+
+    private void StepCells(CellGrid shown, bool forward)
+    {
+        if (cells.Matches.Count == 0)
+        {
+            return;
+        }
+        current = forward ? cells.NextFrom(shown.Caret, including: false) : cells.PreviousFrom(shown.Caret);
+        shown.Choose(cells.Matches[current], cells.Matches[current]);
+        ShowCells();
+    }
+
+    private void ShowCells()
+    {
+        grid?.SetMatches(cells.Matches, current);
+        Count.Text = Counted(cells.Problem, cells.Matches.Count, cells.Truncated);
+    }
+
+    private void OnTableChanged(object? sender, EventArgs e)
+    {
+        if (IsVisible)
+        {
+            Search(jump: false);
         }
     }
 
@@ -676,6 +800,11 @@ public partial class FindBar : UserControl
     private void Step(bool forward)
     {
         Untell();
+        if (grid is not null)
+        {
+            StepCells(grid, forward);
+            return;
+        }
         if (terminal is not null)
         {
             StepTerminal(terminal, forward);
@@ -708,8 +837,8 @@ public partial class FindBar : UserControl
         Show();
     }
 
-    /// <summary>Whether the text shown takes a replacement: neither a terminal's nor a read-only file's.</summary>
-    private bool Replaces => terminal is null && unchangeable is null;
+    /// <summary>Whether the text shown takes a replacement: neither a table's cells, a terminal's nor a read-only file's.</summary>
+    private bool Replaces => grid is null && terminal is null && unchangeable is null;
 
     private void ReplaceCurrent()
     {
@@ -851,7 +980,7 @@ public partial class FindBar : UserControl
     /// should cost what it changed.</summary>
     private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
     {
-        if (!IsVisible || editor is null)
+        if (!IsVisible || editor is null || grid is not null)
         {
             return;
         }
@@ -878,12 +1007,13 @@ public partial class FindBar : UserControl
     /// a search lands only for the text and query still shown, and not when one on the UI thread found them all first.</summary>
     private async Task FindAgainAsync()
     {
+        int generation = ++textSearchGeneration;
         try
         {
             do
             {
                 findAgain = false;
-                if (editor is not { } shown || !IsVisible)
+                if (editor is not { } shown || grid is not null || !IsVisible)
                 {
                     return;
                 }
@@ -891,20 +1021,21 @@ public partial class FindBar : UserControl
                 SearchQuery query = CurrentQuery;
                 int near = Near(shown);
                 SearchResult found = await BackgroundWork.Run(() => Find(text, query, TextSearch.Apart, near, forward: true));
-                if (!findAgain && editor == shown && IsVisible && ReferenceEquals(shown.Document.Snapshot, text)
+                if (!findAgain && grid is null && generation == textSearchGeneration && editor == shown && IsVisible
+                    && ReferenceEquals(shown.Document.Snapshot, text)
                     && !(ReferenceEquals(searched, text) && !result.Stopped) && query == CurrentQuery)
                 {
                     Found(found, text, jump: jumpApart);
                     jumpApart = false;
                 }
             }
-            while (findAgain);
+            while (findAgain && grid is null && generation == textSearchGeneration);
         }
         finally
         {
             finding = false;
             jumpApart = false;
-            if (result.Stopped && IsVisible)
+            if (result.Stopped && grid is null && generation == textSearchGeneration && IsVisible)
             {
                 // No longer searching: a regex that stopped off the UI thread too says so.
                 ShowCount();

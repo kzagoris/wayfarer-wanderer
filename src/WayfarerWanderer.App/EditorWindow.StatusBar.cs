@@ -219,7 +219,7 @@ public sealed partial class EditorWindow
     /// does, the path followed.</summary>
     private void FileShown()
     {
-        OpenDocument? document = Editor.IsVisible ? ShownFile : null;
+        OpenDocument? document = Editor.IsVisible || splits.Active.ShowsTable ? ShownFile : null;
         lineSeparatorButton.IsVisible = encodingButton.IsVisible = indentButton.IsVisible = document is not null;
         lineEndingText.Text = document?.Separator.ToString() ?? string.Empty;
         encodingText.Text = document?.EncodingName ?? string.Empty;

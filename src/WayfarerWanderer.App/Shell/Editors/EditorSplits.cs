@@ -10,6 +10,7 @@ using Passenger.Editor;
 using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.Previews;
+using WayfarerWanderer.App.Shell.Tables;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.App.Testing;
@@ -124,6 +125,31 @@ public sealed class EditorGroup
     /// <summary>The database tab whose view that is, or null.</summary>
     public OpenDocument? DatabaseShown { get; set; }
 
+    /// <summary>The CSV/TSV table viewer made for this group, or null until a table file is opened here.</summary>
+    public TableViewer? Tables { get; private set; }
+
+    /// <summary>Whether this group currently shows a CSV/TSV table over its editor.</summary>
+    public bool ShowsTable => Tables is { ShowsTable: true };
+
+    /// <summary>The active CSV/TSV grid while the table view is shown, null in Text view or for other files.</summary>
+    public CellGrid? Table => Tables is { ShowsTable: true } ? Tables.View : null;
+
+    /// <summary>Returns this group's <see cref="TableViewer"/>, creating and placing its bar and grid on first use.</summary>
+    public TableViewer EnsureTables()
+    {
+        if (Tables is not null)
+        {
+            return Tables;
+        }
+        TableViewer viewer = new();
+        int bodyAt = Dock.Children.IndexOf(Body);
+        Dock.Children.Insert(bodyAt >= 0 ? bodyAt : Dock.Children.Count, viewer.Header);
+        Grid.SetColumn(viewer.Body, 2);
+        Layout.Area.Children.Add(viewer.Body);
+        Tables = viewer;
+        return viewer;
+    }
+
     private readonly Grid overConsole = new() { RowDefinitions = new RowDefinitions("*,0,0") };
     private readonly HairlineDivider consoleDivider = new(GridResizeDirection.Rows) { IsVisible = false };
     private readonly ContentControl consolePlace = new() { IsVisible = false };
@@ -201,6 +227,7 @@ public sealed class EditorGroup
         DatabasePlace.IsVisible = false;
         DatabasePlace.Content = null;
         DatabaseShown = null;
+        Tables?.Hide();
         ShowConsole(null);
         consolePlace.Content = null;
         Blame.Show(null);

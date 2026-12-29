@@ -18,17 +18,29 @@ public static class TableSort
     /// <summary>The table as a grid's header asks it sorted (<see cref="CellGrid.SortRequested"/>), a table file's and a
     /// console's result set's alike: by a column and which way, else in its own order, for none or a column past its last.</summary>
     public static Table AsAsked(Table table, (int Column, bool Descending)? wanted) =>
-        wanted is { } by && by.Column < table.Unsorted.ColumnCount ? By(table, by.Column, by.Descending) : table.Unsorted;
+        AsAsked(table, wanted, CancellationToken.None);
+
+    /// <summary>Cancellable overload of <see cref="AsAsked(Table, ValueTuple{int, bool}?)"/>.</summary>
+    public static Table AsAsked(Table table, (int Column, bool Descending)? wanted, CancellationToken cancel) =>
+        wanted is { } by && by.Column < table.Unsorted.ColumnCount ? By(table, by.Column, by.Descending, cancel) : table.Unsorted;
 
     /// <summary>The table sorted by a column, each row still numbered as the file has it.</summary>
-    public static SortedTable By(Table table, int column, bool descending)
+    public static SortedTable By(Table table, int column, bool descending) =>
+        By(table, column, descending, CancellationToken.None);
+
+    /// <summary>Cancellable overload of <see cref="By(Table, int, bool)"/>.</summary>
+    public static SortedTable By(Table table, int column, bool descending, CancellationToken cancel)
     {
         Table source = table.Unsorted;
-        return new SortedTable(source, column, descending, Order(source, column, descending));
+        return new SortedTable(source, column, descending, Order(source, column, descending, cancel));
     }
 
     /// <summary>The rows' places in the file, in the order the column sorts them.</summary>
-    public static int[] Order(Table table, int column, bool descending)
+    public static int[] Order(Table table, int column, bool descending) =>
+        Order(table, column, descending, CancellationToken.None);
+
+    /// <summary>Cancellable overload of <see cref="Order(Table, int, bool)"/>.</summary>
+    public static int[] Order(Table table, int column, bool descending, CancellationToken cancel)
     {
         int count = table.RowCount;
         CellValue[] values = new CellValue[count];
@@ -36,6 +48,10 @@ public static class TableSort
         bool dates = true;
         for (int row = 0; row < count; row++)
         {
+            if ((row & 255) == 0)
+            {
+                cancel.ThrowIfCancellationRequested();
+            }
             CellValue value = table.ValueOf(row, column);
             values[row] = value;
             numbers &= value.Kind is CellKind.Empty or CellKind.Number;
@@ -48,6 +64,10 @@ public static class TableSort
             Func<int, int, string> cells = table.Cells();
             for (int row = 0; row < count; row++)
             {
+                if ((row & 255) == 0)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                }
                 texts[row] = values[row].Kind == CellKind.Empty ? null : cells(row, column);
             }
         }
@@ -58,15 +78,27 @@ public static class TableSort
             order[row] = row;
         }
         int sign = descending ? -1 : 1;
-        Array.Sort(order, (a, b) =>
+        int comparisons = 0;
+        try
         {
-            bool aEmpty = values[a].Kind == CellKind.Empty;
-            bool bEmpty = values[b].Kind == CellKind.Empty;
-            int compared = aEmpty || bEmpty ? aEmpty.CompareTo(bEmpty)
-                : sign * (texts is null ? values[a].Value.CompareTo(values[b].Value)
-                    : words.Compare(texts[a], texts[b]));
-            return compared != 0 ? compared : a.CompareTo(b);
-        });
+            Array.Sort(order, (a, b) =>
+            {
+                if ((++comparisons & 4095) == 0)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                }
+                bool aEmpty = values[a].Kind == CellKind.Empty;
+                bool bEmpty = values[b].Kind == CellKind.Empty;
+                int compared = aEmpty || bEmpty ? aEmpty.CompareTo(bEmpty)
+                    : sign * (texts is null ? values[a].Value.CompareTo(values[b].Value)
+                        : words.Compare(texts[a], texts[b]));
+                return compared != 0 ? compared : a.CompareTo(b);
+            });
+        }
+        catch (InvalidOperationException) when (cancel.IsCancellationRequested)
+        {
+            cancel.ThrowIfCancellationRequested();
+        }
         return order;
     }
 }

@@ -124,6 +124,7 @@ public sealed partial class EditorWindow
         AddFormDesigner();
         AddComposePreview();
         AddFilePreviews();
+        AddTables();
         splits.ForEachGroup(group =>
         {
             DesignerTools tools = group.Tools;

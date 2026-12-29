@@ -167,7 +167,7 @@ public sealed partial class OpenDocument
         FileText? read;
         try
         {
-            read = FileText.Load(Path);
+            read = FileText.Load(Path, Encoding);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

@@ -208,6 +208,7 @@ public sealed partial class EditorWindow
         TextPosition caret = document.Text.Snapshot.GetPosition(Math.Min(selections.Primary.Caret, document.Text.Snapshot.Length));
         bool wasShown = worked && SourcePath is not null && PathNames.Same(SourcePath, document.Path);
         bool shownInBack = !worked && tabs.Active == document;
+        ForgetTable(group, document);
         OpenDocument? next = tabs.Remove(document);
         // A diff editing it keeps it open, and closes it as the diff closes; so does a leave under way.
         if (!elsewhere && !heldFiles.ContainsKey(document) && !KeepForLeave(document))
@@ -354,6 +355,7 @@ public sealed partial class EditorWindow
         EditorGroup group = splits.Active;
         HideReleaseNotes(group);
         HideDatabase(group);
+        HideTable(group);
         group.ShowConsole(null);
         Editor.Document = new TextDocument();
         Editor.Highlighter = null;

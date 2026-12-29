@@ -262,7 +262,7 @@ public sealed partial class EditorWindow
             }
         })
         {
-            WhyNot = c => InExplorer(c) ? RowOf(c) is { } row ? whyNot(row) : NoRow : WhyNotEditText(c),
+            WhyNot = c => InExplorer(c) ? RowOf(c) is { } row ? whyNot(row) : NoRow : WhyNotEditText(c, id),
             InEditor = true,
         });
 
@@ -1562,6 +1562,7 @@ public sealed partial class EditorWindow
             documents.Remove(open);
             Vcs.Moved(open, now);
             FollowLanguage(now, documents[now].Document);
+            FollowTableMoved(documents[now]);
             if (SourcePath == open)
             {
                 SourcePath = now;

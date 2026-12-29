@@ -425,13 +425,21 @@ public sealed partial class CellGrid : Control, IOwnKeys
         ReaderFollows();
     }
 
+    /// <summary>Maximum serialized clipboard output characters so Select All -> Copy on wide/large tables cannot exhaust memory.</summary>
+    public const int MaxCopyChars = 16 * 1024 * 1024;
+
+    private const string CopyTooLargeMessage = "Selection is too large to copy to the clipboard";
+
     /// <summary>The chosen cells as Excel copies them: a line per row, tabs between cells, a cell with a tab, a line break
     /// or a quote in quotes.</summary>
-    public string ChosenText()
+    public string ChosenText() => TryChosenText(out string text) ? text : string.Empty;
+
+    private bool TryChosenText(out string result, int maxChars = MaxCopyChars)
     {
         if (table is null || table.RowCount == 0 || table.ColumnCount == 0)
         {
-            return string.Empty;
+            result = string.Empty;
+            return true;
         }
         (int top, int left, int bottom, int right) = Chosen;
         StringBuilder text = new();
@@ -453,10 +461,21 @@ public sealed partial class CellGrid : Control, IOwnKeys
                 {
                     text.Append(cell);
                 }
+                if (text.Length > maxChars)
+                {
+                    result = string.Empty;
+                    return false;
+                }
             }
             text.Append(Environment.NewLine);
+            if (text.Length > maxChars)
+            {
+                result = string.Empty;
+                return false;
+            }
         }
-        return text.ToString();
+        result = text.ToString();
+        return true;
     }
 
     /// <summary>The formats Copy As writes the chosen cells in, each one of the window's actions, as its menu lists them.</summary>
@@ -470,16 +489,24 @@ public sealed partial class CellGrid : Control, IOwnKeys
 
     /// <summary>The chosen cells' rows (the one standing empty for a new row left out) as Copy As writes them: CSV with their
     /// columns' names first, tab-separated as Copy writes them, JSON objects, or SQL inserts into the table they came from;
-    /// null where <see cref="WhyNotCopy"/> says why not.</summary>
-    public string? CopiedAs(string action)
+    /// null where <see cref="WhyNotCopy"/> says why not or the output exceeds <see cref="MaxCopyChars"/>.</summary>
+    public string? CopiedAs(string action) => CopiedAs(action, MaxCopyChars, out _);
+
+    internal string? CopiedAs(string action, int maxChars, out bool tooLarge)
     {
+        tooLarge = false;
         if (WhyNotCopy(action) is not null || table is not { } shown)
         {
             return null;
         }
         if (action == AppActions.CopyAsTsv)
         {
-            return ChosenText();
+            if (!TryChosenText(out string tsv, maxChars))
+            {
+                tooLarge = true;
+                return null;
+            }
+            return tsv;
         }
         (int top, int left, int bottom, int right) = Chosen;
         string line = Environment.NewLine;
@@ -492,7 +519,23 @@ public sealed partial class CellGrid : Control, IOwnKeys
             AppActions.CopyAsJson => into => new JsonRows(into, line),
             _ => into => shown.Inserts(into, line)!,
         };
-        return ContainerSecrets.InSaid(RowWriter.Written(made, columns, rows));
+        using BoundedStringWriter writer = new(maxChars);
+        try
+        {
+            RowWriter format = made(writer);
+            format.Begin(columns);
+            foreach (IReadOnlyList<object?> row in rows)
+            {
+                format.Row(row);
+            }
+            format.End();
+        }
+        catch (CopyLimitException)
+        {
+            tooLarge = true;
+            return null;
+        }
+        return ContainerSecrets.InSaid(writer.ToString());
     }
 
     /// <summary>An editing action sent to the focused table: true when it acts.</summary>
@@ -501,12 +544,23 @@ public sealed partial class CellGrid : Control, IOwnKeys
         switch (action)
         {
             case EditorActions.Copy:
-                IdeErrors.Observe(Copy());
+                if (TryChosenText(out string chosen))
+                {
+                    IdeErrors.Observe(Copy(chosen));
+                }
+                else
+                {
+                    WriteRefused?.Invoke(this, CopyTooLargeMessage);
+                }
                 return true;
             case AppActions.CopyAsCsv or AppActions.CopyAsTsv or AppActions.CopyAsJson or AppActions.CopyAsInserts:
-                if (CopiedAs(action) is { } copied)
+                if (CopiedAs(action, MaxCopyChars, out bool tooLarge) is { } copied)
                 {
                     IdeErrors.Observe(Copy(copied));
+                }
+                else if (tooLarge)
+                {
+                    WriteRefused?.Invoke(this, CopyTooLargeMessage);
                 }
                 return true;
             case EditorActions.SelectAll when table is not null:
@@ -525,6 +579,34 @@ public sealed partial class CellGrid : Control, IOwnKeys
                 return true;
         }
         return false;
+    }
+
+    private sealed class CopyLimitException : Exception;
+
+    private sealed class BoundedStringWriter(int maxChars) : StringWriter(CultureInfo.InvariantCulture)
+    {
+        private int written;
+
+        public override void Write(char value)
+        {
+            if (++written > maxChars) throw new CopyLimitException();
+            base.Write(value);
+        }
+
+        public override void Write(string? value)
+        {
+            if (value is null) return;
+            written += value.Length;
+            if (written > maxChars) throw new CopyLimitException();
+            base.Write(value);
+        }
+
+        public override void Write(char[] buffer, int index, int count)
+        {
+            written += count;
+            if (written > maxChars) throw new CopyLimitException();
+            base.Write(buffer, index, count);
+        }
     }
 
     private async Task Copy(string? text = null)
