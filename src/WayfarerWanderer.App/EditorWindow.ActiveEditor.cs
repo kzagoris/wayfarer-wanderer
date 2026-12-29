@@ -26,6 +26,7 @@ public sealed partial class EditorWindow
     private void AddActiveEditor()
     {
         FollowEditorLook(SettingsKept.Effective);
+        Activated += (_, _) => SystemWheel.LookAgain();
         SettingsKept.PreviewChanged += EditorLookChanged;
         Themes.FontsChanged += EditorLookChanged;
         Closed += (_, _) =>

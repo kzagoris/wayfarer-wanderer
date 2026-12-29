@@ -245,6 +245,10 @@ public sealed class SettingsStore : IDisposable
         {
             Previews.MarkdownSizes.UseSize(read, after.MarkdownSize());
         }
+        if (before is null || before.WheelLines != after.WheelLines)
+        {
+            SystemWheel.Choose(after.WheelLines);
+        }
         if (Avalonia.Application.Current is { } careted && (before is null || before.CaretWidth != after.CaretWidth))
         {
             Passenger.Editor.Carets.UseWidth(careted, after.CaretWidth);
