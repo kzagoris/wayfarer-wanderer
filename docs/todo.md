@@ -819,7 +819,8 @@ Left to do, roughly in order of use:
   see-through windows keeps the shadow's frame.
 - **Restore Defaults** clears the person's shortcuts over every keymap, and takes out their own live templates; Cancel brings
   both back. The folders agents join unasked are kept, each with its own Remove.
-- **Orca has not been heard over Wayfarer.** Tests cover what is told on the bus. What Avalonia keeps to itself is mended
+- **Orca itself has not been heard over Wayfarer.** Tests cover what is told, and a listener on a real accessibility bus read the
+  editor's lines and heard the caret and a letter typed. What Avalonia keeps to itself is mended
   through its internal members, so a move of Avalonia's version needs `AccessibilityBusTests` and a new look. Where in a text
   box a letter stands is not known: the whole box is told.
 
