@@ -328,17 +328,13 @@ The language servers of a folder with nothing linked keep three such faults: the
 (`JvmLanguageClient.StartAsync`); two windows of one project share the folder of its other languages' classes, with links or without, where the newer compile deletes the other window's (`LanguageClassBridge`); and a
 cancelled model leaves its `.tmp` file for the next to write over. **To do:** the trust looked at just before the start, and a lease on the folder as the classes of links have it (`BuildClasses.Open`).
 
-## Kept run configurations: a damaged file is written over (2026-12-24)
+## Files kept through `KeptFiles`: limits (2026-12-30)
 
-`GradleRunConfigurations` takes a `gradle-runs.json` that does not read for an empty one, so the next change writes over it, and reads one of any length. `LaunchConfigurationStore` reads launch files of any length and
-number, one that does not read keeps every other from being listed, two saves of one file share its `.new`, and the later of two windows writes over what the other saved. All were so before builds could be
-linked, and a folder without links keeps what it did; the runs of linked builds (`linked-gradle-runs.json`) are bounded and never written over where they do not read, and with links neither is the first file: a notice opens it, reads it again or sets it aside. The second file has no such notice.
-**To do:** the same for both.
+`jdks.json`, `project-jdks.json`, `.wayfarer/project.json` and the launch files are never written over where they do not read: the next change sets one aside as `.bad` and a notice says so. What is left:
 
-## JDK tables and `project.json`: a file that does not read is written over (2026-12-26)
-
-`jdks.json`, `project-jdks.json` and `.wayfarer/project.json` count as empty where they do not read. The next change (a JDK added or chosen, Maven profiles set) then writes over the file without a word, and what
-it held is lost. `project.json` of a newer `schema` is read as schema 2 and written back as that; the `schema` of the other two is not looked at. Found by reading, not by a test; releases up to 0.6.3 do the same. **To do:** set such a file aside and say so, as `StateDocument` does.
+- Where two windows change the same property of one launch configuration, the later save wins; two saves of `project.json` or a table are merged by what each changed.
+- A launch file has no `schema`, so what a newer Wayfarer puts there is kept word for word but not recognised as newer.
+- Deleting a launch configuration deletes its file as it is then, also where another window saved it meanwhile.
 
 ## A module kept from the last import may be missing after a restart (2026-12-26)
 
@@ -904,26 +900,21 @@ most; Stop All ends them all. The workspace's one operation is still the ordinar
 
 ## Saving and closing: unsaved changes still discarded or overwritten without asking (2026-12-12)
 
-- **A merge's unsaved result goes with its window** (`Shell/Vcs/MergeWindow.cs`): the merge window asks only when it is
-  closed itself. Wayfarer quitting or restarting to update over it drops what was merged so far, as the question before
-  closing covers open files alone; the conflict stays in Git, to be merged again.
+- **A merge kept after a crash is offered as text** (`EditorWindow.OpenMerges.cs`, 2026-12-30): its result is put back over the conflicted file in the editor, and which changes were taken is not kept, so
+  the merge window begins anew. Changes that leave the result's text as it was (one ignored) are not kept.
 - **Text typed and never saved is offered at the next start** (`EditorWindow.UnsavedText.cs`, `Shell/Editors/UnsavedTexts.cs`,
   2026-12-29): after a crash, a kill, a power cut or the system's shutdown, which asks nothing, saves what autosave may
-  write and keeps the rest. Not kept: files open with no folder open, a text over 20 MB, a merge window's result (above),
+  write and keeps the rest. Not kept: files open with no folder open, a text over 20 MB,
   and what was typed in the last 0.4 s (up to 5 s in a text over 256K characters; five times that while typing never
   pauses). For a file that is gone only Compare and Copy Text are offered, as making it again was judged the person's to
   do. Upstream keeps these texts among a file's Local History versions, where they stay after Hide; here Hide deletes them.
 - **Closing a modified tab saves it without asking** (`EditorWindow.Tabs.cs:186`, `CloseTab`): it does not discard
   the changes — it saves through the normal save path and keeps the tab open if that fails — but offers no
   Save / Don't Save / Cancel choice.
-- **Explicit Save overwrites a file changed on disk meanwhile** (`EditorWindow.Debug.cs:98`, `WriteDocument`):
-  no changed-on-disk check stands between Save and the replace.
-- **Save All overwrites files changed on disk meanwhile** (`EditorWindow.Vcs.cs:406`, `SaveAllModified`): the
-  same, for every modified file it saves. Only the Save All answered before files are left checks (`SaveAllToLeave`).
-- **On Windows, a save held up by another program does not look at the file again before it replaces it.** Save All before
-  files are left checks each file right before its write, but where the replacement is put off (`FileText.SaveOver`, then
-  `FileText.Landed`), a change that program makes meanwhile is overwritten as the save lands. The check would belong in the
-  vendored copy's `FileText`, in the replacement every ordinary save shares, so it was left out.
+- **A file changed on disk is said, not asked about, where a tab or a folder closes** (2026-12-30): closing its tab saves nothing over the change and keeps the tab, and Save All before files are left stops the
+  leave. Save and Save All ask. The look and the write are two steps, so a change landing between them, in well under a millisecond, is still written over.
+- **On Windows, a held-up save compares before each try** (`FileText.LandAsync`, 2026-12-30), but where the other program lets nothing read the file as the save begins there is nothing to compare with, and the save
+  lands as before.
 - **On Windows, a save another program briefly holds up is followed to its end only for Save, Save All and
   autosave** (`EditorWindow.Debug.cs`, `WriteDocument`), and waited for only before another folder opens in the
   window, the project closes or the window does. An agent's save and edits, a command's undo and redo, and
@@ -1000,8 +991,6 @@ One model of the build serves the editor, both language servers, launches and an
   Accepted because a published release cannot be mended. Who goes back should look at **Settings › Trusted Folders** there.
 - **Going back to 0.6.3 drops what it does not know.** It ignores `sourceSet` of a launch configuration, so a class of another source set is run as the module's, and refuses one of a linked build. Saving a configuration there drops `sourceSet`
   and `owner`; saving or choosing a Gradle run drops `owner` from all of them. It does not show linked builds and leaves their files alone. It imports the project once, as it does not take the newer kept model. This was read in its code, not run.
-- **Damaged JDK tables, `project.json` and run configurations are written over.** Two entries above say when: [JDK tables](#jdk-tables-and-projectjson-a-file-that-does-not-read-is-written-over-2026-12-26) and
-  [run configurations](#kept-run-configurations-a-damaged-file-is-written-over-2026-12-24). Accepted because 0.6.3 does the same.
 - **Tests that fail beside others and pass alone.** Run one alone before its failure counts: `RelatedSymbolsTests.JdtLsAndKotlinLspGoAcrossJavaAndKotlinOnTheMavenFixture` (the Kotlin server answers too late),
   `NewProjectTests.AllGeneratedStartersBuildRunTestsAndLaunchWithoutEditingBuildFiles` (a generated service is not ready in time, once at `1b9ae8d1` too) and `JavaModelTests.ChangesOutsideTheEditorReachTheServer` (once in ten
   runs: Windows still held a library of the Java server 15 s after the server had ended; the next Wayfarer removes that folder), `KotlinModelLifecycleTests.WhereNothingIsWrittenTheServerKeepsWhatItHas` (9,000 libraries, 4 s alone,
