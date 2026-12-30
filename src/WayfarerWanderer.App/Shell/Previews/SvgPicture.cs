@@ -14,6 +14,7 @@ using SkiaSharp;
 using Svg;
 using Svg.Model;
 using Svg.Skia;
+using Svg.Skia.TypefaceProviders;
 
 namespace WayfarerWanderer.App.Shell.Previews;
 
@@ -66,8 +67,10 @@ public sealed class SvgPicture : IImage
 
     /// <summary>An SVG's text drawn off the window's thread, the pictures it names read from <paramref name="root"/>, the open
     /// folder, or why it cannot be: XML that does not read, another root than <c>&lt;svg&gt;</c>, more than is drawn, or
-    /// nothing of a size to draw. One that takes longer than <see cref="Limit"/> is given up, its thread ending by itself.</summary>
-    public static async Task<(SvgPicture? Picture, string? Why)> ReadAsync(string text, string? file, string? root, CancellationToken cancel = default)
+    /// nothing of a size to draw. One that takes longer than <see cref="Limit"/> is given up, its thread ending by itself. Its
+    /// families are asked of <paramref name="faces"/> before the platform.</summary>
+    public static async Task<(SvgPicture? Picture, string? Why)> ReadAsync(string text, string? file, string? root, CancellationToken cancel = default,
+        ITypefaceProvider? faces = null)
     {
         if (text.Length > SvgGuard.MostText)
         {
@@ -81,7 +84,7 @@ public sealed class SvgPicture : IImage
                 return ((SvgPicture?)null, (string?)"The SVG is not drawn while others are still being given up");
             }
             CancellationTokenSource ended = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            Task<(SvgPicture?, string?)> reading = BackgroundWork.Unheld(() => DeepText.Read(text.Length, () => Read(text, file, root, ended.Token)));
+            Task<(SvgPicture?, string?)> reading = BackgroundWork.Unheld(() => DeepText.Read(text.Length, () => Read(text, file, root, faces, ended.Token)));
             UnawaitedWork.Dismiss(reading.ContinueWith(done =>
             {
                 // Seen, whatever it threw once nobody waits for it.
@@ -113,7 +116,19 @@ public sealed class SvgPicture : IImage
         }
     }
 
-    private static (SvgPicture? Picture, string? Why) Read(string text, string? file, string? root, CancellationToken cancel)
+    /// <summary>The renderer's settings with families asked of <paramref name="faces"/> before the platform.</summary>
+    internal static SKSvgSettings SettingsWith(ITypefaceProvider? faces) => With(new SKSvgSettings(), faces);
+
+    private static SKSvgSettings With(SKSvgSettings settings, ITypefaceProvider? faces)
+    {
+        if (faces is not null)
+        {
+            settings.TypefaceProviders?.Insert(0, faces);
+        }
+        return settings;
+    }
+
+    private static (SvgPicture? Picture, string? Why) Read(string text, string? file, string? root, ITypefaceProvider? faces, CancellationToken cancel)
     {
         SvgGuard guard = new(file, root, cancel);
         (XDocument? document, string? why) = guard.Read(text);
@@ -122,6 +137,7 @@ public sealed class SvgPicture : IImage
             return (null, why);
         }
         SKSvg svg = new();
+        With(svg.Settings, faces);
         bool drawn = false;
         try
         {

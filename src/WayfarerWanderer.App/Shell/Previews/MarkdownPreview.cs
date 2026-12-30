@@ -24,6 +24,15 @@ public abstract class PagePreview : FilePreview
     private List<(Markdown.Placed Placed, Control Control)> drawnPlaced = [];
     private bool jumping;
 
+    /// <summary>How many diagrams' drawings are kept, for the looks and texts the page comes back to.</summary>
+    private const int MostDiagramsKept = 64;
+
+    /// <summary>Each Mermaid diagram's render by its source and look, kept while the preview follows its file.</summary>
+    private readonly Dictionary<(string Source, MermaidTheme Theme), Task<MermaidRender>> diagrams = [];
+
+    /// <summary>Ends the drawings of diagrams under way as the page goes; null while none was asked for.</summary>
+    private CancellationTokenSource? drawing;
+
     /// <summary>The source line the page was last scrolled to follow (the editor's top line), kept across redraws.</summary>
     private int? followedLine;
 
@@ -38,7 +47,7 @@ public abstract class PagePreview : FilePreview
 
     protected PagePreview()
     {
-        links = new MarkdownPage(link => Open(link, ScrollToHeading)) { LocalLinks = true, ImageFile = ImageFile, Load = LoadPicture };
+        links = new MarkdownPage(link => Open(link, ScrollToHeading)) { LocalLinks = true, ImageFile = ImageFile, Load = LoadPicture, RenderDiagram = RenderDiagramAsync };
         Page = new StackPanel { Classes = { StyleClasses.MdPage } };
         scroll = new ScrollViewer
         {
@@ -65,6 +74,36 @@ public abstract class PagePreview : FilePreview
     public string Text => string.Join('\n', Page.GetLogicalDescendants()
         .Select(b => b switch { MarkdownText words => words.Shown, LongMarkdownText words => words.Shown, _ => null })
         .OfType<string>());
+
+    /// <summary>How many Mermaid diagrams were asked to be drawn, for a test of what editing other text costs.</summary>
+    internal int DiagramsRendered { get; private set; }
+
+    private Task<MermaidRender> RenderDiagramAsync(string source, MermaidTheme theme)
+    {
+        (string Source, MermaidTheme Theme) key = (source, theme);
+        if (diagrams.TryGetValue(key, out Task<MermaidRender>? rendering) && !rendering.IsCanceled && !rendering.IsFaulted)
+        {
+            return rendering;
+        }
+        if (diagrams.Count >= MostDiagramsKept)
+        {
+            diagrams.Clear();
+        }
+        DiagramsRendered++;
+        return diagrams[key] = MermaidDrawings.RenderAsync(source, theme, (drawing ??= new CancellationTokenSource()).Token);
+    }
+
+    private void EndDrawings()
+    {
+        drawing?.Cancel();
+        drawing = null;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        EndDrawings();
+    }
 
     /// <summary>The pictures the page draws.</summary>
     public IEnumerable<MarkdownPicture> Pictures => Page.GetLogicalDescendants().OfType<MarkdownPicture>();
@@ -314,6 +353,8 @@ public abstract class PagePreview : FilePreview
 
     protected override void Clear()
     {
+        EndDrawings();
+        diagrams.Clear();
         drawnPlaced.Clear();
         Page.Children.Clear();
     }

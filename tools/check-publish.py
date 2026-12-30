@@ -28,11 +28,13 @@ forbidden = re.compile(
     r"|Microsoft\.Diagnostics\.DbgShim|(?:lib)?dbgshim\.|netcoredbg\b|vsdbg\b)", re.I)
 matches = sorted(name for name in set(files) | set(libraries) | assets if forbidden.search(name)
                  and not name.startswith("notices/Passenger/"))
-# The HTML preview's web view and the SVG preview's drawing are managed: they use the system's web view and Avalonia's own Skia
+# The HTML preview's web view, the SVG preview's drawing and the Mermaid diagrams' layout are managed: they use the system's web view and Avalonia's own Skia
 # and HarfBuzz, so a second native library of either is a mistake.
 required = ["Avalonia.Controls.WebView.dll", "Svg.Skia.dll", "Svg.Model.dll", "Svg.SceneGraph.dll", "Svg.Animation.dll",
             "Svg.Custom.dll", "ExCSS.dll", "ShimSkiaSharp.dll", "SkiaSharp.dll", "HarfBuzzSharp.dll",
-            "notices/Previews/NOTICES.md", "notices/Previews/MIT.txt", "notices/Previews/MS-PL.txt"]
+            "notices/Previews/NOTICES.md", "notices/Previews/MIT.txt", "notices/Previews/MS-PL.txt", "notices/Previews/MERMAID-NOTICES.md",
+            *(f"Meziantou.Framework.{name}.dll" for name in ("Mermaid", "Diagrams", "Charts", "VectorGraphics", "Yaml", "Fonts",
+                                                             "Geo", "Hashing", "Unicode"))]
 missing = [name for name in required if name not in files]
 for native in ("SkiaSharp", "HarfBuzzSharp"):
     copies = [name for name in files if re.fullmatch(rf"lib{native}\.(?:so|dll|dylib)", name.rsplit("/", 1)[-1])]

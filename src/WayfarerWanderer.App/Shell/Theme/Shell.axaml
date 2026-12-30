@@ -1905,6 +1905,10 @@
     <Style Selector="Panel.mdPicture">
         <Setter Property="Margin" Value="0,0,8,8" />
     </Style>
+    <!-- A Mermaid block's diagram, its words following the page's. -->
+    <Style Selector="previews|MarkdownDiagram">
+        <Setter Property="WordsSize" Value="{DynamicResource {x:Static previews:MarkdownSizes.WordsKey}}" />
+    </Style>
 
     <!-- A Markdown file's preview beside its editor, on the editor's ground: the notes' blocks, a narrower page's margins. -->
     <Style Selector="ScrollViewer.markdownPreview">

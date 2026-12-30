@@ -44,6 +44,7 @@ internal static partial class Markdown
         Division division => DivisionOf(division, page, depth),
         Details details => DetailsOf(details, page, depth),
         Listing listing => List(listing, page, depth),
+        Code code when page.RenderDiagram is { } render && MermaidDrawings.IsMermaid(code.Info) => new MarkdownDiagram(code, render),
         Code code => CodeOf(code),
         Quote quote => QuoteOf(quote, page, depth),
         Table table => TableOf(table, page),
@@ -122,6 +123,9 @@ internal static partial class Markdown
                 }
                 drawn.Take(words);
                 return true;
+            case (Code, Code diagram, MarkdownDiagram drawn) when MermaidDrawings.IsMermaid(diagram.Info):
+                drawn.Take(diagram);
+                return true;
             case (Listing was, Listing now, StackPanel list) when was.Ordered == now.Ordered && was.Start == now.Start && was.Items.Count == now.Items.Count
                 && list.Children.Count == now.Items.Count && (was.Checks ?? []).SequenceEqual(now.Checks ?? []):
                 for (int i = 0; i < now.Items.Count; i++)
@@ -183,7 +187,7 @@ internal static partial class Markdown
 
     /// <summary>Fenced code in the editor's font, coloured as Quick Documentation colours its language where it names one
     /// Wayfarer colours, on the field's ground.</summary>
-    private static Control CodeOf(Code code)
+    internal static Control CodeOf(Code code)
     {
         string text = code.Text.TrimEnd('\n');
         SyntaxLanguage? language = QuickDocSyntax.LanguageOf(code.Info);

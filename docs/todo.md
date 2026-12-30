@@ -508,6 +508,18 @@ JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Re
 - The rule against paths on another machine reads the text of git's own files. A disk of another machine that the system
   mounts at an ordinary path (not `/net` or another automount root) is taken for this machine's.
 
+## Line counts and branches gone from the remote: their limits (2026-12-30)
+
+- **What is not counted.** A binary file, a link, one over 16 MB, one that `.gitattributes` gives no diff or stores through
+  a filter (LFS), a submodule and a folder. One asking compares at most 512 million characters, and starts a git of its own
+  for at most 100 files stored in another encoding or with `$Id$`; the files past either say nothing.
+- **A count is of the text as a diff shows it**, so a file whose line ends alone changed says +0 −0, where
+  `git diff --numstat` counts every line.
+- **Gone is as last fetched**, and known only where that fetch pruned (`fetch.prune`, or Fetch here). While git warns of any
+  ref that it cannot read, no branch is called gone.
+- **A deleted branch comes back only while git keeps its commits**, and the command goes as the folder closes. Its reflog
+  does not come back.
+
 ## Git's safer questions: what was left out (2026-12-29)
 
 - **Undo of a Rollback keeps what it took in memory** (`Shell/Vcs/KeptRollback.cs`): 32 MB of files a rollback, 96 MB in
@@ -582,6 +594,11 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
   nested in another is dropped. Svg.Skia cannot be told to stop, so one given up runs to its end on its own thread; two at
   a time are read, so two that never end leave every later SVG undrawn until a restart. Theme icons are still drawn by
   Wayfarer's own `SvgDrawing`, which is read at once on the window's thread and names no file.
+- **What Mermaid diagrams refuse** (`Shell/Previews/MermaidDrawings.cs`). A block shows its code, saying why, past 50,000
+  characters, 500 edges, 2,000 nodes, 32 levels, 500,000 characters measured, 5 seconds to lay out, or what an SVG may
+  hold. One is drawn at a time. The library cannot be told to stop: a layout given up ends at the next word it measures,
+  and with two still running no other begins. The version of `Meziantou.Framework.Mermaid` says which kinds of diagram are
+  read. `click` links are not followed, and the picture is not zoomed or saved by itself.
 - **A page's downloads.** Every download a page starts is cancelled: WebKitGTK tells its web context (run on 2.54.3), WPE
   WebKit its network session and WebView2 its `DownloadStarting`, both written from their headers and never run. WKWebView
   starts none unless its navigation delegate answers with one, which Avalonia's never does; read from its code, not run.
