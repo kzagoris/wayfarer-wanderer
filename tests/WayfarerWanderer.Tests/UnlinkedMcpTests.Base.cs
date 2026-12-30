@@ -3,7 +3,7 @@ namespace WayfarerWanderer.Tests;
 public sealed partial class UnlinkedMcpTests
 {
     /// <summary>The SHA-256 of the list of tools as 4fb74d1c gave it: each tool as JSON, in order, a line each.</summary>
-    private const string ToolsAtTheBase = "5B1D5BFFD3704943AC5C2D5BFBE9AA3E3EC161708909A884699403E9EF4133C8";
+    private const string ToolsAtTheBase = "70BDE739D35459D30DCCEFBE0B15749EA56F4F79632FEFFD2C4780711D9DCBAF";
 
     /// <summary>What each call was answered on 4fb74d1c, and after <c>&gt;</c> what the wrapper was asked, written by it there.</summary>
     private static readonly string AnswersAtTheBase = """""
@@ -30,10 +30,10 @@ public sealed partial class UnlinkedMcpTests
           > ran|:core:check "--console=plain"
         run {"configuration":"core: example.Main"}
           {"running":false,"exitCode":0,"status":"core: example.Main exited with code 0","output":"\nProcess finished with exit code 0"}
-          > ran|:core:wayfarerRun "--console=plain" -I <app>\Gradle\run.gradle "-Dwayfarer.run={"project":":core","main":"example.Main","sourceSet":"main","args":[],"jvmArgs":[],"env":{},"workingDir":"<root>\core"}" --no-configuration-cache
+          > ran|:core:wayfarerRun "--console=plain" -I <app>\Gradle\run.gradle "-Dwayfarer.run={"project":":core","main":"example.Main","sourceSet":"main","args":[],"jvmArgs":[],"env":{},"workingDir":"<root>\core","started":"<started>"}" --no-configuration-cache
         run {"configuration":"Onlyapp","arguments":"a \u0022b c\u0022"}
           {"running":false,"exitCode":0,"status":"app: example.Onlyapp exited with code 0","output":"\nProcess finished with exit code 0"}
-          > ran|:app:wayfarerRun "--console=plain" -I <app>\Gradle\run.gradle "-Dwayfarer.run={"project":":app","main":"example.Onlyapp","sourceSet":"main","args":["a","b c"],"jvmArgs":[],"env":{},"workingDir":"<root>\app"}" --no-configuration-cache
+          > ran|:app:wayfarerRun "--console=plain" -I <app>\Gradle\run.gradle "-Dwayfarer.run={"project":":app","main":"example.Onlyapp","sourceSet":"main","args":["a","b c"],"jvmArgs":[],"env":{},"workingDir":"<root>\app","started":"<started>"}" --no-configuration-cache
         run {"configuration":"Main"} refused
           More than one main class matches 'Main': app: example.Main, core: example.Main
         run {"configuration":"core (server): example.Main"} refused
@@ -42,7 +42,7 @@ public sealed partial class UnlinkedMcpTests
           No run configuration 'nothing' was found; workspace lists: app: example.Main (chosen), app: example.Onlyapp, core: example.Main, core: example.Onlycore
         run {}
           {"running":false,"exitCode":0,"status":"example.Main exited with code 0","output":"\nProcess finished with exit code 0"}
-          > ran|:app:wayfarerRun "--console=plain" -I <app>\Gradle\run.gradle "-Dwayfarer.run={"project":":app","main":"example.Main","sourceSet":"main","args":[],"jvmArgs":[],"env":{},"workingDir":"<root>\app"}" --no-configuration-cache
+          > ran|:app:wayfarerRun "--console=plain" -I <app>\Gradle\run.gradle "-Dwayfarer.run={"project":":app","main":"example.Main","sourceSet":"main","args":[],"jvmArgs":[],"env":{},"workingDir":"<root>\app","started":"<started>"}" --no-configuration-cache
         debug_start {"configuration":"nothing"} refused
           No run configuration 'nothing' was found; workspace lists: app: example.Main (chosen), app: example.Onlyapp, core: example.Main, core: example.Onlycore
         profile {"configuration":"none: Main"} refused

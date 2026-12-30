@@ -185,7 +185,7 @@ public sealed class JavaRefactoringServerTests(JavaRefactoringProject project) :
 
         // What JDT writes over the outer object says nothing and goes; what only looks like it in a text stays.
         (at, _) = await SubjectAsync(JavaRefactorings.Move, "blocks/Blocks.java", "class |Inner");
-        string inner = (await CompiledAsync(at with { To = "file", Name = "outer" }))["blocks/Inner.java"];
+        string inner = (await CompiledAsync(at with { To = "file", Name = "outer" }))["blocks/Inner.java"].ReplaceLineEndings("\n");
         Assert.True(Regex.IsMatch(inner, "\\n(\\s*)a\\n\\1/\\*\\* \\*/\\n\\1b\\n") && inner.Split("/**").Length == 2, inner);
 
         at = new(JavaRefactorings.Move, new Uri(project.PathOf("move")).AbsoluteUri, -1);
