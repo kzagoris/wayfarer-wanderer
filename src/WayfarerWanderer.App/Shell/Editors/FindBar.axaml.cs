@@ -149,6 +149,10 @@ public partial class FindBar : UserControl
 
     /// <summary>Whether the search off the UI thread selects the match it lands on: one typed, which stopped on it.</summary>
     private bool jumpApart;
+
+    /// <summary>Where the caret stood in an editor before the query typed took it to a match, where it took it, and whether the
+    /// place left was told of: once, however many matches the keys pass.</summary>
+    private (CodeEditor In, int From, int At, bool Told)? typed;
     private int current = -1;
     private int textSearchGeneration;
     private CellGrid? grid;
@@ -356,6 +360,7 @@ public partial class FindBar : UserControl
             document.Changed -= OnDocumentChanged;
         }
         document = null;
+        typed = null;
         editor?.SetHighlights([], -1);
         Untell();
         result = SearchResult.None;
@@ -417,6 +422,7 @@ public partial class FindBar : UserControl
         {
             return;
         }
+        typed = null;
         IsVisible = true;
         ReplaceRow.IsVisible = replace && terminal is null;
         // A table's chosen cell seeds nothing: the query typed last is looked for again.
@@ -470,6 +476,8 @@ public partial class FindBar : UserControl
     public void Close()
     {
         textSearchGeneration++;
+        // The next query begins from where this one ended.
+        typed = null;
         IsVisible = false;
         Unscope();
         Untell();
@@ -655,10 +663,20 @@ public partial class FindBar : UserControl
             current = result.NextFrom(primary.Start);
             if (jump)
             {
-                editor.Select(result.Matches[current]);
+                JumpTyped(editor, result.Matches[current]);
             }
         }
         Show();
+    }
+
+    /// <summary>The match the query typed so far finds, selected, the place the caret was at before the first of its keys told of
+    /// once a match is far from there.</summary>
+    private void JumpTyped(CodeEditor shown, TextRange match)
+    {
+        int caret = shown.Selections.Primary.Caret;
+        (CodeEditor In, int From, int At, bool Told) was = typed is { } before && before.In == shown && before.At == caret ? before : (shown, caret, caret, false);
+        shown.Select(match);
+        typed = (shown, was.From, shown.Selections.Primary.Caret, was.Told || shown.TellLeft(was.From));
     }
 
     /// <summary>What was found in the terminal let go of: the text, the matches and the one shown.</summary>
@@ -833,7 +851,7 @@ public partial class FindBar : UserControl
         {
             current = (current + 1) % result.Matches.Count;
         }
-        editor.Select(result.Matches[current]);
+        editor.StepTo(result.Matches[current]);
         Show();
     }
 
@@ -855,7 +873,7 @@ public partial class FindBar : UserControl
         Selection primary = editor.Selections.Primary;
         if (primary.Start != match.Start || primary.End != match.End)
         {
-            editor.Select(match);
+            editor.StepTo(match);
             return;
         }
         // Found again for the text as it stands (FindNow), so its matches and groups are this text's.

@@ -16,8 +16,8 @@ public sealed partial class SettingsDialog
     {
         ThemePicker = new ThemePicker(Declared.Look, () => Working, Change);
         SchemePicker = new ThemePicker(Declared.ColourScheme, () => Working, Change);
-        Add(Declared.Look, ThemePicker);
+        Add(Declared.Look, ThemePicker, ThemePicker.Refill);
         Add(Declared.Theme);
-        Add(Declared.ColourScheme, SchemePicker);
+        Add(Declared.ColourScheme, SchemePicker, SchemePicker.Refill);
     }
 }

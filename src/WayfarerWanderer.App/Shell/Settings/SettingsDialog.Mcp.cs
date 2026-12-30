@@ -101,7 +101,7 @@ public sealed partial class SettingsDialog
             },
         });
         string setupWords = $"{AgentsPage} {McpWords} setup set up install configure command config json toml claude code desktop codex opencode copy path";
-        Option setUp = new(AgentsPage, "Set up an agent", intro, setupWords);
+        Option setUp = new(AgentsPage, "Set up an agent", () => intro, setupWords);
         options.Add(setUp);
         List<(string, string)> setups = [];
         List<string> found = [setupWords];
@@ -110,7 +110,7 @@ public sealed partial class SettingsDialog
             setups.Add((title, text));
             found.Add($"{title} {words}");
             Control block = SetupBlock(title, text, note);
-            options.Add(new Option(AgentsPage, title, block, $"{setupWords} {title} {words}"));
+            options.Add(new Option(AgentsPage, title, () => block, $"{setupWords} {title} {words}"));
         }
         string runIn = setup.RunIn ?? "a terminal";
         Setup("Claude Code", setup.ClaudeCode,
@@ -188,14 +188,15 @@ public sealed partial class SettingsDialog
                     agentsHere,
                 },
             });
-            options.Add(new Option(AgentsPage, "Agents on this computer", block, $"{AgentsPage} {McpWords} installed found connected disconnect"));
+            options.Add(new Option(AgentsPage, "Agents on this computer", () => block, $"{AgentsPage} {McpWords} installed found connected disconnect"));
             ListAgents();
         }
-        Add(Declared.OfferAgents, Declared.OfferAgents.Editor(Working, change =>
+        CheckBox offer = Check(Working.OfferAgents, on =>
         {
-            Change(change);
+            Change(s => s with { OfferAgents = on });
             ListAgents();
-        }));
+        });
+        Add(Declared.OfferAgents, offer, () => offer.IsChecked = Working.OfferAgents);
     }
 
     /// <summary>Reads the agents again and lists them; none while Offer to connect installed agents is off.</summary>

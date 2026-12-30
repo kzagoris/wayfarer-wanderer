@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Passenger.Core;
+using WayfarerWanderer.App.Shell.AtSpi;
 
 namespace WayfarerWanderer.App.Shell;
 
@@ -184,6 +185,11 @@ public abstract partial class IdeWindow : Window
     /// a modal one refused as it shows. A tool window's own window asks nothing.</param>
     protected IdeWindow(bool asks = true)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            // Before it is shown, so that Orca is told where the keys go (nothing where the bus' answers were not mended).
+            AccessibilityBus.Follow(this);
+        }
     }
 
     /// <summary>The state the window shows in, asked before it is shown: maximized or full screen, it is never moved or

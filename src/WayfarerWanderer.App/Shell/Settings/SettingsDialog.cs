@@ -5,7 +5,7 @@
 // a group's page listing those under it, and a search landing on the first page a setting's row matched before the
 // Keymap's shortcuts (f046f5ba8); the consoles' font size on Build, Run and Debug › Run; upstream's split of Editor
 // into Typing, Analysis and Hints, and Saving, with its Explorer page; and (Step 7b) its Code Style, Debugger and
-// Unit Tests pages. Left at the stamp: the pages and settings Wayfarer has not (Build among them), and the move to Words.
+// Unit Tests pages; and each page's Restore Defaults (38af4b6eb). Left at the stamp: the pages and settings Wayfarer has not (Build among them), and the move to Words.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -137,6 +137,18 @@ public sealed partial class SettingsDialog : IdeWindow
     /// <summary>The pages open as the person left them, kept while a search opens those above what it keeps.</summary>
     private HashSet<string>? openBeforeSearch;
     private readonly TextBlock heading;
+
+    /// <summary>Restore Defaults, at the page's heading: the settings of the rows the page shows back as a fresh Wayfarer
+    /// has them, unapplied until Apply or OK as any change is; greyed, saying so, while none of them differs, and shown only
+    /// on a page of settings (<see cref="RestoreDefaults"/>).</summary>
+    public Button RestoreDefaultsButton { get; } = new() { Content = "Restore Defaults", VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>Why Restore Defaults is greyed on a page as a fresh Wayfarer has it.</summary>
+    public const string NothingToRestore = "Every setting on this page is at its default";
+
+    /// <summary>Why Restore Defaults is greyed on the Keymap page while it lists some of its actions.</summary>
+    public const string KeymapNarrowed = "Clear the search to restore the whole keymap";
+
     private readonly StackPanel body;
     private readonly ToolWindows.EmptyState nothing;
 
@@ -186,7 +198,8 @@ public sealed partial class SettingsDialog : IdeWindow
         ReusedRows.Use(pages, PageRowView);
         TreeKeys.Attach<PageRow>(pages, Toggle);
         pages.SelectionChanged += (_, _) => ShowPage();
-        heading = new TextBlock { Classes = { StyleClasses.PageTitle }, Margin = new Thickness(0, 0, Gutter, Gaps.Wide) };
+        heading = new TextBlock { Classes = { StyleClasses.PageTitle }, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        RestoreDefaultsButton.Click += (_, _) => RestoreDefaults();
         // The scroll bar shows over the scrolled page's right, so the gutter is inside it: the bar stands there, beside the rows.
         body = new StackPanel { Spacing = Gaps.Wide, Margin = new Thickness(0, 0, Gutter, 0) };
         nothing = new ToolWindows.EmptyState("Nothing matches") { IsVisible = false };
@@ -202,9 +215,11 @@ public sealed partial class SettingsDialog : IdeWindow
 
         Border leftPane = DialogSide.Of(search, pages, 240);
         DockPanel right = new() { Margin = new Thickness(Gaps.Page, Gaps.Group, 0, 0) };
-        DockPanel.SetDock(heading, Dock.Top);
+        DockPanel.SetDock(RestoreDefaultsButton, Dock.Right);
+        DockPanel headingRow = new() { HorizontalSpacing = Gaps.Normal, Margin = new Thickness(0, 0, Gutter, Gaps.Wide), Children = { RestoreDefaultsButton, heading } };
+        DockPanel.SetDock(headingRow, Dock.Top);
         DockPanel.SetDock(pageTop, Dock.Top);
-        right.Children.Add(heading);
+        right.Children.Add(headingRow);
         right.Children.Add(pageTop);
         ScrollViewer rows = new() { Content = body };
         // Where a search keeps nothing, it says so in the page's place, where the eye goes for what it found.
@@ -322,6 +337,56 @@ public sealed partial class SettingsDialog : IdeWindow
         {
             Follow(editor, when);
         }
+        FollowDefaults();
+    }
+
+    /// <summary>The settings the page's Restore Defaults puts back, each with how its row shows it again: those of the rows
+    /// the page shows, and the Keymap page's keymap and shortcuts.</summary>
+    private IEnumerable<(IReadOnlyList<IReadOnlyList<string>> Members, Action ShowAgain)> Restorable()
+    {
+        foreach (Option option in options.Where(o => o.Page == Page && o.Kept && o.Members.Count > 0))
+        {
+            yield return (option.Members, option.ShowAgain);
+        }
+        if (Page == KeymapPage)
+        {
+            yield return (KeymapMembers, ShowKeymapAgain);
+        }
+    }
+
+    /// <summary>Restore Defaults shown on a page of settings, greyed, saying why, while none of its settings differs from a
+    /// fresh Wayfarer's; on the Keymap page also while a search keeps some of its actions out of sight.</summary>
+    private void FollowDefaults()
+    {
+        (IReadOnlyList<IReadOnlyList<string>> Members, Action ShowAgain)[] here = [.. Restorable()];
+        RestoreDefaultsButton.IsVisible = here.Length > 0;
+        string? why = here.Length == 0 ? null
+            : !SettingMembers.FromDefaults(Working, here.SelectMany(r => r.Members)) ? NothingToRestore
+            : Page == KeymapPage && searching ? KeymapNarrowed : null;
+        bool held = why is not null && RestoreDefaultsButton.IsFocused;
+        ToolButtons.Grey(RestoreDefaultsButton, why, Page == LiveTemplatesPage ? "Every built-in template as it came, and those you added taken out" : null);
+        if (held)
+        {
+            // Greyed, it would leave the keyboard nowhere.
+            pages.Focus();
+        }
+    }
+
+    /// <summary>Restore Defaults: the settings of the rows the page shows back as a fresh Wayfarer has them, as one change,
+    /// unapplied until Apply or OK; each row shows them again.</summary>
+    public void RestoreDefaults()
+    {
+        (IReadOnlyList<IReadOnlyList<string>> Members, Action ShowAgain)[] here = [.. Restorable()];
+        if (here.Length == 0 || !RestoreDefaultsButton.IsEnabled)
+        {
+            return;
+        }
+        Change(s => SettingMembers.Restored(s, here.SelectMany(r => r.Members)));
+        foreach ((_, Action showAgain) in here)
+        {
+            showAgain();
+        }
+        ShowPage();
     }
 
     private void Filter()
@@ -399,6 +464,7 @@ public sealed partial class SettingsDialog : IdeWindow
                 body.Children.Add(PageLink(under));
             }
         }
+        FollowDefaults();
     }
 
     /// <summary>A page under the one shown, as that one lists it: its name, going to it, and what it is for, or, while a
@@ -487,6 +553,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.CodeMapWidth);
         Add(Declared.CloseTags);
         Add(Declared.TabStepsOverClosers);
+        Add(Declared.IndentPasted);
         Add(Declared.ParameterInfoOnTyping);
         Add(Declared.ParameterHints);
         Add(Declared.TypeHints);
@@ -517,7 +584,12 @@ public sealed partial class SettingsDialog : IdeWindow
         DockPanel.SetDock(wrapFiles, Dock.Left);
         Add(EditorPage, "Soft-wrap these files", new DockPanel { HorizontalSpacing = 8, MaxWidth = OptionRow.EditorWidth, Children = { wrapFiles, masks } },
             "soft wrap wrapping long lines width markdown text files masks",
-            "A file whose name matches opens with its lines wrapped at the editor's width; View | Active Editor | Soft-Wrap turns it on or off for one.");
+            "A file whose name matches opens with its lines wrapped at the editor's width; View | Active Editor | Soft-Wrap turns it on or off for one.",
+            restores: [nameof(AppSettings.SoftWrap), nameof(AppSettings.SoftWrapFiles)], again: () =>
+            {
+                masks.Text = Working.SoftWrapFiles;
+                wrapFiles.IsChecked = Working.SoftWrap;
+            });
         Add(Declared.SoftWrapIndent);
         Add(Declared.ReformatOnSave);
         Add(Declared.SaveOnDeactivation);
@@ -590,20 +662,30 @@ public sealed partial class SettingsDialog : IdeWindow
     }
 
     /// <summary>A declared setting's own row, on its page, its editor made from the declaration.</summary>
-    private void Add(Setting setting) => Add(setting, setting.Editor(Working, Change));
+    private void Add(Setting setting) => Add(setting, () => setting.Editor(Working, Change));
 
-    /// <summary>A declared setting's own row, its editor made by the dialog round what only the dialog knows.</summary>
-    private void Add(Setting setting, Control editor)
+    /// <summary>A declared setting's own row, its editor made once by the dialog round what only the dialog knows, which
+    /// shows the setting again through <paramref name="again"/>.</summary>
+    private void Add(Setting setting, Control editor, Action again) => Add(setting, () => editor, again);
+
+    /// <summary>A declared setting's own row, its editor made again where Restore Defaults puts the setting back, unless it
+    /// shows it <paramref name="again"/> in place.</summary>
+    private void Add(Setting setting, Func<Control> editor, Action? again = null)
     {
         SettingRow row = setting.Row ?? throw new ArgumentException("A setting with no row of its own goes in a row the dialog builds", nameof(setting));
-        Add(row.Page, row.Label, editor, row.Words, row.NoteShown);
-        if (row.When is { } when)
+        options.Add(new Option(row.Page, row.Label, () =>
         {
-            // Greyed, saying why, while the setting it follows leaves it no effect.
-            ToolTip.SetShowOnDisabled(editor, true);
-            dependents.Add((row.Label, editor, when));
-            Follow(editor, when);
-        }
+            Control made = editor();
+            if (row.When is { } when)
+            {
+                // Greyed, saying why, while the setting it follows leaves it no effect.
+                ToolTip.SetShowOnDisabled(made, true);
+                dependents.RemoveAll(d => d.Label == row.Label && d.When == when);
+                dependents.Add((row.Label, made, when));
+                Follow(made, when);
+            }
+            return Row(row.Label, made, row.NoteShown);
+        }, $"{row.Page} {row.Label} {row.Words}") { Members = [[setting.Member]], Again = again });
     }
 
     /// <summary>The rows another setting greys, each with what it takes effect under.</summary>
@@ -621,12 +703,26 @@ public sealed partial class SettingsDialog : IdeWindow
         dependents.FirstOrDefault(d => d.Label == label) is { Editor: { } editor, When: { } when } && !when.Holds(Working) && !editor.IsEnabled ? when.Why : null;
 
     /// <summary>A page that is one control of its own (the live templates' list and editor), the whole of its width, found
-    /// by a search for any of its words.</summary>
-    private void AddPage(string page, Control content, string keywords) => options.Add(new Option(page, page, content, $"{page} {keywords}"));
+    /// by a search for any of its words, and made again where Restore Defaults puts back the settings it edits.</summary>
+    private void AddPage(string page, Func<Control> content, string keywords, params string[] restores) =>
+        options.Add(new Option(page, page, content, $"{page} {keywords}") { Members = [.. restores.Select(p => (string[])[MemberOf(p)])] });
+
+    /// <summary>A setting's member in settings.json, by its property.</summary>
+    private static string MemberOf(string property) => State.StateFile.Options.PropertyNamingPolicy!.ConvertName(property);
 
     /// <summary>An option's row: its label, what edits it, and a note under the editor when it needs saying what it
-    /// does; a keymap row names its action.</summary>
-    private Control Add(string page, string label, Control editor, string keywords, string? note = null, string? action = null)
+    /// does. Restore Defaults puts back the settings named in <paramref name="restores"/>, which the editor shows
+    /// <paramref name="again"/> in place; a row naming none is left as it is.</summary>
+    private void Add(string page, string label, Control editor, string keywords, string? note = null, IReadOnlyList<string>? restores = null, Action? again = null)
+    {
+        Control row = Row(label, editor, note);
+        options.Add(new Option(page, label, () => row, $"{page} {label} {keywords}")
+        {
+            Members = [.. (restores ?? []).Select(p => (string[])[MemberOf(p)])], Again = again,
+        });
+    }
+
+    private static OptionRow Row(string label, Control editor, string? note)
     {
         // Beside an editor of several lines the label stands level with its first line.
         double firstLine = editor switch
@@ -644,9 +740,7 @@ public sealed partial class SettingsDialog : IdeWindow
         };
         FormRows.Label(editor, name);
         TextBlock? said = note is null ? null : new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left, Classes = { StyleClasses.Muted } };
-        OptionRow row = new(name, editor, said, firstLine, null);
-        options.Add(new Option(page, label, row, $"{page} {label} {keywords}", action));
-        return row;
+        return new OptionRow(name, editor, said, firstLine, null);
     }
 
     /// <summary>Whether files save once the person is idle, and after how many seconds idle, the seconds greyed
@@ -670,7 +764,12 @@ public sealed partial class SettingsDialog : IdeWindow
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { idle, NumberSetting.WithUnit(seconds, "seconds") } },
             "autosave automatic save files idle inactive seconds deactivation",
             "Every changed file is saved once no key or click has come for that long. A file changed on disk meanwhile, a "
-            + "read-only file and a file in a folder that is not trusted are left unsaved.");
+            + "read-only file and a file in a folder that is not trusted are left unsaved.",
+            restores: [nameof(AppSettings.SaveWhenIdle), nameof(AppSettings.IdleSeconds)], again: () =>
+            {
+                seconds.Value = Working.IdleSeconds;
+                idle.IsChecked = Working.SaveWhenIdle;
+            });
     }
 
     /// <summary>An action of the Keymap page's list, found by a search from its title and words as an option is.</summary>
@@ -688,13 +787,33 @@ public sealed partial class SettingsDialog : IdeWindow
         return box;
     }
 
-    private sealed class Option(string page, string label, Control? row, string words, string? action = null)
+    private sealed class Option(string page, string label, Func<Control>? make, string words, string? action = null)
     {
         public string Page { get; } = page;
 
         public string Label { get; } = label;
 
-        public Control? Row { get; } = row;
+        public Control? Row { get; private set; } = make?.Invoke();
+
+        /// <summary>The settings.json members its row changes, each by its path, which its page's Restore Defaults puts back;
+        /// none for a row of no setting, or of one that is no preference (the folders agents join unasked).</summary>
+        public IReadOnlyList<IReadOnlyList<string>> Members { get; init; } = [];
+
+        /// <summary>How a row made once (an editor the dialog keeps) shows the settings again; null for one made again.</summary>
+        public Action? Again { get; init; }
+
+        /// <summary>Its row showing the settings as they now stand: in place where it is made once, else made again.</summary>
+        public void ShowAgain()
+        {
+            if (Again is { } again)
+            {
+                again();
+            }
+            else
+            {
+                Row = make?.Invoke();
+            }
+        }
 
         public string Words { get; set; } = words;
 

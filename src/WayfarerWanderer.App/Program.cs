@@ -10,6 +10,7 @@ using Passenger.Text;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.AtSpi;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Vcs;
 
@@ -45,6 +46,7 @@ public partial class EditorApplication : Application
         CodeFonts.Use(this, CodeEditor.CodeFont);
         WindowFonts.Use(this, WindowFonts.Carried);
         InterfaceScale.Use(this, 1);
+        BlurredPopups.Follow(this, Environment.GetEnvironmentVariable(BlurredPopups.HyprlandVariable));
         Carets.UseWidth(this, Carets.DefaultWidth);
         SystemWheel.LookAgain();
         if (StandsStill)
@@ -96,6 +98,14 @@ public partial class EditorApplication : Application
             SystemEnd.TakeForWindows();
             // Only the person's desktop app reads and writes the state folder; a headless run keeps the defaults.
             IdeErrors.Install();
+            if (OperatingSystem.IsLinux())
+            {
+                AccessibilityBus.TextOf = BusTexts.Of;
+                if (AccessibilityBus.Install() is { } theirs)
+                {
+                    IdeErrors.Write($"Orca is told nothing of the caret in the editor, the terminal and text fields: {theirs}");
+                }
+            }
             State = StateStore.Open(StateStore.DefaultRoot);
             WayfarerWanderer.Jvm.JdkEnvironment.Current = WayfarerWanderer.Jvm.JdkEnvironment.In(State.Root);
             WayfarerWanderer.Jvm.IdeaPlatform.Current = new WayfarerWanderer.Jvm.IdeaPlatform(Path.Combine(State.Root, "path-variables.json"));

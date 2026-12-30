@@ -28,12 +28,17 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>An editor takes the colours, the markup and the comments of its file's language.</summary>
-    private static void Speak(CodeEditor editor, Shown held)
+    private void Speak(CodeEditor editor, Shown held)
     {
         editor.Highlighter = held.Colours;
         editor.Markup = MarkupOf(held.Language);
         editor.LineCommentPrefix = held.Language?.LineComment;
         editor.BlockComment = held.Language?.BlockComment;
+        editor.ReindentsPaste = PastedStringLines.Reindents(held.Language);
+        // Looked up as a paste asks, so an editor left without a file keeps nothing of the one it showed last.
+        editor.StringsOfPaste = (start, end) => shown.GetValueOrDefault(editor.Document) is { } now
+            ? PastedStringLines.Of(now.Language, now.Colours, editor.Document.Snapshot, start, end)
+            : null;
     }
 
     /// <summary>The markup whose tags Enter indents by and typing closes (Settings' Close tags): XML's for XML.</summary>

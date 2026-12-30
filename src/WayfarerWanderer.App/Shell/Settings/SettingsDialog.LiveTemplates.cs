@@ -3,6 +3,7 @@
 // template shows; every edit is kept as a change of the settings (TemplateChange's differences from the
 // built-in ones), put in force by OK or Apply as every other setting here.
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
@@ -23,14 +24,15 @@ public sealed partial class SettingsDialog
 
     private void AddLiveTemplates()
     {
-        LiveTemplatesPane pane = new(TemplateSet.Of(Working).All, Change);
-        AddPage(LiveTemplatesPage, pane, "abbreviation shortcut expand tab snippet surround variables macro java kotlin");
+        AddPage(LiveTemplatesPage, () => new LiveTemplatesPane(TemplateSet.Of(Working).All, () => Working, Change),
+            "abbreviation shortcut expand tab snippet surround variables macro java kotlin", nameof(AppSettings.LiveTemplates));
     }
 
     private void AddPostfixTemplates()
     {
-        PostfixTemplatesPane pane = new(() => Working, Change);
-        AddPage(PostfixCompletionPage, pane, "postfix dot expression wrap var sout if for return null java kotlin");
+        AddPage(PostfixCompletionPage, () => new PostfixTemplatesPane(() => Working, Change),
+            "postfix dot expression wrap var sout if for return null java kotlin",
+            nameof(AppSettings.PostfixTemplates), nameof(AppSettings.PostfixCompletion), nameof(AppSettings.PostfixInCompletion));
     }
 
     /// <summary>The Live Templates page: the templates down the left, what the chosen one is and writes beside
@@ -41,7 +43,9 @@ public sealed partial class SettingsDialog
         private static readonly string[] Surrounds = ["None", "Statements", "Expression", "Lines", "Everywhere"];
         private static readonly string[] Languages = ["Java", "Kotlin", "Both"];
 
-        private readonly List<LiveTemplate> working;
+        /// <summary>The templates as the settings now have them, which the list follows.</summary>
+        private readonly AvaloniaList<LiveTemplate> working;
+        private readonly Func<AppSettings> settings;
         private readonly Action<Func<AppSettings, AppSettings>> change;
         private readonly ListBox list = new() { Classes = { StyleClasses.Tree } };
         private readonly TextBox abbreviation = new();
@@ -59,9 +63,13 @@ public sealed partial class SettingsDialog
         private LiveTemplate? selected;
         private bool filling;
 
-        public LiveTemplatesPane(IReadOnlyList<LiveTemplate> templates, Action<Func<AppSettings, AppSettings>> change)
+        /// <summary>Whether the chosen template is being replaced in the list by what it was changed to, still the one chosen.</summary>
+        private bool replacing;
+
+        public LiveTemplatesPane(IReadOnlyList<LiveTemplate> templates, Func<AppSettings> settings, Action<Func<AppSettings, AppSettings>> change)
         {
             working = [.. templates];
+            this.settings = settings;
             this.change = change;
             list.ItemTemplate = new FuncDataTemplate<LiveTemplate>((template, _) => new TextBlock
             {
@@ -73,6 +81,10 @@ public sealed partial class SettingsDialog
             list.ItemsSource = working;
             list.SelectionChanged += (_, _) =>
             {
+                if (replacing)
+                {
+                    return;
+                }
                 selected = list.SelectedItem as LiveTemplate;
                 Fill();
             };
@@ -154,7 +166,6 @@ public sealed partial class SettingsDialog
                 };
                 working.Add(created);
                 Keep();
-                list.ItemsSource = working;
                 list.SelectedItem = created;
             };
             delete.Click += (_, _) =>
@@ -164,7 +175,6 @@ public sealed partial class SettingsDialog
                     int at = working.IndexOf(gone);
                     working.Remove(gone);
                     Keep();
-                    list.ItemsSource = working;
                     if (working.Count > 0)
                     {
                         list.SelectedIndex = Math.Min(at, working.Count - 1);
@@ -181,8 +191,8 @@ public sealed partial class SettingsDialog
                 {
                     working[at] = shipped;
                     Keep();
-                    list.ItemsSource = working;
                     list.SelectedItem = shipped;
+                    Fill();
                 }
             };
 
@@ -221,6 +231,8 @@ public sealed partial class SettingsDialog
                     },
                 },
             };
+            Children.Add(list);
+            Children.Add(editor);
             Lay(list, editor, 280, 520);
             if (working.Count > 0)
             {
@@ -239,7 +251,7 @@ public sealed partial class SettingsDialog
                     = surround.IsEnabled = mnemonic.IsEnabled = enabled.IsEnabled = live.IsEnabled = any;
                 language.IsEnabled = selected is { BuiltIn: false };
                 delete.IsEnabled = selected is { BuiltIn: false };
-                restore.IsEnabled = selected is { BuiltIn: true };
+                FollowRestore();
                 if (selected is not { } template)
                 {
                     variables.Children.Clear();
@@ -298,6 +310,10 @@ public sealed partial class SettingsDialog
                     }
                     TemplateVariable now = new(name.Text?.Trim() ?? string.Empty, macro.Text?.Trim() ?? string.Empty,
                         parameter.Text ?? string.Empty, stops.IsChecked == true);
+                    if (selected.VariablesInText().ElementAtOrDefault(at) == now)
+                    {
+                        return;
+                    }
                     Update(t => t with
                     {
                         Variables = [.. t.VariablesInText().Select((v, j) => j == at ? now : v)],
@@ -326,15 +342,18 @@ public sealed partial class SettingsDialog
                 return;
             }
             LiveTemplate updated = changeTemplate(now);
-            working[at] = updated;
-            selected = updated;
-            Keep();
-            int chosen = list.SelectedIndex;
-            list.ItemsSource = working;
-            if (chosen >= 0 && chosen < working.Count)
+            if (updated == now)
             {
-                list.SelectedIndex = chosen;
+                // A box tells of the text it was given a moment later, as of one typed.
+                return;
             }
+            selected = updated;
+            replacing = true;
+            working[at] = updated;
+            list.SelectedIndex = at;
+            replacing = false;
+            Keep();
+            FollowRestore();
             // The editors keep what was typed (Fill is not called); only the list's words and, where the change
             // was not in a variable row itself, the variable rows follow.
             if (rebuildVariables)
@@ -342,6 +361,15 @@ public sealed partial class SettingsDialog
                 FillVariables(updated);
             }
         }
+
+        /// <summary>Restore Default lit for a built-in template changed from what shipped, else greyed, saying why.</summary>
+        private void FollowRestore() => ToolButtons.Grey(restore, selected switch
+        {
+            null => "No template is chosen",
+            { BuiltIn: false } => "You added this template",
+            { Key: var key } when !SettingMembers.FromDefaults(settings(), [[MemberOf(nameof(AppSettings.LiveTemplates)), key]]) => "The template is as it shipped",
+            _ => null,
+        });
 
         /// <summary>Keeps the settings as the working list stands.</summary>
         private void Keep() => change(s => s with { LiveTemplates = TemplateChange.Of(working) });
@@ -403,7 +431,15 @@ public sealed partial class SettingsDialog
                     change(s =>
                     {
                         Dictionary<string, bool> map = new(s.PostfixTemplates);
-                        map[key] = on;
+                        // On is what shipped, so it is kept as nothing.
+                        if (on)
+                        {
+                            map.Remove(key);
+                        }
+                        else
+                        {
+                            map[key] = false;
+                        }
                         return s with { PostfixTemplates = map };
                     });
                 }
@@ -421,6 +457,8 @@ public sealed partial class SettingsDialog
                     templateText,
                 },
             };
+            Children.Add(list);
+            Children.Add(editor);
             Lay(list, editor, 300, 420);
             if (LiveTemplates.PostfixBuiltIn.Count > 0)
             {

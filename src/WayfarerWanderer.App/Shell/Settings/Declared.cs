@@ -273,6 +273,10 @@ public static class Declared
         new(D.TypingPage, "Tab steps over a typed closing bracket or quote", "tab jump out closing bracket brace parenthesis quote auto close pair typed step over",
             "Tab right before a ')' ']' '}' or quote the editor typed for you moves past it instead of indenting."));
 
+    public static readonly ToggleSetting IndentPasted = new(s => s.IndentPasted, (s, v) => s with { IndentPasted = v },
+        new(D.TypingPage, "Indent pasted code to where it lands", "paste reindent indentation level block format on paste clipboard",
+            "The lines of a pasted block move together to the level of the line it is pasted at. Undo takes the paste and the move back at once. Paste as Plain Text never moves them."));
+
     public static readonly ToggleSetting ParameterHints = new(s => s.ParameterHints, (s, v) => s with { ParameterHints = v },
         new(D.AnalysisPage, "Show parameter name hints", "inlay hints parameter names arguments literals java kotlin",
             "A parameter's name before an argument that does not say it: in Java before a literal, in Kotlin as the call's named argument would read."));

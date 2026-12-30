@@ -97,7 +97,11 @@ public sealed partial class EditorWindow
 
     private void AddNavigation()
     {
-        splits.ForEachEditor(editor => editorCards.GetOrCreateValue(editor).Places = new WordPlaces(editor));
+        splits.ForEachEditor(editor =>
+        {
+            editorCards.GetOrCreateValue(editor).Places = new WordPlaces(editor);
+            editor.Jumped += (_, from) => Jumped(editor, from);
+        });
         AddNavigate(AppActions.Back, "Back", _ => StepPlaces(-1), _ => history.CanBack ? null : "No place to go back to");
         AddNavigate(AppActions.Forward, "Forward", _ => StepPlaces(1), _ => history.CanForward ? null : "No place to go forward to");
         AddNavigate(AppActions.LastEditLocation, "Last Edit Location", _ => StepEdit(-1), _ => history.CanLastEditFrom(Here()) ? null : "No earlier edit location");
@@ -711,6 +715,47 @@ public sealed partial class EditorWindow
         {
             history.Left(here.Path, here.Offset);
         }
+    }
+
+    /// <summary>Whether the split worked in came to be so by the press or key now handled, before which the person was at another's
+    /// caret, not at its own.</summary>
+    private bool splitCame;
+
+    /// <summary>A jump of the caret in the file shown (<see cref="CodeEditor.Jumped"/>: a click far off, a mark of the scrollbar, a
+    /// step of Find): the place it left goes behind for Back, but for the caret of a split the same click came to, where the
+    /// person wasn't.</summary>
+    private void Jumped(CodeEditor editor, int from)
+    {
+        if (!splitCame && editor == Editor && Here() is { } here)
+        {
+            LeftBehind(here.Path, Math.Min(from, editor.Document.Snapshot.Length));
+        }
+    }
+
+    /// <summary>Another split of the file worked in: the caret the person was at is left behind, as a file left for another is, where
+    /// what brought them here (a click, once it has placed the caret) put them far from it.</summary>
+    private void CameFromSplit((string Path, int Offset)? was)
+    {
+        splitCame = true;
+        bool stepping = steppingPlaces;
+        UiThread.Post(() =>
+        {
+            splitCame = false;
+            if (!stepping && was is { } left && Here() is { } here && PathNames.Same(here.Path, left.Path))
+            {
+                TextSnapshot text = Editor.Document.Snapshot;
+                if (Math.Abs(text.GetLineFromOffset(here.Offset) - text.GetLineFromOffset(Math.Min(left.Offset, text.Length))) > CodeEditor.FarLines)
+                {
+                    LeftBehind(left.Path, Math.Min(left.Offset, text.Length));
+                }
+            }
+        });
+    }
+
+    private void LeftBehind(string path, int offset)
+    {
+        history.Left(path, offset);
+        RememberPlaceLeft(path, offset);
     }
 
     /// <summary>A file shown: first among the recent files, and its edits followed once.</summary>

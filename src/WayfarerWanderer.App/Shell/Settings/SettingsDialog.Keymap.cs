@@ -112,7 +112,7 @@ public sealed partial class SettingsDialog
         Dictionary<string, string[]> next = Taken(Current, action, [.. shortcuts.Where(s => !MouseShortcut.IsMouse(s)).Select(Shortcut.Parse)],
             [.. shortcuts.Where(MouseShortcut.IsMouse).Select(MouseShortcut.Parse)], keepDefaults: false, out List<string> taken);
         next[action] = shortcuts;
-        Working = Working.WithOwnShortcuts(next);
+        Change(s => s.WithOwnShortcuts(next));
         ShowShortcuts();
         Say(taken);
     }
@@ -123,7 +123,7 @@ public sealed partial class SettingsDialog
     {
         Dictionary<string, string[]> next = Taken(Current, action, Defaults.ShortcutsFor(action), Defaults.MouseShortcutsFor(action), keepDefaults: true, out List<string> taken);
         next.Remove(action);
-        Working = Working.WithOwnShortcuts(next);
+        Change(s => s.WithOwnShortcuts(next));
         ShowShortcuts();
         Say(taken);
     }
@@ -289,6 +289,22 @@ public sealed partial class SettingsDialog
             // The search runs again over the new keymap's shortcuts.
             Filter();
         }
+    }
+
+    /// <summary>What the Keymap page's Restore Defaults puts back: the keymap chosen, and the person's shortcuts over every
+    /// one its drop-down lists.</summary>
+    private static readonly IReadOnlyList<IReadOnlyList<string>> KeymapMembers =
+    [
+        .. new[] { nameof(AppSettings.Keymap), nameof(AppSettings.Shortcuts), nameof(AppSettings.VSCodeShortcuts), nameof(AppSettings.IntelliJShortcuts), nameof(AppSettings.EmacsShortcuts) }
+            .Select(p => (string[])[MemberOf(p)]),
+    ];
+
+    /// <summary>The Keymap page as the settings now stand, once its Restore Defaults put them back.</summary>
+    private void ShowKeymapAgain()
+    {
+        KeymapChoice.SelectedIndex = Array.IndexOf(KeymapChoices, Working.Keymap);
+        Say([]);
+        ShowShortcuts();
     }
 
     /// <summary>A shortcut as the Keymap page shows it, in a box of its own, which the first start's keymaps show too.</summary>

@@ -1,4 +1,4 @@
-// From Passenger 018932bc src/Passenger.App/TypedText.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 018932bc src/Passenger.App/TypedText.cs, MIT (notices/Passenger/LICENSE); HearEvery from 21f84c061.
 using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 
@@ -27,6 +27,16 @@ public static class TypedText
             }
         };
     }
+
+    /// <summary>Calls <paramref name="changed"/> with the text before and the text now as the box's text changes, at once and
+    /// whoever changed it, for who reads the screen.</summary>
+    public static void HearEvery(TextBox box, Action<string?, string?> changed) => box.PropertyChanged += (_, e) =>
+    {
+        if (e.Property == TextBox.TextProperty)
+        {
+            changed(e.OldValue as string, e.NewValue as string);
+        }
+    };
 
     /// <summary>Gives the box text as the code does, which nothing hearing it through <see cref="Hear"/> takes for typing.</summary>
     public static void Set(TextBox box, string? text)
