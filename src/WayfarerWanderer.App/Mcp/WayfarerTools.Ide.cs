@@ -226,10 +226,26 @@ public sealed partial class WayfarerTools
         await window.Vcs.RefreshAsync();
         IReadOnlyList<string> untracked = await repository.UntrackedFoldersAsync();
         IReadOnlyList<ListedChange> listed = AgentAnswers.Gathered(window.Vcs.Changes, untracked, scope);
-        await Open().HeldBack.ReadAgainAsync();
         Dictionary<FileChange, string> held = [];
+        string? unknown = null;
+        try
+        {
+            await Open().HeldBack.ReadAgainAsync(window.Vcs);
+        }
+        catch (GitUnreadException unread)
+        {
+            unknown = $"not known: {unread.Message}";
+        }
         foreach (ListedChange l in listed)
         {
+            if (unknown is not null)
+            {
+                if (l.Change.Kind is not ChangeKind.Unversioned)
+                {
+                    held[l.Change] = unknown;
+                }
+                continue;
+            }
             try
             {
                 if (await HeldNowAsync(window.Vcs, l.Change) is { } now)
@@ -420,7 +436,7 @@ public sealed partial class WayfarerTools
         if (paths is null && lines is not { Count: > 0 })
         {
             ProjectSession session = Open();
-            await session.HeldBack.ReadAgainAsync();
+            await session.HeldBack.ReadAgainAsync(vcs);
             foreach (FileChange change in chosen.ToArray())
             {
                 if (await HeldNowAsync(vcs, change) is not { } held)

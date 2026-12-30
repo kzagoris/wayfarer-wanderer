@@ -2,6 +2,7 @@
 // (notices/Passenger/LICENSE): kept in the folder's file of what it keeps of its Git (KeptFile), as Wayfarer keeps no
 // CommitState document.
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using WayfarerWanderer.App.Shell.State;
 using Passenger.Core;
@@ -50,16 +51,17 @@ internal sealed class HeldBack
         Take(kept.Value);
     }
 
-    /// <summary>The holds the person's window keeps, taken again where their file changed since it was last taken; nothing
-    /// where this window keeps the folder's state itself.</summary>
-    public async Task ReadAgainAsync()
+    /// <summary>The holds the person's window keeps, taken again where their file changed since it was last taken and
+    /// followed through the status <paramref name="vcs"/> read before them; nothing where this window keeps the folder's
+    /// state itself. A <see cref="GitUnreadException"/>, the holds as they were, where the file is there but does not read.</summary>
+    public async Task ReadAgainAsync(VcsController vcs)
     {
         UiThread.Check();
         if (elsewhere is not { } file)
         {
             return;
         }
-        (FileStamp? stamp, GitKept state) = await BackgroundWork.Run(() => (FileStamp.Of(file), new KeptFile<GitKept>(file, () => new GitKept()).Value));
+        (FileStamp? stamp, GitKept state) = await BackgroundWork.Run(() => (FileStamp.Of(file), ReadElsewhere(file)));
         if (takenElsewhere.Taken && takenElsewhere.Stamp == stamp)
         {
             return;
@@ -67,6 +69,26 @@ internal sealed class HeldBack
         takenElsewhere = (stamp, true);
         held.Clear();
         Take(state);
+        Follow(vcs);
+    }
+
+    /// <summary>What the person's window keeps in <paramref name="file"/>, nothing where there is none; never taken as
+    /// nothing where it does not read, as a commit would then take what is held back.</summary>
+    private static GitKept ReadElsewhere(string file)
+    {
+        try
+        {
+            using FileStream stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return JsonSerializer.Deserialize<GitKept>(stream, StateFile.Options) ?? new GitKept();
+        }
+        catch (Exception none) when (none is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new GitKept();
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            throw new GitUnreadException(Words.Verbatim($"Could not read what the Commit window holds back: {unread.Message}"));
+        }
     }
 
     private void Take(GitKept state)
@@ -253,7 +275,8 @@ internal sealed class HeldBack
     /// one held in part too), or the changes of it still held. A hold whose file changed again after its change went holds
     /// only where that change came back, some of it, or for a file held whole one it made (none read: by its path alone); a
     /// change held that the file no longer makes, the same lines replaced by the same lines, is held no more. A
-    /// <see cref="GitUnreadException"/>, every hold kept, where git could not say what the last commit has of it.</summary>
+    /// <see cref="GitUnreadException"/>, every hold kept, where git could not say what the last commit has of it or the file
+    /// does not read.</summary>
     public async Task<HeldNow?> NowAsync(VcsController vcs, FileChange change, bool whole)
     {
         UiThread.Check();

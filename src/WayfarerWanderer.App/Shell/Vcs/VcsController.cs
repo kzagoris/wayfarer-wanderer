@@ -3551,7 +3551,7 @@ public sealed class VcsController : IDisposable
 
     /// <summary>A changed file's text compared with the last commit's: its open text where it is open, else what the disk
     /// holds, a side with no text (new, gone, binary) empty; a <see cref="GitUnreadException"/> where git could not say what
-    /// the last commit has, as what is held back or committed of the file goes by it.</summary>
+    /// the last commit has or the file does not read, as what is held back or committed of the file goes by it.</summary>
     public async Task<FileDiff> WorkingDiffAsync(string path)
     {
         UiThread.Check();
@@ -3570,9 +3570,14 @@ public sealed class VcsController : IDisposable
             {
                 return File.Exists(path) ? FileText.Load(path)?.Text ?? string.Empty : string.Empty;
             }
-            catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+            catch (Exception gone) when (gone is FileNotFoundException or DirectoryNotFoundException)
             {
                 return string.Empty;
+            }
+            catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+            {
+                // Never taken as empty: a hold would find none of its changes there and be let go.
+                throw new GitUnreadException(Words.Verbatim($"Could not read {Path.GetFileName(path)}: {unread.Message}"));
             }
         }
     }

@@ -108,7 +108,7 @@ public sealed class HeldBackTests : IDisposable
         kept = File.ReadAllText(file);
         HeldBack agents = new(new KeptFile<GitKept>(null, () => new GitKept()), file);
         Assert.Null(agents.Of(Root(window), "Other.txt"));
-        await agents.ReadAgainAsync();
+        await agents.ReadAgainAsync(window.Vcs);
         Assert.NotNull(agents.Of(Root(window), "Other.txt"));
         agents.Release(Root(window), "Other.txt");
         Assert.Equal(kept, File.ReadAllText(file));
@@ -211,6 +211,52 @@ public sealed class HeldBackTests : IDisposable
 
         await tools.VcsCommit("Named", ["Other.txt"], cancel: TestContext.Current.CancellationToken);
         Assert.Equal("new\n", Git("show", "HEAD:Other.txt"));
+    });
+
+    /// <summary>A file held in part that does not read keeps its hold, and an agent's commit naming no file refuses; once it
+    /// reads again the hold is as it was.</summary>
+    [AvaloniaFact]
+    public Task AFileThatDoesNotReadKeepsItsHold() => InWindowAsync(async (window, commit) =>
+    {
+        FileDiff diff = await window.Vcs.WorkingDiffAsync(PathOf(window, "Notes.txt"));
+        Row(commit, "Notes.txt").ChooseHunk(diff, 1, take: false);
+        await LayoutAsync(commit, "Changes: Notes.txt~ Other.txt+");
+        string head = Git("rev-parse", "HEAD");
+        FileChange change = window.Vcs.Changes.Single(c => c.Name == "Notes.txt");
+        HeldBack holds = window.Session!.HeldBack;
+        using (new FileStream(PathOf(window, "Notes.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await Assert.ThrowsAsync<GitUnreadException>(() => holds.NowAsync(window.Vcs, change, whole: false));
+            await Assert.ThrowsAnyAsync<Exception>(() => new WayfarerTools(window).VcsCommit("The agent's", cancel: TestContext.Current.CancellationToken));
+        }
+        Assert.Equal(head, Git("rev-parse", "HEAD"));
+        Assert.NotNull(holds.Of(Root(window), "Notes.txt"));
+        Assert.Single((await holds.NowAsync(window.Vcs, change, whole: false))!.Hunks!);
+    });
+
+    /// <summary>An agent's own window finds a file held back before it was moved held where it went, though it reads the
+    /// holds after the status; and holds that do not read are an error, those it had kept.</summary>
+    [AvaloniaFact]
+    public Task AnAgentsWindowFollowsAMoveAndNeverTakesUnreadHoldsForNone() => InWindowAsync(async (window, commit) =>
+    {
+        string file = Path.Combine(state, "git-kept.json");
+        HeldBack persons = new(new KeptFile<GitKept>(file, () => new GitKept()));
+        persons.Hold(Root(window), "Notes.txt");
+        Git("mv", "Notes.txt", "Moved.txt");
+        await RefreshedAsync(window, commit, "Changes: Moved.txt+ Other.txt+");
+
+        HeldBack agents = new(new KeptFile<GitKept>(null, () => new GitKept()), file);
+        await agents.ReadAgainAsync(window.Vcs);
+        FileChange moved = window.Vcs.Changes.Single(c => c.Name == "Moved.txt");
+        Assert.NotNull(await agents.NowAsync(window.Vcs, moved, whole: false));
+
+        File.WriteAllText(file, "{ not json");
+        await Assert.ThrowsAsync<GitUnreadException>(() => agents.ReadAgainAsync(window.Vcs));
+        await Assert.ThrowsAsync<GitUnreadException>(() => agents.ReadAgainAsync(window.Vcs));
+        Assert.NotNull(agents.Of(window.Vcs.Repository!, moved));
+        File.Delete(file);
+        await agents.ReadAgainAsync(window.Vcs);
+        Assert.Null(agents.Of(window.Vcs.Repository!, moved));
     });
 
     /// <summary>A file held back stays out of a merge's commit whole.</summary>
