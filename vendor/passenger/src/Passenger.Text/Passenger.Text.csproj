@@ -11,6 +11,7 @@
   <ItemGroup>
     <!-- The rope's nodes, whose shape its unit tests hold after every edit. -->
     <InternalsVisibleTo Include="Passenger.UnitTests" />
+    <InternalsVisibleTo Include="WayfarerWanderer.Tests" />
   </ItemGroup>
 
   <ItemGroup>

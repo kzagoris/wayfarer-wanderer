@@ -391,4 +391,39 @@ public sealed class ChangedOnDiskTests : IDisposable
 
     private static void Type(OpenDocument open, string typed = Typed) =>
         open.Text.Edit([new TextEdit(0, 0, typed)], SelectionSet.Single(0), SelectionSet.Single(0));
+
+    /// <summary>A save Windows held back lands over what the file held as it began, or the save before it, and over nothing another program wrote meanwhile.</summary>
+    [AvaloniaTheory]
+    [InlineData("before", true)]
+    [InlineData("earlier", true)]
+    [InlineData("theirs", false)]
+    [InlineData(null, false)]
+    public async Task ASaveHeldBackLandsOnlyOverWhatItKnows(string? there, bool lands)
+    {
+        string folder = TestFolders.Create("wayfarer-landing-");
+        try
+        {
+            string file = Path.Combine(folder, "a.txt");
+            byte[] mine = "mine"u8.ToArray();
+            File.WriteAllText(file, "before");
+            byte[] stood = FileText.PrintOf(file)!;
+            foreach (bool isQueued in new[] { false, true })
+            {
+                if (there is null) File.Delete(file);
+                else File.WriteAllText(file, there);
+                string temporary = Path.Combine(folder, "a.new");
+                if (!isQueued) File.WriteAllBytes(temporary, mine);
+                Exception? refused = await (isQueued
+                    ? FileText.LandAsync(file, file, mine, null, null, (Task.FromResult<Exception?>(null), "earlier"u8.ToArray()), null, stood)
+                    : FileText.LandAsync(file, file, mine, null, null, null, (temporary, null), there == "earlier" ? System.Security.Cryptography.SHA256.HashData("earlier"u8) : stood));
+                Assert.Equal(lands, refused is null);
+                Assert.Equal(lands ? "mine" : there, File.Exists(file) ? File.ReadAllText(file) : null);
+                Assert.False(File.Exists(temporary));
+            }
+        }
+        finally
+        {
+            TestFolders.Delete(folder);
+        }
+    }
 }

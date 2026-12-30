@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Passenger.Core;
 
@@ -25,8 +26,9 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
 
     /// <summary>Saves still landing, by the file each writes (a link's target): one whose file another program held
     /// (Windows), then each save of that file made meanwhile, which lands after it. Each has the last one's task, how many
-    /// are left, and the bytes the last one lands, which a read of the file gets meanwhile.</summary>
-    private static readonly Dictionary<string, (Task<Exception?> Last, int Count, byte[] Bytes)> Landing = new(PathNames.Comparer);
+    /// are left, the bytes the last one lands, which a read of the file gets meanwhile, and the print of what the file held
+    /// as the first of them began (<see cref="PrintOf"/>), which none is written over anything else than.</summary>
+    private static readonly Dictionary<string, (Task<Exception?> Last, int Count, byte[] Bytes, byte[]? Stood)> Landing = new(PathNames.Comparer);
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -178,7 +180,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
 
     /// <summary>A file's save still landing, by the file a link names; null when none is, asked without the file's target
     /// where no save is landing at all.</summary>
-    private static (Task<Exception?> Last, int Count, byte[] Bytes)? LandingOf(string path)
+    private static (Task<Exception?> Last, int Count, byte[] Bytes, byte[]? Stood)? LandingOf(string path)
     {
         lock (Landing)
         {
@@ -190,7 +192,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         string target = Path.GetFullPath(AtomicFile.Target(path));
         lock (Landing)
         {
-            return Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) landing) ? landing : null;
+            return Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes, byte[]? Stood) landing) ? landing : null;
         }
     }
 
@@ -522,21 +524,23 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         UnixFileMode? mode = ModeOf(target, ownersAlone);
         lock (Landing)
         {
-            if (Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) earlier))
+            if (Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes, byte[]? Stood) earlier))
             {
                 // After the save still landing, so the file takes them in order and Local History each one's old bytes.
-                Task<Exception?> after = BackgroundWork.Run(() => LandAsync(path, target, bytes, mode, encoding, earlier.Last, null));
-                Landing[target] = (after, earlier.Count + 1, bytes);
+                Task<Exception?> after = BackgroundWork.Run(() => LandAsync(path, target, bytes, mode, encoding, (earlier.Last, earlier.Bytes), null, earlier.Stood));
+                Landing[target] = (after, earlier.Count + 1, bytes, earlier.Stood);
                 return;
             }
         }
         byte[]? before = Wrote is not null && there ? Before(target) : null;
+        // Only Windows refuses a save, which lands later then.
+        byte[]? stood = OperatingSystem.IsWindows() && there ? PrintOf(target) : null;
         if (Put(target, bytes, mode, encoding) is { } held)
         {
             lock (Landing)
             {
-                int racing = Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) other) ? other.Count : 0;
-                Landing[target] = (BackgroundWork.Run(() => LandAsync(path, target, bytes, mode, encoding, null, (held, before))), racing + 1, bytes);
+                int racing = Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes, byte[]? Stood) other) ? other.Count : 0;
+                Landing[target] = (BackgroundWork.Run(() => LandAsync(path, target, bytes, mode, encoding, null, (held, before), stood)), racing + 1, bytes, stood);
             }
             return;
         }
@@ -571,17 +575,21 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     /// <summary>A save landing off the caller's thread: after the <paramref name="earlier"/> one, written whole (its old
     /// bytes read then), or one whose temporary file is <paramref name="held"/>. The move is tried again for a moment,
     /// then the target written in place, which a program holding it without sharing its deletion allows; one sharing no
-    /// writes either is waited out (<see cref="WhileHeldAsync"/>). What kept it from landing, or null.</summary>
-    private static async Task<Exception?> LandAsync(string path, string target, byte[] bytes, UnixFileMode? mode, Encoding? encoding,
-        Task<Exception?>? earlier, (string Temporary, byte[]? Before)? held)
+    /// writes either is waited out (<see cref="WhileHeldAsync"/>). Each try first looks whether the file still holds what it
+    /// did as the save began (<paramref name="stood"/>), or the earlier save: what another program wrote meanwhile is not
+    /// written over. What kept it from landing, or null.</summary>
+    internal static async Task<Exception?> LandAsync(string path, string target, byte[] bytes, UnixFileMode? mode, Encoding? encoding,
+        (Task<Exception?> Landing, byte[] Bytes)? earlier, (string Temporary, byte[]? Before)? held, byte[]? stood)
     {
         string? temporary = held?.Temporary;
+        byte[]? saved = earlier is { } first ? SHA256.HashData(first.Bytes) : null;
         try
         {
             byte[]? before = held?.Before;
-            if (earlier is not null)
+            if (earlier is { } one)
             {
-                await earlier;
+                await one.Landing;
+                Unchanged();
                 Writing?.Invoke(path);
                 before = Wrote is not null && File.Exists(target) ? Before(target) : null;
                 temporary = Put(target, bytes, mode, encoding);
@@ -589,13 +597,20 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
             for (int attempt = 2; temporary is not null && attempt <= 3; attempt++)
             {
                 await Task.Delay(HeldPause);
+                Unchanged();
                 temporary = Placed(temporary, target) ? null : temporary;
             }
             if (temporary is not null)
             {
+                bool begun = false;
                 await WhileHeldAsync(() =>
                 {
+                    if (!begun)
+                    {
+                        Unchanged();
+                    }
                     using FileStream stream = new(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                    begun = true;
                     stream.Write(bytes);
                     stream.SetLength(stream.Position);
                     stream.Flush(flushToDisk: true);
@@ -619,7 +634,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         {
             lock (Landing)
             {
-                if (Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) left))
+                if (Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes, byte[]? Stood) left))
                 {
                     if (left.Count == 1)
                     {
@@ -631,6 +646,32 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
                     }
                 }
             }
+        }
+
+        void Unchanged()
+        {
+            if (stood is null)
+            {
+                return;
+            }
+            if (!File.Exists(target) || (PrintOf(target) is { } now && !now.AsSpan().SequenceEqual(stood) && !now.AsSpan().SequenceEqual(saved)))
+            {
+                throw new ChangedMeanwhileException(target);
+            }
+        }
+    }
+
+    /// <summary>A digest of what a file holds; null where it cannot be read now.</summary>
+    internal static byte[]? PrintOf(string target)
+    {
+        try
+        {
+            using FileStream stream = new(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return SHA256.HashData(stream);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
@@ -776,6 +817,13 @@ public sealed class ReadOnlyFileException(string path) : IOException(TextWords.F
 {
     public Words Why { get; } = TextWords.FileReadOnly(Path.GetFileName(path));
 }
+
+/// <summary>A save that waited for another program to let go of its file, refused because the file was changed or deleted
+/// meanwhile.</summary>
+#pragma warning disable PSG0016 // Wayfarer's own, which is in English alone: no words of the resource's twelve languages.
+public sealed class ChangedMeanwhileException(string path)
+    : IOException($"{Path.GetFileName(path)} was changed or deleted by another program while the save waited for it");
+#pragma warning restore PSG0016
 
 /// <summary>A file Passenger was to read or change as text that does not read as text: an IOException, so every reader's
 /// failure says it, its words kept (<see cref="Why"/>).</summary>
