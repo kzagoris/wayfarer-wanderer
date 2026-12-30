@@ -129,6 +129,7 @@ public sealed partial class EditorWindow
         {
             throw new ChangedOnDiskException(source.Name, look);
         }
+        saidOutside.Remove(source);
         source.TakeStorage(look);
         if (look is { State: DiskState.Breaks, Text: { } disk })
         {
@@ -606,6 +607,12 @@ public sealed partial class EditorWindow
         foreach (OpenDocument file in files)
         {
             if (FindOpenDocument(file.Path) != file.Text) continue;
+            if (file.IsModified && WhyNotSavedThere(file) is null && file.LookAtDisk().IsOutside)
+            {
+                // Not reformatted either: the person may yet cancel.
+                outside.Add(file);
+                continue;
+            }
             if (file.IsModified)
             {
                 string originalPath = file.Path;
@@ -833,6 +840,8 @@ public sealed partial class EditorWindow
         idleSave.Stop();
         // A file only a diff has open is saved as the diff closes, while its folder is still open, where nobody was asked.
         CloseDiffsOf(_ => true);
+        // Answered about, or kept as the system shuts down: none stays to be worked in while the session ends.
+        CloseMerges();
         CancelHttp();
         // Its folds are kept in its session's folds, while the session is still this window's: once it is let go
         // of below, they would go to the window's in-memory folds and be lost.

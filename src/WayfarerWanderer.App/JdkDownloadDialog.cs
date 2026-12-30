@@ -255,7 +255,7 @@ public sealed class JdkDownloadDialog : IdeWindow
         {
             Close(JdkEnvironment.Current.Registry.Add(home));
         }
-        catch (ArgumentException refused)
+        catch (Exception refused) when (refused is ArgumentException or IOException or UnauthorizedAccessException)
         {
             Say(refused.Message);
         }

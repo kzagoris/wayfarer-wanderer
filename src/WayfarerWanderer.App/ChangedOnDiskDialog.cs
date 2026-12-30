@@ -27,7 +27,7 @@ public sealed class ChangedOnDiskDialog : IdeWindow
         {
             DiskState.Gone => $"{name} is no longer on disk: something deleted, moved or renamed it. Save it there again?",
             DiskState.Unread => $"{name} could not be read again, so whether it changed on disk is not known. Save over it?",
-            _ when look.Text is null => $"{name} changed on disk since it was read here, and is no text now. Save over it?",
+            _ when look.Text is null => $"{name} changed on disk since it was read here, and is no text now, or too long to show. Save over it?",
             _ => $"{name} changed on disk since it was read here. Saving writes over that change; Reload takes it and drops what you typed, until Undo.",
         };
         OverwriteButton = Of(gone ? "Save Again" : "Overwrite", ChangedOnDiskChoice.Overwrite);

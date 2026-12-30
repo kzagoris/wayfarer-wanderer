@@ -589,7 +589,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
             if (earlier is { } one)
             {
                 await one.Landing;
-                Unchanged();
+                await WhileHeldAsync(Unchanged);
                 Writing?.Invoke(path);
                 before = Wrote is not null && File.Exists(target) ? Before(target) : null;
                 temporary = Put(target, bytes, mode, encoding);
@@ -597,7 +597,15 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
             for (int attempt = 2; temporary is not null && attempt <= 3; attempt++)
             {
                 await Task.Delay(HeldPause);
-                Unchanged();
+                try
+                {
+                    Unchanged();
+                }
+                catch (IOException refused) when (IsHeld(refused))
+                {
+                    // What it holds is not known: not written over yet.
+                    continue;
+                }
                 temporary = Placed(temporary, target) ? null : temporary;
             }
             if (temporary is not null)
@@ -654,7 +662,13 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
             {
                 return;
             }
-            if (!File.Exists(target) || (PrintOf(target) is { } now && !now.AsSpan().SequenceEqual(stood) && !now.AsSpan().SequenceEqual(saved)))
+            if (!File.Exists(target))
+            {
+                throw new ChangedMeanwhileException(target);
+            }
+            // One that cannot be read now is refused, never taken for unchanged.
+            byte[] now = Print(target);
+            if (!now.AsSpan().SequenceEqual(stood) && !now.AsSpan().SequenceEqual(saved))
             {
                 throw new ChangedMeanwhileException(target);
             }
@@ -666,14 +680,22 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     {
         try
         {
-            using FileStream stream = new(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return SHA256.HashData(stream);
+            return Print(target);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return null;
         }
     }
+
+    private static byte[] Print(string target)
+    {
+        using FileStream stream = new(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return SHA256.HashData(stream);
+    }
+
+    /// <summary>Whether Windows refused a file because another program has it open.</summary>
+    private static bool IsHeld(IOException refused) => OperatingSystem.IsWindows() && refused.HResult is SharingViolation or LockViolation;
 
     /// <summary>What a file about to be written over holds, when Local History would keep it.</summary>
     private static byte[]? Before(string target)

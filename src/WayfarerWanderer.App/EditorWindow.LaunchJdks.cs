@@ -168,12 +168,15 @@ public sealed partial class EditorWindow
             return;
         }
         string main = configuration.MainClass[(configuration.MainClass.LastIndexOf('.') + 1)..];
-        await session.Launches.SaveAsync(configuration with
+        if (!await SavedLaunchAsync(session, configuration with
         {
             Name = configuration.Name is "Current" or "" ? main : configuration.Name,
             Jdk = name,
             JavaHome = string.Empty,
-        });
+        }))
+        {
+            return;
+        }
         launchMissing = null;
         ShowMissingJdks();
     }
@@ -190,11 +193,26 @@ public sealed partial class EditorWindow
             return;
         }
         string main = configuration.MainClass[(configuration.MainClass.LastIndexOf('.') + 1)..];
-        await session.Launches.SaveAsync(configuration with
+        await SavedLaunchAsync(session, configuration with
         {
             Name = configuration.Name is "Current" or "" ? main : configuration.Name,
             VmOptions = VmOptionsLine.Split(line),
         });
+    }
+
+    /// <summary>Saves a launch configuration; false where it could not be, which the status bar says.</summary>
+    private async Task<bool> SavedLaunchAsync(ProjectSession session, JvmLaunchConfiguration configuration)
+    {
+        try
+        {
+            await session.Launches.SaveAsync(configuration);
+            return true;
+        }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
+        {
+            StatusText = $"The launch configuration was not saved: {refused.Message}";
+            return false;
+        }
     }
 }
 

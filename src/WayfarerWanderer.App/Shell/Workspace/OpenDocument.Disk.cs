@@ -70,8 +70,8 @@ public sealed partial class OpenDocument
             {
                 return new DiskLook(DiskState.Gone);
             }
-            // Longer than the text could be in any encoding and break: another text, not read whole to say so.
-            if (FileText.Landed(Path) is null && info.Length > (saved.Length * 8L) + 16)
+            // Longer than any text that is compared, and than this one could be in any encoding and break: another, not read whole to say so.
+            if (FileText.Landed(Path) is null && info.Length > Math.Max(FileText.KeptLimit, (saved.Length * 8L) + 16))
             {
                 return new DiskLook(DiskState.Changed, null, string.Create(CultureInfo.InvariantCulture, $"{info.Length}:{info.LastWriteTimeUtc.Ticks}"));
             }
@@ -89,6 +89,11 @@ public sealed partial class OpenDocument
         if (disk is not null && disk.Text == saved)
         {
             return new DiskLook(DiskState.Same, disk);
+        }
+        // Converted by another program: an encoding of one byte a character reads any bytes, and so read them wrong.
+        if (FileText.FromBytes(bytes, null, () => Conventions.Charset) is { } converted && converted.Text == saved)
+        {
+            return new DiskLook(DiskState.Same, converted);
         }
         // Read here in an encoding chosen for it that does not read every byte, or only by being told: the same bytes still.
         if (FileText.Decode(bytes, Encoding).Text == saved)

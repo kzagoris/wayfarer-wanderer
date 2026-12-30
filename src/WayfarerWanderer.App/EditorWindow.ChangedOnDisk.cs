@@ -143,6 +143,7 @@ public sealed partial class EditorWindow
         try
         {
             source.Reread(CaretsIn(source));
+            saidOutside.Remove(source);
             StatusText = $"{source.Name} was read again from disk";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

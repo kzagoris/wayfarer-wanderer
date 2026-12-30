@@ -76,7 +76,7 @@ public static class KeptFiles
         }
         using (others)
         {
-            lock (InProcess)
+            lock (InProcess.GetOrAdd(name, _ => new object()))
             {
                 bool held = false;
                 try
@@ -107,7 +107,8 @@ public static class KeptFiles
         }
     }
 
-    private static readonly object InProcess = new();
+    /// <summary>A lock a file, so that one waited for keeps no other from being changed.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> InProcess = new(StringComparer.Ordinal);
 
     /// <summary>Puts the file in place whole, its folder made.</summary>
     internal static void Write(string file, JsonObject document, JsonSerializerOptions options)

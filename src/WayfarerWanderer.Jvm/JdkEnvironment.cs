@@ -152,6 +152,11 @@ public sealed class JdkEnvironment
         {
             return null;
         }
+        catch (Exception unwritten) when (unwritten is IOException or UnauthorizedAccessException)
+        {
+            // Not kept, but in the table for this run.
+            return registry.All().FirstOrDefault(jdk => PathNames.Same(jdk.Home, JdkRegistry.Resolved(home)));
+        }
     }
 
     /// <summary>The home a launch configuration's named JDK resolves to for <paramref name="module"/>: the JDK of that

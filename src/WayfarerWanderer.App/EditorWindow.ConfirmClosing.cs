@@ -174,6 +174,11 @@ public sealed partial class EditorWindow
         {
             window.closeAnswered = true;
         }
+        // Theirs are among the application's windows, and each would ask again as it is closed by itself.
+        foreach (EditorWindow window in Windows.ToList())
+        {
+            window.CloseMerges();
+        }
         IEnumerable<Window> closing = WindowsInstead is { } given ? [.. given()]
             : Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop ? desktop.Windows.ToList() : [];
         foreach (Window window in closing)

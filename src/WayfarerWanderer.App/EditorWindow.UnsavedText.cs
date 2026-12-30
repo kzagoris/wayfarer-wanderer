@@ -244,6 +244,7 @@ public sealed partial class EditorWindow
     /// <summary>A file the window let go of, saved or its changes given up: its text is kept no more.</summary>
     private void ForgetUnsavedText(OpenDocument document)
     {
+        saidOutside.Remove(document);
         if (trackedTexts.Remove(document, out TrackedText? tracked))
         {
             tracked.LetGo();

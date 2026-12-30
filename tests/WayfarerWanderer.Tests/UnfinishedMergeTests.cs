@@ -85,6 +85,9 @@ public sealed class UnfinishedMergeTests : IDisposable
         EditorWindow.WindowsInstead = () => window.IsVisible ? [window] : [];
         (MergeWindow merge, Task<bool> merging) = await MergingAsync(window);
         merge.View.Accept(0, MergeSide.Left, resolve: true);
+        // Gone before the window's session has ended, so that nothing asks of it again.
+        bool? mergeWentFirst = null;
+        merge.Closed += (_, _) => mergeWentFirst = window.IsVisible;
         List<string> asked = [];
         window.UnsavedChangesPromptRunner = dialog =>
         {
@@ -122,6 +125,7 @@ public sealed class UnfinishedMergeTests : IDisposable
             await merging;
             await Wait.UntilAsync(() => way == Way.Project ? window.Session is null : !window.IsVisible);
             Assert.False(merge.IsVisible);
+            Assert.True(mergeWentFirst);
             Assert.Equal(choice == UnsavedChoice.SaveAll ? "a\nmine\nc\n" : marked, File.ReadAllText(file));
             if (way == Way.Project) window.Close();
         }

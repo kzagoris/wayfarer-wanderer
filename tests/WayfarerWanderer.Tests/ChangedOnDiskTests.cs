@@ -43,6 +43,19 @@ public sealed class ChangedOnDiskTests : IDisposable
         TestFolders.Delete(root);
     }
 
+    /// <summary>However short the text was, one that grew is shown and taken as any other.</summary>
+    [AvaloniaFact]
+    public void AShortFileThatGrewIsStillText()
+    {
+        File.WriteAllText(At("A.txt"), "");
+        OpenDocument a = Edited("A.txt");
+        string longer = new('x', 500);
+        File.WriteAllText(At("A.txt"), longer);
+        DiskLook look = a.LookAtDisk();
+        Assert.Equal((DiskState.Changed, longer), (look.State, look.Text?.Text));
+        Assert.NotNull(new ChangedOnDiskDialog("A.txt", look).ReloadButton);
+    }
+
     [AvaloniaFact]
     public void SaveOverAnUntouchedFileAsksNothing()
     {

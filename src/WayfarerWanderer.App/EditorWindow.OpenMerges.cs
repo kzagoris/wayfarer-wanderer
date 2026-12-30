@@ -46,6 +46,11 @@ public sealed partial class EditorWindow
         public Task KeepAsync()
         {
             pause.Stop();
+            if (!Window.HasUnsaved)
+            {
+                // Undone to where it began, which is not the file's text either.
+                return texts?.ForgetAsync(path) ?? Task.CompletedTask;
+            }
             TextSnapshot result = Window.View.Result.Document.Snapshot;
             return texts?.KeepAsync(path, () => result.ToString(), onDisk) ?? Task.CompletedTask;
         }

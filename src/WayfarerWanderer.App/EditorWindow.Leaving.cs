@@ -301,7 +301,16 @@ public sealed partial class EditorWindow
             }
             if (choice == UnsavedChoice.SaveAll && UnfinishedMerges.Any())
             {
-                string? left = await ApplyMergesAsync();
+                string? left;
+                autosaveHeld++;
+                try
+                {
+                    left = await ApplyMergesAsync();
+                }
+                finally
+                {
+                    autosaveHeld--;
+                }
                 if (closing || closed || Session != session)
                 {
                     return false;
@@ -310,6 +319,11 @@ public sealed partial class EditorWindow
                 {
                     StatusText = $"{left}; {leave.NotDone}";
                     return false;
+                }
+                if (UnfinishedMerges.Any())
+                {
+                    // Begun while another was applied: asked about, never given up on an answer about others.
+                    continue;
                 }
             }
             // The files after them, with no await before the leave goes on: nothing is typed between.
