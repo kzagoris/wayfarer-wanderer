@@ -4,6 +4,7 @@
 // Taken from 914d39e52: worktrees (New, Open and Remove Worktree), interactive rebase, Update Submodules, the Stashes
 // tab's reads, and the checkout's returning stashes kept with the folder.
 // Taken from 213a9ba5: the status read pause and ignored paths (#2936).
+// Taken from c5af3f4e4 (0.5.11): a rebase and a worktree's removal wait for the trust of the folder; WhyNotAbort is Wayfarer's own.
 using System.Diagnostics;
 using WayfarerWanderer.App.Shell.Workspace;
 using Passenger.Core;
@@ -145,7 +146,18 @@ public sealed class VcsController : IDisposable
     /// <summary>Why nothing goes to a remote or comes from one (Push, Fetch, Update Project, a branch's Update and Push…, a
     /// remote's branch deleted): the repository is in a folder not trusted, where git reaches no remote, as it could not
     /// be kept from running what the repository's settings for one name (<see cref="UntrustedGit"/>); null otherwise.</summary>
-    public string? WhyNotRemote => git is { } repository && !WorkspaceTrust.Trusts(repository.Root) ? Refusals.Untrusted : null;
+    public string? WhyNotRemote => WhyNotUntrusted;
+
+    /// <summary>Why nothing is rebased and no worktree removed: the repository is in a folder not trusted, and a rebase runs a
+    /// list, and a removal a git, that settings of its own lead; null otherwise.</summary>
+    public string? WhyNotUntrusted => git is { } repository && !WorkspaceTrust.Trusts(repository.Root) ? Refusals.Untrusted : null;
+
+    /// <summary>Whether what is under way set changes aside as it began, as last read (<see cref="Git.SetAsideAsync"/>).</summary>
+    private bool setAside;
+
+    /// <summary>Why what is under way cannot be aborted: in a folder not trusted, git would put back changes set aside, by a
+    /// commit whose settings nobody has read; null where it can.</summary>
+    public string? WhyNotAbort => setAside ? WhyNotUntrusted : null;
 
     /// <summary>Why Rollback cannot put <paramref name="changes"/> back: in a folder not trusted, git would write out one it
     /// stores through a filter, which runs only once the folder is trusted (<see cref="FileChange.Unfiltered"/>), as the last
@@ -721,6 +733,7 @@ public sealed class VcsController : IDisposable
             Submodules = [];
             Conflicts = [];
             Merge = MergeState.Idle;
+            setAside = false;
             SolvedConflicts = [];
             unstashed = null;
             bool taken = !textsRead;
@@ -744,6 +757,7 @@ public sealed class VcsController : IDisposable
         GitStatus? status = null;
         IReadOnlyList<string>? submodules = null;
         MergeState? merge = null;
+        bool aside = false;
         IReadOnlyList<string> solved = [];
         UInt128? refs = null;
         string? worktrees = null;
@@ -765,6 +779,7 @@ public sealed class VcsController : IDisposable
             status = await repository.StatusAsync();
             submodules = await repository.SubmodulesAsync();
             merge = await repository.MergeStateAsync(status.Branch, status.Head);
+            aside = merge.Operation is not MergeOperation.None && !WorkspaceTrust.Trusts(repository.Root) && await repository.SetAsideAsync();
             solved = merge.Operation is MergeOperation.None ? [] : await repository.SolvedConflictsAsync();
             refs = history ? await repository.RefsAsync() : null;
             worktrees = history ? repository.LinkedWorktreesStamp : null;
@@ -814,6 +829,7 @@ public sealed class VcsController : IDisposable
             ignored = new HashSet<string>(status.Ignored.Select(path => PathNames.Relative(path, repository.Root)).OfType<string>(), PathNames.Comparer);
             Submodules = submodules ?? [];
             Merge = merge ?? MergeState.Idle;
+            setAside = aside;
             SolvedConflicts = [.. solved.Where(path => !Conflicts.Any(c => PathNames.Same(c.Path, path)))];
             if (Conflicts.Count == 0 && begun > readsBeforeUnstash)
             {
@@ -1989,6 +2005,10 @@ public sealed class VcsController : IDisposable
         {
             return Task.FromResult(Report(false, "Rebase is not possible in the detached HEAD state"));
         }
+        if (WhyNotUntrusted is { } untrusted)
+        {
+            return Task.FromResult(Report(false, untrusted));
+        }
         return SignedSwitchAsync((repository, signer) => repository.RebaseAsync(onto.Ref.FullName, signer: signer), $"Rebased {current} on {onto.Name}", "Git rebase", "Rebase stopped due to conflicts");
     }
 
@@ -1999,12 +2019,17 @@ public sealed class VcsController : IDisposable
         {
             return Task.FromResult(Report(false, "Rebase is not possible in the detached HEAD state"));
         }
+        if (WhyNotUntrusted is { } untrusted)
+        {
+            return Task.FromResult(Report(false, untrusted));
+        }
         return SignedSwitchAsync((repository, signer) => repository.RebaseAsync(current, branch.Name, signer), $"Checked out {branch.Name} and rebased it on {current}", "Git rebase", "Rebase stopped due to conflicts");
     }
 
     /// <summary>Why Interactively Rebase from Here cannot plan a rebase now: no working tree, or git in the middle of
     /// something; null where it can.</summary>
     public string? WhyNotInteractiveRebase => git is null ? NoRepository
+        : WhyNotUntrusted is { } untrusted ? untrusted
         : Merge.UnderWay is { } underWay ? $"{underWay.Shown}: it is finished or aborted first"
         : IsBusy ? "Git is still busy with the last change"
         : null;
@@ -2159,6 +2184,10 @@ public sealed class VcsController : IDisposable
     public async Task<VcsOutcome> RemoveWorktreeAsync(WorktreeInfo worktree)
     {
         UiThread.Check();
+        if (WhyNotUntrusted is { } untrusted)
+        {
+            return Report(false, untrusted);
+        }
         string folder = PathNames.Canonical(worktree.Folder);
         // A work of its own, so Open Worktree… opens meanwhile.
         if (!Begin($"{AppActions.Worktrees} {folder}", $"Removing the worktree {worktree.Name}…", out Working? removal, stoppable: false))
@@ -3172,6 +3201,10 @@ public sealed class VcsController : IDisposable
         {
             return Report(false, ContinueRefused);
         }
+        if (WhyNotUntrusted is { } untrusted)
+        {
+            return Report(false, untrusted);
+        }
         if (!Begin(AppActions.ContinueRebase, "Continuing the rebase…", out Working? work))
         {
             return Report(false, UnderWay(AppActions.ContinueRebase));
@@ -3200,15 +3233,16 @@ public sealed class VcsController : IDisposable
     }
 
     /// <summary>Why Skip Commit cannot leave a commit out now: no rebase under way, or one stopped at a step of its list,
-    /// whose commit is made already; null where it stopped for conflicts.</summary>
+    /// whose commit is made already, or the folder not trusted; null where it stopped for conflicts.</summary>
     public string? WhyNotSkip => Merge.Operation is not MergeOperation.Rebase ? "No rebase in progress"
         : Merge.Stop is not null ? $"{Merge.UnderWay?.Shown}: the commit was already made, so it cannot be skipped"
-        : null;
+        : WhyNotUntrusted;
 
-    /// <summary>Why Continue Rebase cannot go on now: no rebase under way, or a conflict left.</summary>
+    /// <summary>Why Continue Rebase cannot go on now: no rebase under way, a conflict left, or the
+    /// folder not trusted.</summary>
     public string? WhyNotContinueRebase => Merge.Operation is not MergeOperation.Rebase ? "No rebase in progress"
         : Conflicts.Count > 0 ? ContinueRefused
-        : null;
+        : WhyNotUntrusted;
 
     /// <summary>A file's text as the last commit has it, or null when it has none (new, or outside the tree) or it is
     /// binary there (<see cref="HeadAsync"/>).</summary>

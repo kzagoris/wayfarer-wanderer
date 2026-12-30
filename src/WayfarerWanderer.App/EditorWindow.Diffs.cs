@@ -720,7 +720,7 @@ public sealed partial class EditorWindow
     private async Task OfferToContinueRebaseAsync()
     {
         await Vcs.Idle;
-        if (Vcs.Merge.Operation is MergeOperation.Rebase && Vcs.Conflicts.Count == 0
+        if (Vcs.Merge.Operation is MergeOperation.Rebase && Vcs.Conflicts.Count == 0 && Vcs.WhyNotUntrusted is null
             && await new ConfirmDialog("Resolve Conflicts", "All conflicts have been resolved. Do you want to continue rebase?", "Continue Rebase").ShowDialog<bool>(this))
         {
             await Vcs.ContinueRebaseAsync();
