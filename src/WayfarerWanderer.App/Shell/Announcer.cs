@@ -1,5 +1,5 @@
 // From Passenger 5a6d058e8 src/Passenger.App/Announcer.cs, MIT (notices/Passenger/LICENSE): English strings in place
-// of Words and UiLanguage.
+// of Words and UiLanguage. From 4505d7f2f: what is told reaches Orca as the accessibility bus' announcement.
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Automation;
@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Passenger.Core;
 using Passenger.Editor;
+using WayfarerWanderer.App.Shell.AtSpi;
 
 namespace WayfarerWanderer.App.Shell;
 
@@ -41,8 +42,9 @@ public sealed class LiveText : TextBlock
 /// heard once each, the most urgent way they were told, in the order told; a stage that changes only its numbers (a
 /// progress tick) is not heard. Each is heard through the window's one announcing region, a live region its words are put
 /// in, whose name change Avalonia's bridges turn into the system's own: UI Automation's LiveRegionChanged on Windows,
-/// AXLiveRegionChanged with an announcement on macOS; on Linux its AT-SPI bridge sends only the region's new name, as a
-/// property change. UI thread only.</summary>
+/// AXLiveRegionChanged with an announcement on macOS; on Linux as the bus'
+/// announcement (<see cref="AccessibilityBus.Announce"/>), as its bridge sends only the region's new name, which Orca does
+/// not say. UI thread only.</summary>
 public sealed class Announcer
 {
     /// <summary>How long words told are gathered, so duplicate words told together are heard once.</summary>
@@ -243,6 +245,10 @@ public sealed class Announcer
             Live(region, urgency);
             region.Text = words;
             PeerChanges.Tell(peer, AutomationElementIdentifiers.NameProperty, before, words);
+            if (OperatingSystem.IsLinux())
+            {
+                AccessibilityBus.Announce(peer, words, urgency == Urgency.Assertive);
+            }
         }
     }
 }

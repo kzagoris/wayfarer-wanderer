@@ -70,6 +70,11 @@
     <!-- The packages the HTML and SVG previews show their files with (Shell/Previews/). -->
     <None Include="Shell/Previews/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/MIT.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/MS-PL.txt"
           Link="notices/Previews/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Avalonia's bridge to Linux's accessibility bus keeps to itself what of it is mended (Shell/AtSpi/AccessibilityBus.cs,
+         which looks at it as Wayfarer starts); the Avalonia this is built on is the one carried. The publicizer is the
+         build's alone: nothing of it is shipped. -->
+    <Publicize Include="Avalonia.FreeDesktop.AtSpi" />
+    <PackageReference Include="Krafs.Publicizer" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
     <PackageReference Include="Tint" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Headless" />
@@ -118,4 +123,5 @@
     <PackageReference Include="HarfBuzzSharp" />
     <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
   </ItemGroup>
+  <Import Project="../Publicize.targets" />
 </Project>
