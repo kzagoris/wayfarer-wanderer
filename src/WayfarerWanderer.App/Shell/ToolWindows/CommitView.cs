@@ -3,6 +3,7 @@
 // resolve kept whole as it narrows; Amend greyed during a merge or a cherry-pick. Taken from 914d39e52: the message
 // history's button and the message committed told to the window. Left at the stamp: Stashes (the Git window's tab in
 // Wayfarer), several repositories, Next Difference across files, and the move to Words.
+// Taken from c5af3f4e4 (0.5.11): Continue Rebase, Skip Commit and Abort greyed while the trust of the folder is waited for.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -1155,7 +1156,9 @@ public sealed class CommitView : DockPanel, IOwnKeys
         ToolButtons.Grey(amend, vcs.WhyNotAmend);
         continueRebase.IsVisible = vcs.Merge.Operation is MergeOperation.Rebase;
         skipCommit.IsVisible = vcs.Merge.Operation is MergeOperation.Rebase;
+        ToolButtons.Grey(continueRebase, vcs.WhyNotUntrusted);
         ToolButtons.Grey(skipCommit, vcs.WhyNotSkip);
+        ToolButtons.Grey(abort, vcs.WhyNotAbort);
         abort.Content = AbortOf(vcs.Merge.Operation)?.Title;
         // A merge under way gives the commit that finishes it the message git wrote for it, until it ends.
         string? merging = vcs.Merge.CommitsWhole ? vcs.Merge.Message : null;

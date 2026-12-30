@@ -1232,10 +1232,15 @@ public sealed partial class Git
     /// <summary>Abort Merge, Abort Rebase and the like: the tree back as it was before the operation began. A file edited after
     /// its conflict was marked resolved, for which git refuses all but a rebase's abort, is first put back as it was marked,
     /// <see cref="Writing"/> told of it as it stands.</summary>
-    public Task<GitResult> AbortAsync(MergeOperation operation)
+    public async Task<GitResult> AbortAsync(MergeOperation operation)
     {
         string command = operation.Command() ?? throw new ArgumentException("Nothing is under way to abort", nameof(operation));
-        return WritingOutAsync(() => AbortedAsync(operation), async () =>
+        // What was set aside is put back through a status of a commit nobody here has read.
+        if (!WorkspaceTrust.Trusts(Root) && await SetAsideAsync())
+        {
+            return GitResult.Refusal(UntrustedGit.Unanswered(Root, "what is under way set changes aside"), Withheld);
+        }
+        return await WritingOutAsync(() => AbortedAsync(operation), async () =>
         {
             IReadOnlyList<string> edited = operation is MergeOperation.Rebase ? [] : await EditedSinceStagedAsync();
             if (edited.Count > 0 && await OnFilesAsync(["checkout"], edited) is { Succeeded: false } refused)
@@ -1245,6 +1250,12 @@ public sealed partial class Git
             return await RunAsync(Root, [command, "--abort"]);
         });
     }
+
+    /// <summary>Whether the merge or the rebase under way set changes aside, whatever they hold: in a folder not trusted
+    /// <see cref="AbortAsync"/> is refused then.</summary>
+    public async Task<bool> SetAsideAsync() =>
+        ((string[])["rebase-merge", "rebase-apply"]).Any(state => System.IO.Path.Exists(System.IO.Path.Combine(GitDir, state, "autostash")))
+        || await CommitOfAsync("MERGE_AUTOSTASH") is not null;
 
     /// <summary>The files staged that were edited since, from the tree's top, none in conflict among them; those whose conflict
     /// was solved as the branch had them too, which nothing staged tells and whose edits git's abort would keep.</summary>
@@ -3635,8 +3646,12 @@ public sealed partial class Git
             return (null, NotInstalled);
         }
         ProcessStartInfo start = ChildProcesses.Command(git, arguments, folder);
-        bool makes = CommandAt(arguments) is >= 0 and int at && arguments[at] is "clone" or "init";
-        if (!makes && !WorkspaceTrust.Trusts(folder) && await UntrustedGit.FitAsync(start, git, folder, cancel) is { } why)
+        string[] command = CommandAt(arguments) is >= 0 and int at ? [.. arguments.Skip(at)] : [];
+        // A worktree is removed by a status git starts in it, with settings of its own, and one added is of a branch nobody has read. A restore into the index and the files
+        // both (Wayfarer's: WritesWorkTree takes its --staged for one of the index alone) reaches the last commit's submodules.
+        bool writes = WritesWorkTree(arguments) || command is ["worktree", "remove" or "add", ..] or ["restore", ..];
+        if (command is not ["clone" or "init", ..] && !WorkspaceTrust.Trusts(folder)
+            && await UntrustedGit.FitAsync(start, git, folder, writes ? command : null, cancel) is { } why)
         {
             return (null, Directory.Exists(folder) ? GitResult.Refusal(why, Withheld) : Gone(folder));
         }

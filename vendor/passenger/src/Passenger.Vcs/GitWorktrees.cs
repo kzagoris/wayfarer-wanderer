@@ -169,7 +169,7 @@ public sealed partial class Git
     public async Task<GitResult> ForgetWorktreeAsync(string folder)
     {
         GitResult removed = await RunAsync(Root, ["worktree", "remove", "--end-of-options", folder], answers: [128]);
-        return removed.Succeeded || Directory.Exists(folder) ? removed : await RunAsync(Root, ["worktree", "prune"]);
+        return removed.Succeeded || removed.Code == Withheld || Directory.Exists(folder) ? removed : await RunAsync(Root, ["worktree", "prune"]);
     }
 }
 
