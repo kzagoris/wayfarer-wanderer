@@ -348,6 +348,7 @@ public sealed partial class EditorWindow : Window
             throw new InvalidOperationException("Files changed while the folder was opening: nothing was closed");
         }
         ForgetLeave();
+        CloseMerges();
         ResetSemanticSession();
         ResetBreakpoints();
         jdkExceptions.Clear();

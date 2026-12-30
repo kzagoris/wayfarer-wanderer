@@ -313,6 +313,7 @@ public sealed partial class EditorWindow
         {
             closingProject = false;
         }
+        CloseMerges();
         await EndProjectAsync(session, []);
     }
 

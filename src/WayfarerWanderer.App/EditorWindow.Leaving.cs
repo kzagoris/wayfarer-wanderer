@@ -16,10 +16,10 @@ internal sealed record UnsavedLeave(string Before, string NotDone);
 /// (<see cref="SaveForShutdown"/>).</summary>
 public sealed partial class EditorWindow
 {
-    /// <summary>The modified files and versions a person's unsaved-changes answer approved, in the session it
+    /// <summary>The modified files, and merge results begun, with their versions that a person's unsaved-changes answer approved, in the session it
     /// asked about: checked again with no await between the check and the reset that acts on it. Autosave is held while
     /// any stand, so a file the person chose not to save is not written while another window is still asked.</summary>
-    private List<(OpenDocument Document, int Version)>? approvedModified;
+    private List<(object Open, object Version)>? approvedModified;
     private ProjectSession? approvedSession;
 
     /// <summary>Whether a leave is being asked about in this window: another is refused, as one's answer is not the
@@ -62,7 +62,7 @@ public sealed partial class EditorWindow
     /// answered about as they stand now.</summary>
     private bool LeaveWaits => !closing && !closed
         && (documents.Values.Any(d => !d.Landing.IsCompleted) || AsksOfDatabase
-            || (AnswersUnsaved && documents.Values.Any(d => d.IsModified) && !UnsavedStillAsApproved()));
+            || (AnswersUnsaved && (documents.Values.Any(d => d.IsModified) || UnfinishedMerges.Any()) && !UnsavedStillAsApproved()));
 
     private void AddLeaving()
     {
@@ -75,14 +75,15 @@ public sealed partial class EditorWindow
 
     private void SwallowWhileClosing(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => e.Handled |= closing;
 
-    /// <summary>The modified files as they stand now, each with its text's version: what an answer about them
+    /// <summary>The modified files and the merge results begun as they stand now, each with its text's version: what an answer about them
     /// is an answer about, checked again before the reset acts on it.</summary>
-    private List<(OpenDocument Document, int Version)> ModifiedSnapshot() =>
-        [.. documents.Values.Where(d => d.IsModified).Select(d => (d, d.Text.Version))];
+    private List<(object Open, object Version)> ModifiedSnapshot() =>
+        [.. documents.Values.Where(d => d.IsModified).Select(d => ((object)d, (object)d.Text.Version)),
+            .. UnfinishedMerges.Select(merge => ((object)merge, merge.Window.View.Standing))];
 
     /// <summary>Whether the files being left stand as <paramref name="captured"/> left them: same files, same
     /// versions, in the session they were captured in.</summary>
-    private bool StillAsCaptured(List<(OpenDocument Document, int Version)> captured, ProjectSession? session) =>
+    private bool StillAsCaptured(List<(object Open, object Version)> captured, ProjectSession? session) =>
         Session == session && ModifiedSnapshot().SequenceEqual(captured);
 
     /// <summary>Whether the modified files still stand as the person's last unsaved-changes answer approved them.</summary>
@@ -90,7 +91,7 @@ public sealed partial class EditorWindow
         approvedModified is { } approved && StillAsCaptured(approved, approvedSession);
 
     /// <summary>Whether the person answered that <paramref name="document"/> may go unsaved, in a leave not done yet.</summary>
-    private bool LeftUnsaved(OpenDocument document) => approvedModified?.Any(a => a.Document == document) == true;
+    private bool LeftUnsaved(OpenDocument document) => approvedModified?.Any(a => ReferenceEquals(a.Open, document)) == true;
 
     private void ForgetAnswer()
     {
@@ -245,14 +246,14 @@ public sealed partial class EditorWindow
             {
                 return false;
             }
-            List<(OpenDocument Document, int Version)> captured = ModifiedSnapshot();
+            List<(object Open, object Version)> captured = ModifiedSnapshot();
             if (captured.Count == 0 || !AnswersUnsaved)
             {
                 approvedModified = captured;
                 approvedSession = session;
                 return true;
             }
-            UnsavedChangesDialog dialog = new([.. captured.Select(c => c.Document.Name)], leave.Before);
+            UnsavedChangesDialog dialog = new([.. captured.Select(c => c.Open is OpenMerge merge ? merge.Name : ((OpenDocument)c.Open).Name)], leave.Before);
             AskingUnsaved = dialog;
             autosaveHeld++;
             UnsavedChoice choice;
@@ -278,7 +279,7 @@ public sealed partial class EditorWindow
                 }
                 else
                 {
-                    await dialog.ShowDialog(this);
+                    await dialog.ShowDialog(UnsavedAskedOver());
                     choice = dialog.Chosen ?? UnsavedChoice.Cancel;
                 }
             }
@@ -298,6 +299,20 @@ public sealed partial class EditorWindow
             {
                 continue;
             }
+            if (choice == UnsavedChoice.SaveAll && UnfinishedMerges.Any())
+            {
+                string? left = await ApplyMergesAsync();
+                if (closing || closed || Session != session)
+                {
+                    return false;
+                }
+                if (left is not null)
+                {
+                    StatusText = $"{left}; {leave.NotDone}";
+                    return false;
+                }
+            }
+            // The files after them, with no await before the leave goes on: nothing is typed between.
             if (choice == UnsavedChoice.SaveAll && SaveAllToLeave() is { } refused)
             {
                 StatusText = $"{refused}; {leave.NotDone}";
@@ -452,7 +467,16 @@ public sealed partial class EditorWindow
         if (UnsavedStillAsApproved())
         {
             unsavedTexts?.ForgetAll();
+            foreach (OpenMerge merge in openMerges)
+            {
+                merge.LetGo(keep: false);
+            }
             return;
+        }
+        foreach (OpenMerge merge in UnfinishedMerges)
+        {
+            bool isKept = merge.KeepNow();
+            IdeErrors.Write($"{merge.Name} was not applied as the system ended {Product.Name}{(isKept ? ". It is kept, and offered as the folder opens again" : string.Empty)}");
         }
         ProjectSession? session = Session;
         foreach (OpenDocument document in documents.Values.Where(d => d.IsModified).ToList())

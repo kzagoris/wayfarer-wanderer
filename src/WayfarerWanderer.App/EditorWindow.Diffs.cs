@@ -766,6 +766,22 @@ public sealed partial class EditorWindow
             }
             return false;
         }
+        string onDisk = await BackgroundWork.Run(() =>
+        {
+            try
+            {
+                return FileText.Load(path)?.Text ?? string.Empty;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return string.Empty;
+            }
+        });
+        // Another folder opened meanwhile has none of its conflicts.
+        if (vcsClosed || !ReferenceEquals(Vcs.Repository, repository))
+        {
+            return false;
+        }
         MergeView view = Diffs.ForMerge(texts, path, FilePlace(path));
         MergeWindow window = null!;
         window = new MergeWindow($"Merge Revisions for {repository.Relative(path)}", view, async text => (await Vcs.ResolveAsync(path, text)).Succeeded,
@@ -774,7 +790,7 @@ public sealed partial class EditorWindow
         HearKeys(window, pressed => pressed is AppActions.DiffSettings or AppActions.SoftWrap or AppActions.CopyPathWithLine
             && Actions.Registry.Run(pressed, new ActionContext(Editor, window.FocusManager?.GetFocusedElement() ?? view.Result)) is null);
         Window owner = over is { IsVisible: true } ? over : this;
-        await window.ShowDialog<bool?>(owner);
+        await ShowMergeAsync(window, path, onDisk, owner);
         return window.Resolved;
     }
 

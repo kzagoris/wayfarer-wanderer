@@ -222,7 +222,8 @@ public sealed partial class EditorWindow
 
     private string? UnsavedForAgent(string leaving, string again)
     {
-        List<string> unsaved = [.. documents.Values.Where(d => d.IsModified || d.HasPending || database?.ConsoleOf(d.Path) is { InTransaction: true }).Select(d => d.Name)];
+        List<string> unsaved = [.. documents.Values.Where(d => d.IsModified || d.HasPending || database?.ConsoleOf(d.Path) is { InTransaction: true }).Select(d => d.Name),
+            .. UnfinishedMerges.Select(merge => merge.Name)];
         if (unsaved.Count == 0)
         {
             return null;

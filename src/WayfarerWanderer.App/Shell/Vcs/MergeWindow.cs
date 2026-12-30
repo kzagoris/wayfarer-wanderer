@@ -20,6 +20,9 @@ public sealed class MergeWindow : IdeWindow, IOwnKeys
     private readonly Button[] buttons;
     private bool finished;
 
+    /// <summary>The result, or a side, being written.</summary>
+    private Task<bool>? finishing;
+
     /// <summary>Its merge takes the keys as it opens, at the first change, not a field.</summary>
     public override bool GivesKeysAsItOpens => false;
 
@@ -75,10 +78,24 @@ public sealed class MergeWindow : IdeWindow, IOwnKeys
     /// <summary>Whether it closed with the file written and marked resolved.</summary>
     public bool Resolved { get; private set; }
 
+    /// <summary>Whether the merge was begun and is neither applied nor given up.</summary>
+    internal bool HasUnsaved => !finished && View.IsModified;
+
+    /// <summary>Closes it, the result given up: the person answered about it elsewhere.</summary>
+    internal void Leave()
+    {
+        finished = true;
+        Close(false);
+    }
+
     /// <summary>Apply Changes: the result written and the file marked resolved, asked first when changes are left, where the
     /// answer Enter gives goes to them. Whether it was written.</summary>
     public async Task<bool> ApplyAsync()
     {
+        if (finishing is { } writing)
+        {
+            return await writing;
+        }
         int changes = View.UnresolvedChanges;
         int conflicts = View.UnresolvedConflicts;
         if (changes + conflicts > 0 && !await ask("Apply Changes", SavedAsItIs(changes), "Save Anyway", conflicts > 0 ? "Go to the Conflict" : "Go to the Change"))
@@ -108,11 +125,27 @@ public sealed class MergeWindow : IdeWindow, IOwnKeys
         {
             return;
         }
-        finished = true;
-        Close(false);
+        Leave();
     }
 
     private async Task<bool> FinishAsync(string text)
+    {
+        if (finishing is { } writing)
+        {
+            return await writing;
+        }
+        finishing = WriteAsync(text);
+        try
+        {
+            return await finishing;
+        }
+        finally
+        {
+            finishing = null;
+        }
+    }
+
+    private async Task<bool> WriteAsync(string text)
     {
         foreach (Button button in buttons)
         {

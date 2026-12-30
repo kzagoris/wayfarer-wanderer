@@ -217,6 +217,9 @@ public sealed class MergeView : DockPanel
     /// <summary>Whether anything was done to the result since the window opened.</summary>
     public bool IsModified => !ReferenceEquals(result.Snapshot, started) || state.Where((r, i) => r.Left != !chunks[i].LeftChanged || r.Right != !chunks[i].RightChanged).Any();
 
+    /// <summary>The result as it stands now, equal to another only where nothing was done between.</summary>
+    internal object Standing => (result.Snapshot, state);
+
     /// <summary>The changes as they stand, in order.</summary>
     public IReadOnlyList<MergeChange> Changes => [.. chunks.Select((c, i) => new MergeChange(c, state[i].Start, state[i].End, state[i].Left, state[i].Right))];
 
