@@ -66,6 +66,38 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         }
     }
 
+    /// <summary>Nothing on the web that a file of a folder not trusted names is fetched to preview it: no picture, stylesheet,
+    /// script or import. A server here would be asked for each.</summary>
+    [AvaloniaFact]
+    public async Task PreviewsOfAFolderNotTrustedFetchNothingItsFilesNameOnTheWeb()
+    {
+        using System.Net.Sockets.TcpListener web = new(System.Net.IPAddress.Loopback, 0);
+        web.Start();
+        string at = $"http://127.0.0.1:{((System.Net.IPEndPoint)web.LocalEndpoint).Port}";
+        File.WriteAllText(readme, $"# Demo\n\n![one]({at}/a.png)\n\n<img src=\"{at}/b.png\">\n\n<picture><source srcset=\"{at}/c.png\"><img src=\"{at}/d.png\"></picture>\n\nThe end.\n");
+        File.WriteAllText(picture, $"<?xml-stylesheet href=\"{at}/a.css\"?><!DOCTYPE svg SYSTEM \"{at}/svg.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><style>@import url({at}/b.css); rect {{ fill: url({at}/c.svg#x) }}</style><image href=\"{at}/a.png\" width=\"9\" height=\"9\"/><use href=\"{at}/d.svg#y\"/><rect width=\"9\" height=\"9\"/></svg>");
+        File.WriteAllText(page, $"<!DOCTYPE html><html><head><title>Home page</title><link rel=\"stylesheet\" href=\"{at}/a.css\"><script src=\"{at}/a.js\"></script></head><body><img src=\"{at}/a.png\"><iframe src=\"{at}/b.html\"></iframe><p>Hello</p></body></html>");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            Assert.False(window.Session!.IsTrusted);
+            window.OpenSource(readme);
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0 && window.MarkdownPreview.Text.Contains("The end.", StringComparison.Ordinal));
+            Assert.Empty(window.MarkdownPreview.Pictures);
+            window.OpenSource(picture);
+            await Wait.UntilAsync(() => window.SvgPreview.Drawn > 0 && (window.SvgPreview.Picture is not null || window.SvgPreview.Said is not null));
+            window.OpenSource(page);
+            Assert.Null(window.Actions.Registry.Run(AppActions.HtmlPreview));
+            await Wait.UntilAsync(() => window.HtmlPreview.Drawn > 0);
+            Assert.Equal(Refusals.Untrusted, window.HtmlPreview.Why);
+            Assert.False(web.Pending(), "A preview in a folder not trusted reached a server its file names");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     [AvaloniaFact]
     public async Task MarkdownSvgAndHtmlPreviewsFollowTheirFileAndItsEdits()
     {

@@ -485,6 +485,46 @@ public sealed partial class ProjectTrustTests
         }
     }
 
+    /// <summary>Clone Repository opens the clone as any folder: its trust asked for, nothing of it trusted before the answer.</summary>
+    [AvaloniaFact]
+    public async Task AClonedRepositoryOpensAsAnyFolderAskingWhetherToTrustIt()
+    {
+        string root = PathNames.Canonical(TestFolders.Create("wayfarer-clone-"));
+        string source = Directory.CreateDirectory(Path.Combine(root, "shared")).FullName;
+        File.WriteAllText(Path.Combine(source, "Readme.md"), "# Shared\n");
+        TestGit.Init(source);
+        string clones = Directory.CreateDirectory(Path.Combine(root, "clones")).FullName, clone = Path.Combine(clones, "shared");
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        List<(string Trusting, bool Trusted)> asked = [];
+        TaskCompletionSource<ProjectTrustDecision> answer = new();
+        window.TrustPromptRunner = dialog =>
+        {
+            asked.Add((dialog.Trusting, WorkspaceTrust.Trusts(clone)));
+            return answer.Task;
+        };
+        try
+        {
+            WayfarerWanderer.App.Shell.Vcs.CloneDialog dialog = window.ShowCloneRepository();
+            dialog.Url = source;
+            dialog.Folder = clones;
+            await dialog.CloneAsync();
+            Assert.Equal(clone, dialog.Cloned);
+            await Wait.UntilAsync(() => asked.Count == 1);
+            Assert.Equal((clone, false), asked[0]);
+            answer.SetResult(ProjectTrustDecision.SafeMode);
+            await Wait.UntilAsync(() => window.Session is not null);
+            Assert.Equal(clone, window.Session!.Root);
+            Assert.False(window.Session.IsTrusted);
+            Assert.True(window.TrustBanner.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(clone);
+        }
+    }
+
     private static string CreateIdeaProject(string parent, string name)
     {
         string dir = Path.Combine(parent, name);

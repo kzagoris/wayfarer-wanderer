@@ -501,6 +501,14 @@ JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Re
   A package or class reached through a symbolic link is not moved or deleted.
 - **Not in the agents' `refactor` tool.** The six are the person's, through their dialogs.
 
+## Git in a folder not trusted: its limits (2026-12-30)
+
+- A rebase, Continue Rebase, Skip Commit, Remove Worktree and an abort that would put back changes set aside wait for the
+  folder's trust. So does all of Git where the repository's own settings include another file or cannot be answered for.
+- A cloned repository asks for trust as any folder does. A new project, made by Wayfarer in an empty folder, does not.
+- The rule against paths on another machine reads the text of git's own files. A disk of another machine that the system
+  mounts at an ordinary path (not `/net` or another automount root) is taken for this machine's.
+
 ## Git's safer questions: what was left out (2026-12-29)
 
 - **Undo of a Rollback keeps what it took in memory** (`Shell/Vcs/KeptRollback.cs`): 32 MB of files a rollback, 96 MB in
