@@ -261,8 +261,7 @@ public sealed partial class EditorWindow
         {
             return CompareWithAsync(file.Path, compared.Revision, compared.Name, file.From ?? file.Path, added: file.Kind == ChangeKind.Added);
         }
-        string local = file is { Kind: ChangeKind.Renamed, From: { } from } && !File.Exists(file.Path) ? from : file.Path;
-        return CompareWithAsync(local, compared.RevisionOf(file), compared.Name, file.Path, added: file.Kind == ChangeKind.Deleted);
+        return CompareWithAsync(compared.LocalOf(file), compared.RevisionOf(file), compared.Name, file.Path, added: file.Kind == ChangeKind.Deleted);
     }
 
     /// <summary>A popup that closes the window's asking popup once it is done.</summary>
@@ -1007,7 +1006,7 @@ public sealed partial class EditorWindow
         string what = changes.Count == 1 ? changes[0].Name : $"these {changes.Count} files";
         string[] lost = [.. KeptRollback.LostWords(changes)];
         string asked = string.Join(' ', [$"Roll back the changes to {what}?", .. lost]);
-        ConfirmDialog question = new("Rollback Changes", asked, "Rollback", detail: CommitView.FileList(changes, Vcs.Repository));
+        ConfirmDialog question = new("Rollback Changes", asked, "Rollback", detail: CommitView.FileList(changes, Vcs));
         RollbackQuestion = question;
         try
         {

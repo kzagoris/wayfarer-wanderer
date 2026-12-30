@@ -164,6 +164,19 @@ public static class ReusedRows
             : Owner is ContentPresenter { Content: Control row } ? WordsShown(row) : null;
     }
 
+    /// <summary>What has a row show its item again (<see cref="ShowAgain"/>).</summary>
+    private static readonly AttachedProperty<Action?> ShowsAgainProperty = AvaloniaProperty.RegisterAttached<Control, Action?>("ShowsAgain", typeof(ReusedRows));
+
+    /// <summary>Has a list's rows in view show their items again, after what they say of them beside the items came or
+    /// changed (a changed file's lines, counted after its name shows).</summary>
+    public static void ShowAgain(ItemsControl list)
+    {
+        foreach (Control row in list.GetVisualDescendants().OfType<Control>().ToList())
+        {
+            row.GetValue(ShowsAgainProperty)?.Invoke();
+        }
+    }
+
     /// <summary>Has a row made once show each item its list hands it: <paramref name="show"/> is given the item as it
     /// becomes the row's DataContext, as the row comes back into view after its item changed unseen, and at each change
     /// the item tells of while the row is shown, so a row the list let go of holds nothing it showed.</summary>
@@ -249,6 +262,7 @@ public static class ReusedRows
         {
             this.row = row;
             this.show = show;
+            row.SetValue(ShowsAgainProperty, Show);
             row.DataContextChanged += (_, _) => Show();
             row.AttachedToVisualTree += (_, _) =>
             {

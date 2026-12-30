@@ -674,7 +674,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         SayWhyNoCommit();
         if (Selected is not { } commit || vcs.Repository is not { } repository)
         {
-            files.Show([]);
+            files.Show([], _ => null);
             details.Text = string.Empty;
             return;
         }
@@ -692,7 +692,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         {
             if (reading == showing)
             {
-                files.Show([]);
+                files.Show([], _ => null);
                 details.Text = $"Git could not read this: {unread.Message}";
             }
             return;
@@ -702,7 +702,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         {
             return;
         }
-        files.Show(changed);
+        files.Show(changed, file => FileVersions.In(commit, file));
         string refs = commit.Refs.Count > 0 ? $"\n{string.Join(", ", Ranked(commit.Refs))}" : string.Empty;
         string signed = signature is null ? string.Empty : $"\n{signature.Said}";
         details.Text = $"{message}\n\n{commit.Hash}{refs}\n{commit.Author} <{commit.Email}>\n{commit.Time.ToLocalTime():f}{signed}";

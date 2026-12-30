@@ -485,6 +485,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// own Settings and Soft-Wrap's keys turning it for that view alone.</summary>
     public bool DiffSoftWrap { get; init; }
 
+    /// <summary>Whether the lists of changed files and the diffs say how many lines each change adds and removes ("+12 −3"),
+    /// on at first; off, none are counted for a list.</summary>
+    public bool ShowChangedLines { get; init; } = true;
+
     /// <summary>Where a diff opens (Show Diff, Compare With, a commit's file in the log, Compare Files): a tab of the
     /// editors at first, or a window of its own over the IDE's.</summary>
     public DiffPlace OpenDiffsIn { get; init; } = DiffPlace.Tab;

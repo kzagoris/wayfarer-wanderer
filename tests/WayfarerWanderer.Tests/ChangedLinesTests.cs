@@ -1,0 +1,422 @@
+using System.Collections.Concurrent;
+using System.Text;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using Passenger.Core;
+using Passenger.Text;
+using Passenger.Vcs;
+using WayfarerWanderer.App;
+using WayfarerWanderer.App.Shell.Settings;
+using WayfarerWanderer.App.Shell.ToolWindows;
+using WayfarerWanderer.App.Shell.Vcs;
+using A = WayfarerWanderer.App.Shell.AppActions;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>How many lines a change adds and removes, said beside each changed file: in the Commit window, each of Staged
+/// and Unstaged for its own side, with its groups' totals; in a diff's bar; and in a commit's, a stash's and a branch's
+/// files. A file git holds as other bytes counts as its diff does, and one git could not read says nothing rather than an
+/// old number.</summary>
+public sealed class ChangedLinesTests : IDisposable
+{
+    private static readonly IReadOnlyDictionary<string, OpenText> NoneOpen = new Dictionary<string, OpenText>();
+
+    private readonly string folder = TestFolders.Create("wayfarer-lines-");
+
+    public void Dispose()
+    {
+        try
+        {
+            TestFolders.Delete(folder);
+        }
+        catch (IOException)
+        {
+            // A watcher still letting go: the temporary folder is the system's to clear.
+        }
+    }
+
+    private void Changed()
+    {
+        Write("Shop.java", "one\ntwo\nthree\nfour\nfive\n");
+        Write("Gone.txt", "a\nb\nc\n");
+        Write("src/Old.txt", "1\n2\n3\n4\n5\n6\n");
+        File.WriteAllBytes(Path.Combine(folder, "asset.bin"), [1, 0, 2]);
+        TestGit.Init(folder);
+        Write("Shop.java", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+        File.Delete(Path.Combine(folder, "Gone.txt"));
+        Git("mv", "src/Old.txt", "src/New.txt");
+        Write("src/New.txt", "1\n2\n3\n4\n5\n6\n7\n");
+        Write("Fresh.txt", "x\ny");
+        File.WriteAllBytes(Path.Combine(folder, "asset.bin"), [1, 0, 3]);
+    }
+
+    [AvaloniaFact]
+    public async Task TheCommitWindowSaysEachFilesLinesAndTheTotalOfThoseTicked()
+    {
+        Changed();
+        await InWindowAsync(async window =>
+        {
+            CommitView commit = await CountedAsync(window, "Changes");
+            Assert.Equal(new LinesChanged(3, 1), Row(commit, "Shop.java").Lines);
+            Assert.Equal(new LinesChanged(0, 3), Row(commit, "Gone.txt").Lines);
+            Assert.Equal(new LinesChanged(1, 0), Row(commit, "New.txt").Lines);
+            Assert.Equal(new LinesChanged(2, 0), Row(commit, "Fresh.txt").Lines);
+            Assert.Null(Row(commit, "asset.bin").Lines);
+            Assert.Equal(new LinesChanged(4, 4), Group(commit, "Changes").Lines);
+            Assert.Null(Group(commit, "Unversioned Files").Lines);
+
+            LinesText said = Said(commit, Row(commit, "Shop.java"))!;
+            Assert.Equal("+3 −1", said.Text);
+            Assert.Equal("3 lines added, 1 removed", AutomationProperties.GetName(said));
+            Assert.Equal("3 lines added, 1 removed", ToolTip.GetTip(said));
+            Assert.Null(Said(commit, Row(commit, "asset.bin")));
+            Assert.Equal("+4 −4", Said(commit, Group(commit, "Changes"))?.Text);
+
+            Row(commit, "Gone.txt").IsChosen = false;
+            Assert.Equal(new LinesChanged(4, 1), Group(commit, "Changes").Lines);
+            Row(commit, "Fresh.txt").IsChosen = true;
+            Assert.Equal(new LinesChanged(2, 0), Group(commit, "Unversioned Files").Lines);
+
+            Write("Shop.java", "one\ntwo\nthree\n");
+            await Wait.UntilAsync(() => Row(commit, "Shop.java").Lines == new LinesChanged(0, 2), now: () => $"{Row(commit, "Shop.java").Lines}");
+        });
+    }
+
+    /// <summary>A file staged in part is listed twice, each row its own side's lines and each group the sum of its own; what is
+    /// typed in it and not saved moves the Unstaged side alone.</summary>
+    [AvaloniaFact]
+    public async Task StagedAndUnstagedEachCountTheirOwnSide()
+    {
+        Write("Shop.java", "one\ntwo\nthree\nfour\nfive\n");
+        Write("Other.txt", "a\n");
+        Write("Dropped.txt", "a\nb\n");
+        TestGit.Init(folder);
+        Write("Shop.java", "ONE\ntwo\nthree\nfour\nfive\n");
+        Write("Added.txt", "1\n2\n");
+        Write("Dropped.txt", "a\nb\nc\n");
+        Git("add", "-A");
+        Write("Shop.java", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+        Write("Added.txt", "1\n2\n3\n");
+        Write("Other.txt", "a\nb\nc\nd\n");
+        File.Delete(Path.Combine(folder, "Dropped.txt"));
+        await InWindowAsync(async window =>
+        {
+            CommitView commit = await CountedAsync(window, CommitView.StagedGroup);
+            await Wait.UntilAsync(() => Group(commit, CommitView.UnstagedGroup).Lines is not null);
+            CommitRow Side(string name, bool staged) => commit.Rows.OfType<CommitRow>().Single(r => r.Change.Name == name && r.Staged == staged);
+            Assert.Equal(new LinesChanged(1, 1), Side("Shop.java", true).Lines);
+            Assert.Equal(new LinesChanged(2, 0), Side("Shop.java", false).Lines);
+            Assert.Equal(new LinesChanged(2, 0), Side("Added.txt", true).Lines);
+            Assert.Equal(new LinesChanged(1, 0), Side("Added.txt", false).Lines);
+            Assert.Equal(new LinesChanged(1, 0), Side("Dropped.txt", true).Lines);
+            Assert.Equal(new LinesChanged(0, 3), Side("Dropped.txt", false).Lines);
+            Assert.Equal(new LinesChanged(3, 0), Side("Other.txt", false).Lines);
+            Assert.Equal(new LinesChanged(4, 1), Group(commit, CommitView.StagedGroup).Lines);
+            Assert.Equal(new LinesChanged(6, 3), Group(commit, CommitView.UnstagedGroup).Lines);
+
+            window.OpenSource(Path.Combine(folder, "Shop.java"));
+            window.Editor.Document.Edit([new TextEdit(0, 0, "zero\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            await Wait.UntilAsync(() => Side("Shop.java", false).Lines == new LinesChanged(3, 0), now: () => $"{Side("Shop.java", false).Lines}");
+            Assert.Equal(new LinesChanged(1, 1), Side("Shop.java", true).Lines);
+            Assert.Equal(new LinesChanged(7, 3), Group(commit, CommitView.UnstagedGroup).Lines);
+
+            Git("add", "Other.txt");
+            await window.Vcs.RefreshAsync();
+            await Wait.UntilAsync(() => Side("Other.txt", true).Lines == new LinesChanged(3, 0));
+        });
+    }
+
+    [AvaloniaFact]
+    public async Task ADiffSaysItsRowsOwnAndWhatIsTypedCountsThatFileAlone()
+    {
+        Changed();
+        await InWindowAsync(async window =>
+        {
+            window.SettingsKept.Update(s => s with { OpenDiffsIn = DiffPlace.Window });
+            CommitView commit = await CountedAsync(window, "Changes");
+            window.OpenSource(Path.Combine(folder, "Shop.java"));
+            DiffWindow shown = (await window.ShowDiffAsync(Path.Combine(folder, "Shop.java")))!;
+            Assert.Equal(new LinesChanged(3, 1), InBar(shown.View)?.Lines);
+            await Wait.UntilAsync(() => window.Vcs.Lines.Of(VcsController.Listed(Row(commit, "Shop.java").Change, null)!.Value)?.Lines == new LinesChanged(3, 1));
+            int passes = window.Vcs.Lines.Passes;
+
+            shown.View.Right.Document.Edit([new TextEdit(0, 0, "zero\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            await Wait.UntilAsync(() => Row(commit, "Shop.java").Lines == new LinesChanged(4, 1) && InBar(shown.View)?.Lines == new LinesChanged(4, 1),
+                now: () => $"{Row(commit, "Shop.java").Lines} and {InBar(shown.View)?.Lines}");
+            Assert.Equal(new LinesChanged(5, 4), Group(commit, "Changes").Lines);
+            Assert.Equal(passes, window.Vcs.Lines.Passes);
+            shown.Close();
+        });
+    }
+
+    [AvaloniaFact]
+    public async Task ACommitsAStashsAndABranchsFilesSayTheirs()
+    {
+        Changed();
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "Second");
+        Write("Shop.java", "ONE\n");
+        Write("Made.txt", "m\n");
+        Git("stash", "push", "-q", "-u", "-m", "Kept");
+        Write("Fresh.txt", "x\ny\nz\n");
+        await InWindowAsync(async window =>
+        {
+            Assert.Null(window.Actions.Registry.Run(A.ShowGit, window.Actions.Registry.Context()));
+            GitLogView log = window.GitWindow.Log;
+            await Wait.UntilAsync(() => log.Rows.Any(r => r.Commit.Subject == "Second"));
+            log.Select(log.Rows.First(r => r.Commit.Subject == "Second").Commit);
+            await Wait.UntilAsync(() => log.Files.Count == 5);
+            ListBox files = log.GetVisualDescendants().OfType<ListBox>().Single(l => ReferenceEquals(l.ItemsSource, log.FileRows));
+            LinesChanged? Of(string name) => Said(files, log.FileRows.Single(r => ChangedFileList.FileOf(r)?.Name == name))?.Lines;
+            await Wait.UntilAsync(() => Of("Shop.java") is not null);
+            Assert.Equal(new LinesChanged(3, 1), Of("Shop.java"));
+            Assert.Equal(new LinesChanged(0, 3), Of("Gone.txt"));
+            Assert.Equal(new LinesChanged(1, 0), Of("New.txt"));
+            Assert.Null(Of("asset.bin"));
+
+            WorkingTreeDiffView beside = window.ShowWorkingTreeDiff(new WorkingTreeComparison("HEAD", "HEAD"))!;
+            await Wait.UntilAsync(() => beside.Files.Count == 1);
+            await Wait.UntilAsync(() => Said(beside.List, beside.Rows[0])?.Lines == new LinesChanged(1, 0));
+
+            StashesView stashes = window.ShowStashes();
+            await Wait.UntilAsync(() => stashes.Rows.Count > 0);
+            await stashes.ChooseAsync(0, "Shop.java");
+            ListBox list = stashes.GetVisualDescendants().OfType<ListBox>().First();
+            await Wait.UntilAsync(() => Said(list, stashes.Rows.First(r => r.File?.Name == "Shop.java"))?.Lines == new LinesChanged(0, 6));
+            await Wait.UntilAsync(() => Said(list, stashes.Rows.First(r => r.File?.Name == "Made.txt"))?.Lines == new LinesChanged(1, 0));
+        });
+    }
+
+    [AvaloniaFact]
+    public async Task SettingsHidesThemEverywhereAndNothingIsCounted()
+    {
+        Changed();
+        await InWindowAsync(async window =>
+        {
+            CommitView commit = await CountedAsync(window, "Changes");
+            window.SettingsKept.Update(s => s with { ShowChangedLines = false });
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Null(Said(commit, Row(commit, "Shop.java")));
+            Assert.Null(Said(commit, Group(commit, "Changes")));
+            int passes = window.Vcs.Lines.Passes;
+            Write("Fresh.txt", "x\ny\nz\n");
+            await window.Vcs.RefreshAsync();
+            Assert.Equal(passes, window.Vcs.Lines.Passes);
+
+            window.SettingsKept.Update(s => s with { ShowChangedLines = true });
+            await Wait.UntilAsync(() => Row(commit, "Fresh.txt").Lines == new LinesChanged(3, 0) && Said(commit, Row(commit, "Fresh.txt")) is not null);
+        });
+    }
+
+    /// <summary>What git holds otherwise than the working tree, or has no lines of: each counted as its diff shows it, or not
+    /// at all; and of files counted once only one written since is counted again.</summary>
+    [Fact]
+    public async Task OtherEncodingsAndBreaksCountAsTheirDiffsAndThoseWithoutLinesNotAtAllEachOnceForItsContents()
+    {
+        Write(".gitattributes", "told.txt -diff\nstored.txt filter=gone\nwide.txt working-tree-encoding=UTF-16LE-BOM eol=crlf\n*.id ident\n");
+        Write("told.txt", "a\n");
+        Write("stored.txt", "a\n");
+        Write("breaks.txt", "a\nb\n");
+        Write("end.txt", "a\nb\n");
+        Write("made.id", "$Id$\nb\n");
+        WriteWide("utf16.txt", "a\nb\n");
+        WriteWide("wide.txt", "a\r\nb\r\n");
+        TestGit.Init(folder);
+        Write("told.txt", "b\n");
+        Write("stored.txt", "b\n");
+        Write("breaks.txt", "a\r\nb\r\nc\r\n");
+        Write("end.txt", "a\nb");
+        File.Delete(Path.Combine(folder, "made.id"));
+        Git("checkout", "--", "made.id");
+        File.AppendAllText(Path.Combine(folder, "made.id"), "c\n");
+        WriteWide("utf16.txt", "a\nB\nc\n");
+        WriteWide("wide.txt", "a\r\nb\r\nc\r\n");
+        string[] names = ["told.txt", "stored.txt", "breaks.txt", "end.txt", "made.id", "utf16.txt", "wide.txt"];
+        foreach (string name in names)
+        {
+            // Long enough ago that the file's stamp tells it from any write to come.
+            File.SetLastWriteTimeUtc(Path.Combine(folder, name), DateTime.UtcNow.AddMinutes(-5));
+        }
+        (Git git, string? head) = await OpenAsync();
+        FileVersions[] files = [.. names.Select(Working)];
+        ConcurrentDictionary<FileVersions, LinesCounted> counted = [];
+        await git.CountLinesAsync(head, files, counted, NoneOpen, () => { }, TestContext.Current.CancellationToken);
+        LinesChanged?[] expected = [null, null, new(1, 0), new(0, 0), new(1, 0), new(2, 1), new(1, 0)];
+        Assert.Equal(names.Zip(expected).Select(e => $"{e.First} {e.Second}"), files.Zip(names).Select(f => $"{f.Second} {counted[f.First].Lines}"));
+
+        Dictionary<FileVersions, LinesCounted> before = new(counted);
+        Write("end.txt", "z\n");
+        await git.CountLinesAsync(head, files, counted, NoneOpen, () => { }, TestContext.Current.CancellationToken);
+        Assert.Equal(new LinesChanged(1, 2), counted[files[3]].Lines);
+        Assert.Equal(["end.txt"], files.Zip(names).Where(f => !ReferenceEquals(before[f.First], counted[f.First])).Select(f => f.Second));
+    }
+
+    /// <summary>A commit git cannot read, or a revision it has none of, is no side without a file: nothing is counted, and what
+    /// was counted before is no longer said.</summary>
+    [Fact]
+    public async Task WhatGitCouldNotReadIsForgottenRatherThanSaidAsItWas()
+    {
+        Write("a.txt", "a\n");
+        TestGit.Init(folder);
+        Write("a.txt", "a\nb\n");
+        (Git git, string? head) = await OpenAsync();
+        ConcurrentDictionary<FileVersions, LinesCounted> counted = [];
+        FileVersions file = Working("a.txt");
+        await git.CountLinesAsync(head, [file], counted, NoneOpen, () => { }, TestContext.Current.CancellationToken);
+        Assert.Equal(new LinesChanged(1, 0), counted[file].Lines);
+
+        FileVersions gone = new("refs/heads/no-such", file.Path, FileVersions.WorkingTree, file.Path);
+        await Assert.ThrowsAsync<GitUnreadException>(() => git.CountLinesAsync(head, [gone], counted, NoneOpen, () => { }, TestContext.Current.CancellationToken));
+        Assert.False(counted.ContainsKey(gone));
+
+        File.Delete(TestGit.ObjectFile(folder, "HEAD"));
+        Write("a.txt", "a\nb\nc\n");
+        await git.CountLinesAsync(head, [file], counted, NoneOpen, () => { }, TestContext.Current.CancellationToken);
+        Assert.False(counted.ContainsKey(file));
+    }
+
+    /// <summary>A huge file, a link and one in a repository with no commit: the first two say none, a new one all its lines.</summary>
+    [Fact]
+    public async Task AHugeFileAndALinkSayNoneAndBeforeTheFirstCommitAllLinesAreAdded()
+    {
+        Git("init", "-q", "-b", "main");
+        TestGit.Author(folder);
+        Write("staged.txt", "a\nb\n");
+        Git("add", ".");
+        Write("huge.txt", new string('\n', 17 * 1024 * 1024));
+        string[] names = ["huge.txt", "staged.txt"];
+        if (!OperatingSystem.IsWindows())
+        {
+            File.CreateSymbolicLink(Path.Combine(folder, "link.txt"), Path.Combine(folder, "staged.txt"));
+            names = [.. names, "link.txt"];
+        }
+        (Git git, string? head) = await OpenAsync();
+        Assert.Null(head);
+        ConcurrentDictionary<FileVersions, LinesCounted> counted = [];
+        FileVersions index = new(FileVersions.Head, PathOf("staged.txt"), FileVersions.Index, PathOf("staged.txt"));
+        FileVersions[] files = [.. names.Select(Working), index];
+        await git.CountLinesAsync(head, files, counted, NoneOpen, () => { }, TestContext.Current.CancellationToken);
+        Assert.Null(counted[files[0]].Lines);
+        Assert.Equal(new LinesChanged(2, 0), counted[files[1]].Lines);
+        Assert.Equal(new LinesChanged(2, 0), counted[index].Lines);
+        if (names.Length == 3)
+        {
+            Assert.Null(counted[files[2]].Lines);
+        }
+    }
+
+    /// <summary>Thousands of changes are told of a few times as they land, not once each, and none again where none changed.</summary>
+    [Fact]
+    public async Task ThousandsOfChangesAreToldOfAFewTimesAndCountedOnce()
+    {
+        Write("a.txt", "a\n");
+        TestGit.Init(folder);
+        string[] names = [.. Enumerable.Range(0, 3000).Select(i => $"New{i:D4}.txt")];
+        foreach (string name in names)
+        {
+            Write(name, "x\ny\n");
+            File.SetLastWriteTimeUtc(PathOf(name), DateTime.UtcNow.AddMinutes(-5));
+        }
+        (Git git, string? head) = await OpenAsync();
+        FileVersions[] files = [.. names.Select(n => new FileVersions(null, PathOf(n), FileVersions.WorkingTree, PathOf(n)))];
+        ConcurrentDictionary<FileVersions, LinesCounted> counted = [];
+        int told = 0;
+        await git.CountLinesAsync(head, files, counted, NoneOpen, () => told++, TestContext.Current.CancellationToken);
+        Assert.All(files, f => Assert.Equal(new LinesChanged(2, 0), counted[f].Lines));
+        Assert.InRange(told, 1, 12);
+        told = 0;
+        await git.CountLinesAsync(head, files, counted, NoneOpen, () => told++, TestContext.Current.CancellationToken);
+        Assert.Equal(0, told);
+    }
+
+    /// <summary>The numbers of a file changed at random are git's own, as --numstat counts them.</summary>
+    [Fact]
+    public async Task CountsAgreeWithGitsOwn()
+    {
+        Random random = new(3728);
+        string[] names = [.. Enumerable.Range(0, 40).Select(i => $"f{i}.txt")];
+        foreach (string name in names)
+        {
+            Write(name, Text());
+        }
+        TestGit.Init(folder);
+        foreach (string name in names)
+        {
+            Write(name, Text());
+        }
+        (Git git, string? head) = await OpenAsync();
+        ConcurrentDictionary<FileVersions, LinesCounted> counted = [];
+        await git.CountLinesAsync(head, [.. names.Select(Working)], counted, NoneOpen, () => { }, TestContext.Current.CancellationToken);
+        foreach (string line in Git("diff", "--numstat", "--minimal", "HEAD").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] field = line.Split('\t');
+            Assert.Equal($"{field[2]} {new LinesChanged(int.Parse(field[0]), int.Parse(field[1]))}", $"{field[2]} {counted[Working(field[2])].Lines}");
+        }
+
+        string Text() => string.Concat(Enumerable.Range(0, 1 + random.Next(12)).Select(_ => "abcd"[random.Next(4)] + "\n"));
+    }
+
+    private async Task InWindowAsync(Func<EditorWindow, Task> act)
+    {
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Width = 1100;
+        window.Height = 760;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(folder, TestContext.Current.CancellationToken);
+            await act(window);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+        }
+    }
+
+    private static async Task<CommitView> CountedAsync(EditorWindow window, string group)
+    {
+        Assert.Null(window.Actions.Registry.Run(A.Commit, window.Actions.Registry.Context()));
+        CommitView commit = window.CommitView;
+        await Wait.UntilAsync(() => commit.Rows.OfType<CommitGroup>().Any(g => g.Name == group && g.Lines is not null));
+        return commit;
+    }
+
+    private static CommitGroup Group(CommitView commit, string name) => commit.Rows.OfType<CommitGroup>().Single(g => g.Name == name);
+
+    private static CommitRow Row(CommitView commit, string name) => commit.Rows.OfType<CommitGroup>().SelectMany(g => g.Rows).Single(r => r.Change.Name == name);
+
+    /// <summary>The lines a row of a list shows; null where it shows none.</summary>
+    private static LinesText? Said(Control view, object row)
+    {
+        ListBox list = view as ListBox ?? view.GetVisualDescendants().OfType<ListBox>().First();
+        list.ScrollIntoView(row);
+        list.UpdateLayout();
+        return list.ContainerFromItem(row)?.GetVisualDescendants().OfType<LinesText>().SingleOrDefault(l => l.IsEffectivelyVisible);
+    }
+
+    private static LinesText? InBar(DiffView view) => view.GetVisualDescendants().OfType<LinesText>().SingleOrDefault(l => l.IsEffectivelyVisible);
+
+    private async Task<(Git Git, string? Head)> OpenAsync()
+    {
+        Git git = (await Passenger.Vcs.Git.OpenAsync(folder, TestContext.Current.CancellationToken)).Tree!;
+        return (git, (await git.StatusAsync()).Head);
+    }
+
+    private string PathOf(string name) => Path.Combine(folder, name);
+
+    private FileVersions Working(string name) => new(FileVersions.Head, PathOf(name), FileVersions.WorkingTree, PathOf(name));
+
+    private void WriteWide(string name, string text) => File.WriteAllBytes(PathOf(name), [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text)]);
+
+    private void Write(string name, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(PathOf(name))!);
+        File.WriteAllText(PathOf(name), text);
+    }
+
+    private string Git(params string[] arguments) => TestGit.Run(folder, arguments);
+}

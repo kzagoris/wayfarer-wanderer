@@ -26,8 +26,14 @@ public sealed class ChangedFileList
     private readonly HashSet<string> closed = new(StringComparer.Ordinal);
     private IReadOnlyList<FileChange> files = [];
 
+    /// <summary>Every folder as last filled, those under a closed one too.</summary>
+    private List<FolderRow> folders = [];
+
     /// <summary>Whether the list was last filled grouped by directory.</summary>
     private bool grouped;
+
+    /// <summary>The two versions of each file its lines are counted between.</summary>
+    private Func<FileChange, FileVersions?> versions = _ => null;
 
     /// <summary>The folder's Git whose Group by Directory the list follows while shown.</summary>
     private VcsController? following;
@@ -76,7 +82,31 @@ public sealed class ChangedFileList
         GroupBy = new GroupByButton(() => vcs().GroupsByDirectory, action => ActionRequested?.Invoke(this, action));
         List.AttachedToVisualTree += (_, _) => Follow();
         List.DetachedFromVisualTree += (_, _) => Unfollow();
+        LinesText.Follow(List, WantLines);
     }
+
+    /// <summary>Has the lines of every file listed counted, the names standing without them until they are.</summary>
+    private void WantLines()
+    {
+        if (LinesText.AreShown(List))
+        {
+            vcs().Lines.Want(this, [.. files.Select(versions).OfType<FileVersions>()], ShowLines);
+        }
+        ShowLines();
+    }
+
+    private void ShowLines()
+    {
+        foreach (FolderRow folder in folders)
+        {
+            folder.Total(LinesText.AreShown(List) ? LinesOf : _ => (false, null));
+        }
+        ReusedRows.ShowAgain(List);
+    }
+
+    /// <summary>A file's lines, and whether they are known: counted, or none to count.</summary>
+    private (bool Known, LinesChanged? Lines) LinesOf(FileChange change) =>
+        versions(change) is not { } of ? (true, null) : vcs().Lines.Of(of) is { } counted ? (true, counted.Lines) : (false, null);
 
     /// <summary>The list, its rows the folders and files shown, for its owner to lay out.</summary>
     public TreeList List { get; }
@@ -102,13 +132,19 @@ public sealed class ChangedFileList
     /// <summary>An IDE action asked for by its id (Group by Directory).</summary>
     public event EventHandler<string>? ActionRequested;
 
-    /// <summary>Lists these files, the file chosen before kept chosen where it is among them.</summary>
-    public void Show(IReadOnlyList<FileChange> changes)
+    /// <summary>Lists these files, the file chosen before kept chosen where it is among them, each file's lines counted
+    /// between its two <paramref name="versions"/>, as its diff shows them.</summary>
+    public void Show(IReadOnlyList<FileChange> changes, Func<FileChange, FileVersions?> versions)
     {
         files = changes;
+        this.versions = versions;
         Follow();
         Fill();
+        WantLines();
     }
+
+    /// <summary>Has the lines of the files listed counted again, the same files' contents having changed.</summary>
+    public void CountAgain() => WantLines();
 
     /// <summary>Chooses a file's row, or none.</summary>
     public void Choose(FileChange? change) =>
@@ -165,6 +201,7 @@ public sealed class ChangedFileList
     {
         FileChange? chosen = Chosen;
         grouped = vcs().GroupsByDirectory;
+        folders = [];
         Git? repository = vcs().Repository;
         IReadOnlyList<ITreeRow> top = grouped
             ? Folders(string.Empty, Tree.Of(files.OrderBy(f => f.Path, StringComparer.Ordinal), f => ChangedFileRow.Folder(repository?.Relative(f.Path) ?? f.Path)), 0)
@@ -186,7 +223,10 @@ public sealed class ChangedFileList
                     shown += "/" + only;
                 }
                 string path = key + "/" + shown;
-                children.Add(new FolderRow(path, shown, depth, inner.All().Count(), Folders(path, inner, depth + 1)) { IsExpanded = !closed.Contains(path) });
+                FolderRow made = new(path, shown, depth, [.. inner.All()], Folders(path, inner, depth + 1)) { IsExpanded = !closed.Contains(path) };
+                made.Total(LinesOf);
+                folders.Add(made);
+                children.Add(made);
             }
             children.AddRange(tree.Files.Select(f => new FileRow(f, depth)));
             return children;
@@ -225,7 +265,9 @@ public sealed class ChangedFileList
         TextBlock folderName = new() { VerticalAlignment = VerticalAlignment.Center };
         TextBlock count = MutedText.Caption(string.Empty);
         count.Margin = new Thickness(Gaps.Normal, 0, 0, 0);
-        ShrinkingRow folderLine = new() { Height = ListRow.Height, Children = { folderIcon, folderName, count } };
+        LinesText lines = new();
+        ShrinkingRow folderLine = new() { Height = ListRow.Height, Children = { folderIcon, folderName, count, lines } };
+        ShrinkingRow.SetKeepsWidth(count, true);
         ChangedFileRow shown = new();
         Thickness inset = shown.Line.Margin;
         DockPanel.SetDock(toggle, Dock.Left);
@@ -245,18 +287,19 @@ public sealed class ChangedFileList
                 folderIcon.Data = Explorer.FileIcons.ForFolder(last, folder.IsExpanded);
                 folderIcon.ForegroundKey = Explorer.FileIcons.TintForFolder(last);
                 folderName.Text = folder.Name;
-                count.Text = Plural.Of(folder.Count, "file");
+                count.Text = Plural.Of(folder.Files.Count, "file");
+                lines.Lines = folder.Lines;
             }
             else if (item is FileRow file)
             {
                 // Under its folders a file's folder goes unsaid.
-                shown.Show(file.Change, vcs().Repository, grouped ? string.Empty : null);
+                shown.Show(file.Change, vcs().Repository, grouped ? string.Empty : null, LinesOf(file.Change).Lines);
             }
         });
     }
 
     /// <summary>A folder of the files, by its path from the repository's top.</summary>
-    private sealed class FolderRow(string key, string name, int depth, int count, IReadOnlyList<ITreeRow> children) : Observable, ITreeRow
+    private sealed class FolderRow(string key, string name, int depth, IReadOnlyList<FileChange> files, IReadOnlyList<ITreeRow> children) : Observable, ITreeRow
     {
         private bool isExpanded = true;
 
@@ -266,8 +309,27 @@ public sealed class ChangedFileList
 
         public int Depth { get; } = depth;
 
-        /// <summary>How many files are under it, however deep.</summary>
-        public int Count { get; } = count;
+        /// <summary>The files under it, however deep.</summary>
+        public IReadOnlyList<FileChange> Files { get; } = files;
+
+        /// <summary>The lines they add and remove together; null until each one's are known.</summary>
+        public LinesChanged? Lines { get; private set; }
+
+        public void Total(Func<FileChange, (bool Known, LinesChanged? Lines)> of)
+        {
+            LinesChanged total = default;
+            foreach (FileChange file in Files)
+            {
+                (bool known, LinesChanged? its) = of(file);
+                if (!known)
+                {
+                    Lines = null;
+                    return;
+                }
+                total += its ?? default;
+            }
+            Lines = total;
+        }
 
         /// <summary>The folders and files right under it, folders first.</summary>
         public IReadOnlyList<ITreeRow> Children { get; } = children;

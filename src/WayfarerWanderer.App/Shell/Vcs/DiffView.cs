@@ -44,6 +44,7 @@ public sealed class DiffView : DockPanel, IOwnKeys
     private bool settingHunkBoxes;
 
     private readonly TextBlock count;
+    private readonly LinesText lines = new();
     private readonly Button settings;
     private readonly Debounce rediff;
     private FileDiff shown;
@@ -126,7 +127,7 @@ public sealed class DiffView : DockPanel, IOwnKeys
         settings.ContextMenu = SettingsMenu();
         Button jump = ToolButtons.Of(IconKeys.Edit, ActionTips.Named("Jump to Source", KeyWords.Of(ListKeys.SourceKey)), AskForSource);
         jump.Name = AppActions.DiffJumpToSource;
-        Children.Add(DiffLines.Bar(name, Step, count, [jump], settings));
+        Children.Add(DiffLines.Bar(name, Step, count, [jump], settings, lines));
         Children.Add(sides);
 
         Left.ScrollChanged += (_, _) => Follow(Left);
@@ -880,6 +881,20 @@ public sealed class DiffView : DockPanel, IOwnKeys
     /// lines do not.</summary>
     public string Said => count.Text ?? string.Empty;
 
+    /// <summary>Whether what it compares is lines of a file's; false where they only stand for something else (a submodule's
+    /// commits), whose number would say nothing.</summary>
+    public bool CountsLines
+    {
+        get => countsLines;
+        set
+        {
+            countsLines = value;
+            Count();
+        }
+    }
+
+    private bool countsLines = true;
+
     /// <summary>What is compared, as the bar names it.</summary>
     public string Subject { get; }
 
@@ -916,14 +931,15 @@ public sealed class DiffView : DockPanel, IOwnKeys
 
     private void Count()
     {
-        string lines = highlighting == DiffHighlighting.None ? "Differences highlighting is off" : Hunks.Count switch
+        lines.Lines = highlighting == DiffHighlighting.None || !countsLines ? null : LinesChanged.Of(Hunks);
+        string differences = highlighting == DiffHighlighting.None ? "Differences highlighting is off" : Hunks.Count switch
         {
             0 => "No differences",
             1 => "1 difference",
             _ => $"{Numbers.Said(Hunks.Count)} differences",
         };
         string[] besides = [.. new[] { separators, note }.OfType<string>()];
-        count.Text = besides.Length == 0 ? lines : string.Join("; ", Hunks.Count == 0 && highlighting != DiffHighlighting.None ? besides : [lines, .. besides]);
+        count.Text = besides.Length == 0 ? differences : string.Join("; ", Hunks.Count == 0 && highlighting != DiffHighlighting.None ? besides : [differences, .. besides]);
     }
 
     /// <summary>Says how the lines alike on both sides changed their separators, worked out off the window's thread; a

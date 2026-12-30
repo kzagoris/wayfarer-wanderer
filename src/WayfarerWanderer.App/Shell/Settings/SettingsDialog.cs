@@ -554,6 +554,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.OpenDiffsIn);
         Add(Declared.DiffHighlighting);
         Add(Declared.DiffSoftWrap);
+        Add(Declared.ShowChangedLines);
         Add(Declared.ChangesAtCheckout);
 
         Add(Declared.TraceProtocols);

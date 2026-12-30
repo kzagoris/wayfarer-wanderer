@@ -483,6 +483,10 @@ public static class Declared
         new(D.VersionControlPage, "Soft-wrap diffs and merges", "diff merge soft wrap wrapping wrapped long lines conflicts git vcs",
             "Whether a new diff or merge wraps the lines wider than its panes. A diff's or a merge's own Settings turns it for that one alone."));
 
+    public static readonly ToggleSetting ShowChangedLines = new(s => s.ShowChangedLines, (s, v) => s with { ShowChangedLines = v },
+        new(D.VersionControlPage, "Show how many lines each change adds and removes", "lines added removed changed count number size diff stat numstat commit files git vcs plus minus",
+            "As “+12 −3” beside each file in the Commit window, in a commit's and a stash's files, and in a diff's bar. A file that isn't text says none."));
+
     public static readonly ChoiceSetting<CheckoutChanges> ChangesAtCheckout = new(s => s.ChangesAtCheckout, (s, v) => s with { ChangesAtCheckout = v },
         [(CheckoutChanges.Ask, "Ask"), (CheckoutChanges.Bring, "Bring them along"), (CheckoutChanges.StashAndReturn, "Stash them, unstashed on return"),
             (CheckoutChanges.Stash, "Stash them")],

@@ -13,7 +13,7 @@ namespace WayfarerWanderer.App.Shell.Vcs;
 /// <summary>A changed file's line, as every list of changed files shows one (the Commit window's, a commit's in the Git
 /// log, the changes between a branch and the working tree, a folder's Local History): its icon, its name in its change's
 /// colour (struck through when deleted), the change's letter in that colour (<see cref="LetterOf"/>, so it reads without
-/// the colour), where a moved file came from ("← Shop.cs"), and its folder, which gives way first in a narrow list, then
+/// the colour), the lines it adds and removes once counted (<see cref="LinesText"/>), where a moved file came from ("← Shop.cs"), and its folder, which gives way first in a narrow list, then
 /// where it came from, then the name, each ending in an ellipsis. Made once with its list's container and shown another
 /// file in place.</summary>
 public sealed class ChangedFileRow
@@ -25,6 +25,7 @@ public sealed class ChangedFileRow
     private readonly TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock letter = new() { Classes = { StyleClasses.Caption, StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Small, 0, 0, 0) };
     private string? letterColour;
+    private readonly LinesText lines = new();
     private readonly TextBlock came = MutedText.Of(string.Empty);
     private readonly TextBlock folder = MutedText.Of(string.Empty);
     private string? colour;
@@ -38,15 +39,16 @@ public sealed class ChangedFileRow
         }
         came.IsVisible = false;
         ShrinkingRow.SetKeepsWidth(letter, true);
-        Line = new ShrinkingRow { Height = ListRow.Height, Margin = new Thickness(Inset, 0, 0, 0), Children = { icon, name, letter, came, folder } };
+        Line = new ShrinkingRow { Height = ListRow.Height, Margin = new Thickness(Inset, 0, 0, 0), Children = { icon, name, letter, lines, came, folder } };
     }
 
     /// <summary>The line, <see cref="Inset"/> from its list's edge (none where a box comes before it).</summary>
     public ShrinkingRow Line { get; }
 
     /// <summary>Shows a file by its path and how it changed, with <paramref name="where"/> in its folder's place: its folder
-    /// (<see cref="Folder"/>), or why it is as it is.</summary>
-    public void Show(string path, ChangeKind kind, string where)
+    /// (<see cref="Folder"/>), or why it is as it is; <paramref name="changed"/> the lines the change adds and removes,
+    /// null for none, or none counted yet.</summary>
+    public void Show(string path, ChangeKind kind, string where, LinesChanged? changed = null)
     {
         icon.Data = FileIcons.ForFile(path);
         icon.ForegroundKey = FileIcons.TintForFile(path);
@@ -60,14 +62,15 @@ public sealed class ChangedFileRow
         folder.Text = where;
         came.IsVisible = false;
         ToolTip.SetTip(came, null);
+        lines.Lines = changed;
     }
 
     /// <summary>Shows a changed file of a repository, its folder from the repository's top (<paramref name="why"/> in its
     /// place where given) and, where it moved, where it came from (<see cref="Came"/>), the tip saying its whole old path.</summary>
-    public void Show(FileChange change, Git? repository, string? why = null)
+    public void Show(FileChange change, Git? repository, string? why = null, LinesChanged? changed = null)
     {
         string? relative = repository?.Relative(change.Path);
-        Show(change.Path, change.Kind, why ?? (relative is null ? string.Empty : Folder(relative)));
+        Show(change.Path, change.Kind, why ?? (relative is null ? string.Empty : Folder(relative)), changed);
         if (change.From is not { } from)
         {
             return;
