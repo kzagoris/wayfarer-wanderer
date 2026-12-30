@@ -1,4 +1,5 @@
-// From Passenger fc8d8897 src/Passenger.App/ShrinkingRow.cs, MIT (notices/Passenger/LICENSE): a PartsRow since ebf34a257.
+// From Passenger fc8d8897 src/Passenger.App/ShrinkingRow.cs, MIT (notices/Passenger/LICENSE): a PartsRow since ebf34a257,
+// StandsInFor from cdedb5633.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -138,6 +139,20 @@ public sealed class ShrinkingRow : PartsRow
         lister?.Measure(new Size(double.PositiveInfinity, availableSize.Height));
         double listerWidth = lister?.DesiredSize.Width ?? 0;
         gone = 0;
+        double standing = 0;
+        int standIns = 0;
+        for (int i = 0; i < Math.Min(Children.Count, 64); i++)
+        {
+            if (Children[i].IsVisible && GetStandsInFor(Children[i]) is not null)
+            {
+                gone |= 1UL << i;
+                standing += widths[i];
+                standIns++;
+                total -= widths[i];
+                KeptWidth -= widths[i] + Spacing;
+                widths[i] = 0;
+            }
+        }
         int shown = 0;
         int staying = 0;
         double least = 0;
@@ -145,7 +160,7 @@ public sealed class ShrinkingRow : PartsRow
         double firstCut = 0;
         for (int i = 0; i < Children.Count; i++)
         {
-            if (Children[i].IsVisible)
+            if (Children[i].IsVisible && !Gone(i))
             {
                 double its = LeastOf(Children[i], i);
                 firstCut = shown == 0 ? widths[i] - its : firstCut;
@@ -164,7 +179,7 @@ public sealed class ShrinkingRow : PartsRow
         double leastBefore = LeastWidth;
         // At its least every child that goes has gone, so its lister shows, where one may.
         bool listsAtLeast = lister is not null && staying < shown;
-        LeastWidth = staysLeast + (listsAtLeast ? listerWidth : 0) + Spacing * Math.Max(0, staying + (listsAtLeast ? 1 : 0) - 1);
+        LeastWidth = staysLeast + standing + (listsAtLeast ? listerWidth : 0) + Spacing * Math.Max(0, staying + standIns + (listsAtLeast ? 1 : 0) - 1);
         if (LeastWidth != leastBefore && Parent is ToolbarRow holder)
         {
             // Measured again alone, as a widget's words grew, the row keeps the room given before until its holder hears its least.
@@ -193,7 +208,7 @@ public sealed class ShrinkingRow : PartsRow
                 GoWhole(i);
                 for (int j = 0; j < going.Length; j++)
                 {
-                    if (Children[j].IsVisible && (gone & (1UL << j)) == 0 && GetGoesWith(Children[j]) == Children[i])
+                    if (Children[j].IsVisible && !Gone(j) && GetGoesWith(Children[j]) == Children[i])
                     {
                         GoWhole(j);
                     }
@@ -210,6 +225,25 @@ public sealed class ShrinkingRow : PartsRow
             widths[i] = 0;
             shown--;
             listed = lister is null ? 0 : listerWidth + (shown > 0 ? Spacing : 0);
+            for (int j = 0; j < going.Length; j++)
+            {
+                if (Children[j].IsVisible && GetStandsInFor(Children[j]) == Children[i])
+                {
+                    ComeIn(j);
+                }
+            }
+        }
+
+        // One standing in for a child just gone, back at its whole width.
+        void ComeIn(int i)
+        {
+            widths[i] = Children[i].DesiredSize.Width;
+            gone &= ~(1UL << i);
+            total += widths[i];
+            double gap = shown > 0 ? Spacing : 0;
+            least += widths[i] + gap;
+            gaps += gap;
+            shown++;
         }
 
         double room = Math.Max(0, availableSize.Width - gaps - listed);
@@ -459,6 +493,14 @@ public sealed class ShrinkingRow : PartsRow
 
     public static void SetGoesWith(Control child, Control? value) => child.SetValue(GoesWithProperty, value);
 
+    /// <summary>A child in sight only while another child of its row that goes whole has gone, in whose place it stands: a
+    /// button that opens what the row has no room for.</summary>
+    public static readonly AttachedProperty<Control?> StandsInForProperty = AvaloniaProperty.RegisterAttached<ShrinkingRow, Control, Control?>("StandsInFor");
+
+    public static Control? GetStandsInFor(Control child) => child.GetValue(StandsInForProperty);
+
+    public static void SetStandsInFor(Control child, Control? value) => child.SetValue(StandsInForProperty, value);
+
     /// <summary>A child whose action is held elsewhere too (a header's Close and Hide, which its Options hold): it goes
     /// whole as one that goes whole does, the last first, and in a <see cref="ToolbarRow"/>'s end group before the start
     /// group's first part gives way (<see cref="LeastFirstWhole"/>), so a header's title stays whole while it can.</summary>
@@ -493,7 +535,7 @@ public sealed class ShrinkingRow : PartsRow
                 x = Math.Max(x, finalSize.Width - EndWidth(i));
             }
             // A tab may go whole then open, so stay, in a row of tabs.
-            if (i != cut && (holdsTabs || MarkedGoing(child)))
+            if (i != cut && (holdsTabs || MarkedGoing(child) || GetStandsInFor(child) is not null))
             {
                 Show(child, !Gone(i));
             }
