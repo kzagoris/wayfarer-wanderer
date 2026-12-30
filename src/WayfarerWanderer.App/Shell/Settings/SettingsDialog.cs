@@ -553,6 +553,7 @@ public sealed partial class SettingsDialog : IdeWindow
 
         Add(Declared.OpenDiffsIn);
         Add(Declared.DiffHighlighting);
+        Add(Declared.IndentPasted);
         Add(Declared.DiffSoftWrap);
         Add(Declared.ChangesAtCheckout);
 

@@ -34,6 +34,8 @@ public sealed partial class EditorWindow
         editor.Markup = MarkupOf(held.Language);
         editor.LineCommentPrefix = held.Language?.LineComment;
         editor.BlockComment = held.Language?.BlockComment;
+        editor.ReindentsPaste = PastedStringLines.Reindents(held.Language);
+        editor.StringsOfPaste = (start, end) => PastedStringLines.Of(held.Language, held.Colours, editor.Document.Snapshot, start, end);
     }
 
     /// <summary>The markup whose tags Enter indents by and typing closes (Settings' Close tags): XML's for XML.</summary>

@@ -423,6 +423,17 @@ public sealed partial class CodeEditor : Control
     /// code blocks, plain text).</summary>
     public bool ReindentsPaste { get; set; } = true;
 
+    /// <summary>Whether a pasted block's lines move to the level it lands on.</summary>
+    public bool MovesPaste { get; set; } = true;
+
+    /// <summary>What strings hold of the white space beginning the lines of what was just pasted from one offset to another, as the
+    /// host tells: it stays as it was copied.</summary>
+    public Func<int, int, PastedStrings?>? StringsOfPaste { get; set; }
+
+    /// <summary>A block with no indentation of its own was pasted, now at the level it lands on: its range, for the host to lay
+    /// out by its language's rules, joined to that step of Undo (<see cref="FormatPasted"/>).</summary>
+    public event EventHandler<TextRange>? PastedFlat;
+
     /// <summary>Whether brackets take a colour by their depth (rainbow braces), or the text's.</summary>
     public bool RainbowBraces
     {

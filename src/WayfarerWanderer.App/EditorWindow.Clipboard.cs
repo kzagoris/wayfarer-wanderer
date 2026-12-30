@@ -1,10 +1,12 @@
 // From Passenger 914d39e52 src/Passenger.App/MainWindow.Clipboard.cs, MIT (notices/Passenger/LICENSE): English literals;
 // the texts kept in a ClipboardHistory; the editor's copies and cuts alone remembered (Wayfarer's Copy Path and Copy
 // Reference copy through the shell, not the window); Cyclic Expand Word's other files cut (Wayfarer has no such action).
+using System.Text.Json;
 using Avalonia;
 using Avalonia.VisualTree;
 using Passenger.Core;
 using Passenger.Editor;
+using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Navigation;
@@ -25,7 +27,11 @@ public sealed partial class EditorWindow
 
     private void AddClipboardHistory()
     {
-        splits.ForEachEditor(editor => editor.Copied += (_, copied) => clipboardHistory.Remember(copied.Text, copied.WholeLines));
+        splits.ForEachEditor(editor =>
+        {
+            editor.Copied += (_, copied) => clipboardHistory.Remember(copied.Text, copied.WholeLines);
+            editor.PastedFlat += (_, range) => IdeErrors.Observe(LayOutPastedAsync(editor, range));
+        });
         Actions.Registry.Add(new IdeAction(AppActions.PasteFromHistory, "Paste from History…", "Edit", _ => IdeErrors.Observe(ShowPasteHistoryAsync()))
         {
             WhyNot = _ => SourcePath is null || !Editor.IsVisible ? Refusals.NoFile : Editor.IsReadOnly ? Editor.ReadOnlyWhy?.Shown ?? "The file shown is read-only" : null,
@@ -42,6 +48,39 @@ public sealed partial class EditorWindow
             WhyNot = WhyNotPathWithLine,
             Words = ["Copy Path with Line Number", "Copy Line Reference", "Copy Location"],
         });
+    }
+
+    /// <summary>A pasted block with no indentation of its own, laid out as its language server formats those lines, in the
+    /// paste's step of Undo; left at the level it landed on where the server is not running, formats no range, or answers
+    /// after another key.</summary>
+    private async Task LayOutPastedAsync(CodeEditor editor, TextRange range)
+    {
+        TextDocument document = editor.Document;
+        if (splits.Groups.FirstOrDefault(g => g.Editor == editor) is not { } group || FileIn(group) is not { } file || file.Text != document || Language(file.Path) is not { } language
+            || !SemanticAvailable(file.Path) || !(languageSessionInjected || (languageClients.TryGetValue(language, out var running) && !running.HasExited)))
+        {
+            return;
+        }
+        TextSnapshot pasted = document.Snapshot;
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var (asked, answer, within, _, _) = await AskFormatAsync(file.Path, language, document, Reformatting.Lines(pasted, range),
+                Reformatting.Options(file.Indentation.Options, file.Conventions), deadline.Token);
+            using (asked)
+            {
+                if (within is not null && Shows(editor, document) && ReferenceEquals(asked.Snapshot, pasted))
+                {
+                    editor.FormatPasted(pasted, Reformatting.Edits(pasted, answer, document.LineEnding, file.Indentation.Options, within));
+                }
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException
+            or TimeoutException or InvalidDataException or KeyNotFoundException or NotSupportedException)
+        {
+            // The block stands at its level as it was copied; Reformat Code says why it cannot lay it out.
+        }
     }
 
     private async Task CopyPlaceAsync(string text)

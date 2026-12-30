@@ -152,6 +152,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// (Passenger.Editor's <c>CodeEditor.TabStepsOverClosers</c>).</summary>
     public bool TabStepsOverClosers { get; init; } = true;
 
+    /// <summary>A pasted block's lines move together to the level of the line it is pasted at, in the paste's step of Undo; off, or
+    /// by Paste as Plain Text, they stand as they came.</summary>
+    public bool IndentPasted { get; init; } = true;
+
     /// <summary>In C#, a method chosen from the completion list by Enter, Tab or a click is written called, its parentheses
     /// after it and the caret between them where it takes arguments; off, its name alone.</summary>
     public bool CompletionParentheses { get; init; } = true;

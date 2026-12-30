@@ -165,6 +165,7 @@ public sealed partial class EditorWindow
         editor.ShowCodeMap = next.ShowCodeMap;
         editor.CodeMapWidth = next.CodeMapWidth;
         editor.TabStepsOverClosers = next.TabStepsOverClosers;
+        editor.MovesPaste = next.IndentPasted;
         editor.ShowParameterHints = next.ParameterHints;
         editor.ShowTypeHints = next.TypeHints;
         editor.LineEndMessages = next.ProblemsAtLineEnd;

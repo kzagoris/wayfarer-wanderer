@@ -160,6 +160,65 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
         return inside;
     }
 
+    /// <summary>How much of a file <see cref="StringLinesNow"/> reads on the UI thread, in lines and in time.</summary>
+    private const int MostLinesNow = 20_000;
+    private static readonly TimeSpan MostTimeNow = TimeSpan.FromSeconds(2);
+
+    /// <summary>What begins the lines of a text just changed, read here and now: those after the first line that begin inside one
+    /// of the grammar's strings, those standing in a YAML block scalar, and whether the place read from is inside either itself.
+    /// On from the state the line above ended in, or from a file's start where that isn't known yet. Null where the grammar
+    /// failed, or where that is more than a paste may take on the UI thread.</summary>
+    internal StringLinesRead? StringLinesNow(TextSnapshot text, int start, int end)
+    {
+        int first = text.GetLineFromOffset(start);
+        int last = text.GetLineFromOffset(end);
+        if (Failure is not null || last - first > MostLinesNow)
+        {
+            return null;
+        }
+        long began = Stopwatch.GetTimestamp();
+        HashSet<int> strings = [];
+        HashSet<int> scalars = [];
+        StateStack? state = first > 0 && BeginsInString(text, first) is not null ? table![first - 1].End : null;
+        TimeSpan limit = LineTime;
+        TimeSpan longLimit = LongLineTime;
+        List<GrammarSpan> scratch = [];
+        char[] buffer = [];
+        LineSpan opening = text.GetLine(first);
+        bool within = InScope(ReadTo(opening with { Length = start - opening.Start }), IsRunningString);
+        for (int number = first; number <= last; number++)
+        {
+            if (Stopwatch.GetElapsedTime(began) > MostTimeNow)
+            {
+                return null;
+            }
+            StateStack? before = state;
+            state = ReadTo(text.GetLine(number));
+            if (InScope(state, IsRunningString))
+            {
+                strings.Add(number + 1);
+            }
+            if (InScope(before, IsBlockScalar) && InScope(state, IsBlockString))
+            {
+                scalars.Add(number);
+            }
+        }
+        return new StringLinesRead(strings, scalars, within || scalars.Contains(first));
+
+        StateStack? ReadTo(LineSpan line)
+        {
+            int depth = 0;
+            if (line.Length > LongestLine)
+            {
+                return EndOfLong(text, line, state, limit, longLimit, ref depth, ref buffer);
+            }
+            lock (grammar.Gate)
+            {
+                return Read(grammar.Rules, limit, text, line, state, ref depth, scratch, ref buffer).End;
+            }
+        }
+    }
+
     /// <summary>Whether a line begins inside one of the grammar's strings, by the state the line above it ended in; null
     /// until the grammar has read the lines above it, or where a change since reaches them.</summary>
     public bool? BeginsInString(TextSnapshot text, int line) =>
