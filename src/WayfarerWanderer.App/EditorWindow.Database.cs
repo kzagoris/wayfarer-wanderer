@@ -48,12 +48,12 @@ public sealed partial class EditorWindow
         {
             ByAgent = () => AgentActs,
             HoldsEdits = id => documents.Values.Any(d => d.DatabaseTable is { Edits.IsEmpty: false } t && t.Connection == id),
-            AskServer = AskSignInServerAsync,
+            AskServer = AskLoginServerAsync,
             SignInToEntra = AskForDatabaseTokenAsync,
         };
         ToolWindow shown = new(ToolWindowIds.Database, "DB Deck", IconKeys.Database, () =>
         {
-            DatabaseExplorer view = databaseExplorer = new DatabaseExplorer(controller, WhyNotOpened, WhyNotTrusted, id => DatabaseItem(id),
+            DatabaseExplorer view = databaseExplorer = new DatabaseExplorer(controller, WhyNotOpened, source => WhyNotTrusted(source) ?? controller.WhyWaits(source), id => DatabaseItem(id),
                 id => Actions.Registry.WhyNot(id, DatabaseContext()));
             view.ActionRequested += (_, action) => RequestDatabase(action);
             ActionButtons.ShowMarked(view, Actions.Registry);
@@ -843,19 +843,27 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Asks the person whether a connection's cloud sign-in goes to the server it names, listed over the one it was
-    /// chosen for (null for none), saying so where that server is not the cloud's own.</summary>
-    private Task<bool> AskSignInServerAsync(DatabaseSource source, SignInServer? was)
+    /// <summary>Asks the person whether a connection's login goes where it names now: its server listed over the one the login
+    /// belongs to where that is another, then each other thing that changed, as it is and as it was.</summary>
+    private Task<bool> AskLoginServerAsync(LoginElsewhere asked)
     {
-        string asked = was is null ? $"You haven't confirmed the server {source.Named} signs in to." : $"{source.Named} now points to a different server.";
-        // Each server whole, as its name's end says whose it is: the one it would go to strong, the one chosen before muted.
-        AskedRow now = new(was is null ? "Server" : "New", SignInServers.Of(source).Shown, StyleClasses.Strong);
-        StackPanel servers = FormRows.Asked(was is null ? [now] : [now, new("You chose", was.Shown, StyleClasses.Muted)]);
-        return new ConfirmDialog(was is null ? "Send Your Sign-In to This Server?" : "Send Your Sign-In to a Different Server?",
-            SignInServers.IsClouds(source) ? asked : DatabaseText.SignInServerNotClouds(asked, SignInServers.CloudOf(source.SignIn!)), "Send Sign-In", detail: servers)
+        (DatabaseSource source, LoginServer now, LoginServer? was, _) = asked;
+        // Each server whole, as its name's end says whose it is: the one it would go to strong, the one before muted.
+        bool moved = was is not null && !was.SameServer(now);
+        List<AskedRow> rows = [new(moved ? "New" : "Server", now.Shown, StyleClasses.Strong)];
+        if (moved)
+        {
+            rows.Add(new("You chose", was!.Shown, StyleClasses.Muted));
+        }
+        rows.AddRange((was?.Changes(now) ?? []).Select(change => new AskedRow(change.Label, $"{change.Now} (was {change.Was})", null)));
+        (string title, string question) = was is null ? ("Send Your Sign-In to This Server?", $"You haven't confirmed the server {source.Named} signs in to.")
+            : moved ? ("Send Your Sign-In to a Different Server?", $"{source.Named} now points to a different server.")
+            : ("Send Your Sign-In After This Change?", $"{source.Named} now signs in another way.");
+        return new ConfirmDialog(title, source.SignIn is not { } cloud || LoginServers.IsClouds(source) ? question : DatabaseText.SignInServerNotClouds(question, LoginServers.CloudOf(cloud)),
+            "Send Sign-In", detail: FormRows.Asked(rows))
         {
             EnterAgrees = false, PersonsAlone = Refusals.SignInServerByThePerson,
-        }.ShowDialog<bool>(this);
+        }.ShowDialog<bool>(OwnedWindows.OfType<DatabaseConnectionDialog>().FirstOrDefault() as Window ?? this);
     }
 
     private async Task EditDatabaseConnectionAsync(DatabaseSource? original)
@@ -864,7 +872,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        DatabaseConnectionDialog dialog = new(folder, original, Browse, WhyNotOpened);
+        DatabaseConnectionDialog dialog = new(folder, original, Browse, WhyNotOpened, AskLoginServerAsync);
         if (await dialog.ShowDialog<DatabaseSource?>(this) is not { } source || Session != current)
         {
             return;
@@ -1893,7 +1901,7 @@ public sealed partial class EditorWindow
         if (EditorApplication.State is { } state)
         {
             databaseHeld = next.Root;
-            database?.Keep(state.Hold(next.Root).Database);
+            database?.Keep(state.Hold(next.Root).Database, state.DatabaseLogins);
         }
         UiThread.Post(DiscoverDatabasesIfShown);
     }

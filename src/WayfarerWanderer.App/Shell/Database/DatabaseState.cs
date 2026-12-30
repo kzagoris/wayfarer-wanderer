@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseState.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; LoginServersState from 949dfafcf.
 using System.Buffers;
 using System.Data.Common;
 using System.Globalization;
@@ -52,8 +52,9 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
     /// <summary>The SSL, tunnels and names given connections the folder's files name, by <see cref="DatabaseSource.FoundKey"/>.</summary>
     public Dictionary<string, FoundSetting> FoundSettings { get; init; } = [];
 
-    /// <summary>The server each connection's cloud sign-in belongs to, by <see cref="DatabaseSource.SettingsAccount"/>.</summary>
-    public Dictionary<string, SignInServer> SignInServers { get; init; } = [];
+    /// <summary>The server each connection's cloud sign-in belongs to as an earlier Wayfarer kept it, by
+    /// <see cref="DatabaseSource.SettingsAccount"/>: read until where its login belongs is kept (<see cref="LoginServersState"/>).</summary>
+    public Dictionary<string, LoginServer> SignInServers { get; init; } = [];
 
     /// <summary>Where the person left a diagram's boxes, by its connection, database and schema (<see cref="DatabaseController.DiagramKey"/>) and table.</summary>
     public Dictionary<string, Dictionary<string, DiagramSpot>> Diagrams { get; init; } = [];
@@ -83,8 +84,9 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
     public static T? KeptOf<T>(Dictionary<string, T> kept, DatabaseSource source, string after = "")
         where T : class => kept.GetValueOrDefault(source.HistoryKey + after) ?? (source.Found is null ? null : kept.GetValueOrDefault(source.SharedKey + after));
 
-    /// <summary>Whether a kept tunnel names a host, a port in range (0 for ssh's configuration's) and its keys.</summary>
-    private static bool Usable(SshTunnel? tunnel) => tunnel is { Host.Length: > 0, Port: >= 0 and < 65536, User: not null, HostKeys: not null };
+    /// <summary>Whether a kept tunnel is whole; one whose host, port or user can be none is kept, and refused as it opens, never
+    /// left out for its connection to go without.</summary>
+    private static bool Usable(SshTunnel? tunnel) => tunnel is { Host: not null, User: not null, HostKeys: not null };
 
     public DatabaseState Clamped() => this with
     {
@@ -114,6 +116,24 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
             .ToDictionary(p => p.Key, p => p.Value.Where(v => v.Key.Length > 0 && v.Value is not null).Take(100).ToDictionary()),
         History = (History ?? []).Where(h => h.Key.Length > 0 && h.Value is not null).Take(200)
             .ToDictionary(h => h.Key, h => h.Value.Where(r => r is { Statement.Length: > 0 and <= LongestRun, Outcome: not null }).Take(MostRuns).ToList()),
+    };
+}
+
+/// <summary>Where each connection's login belongs (<see cref="LoginServers"/>), by <see cref="DatabaseSource.SettingsAccount"/>:
+/// the person's alone, kept once for every folder in the state folder, as the system's store keeps their secrets.</summary>
+public sealed record LoginServersState : IStateDocument<LoginServersState>
+{
+    /// <summary>The most connections kept, the oldest let go first.</summary>
+    private const int Most = 5000;
+
+    public Dictionary<string, LoginServer> Servers { get; init; } = [];
+
+    public static IReadOnlyList<Action<JsonObject>> Upgrades { get; } = [StateStore.Unversioned];
+
+    public LoginServersState Clamped() => this with
+    {
+        Servers = (Servers ?? []).Where(s => s.Key.Length > 0 && s.Value is { Server: not null, Through: not null, User: not null, Authority: not null, TunnelUser: not null, TunnelKey: not null, Options: not null })
+            .TakeLast(Most).ToDictionary(StringComparer.Ordinal),
     };
 }
 

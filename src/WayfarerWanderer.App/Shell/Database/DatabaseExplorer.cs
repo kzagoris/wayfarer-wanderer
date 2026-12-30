@@ -584,7 +584,7 @@ public sealed class DatabaseExplorer : DockPanel
     private static string DetailOf(DatabaseSource source)
     {
         string where = (source.Apart ?? source.FoundWhere) is { } told ? DatabaseText.Apart(told, source.Engine.Title) : source.Engine.Title;
-        return source.SignIn is not null ? $"{where} · {SignInServers.Of(source).Shown}"
+        return source.SignIn is not null ? $"{where} · {LoginServers.Of(source).Shown}"
             : source.Tunnel is { } tunnel ? $"{where} · through {tunnel.Host}" : where;
     }
 
