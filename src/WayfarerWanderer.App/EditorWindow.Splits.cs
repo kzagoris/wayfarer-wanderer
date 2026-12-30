@@ -241,6 +241,7 @@ public sealed partial class EditorWindow
             return;
         }
         bool keyed = was.Dock.IsKeyboardFocusWithin;
+        CameFromSplit(Here());
         if (group.Tabs.Active is { } next)
         {
             Leaving(next.Path);
