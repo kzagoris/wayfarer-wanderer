@@ -98,6 +98,28 @@ public sealed class BackAfterClicksTests : IDisposable
         Step(AppActions.Back, "B.java", 20);
     }
 
+    /// <summary>Find closed and opened again begins from where the last query ended, which is a place of its own.</summary>
+    [AvaloniaFact]
+    public void AQueryTypedAfterAnotherLeavesWhereThatOneEnded()
+    {
+        ClickLine(20);
+        Query("ne", 200);
+        Query("b600", 600);
+        Step(AppActions.Back, "B.java", 200);
+        Step(AppActions.Back, "B.java", 20);
+
+        void Query(string words, int line)
+        {
+            Assert.True(window.RunFromMenu(AppActions.IncrementalSearch));
+            Settle();
+            window.KeyTextInput(words);
+            Settle();
+            Assert.Equal(line, window.Editor.CaretPosition.Line);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Settle();
+        }
+    }
+
     [AvaloniaFact]
     public void AMarkOfTheScrollbarLeavesThePlaceTheCaretWasAt()
     {

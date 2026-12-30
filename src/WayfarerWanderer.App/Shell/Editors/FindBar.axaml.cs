@@ -422,6 +422,7 @@ public partial class FindBar : UserControl
         {
             return;
         }
+        typed = null;
         IsVisible = true;
         ReplaceRow.IsVisible = replace && terminal is null;
         // A table's chosen cell seeds nothing: the query typed last is looked for again.
@@ -475,6 +476,8 @@ public partial class FindBar : UserControl
     public void Close()
     {
         textSearchGeneration++;
+        // The next query begins from where this one ended.
+        typed = null;
         IsVisible = false;
         Unscope();
         Untell();
