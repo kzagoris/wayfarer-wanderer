@@ -108,7 +108,17 @@ public static class HeldReads
                 }
                 break;
             default:
-                if (!source.Sql.ReadsAlone(held, DatabaseClient.InFolder(source, run)))
+                bool alone;
+                try
+                {
+                    alone = source.Sql.ReadsAlone(held, DatabaseClient.InFolder(source, run));
+                }
+                catch (DbException failed)
+                {
+                    told(new SqlResult(run, [], -1, DatabaseController.Failure(failed, source), TimeSpan.Zero));
+                    return false;
+                }
+                if (!alone)
                 {
                     throw new InvalidOperationException($"\"{ContainerSecrets.InSaid(TextCuts.To(run.ReplaceLineEndings(" "), 200))}\" holds more than one statement, or one that does more than read, "
                         + $"as {source.Engine.Title} reads it: an agent's database queries only read, so nothing ran");

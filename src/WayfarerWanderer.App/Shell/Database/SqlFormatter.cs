@@ -151,7 +151,7 @@ public static class SqlFormatter
     private static bool Kept(List<Piece> pieces, int first, int last, DatabaseKind kind) =>
         pieces[first].Kind == Kind.Comment || IsGo(pieces, first, kind) || Routine(pieces, first)
         || pieces[first].Upper is "BEGIN" or "IF" or "WHILE" or "DECLARE" or "DO" or "DELIMITER"
-        || pieces.Skip(first).Take(last - first + 1).Any(p => p.Kind == Kind.Quoted && p.Text.StartsWith('$') || p.Is("BEGIN") && kind.Engine.TransactSql);
+        || pieces.Skip(first).Take(last - first + 1).Any(p => p.Kind == Kind.Quoted && kind.Engine.DollarQuotes && p.Text.StartsWith('$') || p.Is("BEGIN") && kind.Engine.TransactSql);
 
     /// <summary>A statement laid out.</summary>
     private static void Lay(List<Piece> pieces, int first, int last, StringBuilder text, SqlFormatOptions how)
@@ -422,7 +422,7 @@ public static class SqlFormatter
             Kind kindOf;
             if (SqlText.Skipped(sql, i, kind) is { } past)
             {
-                kindOf = c is '-' or '#' or '/' ? Kind.Comment : Kind.Quoted;
+                kindOf = c is '-' or '/' || c == '#' && !kind.Engine.BracketedParameters ? Kind.Comment : Kind.Quoted;
                 i = past;
             }
             else if (SqlNames.Starts(c) || c is '@' or '#' && kind.Engine.TransactSql)

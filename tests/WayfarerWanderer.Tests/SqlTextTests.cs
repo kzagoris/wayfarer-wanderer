@@ -53,6 +53,11 @@ public sealed class SqlTextTests
             (DatabaseKind.DuckDb, "tag = E'a'\n'\\'') UNION SELECT (2) --'", false),
             (DatabaseKind.DuckDb, "tag = E'a' -- '\n'\\'') UNION SELECT (2) --'", false),
             (DatabaseKind.DuckDb, "tag = 1E'\\'') UNION SELECT (2) --'", false),
+            (DatabaseKind.DuckDb, "tag = $§$'$§$) UNION SELECT (2) WHERE ('1' = $§$'$§$", false),
+            (DatabaseKind.Postgres, "tag = $§$'$§$) ; DELETE FROM stock; SELECT ('1' = $§$'$§$", false),
+            (DatabaseKind.DuckDb, "1 = §$$) UNION SELECT (2) WHERE (1 = §$$", false),
+            (DatabaseKind.DuckDb, "1 = a$$) UNION SELECT (2) WHERE (1 = a$$", false),
+            (DatabaseKind.DuckDb, "tag = $§$a)$§$ OR tag = '§' AND größe > 1", true),
             (DatabaseKind.Postgres, "tag = E'a'\n'\\'') UNION SELECT (2) --'", false),
             (DatabaseKind.MongoDb, "Id = 1", false),
             (DatabaseKind.Cassandra, "Id = 1", false),
@@ -61,6 +66,17 @@ public sealed class SqlTextTests
         foreach ((DatabaseKind kind, string sql, bool allowed) in cases)
         {
             Assert.True(SqlText.ReadCondition(sql, kind) == allowed, $"{kind}: {sql} => expected {allowed}");
+        }
+    }
+
+    /// <summary>A parameter SQLite reads whole is neither a comment nor a dollar quote's body as its statement is laid out.</summary>
+    [Fact]
+    public void ABracketedParameterIsLaidOutAsAValue()
+    {
+        foreach (string parameter in (string[])["#x(a)", "$x(a)", "@x::y(a)"])
+        {
+            Assert.Equal(SqlFormatter.Format("select 'a', 1 from t", DatabaseKind.Sqlite).Replace("'a'", parameter, StringComparison.Ordinal),
+                SqlFormatter.Format($"select {parameter}, 1 from t", DatabaseKind.Sqlite));
         }
     }
 

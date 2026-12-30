@@ -442,7 +442,7 @@ public static class SchemaCompare
         for (int i = 0; i < trimmed.Length;)
         {
             int? past = SqlText.Skipped(trimmed, i, kind);
-            if (char.IsWhiteSpace(trimmed[i]) || past is not null && trimmed[i] is '-' or '/' or '#')
+            if (char.IsWhiteSpace(trimmed[i]) || past is not null && (trimmed[i] is '-' or '/' || trimmed[i] == '#' && !kind.Engine.BracketedParameters))
             {
                 if (compared.Length > 0 && compared[^1] != ' ')
                 {

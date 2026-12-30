@@ -136,8 +136,8 @@ internal static class DatabaseReach
     }
 
     /// <summary>Whether SQLite itself finds one statement alone in an agent's text, and one that only reads, none of it run; the
-    /// connection held to such from now on. True too of a text whose first statement it can't read, which fails so as it
-    /// runs, nothing after it reached.</summary>
+    /// connection held to such from now on. One it can't read fails here with its reason, never sent on: what it lacks (a table)
+    /// may be there by the time it runs, and what stands after it then reached.</summary>
     internal static bool ReadsAlone(SqliteConnection connection, string text)
     {
         // The library reads no further than a NUL, which the driver would never get past as it runs the rest.
@@ -160,11 +160,10 @@ internal static class DatabaseReach
             throw new DatabaseClientException(SQLitePCL.raw.sqlite3_errstr(set).utf8_to_string());
         }
         int first = SQLitePCL.raw.sqlite3_prepare_v2(handle, text, out SQLitePCL.sqlite3_stmt only, out string rest);
-        if ((first & 0xFF) is SQLitePCL.raw.SQLITE_ERROR or SQLitePCL.raw.SQLITE_AUTH)
+        if ((first & 0xFF) == SQLitePCL.raw.SQLITE_AUTH)
         {
-            return true;
+            return false;
         }
-        // Any other failure (the file locked) may pass before the text runs, so it is said now and nothing runs.
         SqliteException.ThrowExceptionForRC(first, handle);
         using (only)
         {

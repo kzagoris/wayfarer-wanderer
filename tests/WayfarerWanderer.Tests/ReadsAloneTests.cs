@@ -21,7 +21,7 @@ public sealed class ReadsAloneTests
     /// <summary>Whole expressions random texts are made of: those both libraries read, then each one's own.</summary>
     private static readonly string[] Shared = ["1", "'a;b'", "'it''s; '", "/* ; */ 2", "3 -- ;\n", "(4)", "5 /* ' */", "'--'", "'/*'", "'*/'", "'\\'"];
     private static readonly string[] Sqlites = ["$x(/*)", "$x(;)", "@a::b(')", ":c(--)", "$d::e(\")", "$f", "@g", "#h(/*)", "#i(;)", "5 IN(4)AND@j(')", "CASE WHEN:k(;)THEN 1 END", "/* /* ; */ 6"];
-    private static readonly string[] Ducks = ["E'\\''", "e'\\\\'", "E'a;b\\'; '", "$$;$$", "$t$ ; ' $t$", "$1", "/* /* ; */ ; */ 6", "E'a'\n'\\''", "E'a' -- ;'\n \n'\\'';'"];
+    private static readonly string[] Ducks = ["E'\\''", "e'\\\\'", "E'a;b\\'; '", "$$;$$", "$t$ ; ' $t$", "$§$ ; ' $§$", "$1", "/* /* ; */ ; */ 6", "E'a'\n'\\''", "E'a' -- ;'\n \n'\\'';'"];
 
     /// <summary>What opens or closes a string, a name, a comment or a parameter in either, put anywhere in one text of four.</summary>
     private static readonly string[] Parts =
@@ -56,6 +56,8 @@ public sealed class ReadsAloneTests
         {
             Assert.False(engine.ReadsAlone(connection, refused), $"SQLite's {refused} is let through as an agent's one read");
         }
+        // One SQLite can't read yet fails unrun: another connection may make the table before it would run.
+        Assert.Throws<SqliteException>(() => engine.ReadsAlone(connection, "SELECT * FROM missing; SELECT 2"));
         // Refused by SQLite itself as it reads them, on a connection held to an agent's reads.
         foreach (string denied in (string[])
             [
@@ -63,7 +65,8 @@ public sealed class ReadsAloneTests
                 "PRAGMA wal_checkpoint", "CREATE TEMP TABLE copied (a)",
             ])
         {
-            Assert.True(!engine.ReadsAlone(connection, denied) || Record.Exception(() => Run(connection, denied)) is SqliteException, $"SQLite's {denied} ran as an agent's read");
+            Assert.False(engine.ReadsAlone(connection, denied), $"SQLite's {denied} is let through as an agent's read");
+            Assert.Throws<SqliteException>(() => Run(connection, denied));
         }
     }
 

@@ -328,11 +328,12 @@ public static class SqlText
     private static string? DollarTag(string sql, int at)
     {
         int i = at + 1;
-        if (i < sql.Length && char.IsDigit(sql[i]))
+        if (i < sql.Length && char.IsAsciiDigit(sql[i]))
         {
             return null;
         }
-        while (i < sql.Length && (char.IsLetterOrDigit(sql[i]) || sql[i] == '_'))
+        // PostgreSQL and DuckDB take every character beyond ASCII for a name's, a symbol (§) too.
+        while (i < sql.Length && (char.IsAsciiLetterOrDigit(sql[i]) || sql[i] is '_' or >= '\x80'))
         {
             i++;
         }
@@ -682,6 +683,8 @@ public static class SqlText
     public static bool ReadSurely(string run, DatabaseKind kind, bool usual = false)
     {
         bool modes = !usual && kind.Engine.EscapesByMode;
+        // To PostgreSQL and DuckDB a character beyond ASCII that is no letter goes on a name too, so §$$ and §E begin no quote.
+        bool named = kind.Engine.DollarQuotes && run.AsSpan().IndexOfAny('$', '\\') >= 0;
         for (int i = 0; i < run.Length;)
         {
             if (run[i] == '\0' || ExecutableOpener(run, i, kind) is not null)
@@ -690,6 +693,10 @@ public static class SqlText
             }
             if (Skipped(run, i, kind) is not { } past)
             {
+                if (named && run[i] >= '\x80' && !SqlNames.Starts(run[i]))
+                {
+                    return false;
+                }
                 i++;
                 continue;
             }

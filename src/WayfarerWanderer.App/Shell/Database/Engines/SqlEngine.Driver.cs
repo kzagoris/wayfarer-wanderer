@@ -95,7 +95,8 @@ public abstract partial class SqlEngine
 
     /// <summary>Whether the library that runs this database in Wayfarer's own process finds one statement alone in an agent's
     /// text, as it is sent, asked before any of it runs; true for a database whose server is asked instead (<see
-    /// cref="DatabaseEngine.HeldRead"/>), and of a text the library can't read, which fails so as it runs.</summary>
+    /// cref="DatabaseEngine.HeldRead"/>), and of a text DuckDB can't read, which fails so as it runs; one SQLite
+    /// can't read throws its error.</summary>
     public virtual bool ReadsAlone(DbConnection connection, string text) => true;
 
     /// <summary>Whether a session's mode can change how its text reads (a backslash in a string, a double quote), which a

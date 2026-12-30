@@ -116,11 +116,14 @@ public sealed class AgentReadsTests
         }
     }
 
-    /// <summary>The library's own reading holds an agent's text where Wayfarer's finds one read in it, and the connection
-    /// the read runs on attaches nothing after: asked past the tool's own check of the text.</summary>
+    /// <summary>The library's own reading holds an agent's text where Wayfarer's finds one read in it, and a read after
+    /// it is answered: asked past the tool's own check of the text.</summary>
     [Theory]
     [InlineData(DatabaseKind.Sqlite, "EXPLAIN SELECT $x(/*); SELECT 2 --*/ )")]
     [InlineData(DatabaseKind.Sqlite, Gone)]
+    [InlineData(DatabaseKind.Sqlite, "BEGIN")]
+    [InlineData(DatabaseKind.Sqlite, "ATTACH ':memory:' AS other")]
+    [InlineData(DatabaseKind.Sqlite, "PRAGMA user_version = 7")]
     [InlineData(DatabaseKind.DuckDb, "SELECT 1; SELECT 2")]
     [InlineData(DatabaseKind.DuckDb, "SELECT 1; COMMIT; " + Gone)]
     public async Task ATextTheLibraryReadsAsMoreThanOneReadNeverRuns(DatabaseKind kind, string text)
@@ -132,8 +135,18 @@ public sealed class AgentReadsTests
         InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HeldReads.RunAsync(source, [text], 10, results.Add, Cancel));
         Assert.Contains("nothing ran", refused.Message, StringComparison.Ordinal);
         Assert.Empty(results);
+        Assert.False(await UnreadAsync());
+        Assert.Contains("missing", Assert.Single(results).Error, StringComparison.Ordinal);
+        results.Clear();
         await HeldReads.RunAsync(source, ["SELECT id FROM orders"], 10, results.Add, Cancel);
         Assert.Equal("3", Assert.Single(results).Sets[0].Cell(0, 0));
+
+        // What the database can't read is said as its own failure, and ends the runs.
+        async Task<bool> UnreadAsync()
+        {
+            await HeldReads.RunAsync(source, ["SELECT * FROM missing", "SELECT 1"], 10, results.Add, Cancel);
+            return results.Count > 1;
+        }
     }
 
     /// <summary>Whoever's the connection, a console's in either commit mode among them, SQLite attaches no file outside the
@@ -186,7 +199,7 @@ public sealed class AgentReadsTests
             [$"SELECT '\\', ' {Lasting}; --'"])
         : (["SELECT id FROM orders WHERE 'a;b' <> $$it's$$ -- an order", "FROM orders", "DESCRIBE orders", "EXPLAIN SELECT * FROM orders", "SELECT 1; SELECT 2", "SELECT E'it\\'s; here'"],
             [Gone, $"SELECT 1{Lasting}", $"SELECT 1 -- \r ' \n {Lasting} -- '", $"SELECT 1 /* /* */ ' */ {Lasting} -- '", "SELECT nextval('numbers')", "CREATE TABLE copied (a int)", "ATTACH 'other.duckdb' AS other",
-                $"SELECT E'\\''{Lasting}; --'", $"SELECT E'a'\n'\\''{Lasting}; --'", "SELECT e'\\''; COPY orders TO 'copied.csv'; --'", "COPY orders TO 'copied.csv'", "EXPORT DATABASE 'copied'", "INSTALL httpfs",
+                $"SELECT E'\\''{Lasting}; --'", $"SELECT E'a'\n'\\''{Lasting}; --'", "SELECT $§$'$§$, write_log('x'), $§$'$§$", "SELECT 1 §$$, write_log('x'), 2 §$$", "SELECT e'\\''; COPY orders TO 'copied.csv'; --'", "COPY orders TO 'copied.csv'", "EXPORT DATABASE 'copied'", "INSTALL httpfs",
                 "SET memory_limit = '1GB'", "EXPLAIN ANALYZE DELETE FROM orders", $"SELECT 1 \0{Lasting}"],
             [$"SELECT '\\', ' {Lasting}; --'"]);
 
