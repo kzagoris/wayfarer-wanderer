@@ -242,9 +242,6 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
   `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (attach: connection refused), `KotlinCutoverTests` (older model, agent's action; queued, nothing) and
   `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer`, which failed again there.
 
-`CodeMapTests.AClosedFoldAndAWrappedLineAreOneRowEach` failed once in an `affected` run on 2026-12-30 ("A click on line 340 left the
-view's middle on 326") and passed in the unchanged rerun of its class. Its cause is open.
-
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
 - `EditorHostTests.PasteShortcutUsesWindowClipboard`: `The calling thread cannot access this object because a different thread owns it`, from `HeadlessUnitTestSession.EnsureIsolatedApplication`

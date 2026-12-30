@@ -110,6 +110,17 @@ public sealed class CodeMapTests
         window.Close();
     }
 
+    /// <summary>A click while most lines are still counted a row each, the thread pool wrapping them, lands on its line all the
+    /// same: those round it are wrapped first.</summary>
+    [AvaloniaFact]
+    public void AClickBeforeTheLinesRoundItWereWrappedLandsOnItsLine()
+    {
+        (Window window, CodeEditor editor) = WithMap(string.Concat(Enumerable.Range(0, 30_000).Select(i => $"var v{i} = \"{new string('x', 300)}\";\n")));
+        editor.SoftWrap = true;
+        ClickLandsOn(window, editor, editor.CodeMapLineAt(editor.CodeMapArea.Bottom - 20));
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void ItsEdgeDragsItsWidthAndEscapePutsItBack()
     {

@@ -144,6 +144,27 @@ public sealed partial class CodeEditor
         }
     }
 
+    /// <summary>The lines a view with <paramref name="line"/> in its middle shows, wrapped at the width now before it goes
+    /// there: counted a row each until the thread pool has wrapped them, they would push the line out of the view as they
+    /// come on screen.</summary>
+    private void WrapRound(int line)
+    {
+        if (Wraps is not { Exact: false })
+        {
+            return;
+        }
+        FoldLines folds = Folding;
+        int rows = 0;
+        for (int at = folds.RowOf(line); at >= 0 && rows <= ViewRows / 2; at--)
+        {
+            rows += 1 + (WrapOf(folds.LineOfRow(at))?.Breaks ?? 0);
+        }
+        if (Wraps is { Exact: false } map && WrapShown(map, line, ViewRows, map.Width) is { } wrapped)
+        {
+            TakeWraps(wrapped);
+        }
+    }
+
     /// <summary>A line's wraps at the width now, wrapped first where the map has them from another width or took the line
     /// to fit unread: what a caret's place or a row's text is worked out from.</summary>
     private LineWrap? WrapOf(int line)

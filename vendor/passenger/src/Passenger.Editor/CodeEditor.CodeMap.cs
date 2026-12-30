@@ -673,7 +673,9 @@ public sealed partial class CodeEditor
             {
                 // A press beside the slider takes the view to the line under it, in its middle, and drags on from there.
                 double line = editor.metrics.LineHeight;
-                double y = (editor.Rows.RowOf(LineAt(point.Y)) * line) - (editor.Viewport.Height / 2) + (line / 2);
+                int under = LineAt(point.Y);
+                editor.WrapRound(under);
+                double y = (editor.Rows.RowOf(under) * line) - (editor.Viewport.Height / 2) + (line / 2);
                 editor.ScrollTo(new Vector(editor.scroll.X, Math.Clamp(y, 0, editor.MaxScrollY)));
             }
             // The room taken once: the slider's height changes as wrapped lines come into view, a drag's measure doesn't.
