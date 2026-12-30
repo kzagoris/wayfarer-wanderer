@@ -539,7 +539,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
     /// <summary>A file typed in while part of it is staged: what git's index does not hold of it is counted again, alone.</summary>
     private void OnTyped(object? sender, FileVersions file)
     {
-        if (VisualRoot is not null && LinesText.AreShown(this))
+        if (VisualRoot is not null && LinesText.AreShown(this) && Files.Any(r => VersionsOf(r) == file))
         {
             vcs.Lines.Want((this, file.Path), [file], () => OnEdited(this, file));
         }

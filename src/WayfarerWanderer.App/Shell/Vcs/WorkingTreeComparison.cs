@@ -16,11 +16,17 @@ public sealed record WorkingTreeComparison(string Name, string Revision, StashIn
     public string RevisionOf(FileChange file) => Stash is not null && file.Kind == ChangeKind.Unversioned ? $"{Revision}^3" : Revision;
 
     /// <summary>The two versions a listed file's diff shows, its own of the comparison beside the file now: a branch's where
-    /// the file was, a stash's as the stash has it.</summary>
-    public FileVersions? VersionsOf(FileChange file) =>
-        Stash is null ? FileVersions.Between(file, Revision, FileVersions.WorkingTree)
-        : !FileVersions.HasLines(file) ? null
-        : new FileVersions(file.Kind is ChangeKind.Deleted ? null : RevisionOf(file), file.Path, FileVersions.WorkingTree, LocalOf(file));
+    /// the file was, a stash's as the stash has it, beside no file where the
+    /// working tree has none.</summary>
+    public FileVersions? VersionsOf(FileChange file)
+    {
+        if (Stash is null || !FileVersions.HasLines(file))
+        {
+            return FileVersions.Between(file, Revision, FileVersions.WorkingTree);
+        }
+        string local = LocalOf(file);
+        return new FileVersions(file.Kind is ChangeKind.Deleted ? null : RevisionOf(file), file.Path, Path.Exists(local) ? FileVersions.WorkingTree : null, local);
+    }
 
     /// <summary>Where the working tree has a listed file: a file a stash renamed is still at its old name until it is applied.</summary>
     public string LocalOf(FileChange file) =>

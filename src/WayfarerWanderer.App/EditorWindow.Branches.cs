@@ -121,14 +121,21 @@ public sealed partial class EditorWindow
             {
                 return "it was made in another repository";
             }
-            if (!redo)
+            try
             {
-                return await vcs.RestoreBranchesAsync(deleted);
+                if (!redo)
+                {
+                    return await vcs.RestoreBranchesAsync(deleted);
+                }
+                // One deleted meanwhile, by a Redo that git stopped halfway or elsewhere, is gone already.
+                HashSet<string> there = [.. (await vcs.LocalBranchesAsync()).Select(b => b.Name)];
+                (string Name, string Hash)[] left = [.. deleted.Where(b => there.Contains(b.Name)).Select(b => (b.Name, b.Hash))];
+                return left.Length == 0 ? null : (await vcs.DeleteBranchesAsync(left)).Outcome.Problem;
             }
-            // One deleted meanwhile, by a Redo that git stopped halfway or elsewhere, is gone already.
-            HashSet<string> there = [.. (await vcs.LocalBranchesAsync()).Select(b => b.Name)];
-            (string Name, string Hash)[] left = [.. deleted.Where(b => there.Contains(b.Name)).Select(b => (b.Name, b.Hash))];
-            return left.Length == 0 ? null : (await vcs.DeleteBranchesAsync(left)).Outcome.Problem;
+            catch (GitUnreadException unread)
+            {
+                return unread.Message;
+            }
         }
     }
 }

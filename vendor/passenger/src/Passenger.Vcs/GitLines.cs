@@ -54,22 +54,27 @@ public sealed partial class Git
     private async Task CountLeftAsync(List<Counting> all, ConcurrentDictionary<FileVersions, LinesCounted> known, Action landed, CancellationToken cancel)
     {
         List<Counting> left = await WithBlobsAsync(all, known);
-        await MarkAttributesAsync(left);
+        await MarkAttributesAsync(left, cancel);
         long compared = 0;
         int converted = 0;
         int told = 8;
         int counted = 0;
-        foreach (Counting file in left.Where(f => f.IsLineless || f.Converted || f.IsUnchanged || f.Blobs.Count == 0))
+        foreach (Counting file in left.Where(f => f.IsLineless || f.Converted || f.IsUnchanged || f.IsLong || f.Blobs.Count == 0))
         {
             cancel.ThrowIfCancellationRequested();
-            if (file is { Converted: true, IsLineless: false, IsUnchanged: false, Blobs.Count: > 0 } && ++converted > MostConverted)
+            if (file is not { Converted: true, IsLineless: false, IsUnchanged: false, IsLong: false, Blobs.Count: > 0 })
             {
+                Count(file, null, null);
                 continue;
             }
             // Converted, its bytes in git are not its text here: each version is read as checking it out would write it.
-            Count(file, await WrittenAsync(file, file.BeforeBlob), await WrittenAsync(file, file.AfterBlob));
+            if (++converted <= MostConverted && compared <= MostCompared
+                && await WrittenAsync(file, file.BeforeBlob) is (true, var was) && await WrittenAsync(file, file.AfterBlob) is (true, var now))
+            {
+                Count(file, was, now);
+            }
         }
-        (Counting File, string Blob)[] asked = [.. left.Where(f => !f.IsCounted && !f.Converted).SelectMany(file => file.Blobs.Select(blob => (file, blob)))];
+        (Counting File, string Blob)[] asked = [.. left.Where(f => !f.IsCounted && !f.Converted && !f.IsLong).SelectMany(file => file.Blobs.Select(blob => (file, blob)))];
         if (asked.Length == 0)
         {
             return;
@@ -93,8 +98,17 @@ public sealed partial class Git
         }, Encoding.ASCII.GetBytes(string.Concat(asked.Select(a => a.Blob + "\n"))), new Dictionary<string, string> { [GitVariables.NoLazyFetch] = "1" }, cancel: cancel);
         Sure(ran);
 
-        async Task<byte[]?> WrittenAsync(Counting file, string blob) =>
-            blob.Length == 0 || file.IsLineless || file.IsUnchanged ? null : (await BlobReadAsync(blob, Relative(file.Of.Path), StoredRead.ReadAsync)).Text;
+        // Whether git could write the version out, and its text: none for one that is binary or longer than any counted.
+        async Task<(bool IsRead, byte[]? Text)> WrittenAsync(Counting file, string blob)
+        {
+            if (blob.Length == 0)
+            {
+                return (true, null);
+            }
+            (GitResult wrote, byte[]? text) = await RunAsync(Root, ["cat-file", "--filters", $"--path={Relative(file.Of.Path)}", blob],
+                output => StoredRead.TextUpToAsync(output, LongestCounted), environment: new Dictionary<string, string> { [GitVariables.NoLazyFetch] = "1" }, cancel: cancel);
+            return (wrote.Succeeded, text);
+        }
 
         void Count(Counting file, byte[]? was, byte[]? now)
         {
@@ -249,7 +263,7 @@ public sealed partial class Git
     /// <summary>Marks the files .gitattributes says git has no lines of: those told not to be text (-diff, binary) and those
     /// stored through a filter (LFS, git-crypt), whose bytes in git are not the file's; and those git stores as other bytes
     /// than it checks out (another encoding, an expanded $Id$).</summary>
-    private async Task MarkAttributesAsync(List<Counting> files)
+    private async Task MarkAttributesAsync(List<Counting> files, CancellationToken cancel)
     {
         if (files.Count == 0)
         {
@@ -257,7 +271,7 @@ public sealed partial class Git
         }
         string[] asked = [GitAttributeNames.Diff, GitAttributeNames.Filter, "working-tree-encoding", "ident"];
         bool composed = await KnownComposesAsync(string.Concat(files.Select(f => Relative(f.Of.Path))));
-        GitResult said = Sure(await RunAsync(Root, ["check-attr", "-z", "--stdin", .. asked], string.Concat(files.Select(f => GitForm(Relative(f.Of.Path), composed) + "\0"))));
+        GitResult said = Sure(await RunAsync(Root, ["check-attr", "-z", "--stdin", .. asked], string.Concat(files.Select(f => GitForm(Relative(f.Of.Path), composed) + "\0")), cancel: cancel));
         // Each file's path, attribute and value, in the order asked.
         string[] fields = said.Output.Split('\0');
         for (int at = 0; at < files.Count && (at + 1) * asked.Length * 3 <= fields.Length; at++)

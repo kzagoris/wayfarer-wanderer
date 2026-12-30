@@ -27,6 +27,23 @@ internal static class StoredRead
         return new StoredBytes(bytes.Written.ToArray(), bytes.Written.Length);
     }
 
+    /// <summary>The bytes whole where they are text and no more than <paramref name="longest"/>, else null, the rest passed over.</summary>
+    public static async Task<byte[]?> TextUpToAsync(Stream stored, long longest)
+    {
+        using PooledBytes bytes = new();
+        int read;
+        while ((read = await stored.ReadAsync(bytes.GetMemory())) > 0)
+        {
+            bytes.Advance(read);
+            if (bytes.Written.Length > longest || bytes.Written.Length <= FileText.BinaryProbe && FileText.LooksBinary(bytes.Written))
+            {
+                await RestAsync(stored, bytes.GetMemory());
+                return null;
+            }
+        }
+        return FileText.LooksBinary(bytes.Written) ? null : bytes.Written.ToArray();
+    }
+
     /// <summary>How <paramref name="after"/> differs from <paramref name="before"/> where either is binary, each null where
     /// there is no such file; null where neither is, each read no further than its probe.</summary>
     public static async Task<BinaryChange?> CompareAsync(Stream? before, Stream? after)

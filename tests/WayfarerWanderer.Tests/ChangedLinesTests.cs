@@ -183,6 +183,11 @@ public sealed class ChangedLinesTests : IDisposable
 
             StashesView stashes = window.ShowStashes();
             await Wait.UntilAsync(() => stashes.Rows.Count > 0);
+            // A file only the stash has is beside nothing, as its diff shows it.
+            WorkingTreeDiffView kept = window.ShowWorkingTreeDiff(WorkingTreeComparison.Of(stashes.Rows[0].Stash))!;
+            await Wait.UntilAsync(() => kept.Rows.Any(r => ChangedFileList.FileOf(r)?.Name == "Made.txt"));
+            await Wait.UntilAsync(() => Said(kept.List, kept.Rows.First(r => ChangedFileList.FileOf(r)?.Name == "Made.txt"))?.Lines == new LinesChanged(0, 1));
+            window.ShowStashes();
             await stashes.ChooseAsync(0, "Shop.java");
             ListBox list = stashes.GetVisualDescendants().OfType<ListBox>().First();
             await Wait.UntilAsync(() => Said(list, stashes.Rows.First(r => r.File?.Name == "Shop.java"))?.Lines == new LinesChanged(0, 6));
@@ -306,6 +311,24 @@ public sealed class ChangedLinesTests : IDisposable
         {
             Assert.Null(counted[files[2]].Lines);
         }
+    }
+
+    /// <summary>A file git stores as other bytes is held to the same length as any: one longer in git says none, though what the
+    /// disk has now is short.</summary>
+    [Fact]
+    public async Task AHugeFileGitConvertsSaysNone()
+    {
+        Write(".gitattributes", "*.id ident\n");
+        Write("huge.id", new string('\n', 17 * 1024 * 1024));
+        Write("small.id", "a\n");
+        TestGit.Init(folder);
+        Write("huge.id", "a\n");
+        Write("small.id", "a\nb\n");
+        (Git git, string? head) = await OpenAsync();
+        ConcurrentDictionary<FileVersions, LinesCounted> counted = [];
+        await git.CountLinesAsync(head, [Working("huge.id"), Working("small.id")], counted, NoneOpen, () => { }, TestContext.Current.CancellationToken);
+        Assert.Null(counted[Working("huge.id")].Lines);
+        Assert.Equal(new LinesChanged(1, 0), counted[Working("small.id")].Lines);
     }
 
     /// <summary>Thousands of changes are told of a few times as they land, not once each, and none again where none changed.</summary>

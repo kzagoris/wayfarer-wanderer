@@ -101,6 +101,8 @@ internal static class MermaidDrawings
             else
             {
                 Interlocked.Increment(ref givenUp);
+                // Before what disposes of it: the layout may end at any moment.
+                await ended.CancelAsync();
                 UnawaitedWork.Dismiss(laying.ContinueWith(done =>
                 {
                     // Seen, whatever it threw once nobody waits for it.
@@ -108,7 +110,6 @@ internal static class MermaidDrawings
                     Interlocked.Decrement(ref givenUp);
                     ended.Dispose();
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
-                await ended.CancelAsync();
             }
         }
     }
