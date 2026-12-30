@@ -138,7 +138,7 @@ public sealed partial class EditorWindow
             IsChecked = SettingsKept.Value.ChangesAtCheckout != CheckoutChanges.Stash,
             IsVisible = from is not null,
         };
-        List<Control> detail = [CommitView.FileList(changes, Vcs.Repository)];
+        List<Control> detail = [CommitView.FileList(changes, Vcs)];
         if (cannot is not null)
         {
             detail.Add(DialogFooter.Paragraph($"{cannot}."));
@@ -203,7 +203,7 @@ public sealed partial class EditorWindow
         CheckBox back = new() { Content = $"Unstash them after {what}", IsChecked = true };
         ChoiceDialog question = new("Uncommitted Changes",
             inTheWay.Files.Count == 0 ? InTheWay(what, inTheWay) : $"Your changes to {FilesNamed(NamesOf(inTheWay))} are in the way of {what}. Stash them, or discard them?",
-            [StashChanges, DiscardUncommitted], StashChanges, offersNotAgain: false, [CommitView.FileList(changes, Vcs.Repository), back]);
+            [StashChanges, DiscardUncommitted], StashChanges, offersNotAgain: false, [CommitView.FileList(changes, Vcs), back]);
         string? answer = await AskedAsync(question);
         return answer is null ? null
             : answer == DiscardUncommitted ? await DiscardThenAsync($"Discard the changes to {Named(changes)} before {what}?", changes, change)
@@ -225,7 +225,7 @@ public sealed partial class EditorWindow
         {
             return RefusedChange(refused);
         }
-        ConfirmDialog question = new("Discard Changes", string.Join(" ", [asked, .. KeptRollback.LostWords(changes, "Undo brings them back only while nothing else has changed those files.")]), "Discard", detail: CommitView.FileList(changes, Vcs.Repository));
+        ConfirmDialog question = new("Discard Changes", string.Join(" ", [asked, .. KeptRollback.LostWords(changes, "Undo brings them back only while nothing else has changed those files.")]), "Discard", detail: CommitView.FileList(changes, Vcs));
         DiscardQuestion = question;
         bool agreed;
         try

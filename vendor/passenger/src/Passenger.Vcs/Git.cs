@@ -154,6 +154,9 @@ public sealed record BranchInfo(GitRef Ref, string Hash, bool IsCurrent, string?
     /// <summary>The working tree another than this one has it checked out in, where git checks it out nowhere else.</summary>
     public string? CheckedOutElsewhere => IsCurrent ? null : Worktree;
 
+    /// <summary>Whether the remote no longer has the branch it tracks, as last fetched; false too where that was not read.</summary>
+    public bool UpstreamGone { get; init; }
+
     public string Name => Ref.Name;
 
     public RefKind Kind => Ref.Kind;
@@ -162,6 +165,10 @@ public sealed record BranchInfo(GitRef Ref, string Hash, bool IsCurrent, string?
     public string? Upstream => UpstreamRemote is null || UpstreamBranch is null ? null
         : $"{UpstreamRemote}/{(UpstreamBranch.StartsWith("refs/heads/", StringComparison.Ordinal) ? UpstreamBranch[11..] : UpstreamBranch)}";
 }
+
+/// <summary>A local branch deleted, as <see cref="Git.RestoreBranchAsync"/> brings it back: the commit it named and what
+/// git's config held of it (its upstream).</summary>
+public sealed record DeletedBranch(string Name, string Hash, IReadOnlyList<(string Key, string Value)> Config);
 
 /// <summary>A line as Git blame has it: the commit that last changed it (all zeros for a change not committed yet),
 /// who made it and when, and its subject.</summary>
@@ -1396,7 +1403,7 @@ public sealed partial class Git
     public async Task<(IReadOnlyList<BranchInfo> Branches, IReadOnlyList<string> Remotes)> BranchTreeAsync()
     {
         GitResult refs = Sure(await RunAsync(Root, ["for-each-ref", BranchFormat, "refs/heads", "refs/remotes", "refs/tags"]));
-        return (BranchesOf(refs.Output), await RemotesAsync());
+        return (BranchesOf(refs), await RemotesAsync());
     }
 
     /// <summary>The local branches, the one committed to last first, each as <see cref="BranchTreeAsync"/> reads it. Read and
@@ -1404,7 +1411,7 @@ public sealed partial class Git
     public Task<IReadOnlyList<BranchInfo>> LocalBranchesAsync() => BackgroundWork.Run<IReadOnlyList<BranchInfo>>(async () =>
     {
         GitResult refs = Sure(await RunAsync(Root, ["for-each-ref", "--sort=-committerdate", BranchFormat, "refs/heads"]));
-        return BranchesOf(refs.Output);
+        return BranchesOf(refs);
     });
 
     /// <summary>The local branches and the remotes' branches, the one committed to last first, each as
@@ -1413,20 +1420,24 @@ public sealed partial class Git
         BackgroundWork.Run<(IReadOnlyList<BranchInfo>, IReadOnlyList<string>)>(async () =>
         {
             GitResult refs = Sure(await RunAsync(Root, ["for-each-ref", "--sort=-committerdate", BranchFormat, "refs/heads", "refs/remotes"]));
-            return (BranchesOf(refs.Output), await RemotesAsync());
+            return (BranchesOf(refs), await RemotesAsync());
         });
 
     /// <summary>What a branch or tag is read as, in the fields <see cref="BranchesOf"/> takes.</summary>
     private const string BranchFormat =
-        "--format=%(HEAD)%1f%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(refname:short)%1f%(worktreepath)";
+        "--format=%(HEAD)%1f%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(refname:short)%1f%(worktreepath)%1f%(upstream)";
 
     /// <summary>The branches and tags for-each-ref wrote in <see cref="BranchFormat"/>, a line each, in its order.</summary>
-    private static List<BranchInfo> BranchesOf(string output)
+    private static List<BranchInfo> BranchesOf(GitResult listed)
     {
         List<BranchInfo> found = [];
-        foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        string[][] lines = [.. listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split('\x1f'))];
+        HashSet<string> remote = new(lines.Where(f => f.Length > 1 && f[1].StartsWith("refs/remotes/", StringComparison.Ordinal)).Select(f => f[1]), StringComparer.Ordinal);
+        // A remote with no branch here was never fetched, or not listed: nothing is known gone from it. Nor is anything
+        // where git warned, as it leaves out a ref it could not read and goes on.
+        HashSet<string> fetched = listed.Error.Trim().Length > 0 ? [] : new(remote.Select(name => name.Split('/')[2]), StringComparer.Ordinal);
+        foreach (string[] field in lines)
         {
-            string[] field = line.Split('\x1f');
             if (field.Length < 7)
             {
                 continue;
@@ -1443,7 +1454,10 @@ public sealed partial class Git
             if (named is not null)
             {
                 found.Add(new BranchInfo(named, field[3].Length > 0 ? field[3] : field[2], field[0] == "*",
-                    field[4].Length > 0 ? field[4] : null, field[5].Length > 0 ? field[5] : null, field.Length > 7 && field[7].Length > 0 ? field[7] : null));
+                    field[4].Length > 0 ? field[4] : null, field[5].Length > 0 ? field[5] : null, field.Length > 7 && field[7].Length > 0 ? field[7] : null)
+                {
+                    UpstreamGone = field.Length > 8 && field[8].Split('/') is ["refs", "remotes", var its, _, ..] && fetched.Contains(its) && !remote.Contains(field[8]),
+                });
             }
         }
         return found;
@@ -2860,8 +2874,74 @@ public sealed partial class Git
 
     public Task<GitResult> RenameBranchAsync(string from, string to) => RunAsync(Root, ["branch", "-m", "--end-of-options", from, to]);
 
-    /// <summary>A local branch deleted; one not merged into HEAD (or its upstream) only when <paramref name="force"/>.</summary>
-    public Task<GitResult> DeleteBranchAsync(string name, bool force) => RunAsync(Root, ["branch", force ? "-D" : "-d", "--end-of-options", name]);
+    /// <summary>A local branch deleted whatever it holds, one <paramref name="listed"/> at another commit than it names now
+    /// refused, as what was said of it is of that commit; and, once it went, what puts it back
+    /// (<see cref="RestoreBranchAsync"/>).</summary>
+    public async Task<(GitResult Result, DeletedBranch? Was)> DeleteBranchAsync(string name, string listed)
+    {
+        if (await CommitOfAsync($"refs/heads/{name}") is { } now && now != listed)
+        {
+            return (GitResult.Refusal(Words.Verbatim($"{name} names another commit than when the branches were read, so it was not deleted")), null);
+        }
+        string of = $"branch.{name}.";
+        // A setting's own name has no dot: branch.v1.2.merge is of the branch v1.2, not of v1.
+        List<(string, string)> config = [.. Sure(await RunAsync(Root, ["config", "--local", "--list", "-z"])).Output.Split('\0')
+            .Select(entry => entry.Split('\n', 2))
+            .Where(entry => entry[0].StartsWith(of, StringComparison.Ordinal) && !entry[0].AsSpan(of.Length).Contains('.'))
+            .Select(entry => (entry[0], entry.Length > 1 ? entry[1] : "true"))];
+        GitResult deleted = await RunAsync(Root, ["branch", "-D", "--end-of-options", name]);
+        return (deleted, deleted.Succeeded ? new DeletedBranch(name, listed, config) : null);
+    }
+
+    /// <summary>A deleted branch made again at the commit it named, with what git's config held of it; one of its name made
+    /// since is left as it is, saying so where it names another commit.</summary>
+    public async Task<GitResult> RestoreBranchAsync(DeletedBranch was)
+    {
+        if (await CommitOfAsync($"refs/heads/{was.Name}") is { } there)
+        {
+            return there == was.Hash ? new GitResult(0, string.Empty, string.Empty) : GitResult.Refusal(Words.Verbatim($"a branch {was.Name} is there again"));
+        }
+        GitResult made = await RunAsync(Root, ["branch", "--no-track", "--end-of-options", was.Name, was.Hash]);
+        foreach ((string key, string value) in was.Config)
+        {
+            if (!made.Succeeded)
+            {
+                break;
+            }
+            made = await RunAsync(Root, ["config", "--local", "--add", key, value]);
+        }
+        return made;
+    }
+
+    /// <summary>Those of <paramref name="branches"/> with commits of their own: ones no other branch, no remote's branch and no
+    /// tag holds, nor HEAD, so that deleting them all would leave those commits on none. One another of them holds counts as
+    /// its own too. Git's answer, which grows with those commits, is read a line at a time, off the caller's thread.</summary>
+    public Task<IReadOnlySet<string>> WithOwnCommitsAsync(IReadOnlyList<BranchInfo> branches, CancellationToken cancel = default) => BackgroundWork.Run<IReadOnlySet<string>>(async () =>
+    {
+        HashSet<string> asked = new(branches.Select(b => b.Ref.FullName), StringComparer.Ordinal);
+        string refs = Sure(await RunAsync(Root, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes", "refs/tags"], cancel: cancel)).Output;
+        List<string> kept = [.. refs.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split(' ')).Where(f => f.Length == 2 && !asked.Contains(f[0])).Select(f => $"^{f[1]}")];
+        if (await CommitOfAsync("HEAD") is { } head && !branches.Any(b => b.IsCurrent))
+        {
+            kept.Add($"^{head}");
+        }
+        HashSet<string> tips = new(branches.Select(b => b.Hash), StringComparer.Ordinal);
+        (GitResult ran, HashSet<string>? apart) = await RunAsync(Root, ["rev-list", "--stdin"], async output =>
+        {
+            HashSet<string> found = new(StringComparer.Ordinal);
+            using StreamReader reader = new(output, Encoding.ASCII, leaveOpen: true);
+            while (await reader.ReadLineAsync(cancel) is { } commit)
+            {
+                if (tips.Contains(commit))
+                {
+                    found.Add(commit);
+                }
+            }
+            return found;
+        }, Encoding.ASCII.GetBytes(string.Join('\n', [.. tips, .. kept]) + "\n"), cancel: cancel);
+        Sure(ran);
+        return branches.Where(b => apart!.Contains(b.Hash)).Select(b => b.Ref.FullName).ToHashSet(StringComparer.Ordinal);
+    }, cancel);
 
     /// <summary>A remote's branch deleted on the remote, and its remote-tracking branch with it. Canceled, as
     /// <see cref="FetchUpstreamAsync"/>.</summary>

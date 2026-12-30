@@ -1,7 +1,8 @@
-# HTML and SVG previews: third-party notices
+# HTML, SVG and Markdown previews: third-party notices
 
-Wayfarer Wanderer shows an HTML file's page in the system's own web view and draws an SVG file's picture with the packages
-below. The licence texts are beside this file: `MIT.txt` and `MS-PL.txt`. The packages are carried unchanged.
+Wayfarer Wanderer shows an HTML file's page in the system's own web view and draws an SVG file's picture and a Markdown
+file's Mermaid diagrams with the packages below. The licence texts are beside this file: `MIT.txt`, `MS-PL.txt` and, for
+what the diagrams' packages carry, `MERMAID-NOTICES.md`. The packages are carried unchanged.
 
 | Package | Used for | Licence | Copyright |
 |---|---|---|---|
@@ -9,3 +10,4 @@ below. The licence texts are beside this file: `MIT.txt` and `MS-PL.txt`. The pa
 | `Svg.Skia`, `Svg.Model`, `Svg.Animation`, `Svg.SceneGraph`, `ShimSkiaSharp` | an SVG file's picture, drawn with Skia | MIT | Copyright © Wiesław Šoltés 2026 |
 | `Svg.Custom` | Svg.Skia's model of an SVG document, a build of SVG.NET's (https://github.com/svg-net/SVG) | MS-PL | Copyright © Wiesław Šoltés 2026 |
 | `ExCSS` | Svg.Custom's reading of an SVG's CSS | MIT | no copyright line; its author: Tyler Brinks |
+| `Meziantou.Framework.Mermaid`, `Meziantou.Framework.Diagrams`, `Meziantou.Framework.Charts`, `Meziantou.Framework.VectorGraphics`, `Meziantou.Framework.Yaml`, `Meziantou.Framework.Fonts`, `Meziantou.Framework.Geo`, `Meziantou.Framework.Hashing`, `Meziantou.Framework.Unicode` | a Markdown preview's Mermaid diagrams, read, laid out and written as SVG | MIT; what they carry: Mermaid's colours and shapes, dagre's layout, venn.js and SharpYaml, MIT; fmin, V8's port of fdlibm and Adobe's glyph list, BSD-3-Clause; d3-format's number format, ISC; the Unicode Character Database, Unicode-3.0; Adobe's Core 14 font metrics, under their own notice | Copyright (c) Gérald Barré |

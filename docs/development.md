@@ -342,9 +342,9 @@ python3 tools/check-publish.py artifacts/publish/WayfarerWanderer.App/release_li
   artifacts/test-results/publish.json
 ```
 
-The check also requires the HTML and SVG previews' packages and notices, and one
-native Skia and HarfBuzz: `Avalonia.Controls.WebView` and `Svg.Skia` are managed
-and bring no native library. The web view itself is the system's: WebKitGTK 4.1
+The check also requires the HTML, SVG and Markdown previews' packages and notices,
+and one native Skia and HarfBuzz: `Avalonia.Controls.WebView`, `Svg.Skia` and
+`Meziantou.Framework.Mermaid` are managed and bring no native library. The web view itself is the system's: WebKitGTK 4.1
 on Linux, the WebView2 Runtime on Windows, WKWebView on macOS. Without it the
 HTML preview draws the page's text and structure and says what to install.
 

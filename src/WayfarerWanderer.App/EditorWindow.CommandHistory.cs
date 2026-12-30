@@ -44,9 +44,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Whether Undo's keys go to the last command itself where no editor has them: the Commit window's rows, where a
-    /// Rollback is asked for, or nothing, as its dialog leaves it.</summary>
+    /// Rollback is asked for, the branches, where one is deleted, or nothing, as a dialog leaves it.</summary>
     private bool UndoesOwn(object? focused) =>
-        focused is null || ReferenceEquals(focused, this) || (focused is Visual at and not TextBox && at.FindAncestorOfType<CommitView>(includeSelf: true) is not null);
+        focused is null || ReferenceEquals(focused, this) || (focused is Visual at and not TextBox && (at.FindAncestorOfType<CommitView>(includeSelf: true) is not null || at.FindAncestorOfType<BranchesPanel>(includeSelf: true) is not null));
 
     /// <summary>Undo (Redo, given true) of the last command where it puts itself back (a Rollback), with no editor asking:
     /// whether there was one.</summary>
@@ -155,6 +155,10 @@ public sealed partial class EditorWindow
     /// <summary>The question Undo asks of a command: what it is called and the files it changed, named where they fit.</summary>
     private static string Question(CommandHistory.Command command, bool redo)
     {
+        if (command.Own?.Asked(redo) is { } asked)
+        {
+            return asked;
+        }
         List<string> files =
         [
             .. command.Texts.Select(t => Path.GetFileName(t.Path)),

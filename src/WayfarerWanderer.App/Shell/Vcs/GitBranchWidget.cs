@@ -79,7 +79,7 @@ public sealed class GitBranchWidget : Button
         List<BranchInfo> local = [.. all.Where(b => b.Kind == RefKind.Local)];
         foreach (BranchInfo branch in Listed(local, favorites))
         {
-            items.Add(BranchItem(branch.Name, branch.IsCurrent, () => branchMenu(branch, all), branch.Upstream));
+            items.Add(BranchItem(branch.Name, branch.IsCurrent, () => branchMenu(branch, all), branch.UpstreamGone ? $"{branch.Upstream} (gone)" : branch.Upstream));
         }
         if (local.Count > BranchesListed)
         {

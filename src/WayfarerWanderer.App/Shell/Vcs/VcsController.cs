@@ -2321,17 +2321,60 @@ public sealed class VcsController : IDisposable
     public Task<VcsOutcome> RenameBranchAsync(BranchInfo branch, string name) =>
         SwitchAsync(repository => repository.RenameBranchAsync(branch.Name, name), $"Branch {branch.Name} was renamed to {name}", "Git branch");
 
-    /// <summary>Whether a local branch's commits are all in HEAD's history, so deleting it loses none.</summary>
-    public async Task<bool> IsMergedAsync(BranchInfo branch) => git is { } repository && await repository.IsMergedAsync(branch.Ref.FullName);
+    /// <summary>Those of some local branches with commits nothing else holds, by their full names (<see cref="Git.WithOwnCommitsAsync"/>).</summary>
+    public async Task<IReadOnlySet<string>> WithOwnCommitsAsync(IReadOnlyList<BranchInfo> branches) =>
+        git is { } repository ? await repository.WithOwnCommitsAsync(branches, Leaving) : new HashSet<string>(StringComparer.Ordinal);
 
-    /// <summary>Delete: a local branch (one not merged only when <paramref name="force"/>), a remote's branch on the
-    /// remote, or a tag.</summary>
-    public Task<VcsOutcome> DeleteRefAsync(BranchInfo branch, bool force = false, IReadOnlyList<string>? remotes = null)
+    /// <summary>Local branches deleted one after another, whatever they hold, until git refuses one: what came of it, and those
+    /// that went, as <see cref="RestoreBranchesAsync"/> brings them back.</summary>
+    public async Task<(VcsOutcome Outcome, IReadOnlyList<DeletedBranch> Deleted)> DeleteBranchesAsync(IReadOnlyList<(string Name, string Hash)> branches)
+    {
+        List<DeletedBranch> gone = [];
+        VcsOutcome outcome = await SwitchAsync(async repository =>
+        {
+            GitResult last = new(0, string.Empty, string.Empty);
+            foreach ((string name, string hash) in branches)
+            {
+                DeletedBranch? was = null;
+                try
+                {
+                    (last, was) = await repository.DeleteBranchAsync(name, hash);
+                }
+                catch (GitUnreadException unread) when (gone.Count > 0)
+                {
+                    last = new GitResult(1, string.Empty, unread.Message);
+                }
+                if (was is null)
+                {
+                    return gone.Count == 0 ? last : new GitResult(1, string.Empty, $"{(gone.Count == 1 ? "One branch was" : $"{gone.Count} branches were")} deleted, the rest not: {last.Message}");
+                }
+                gone.Add(was);
+            }
+            return last;
+        }, branches is [var only] ? $"Deleted branch {only.Name}" : $"Deleted {branches.Count} branches", "Git branch");
+        return (outcome, gone);
+    }
+
+    /// <summary>Deleted branches brought back, those there still passed over: null once each is, else why the first that could
+    /// not be was not.</summary>
+    public async Task<string?> RestoreBranchesAsync(IReadOnlyList<DeletedBranch> deleted) => (await SwitchAsync(async repository =>
+    {
+        GitResult? failed = null;
+        foreach (DeletedBranch was in deleted)
+        {
+            if (await repository.RestoreBranchAsync(was) is { Succeeded: false } unmade)
+            {
+                failed ??= new GitResult(1, string.Empty, $"{was.Name} could not be put back: {unmade.Message}");
+            }
+        }
+        return failed ?? new GitResult(0, string.Empty, string.Empty);
+    }, deleted is [var only] ? $"Put back branch {only.Name}" : $"Put back {deleted.Count} branches", "Git branch")).Problem;
+
+    /// <summary>Delete of a remote's branch, on the remote, or of a tag.</summary>
+    public Task<VcsOutcome> DeleteRefAsync(BranchInfo branch, IReadOnlyList<string>? remotes = null)
     {
         switch (branch.Kind)
         {
-            case RefKind.Local:
-                return SwitchAsync(repository => repository.DeleteBranchAsync(branch.Name, force), $"Deleted branch {branch.Name}", "Git branch");
             case RefKind.Tag:
                 return SwitchAsync(repository => repository.DeleteTagAsync(branch.Name), $"Deleted tag {branch.Name} here: a remote that has it keeps it until it is deleted there (Delete on Remote…)", "Git tag");
             default:
@@ -3400,6 +3443,53 @@ public sealed class VcsController : IDisposable
     /// <summary>The encoding the open file at a path is read in, or null when none holds its text.</summary>
     private System.Text.Encoding? EncodingOf(string path) => Holding(path)?.Encoding;
 
+    /// <summary>How many lines the changed files add and remove, as the lists of them say.</summary>
+    public ChangedLines Lines => lines ??= new ChangedLines(this);
+
+    private ChangedLines? lines;
+
+    /// <summary>The open files' texts as the editor has them, by their paths, for the lines to be counted of.</summary>
+    internal Dictionary<string, OpenText> OpenTexts()
+    {
+        Dictionary<string, OpenText> open = new(PathNames.Comparer);
+        foreach (OpenDocument document in documents.Keys)
+        {
+            if (document.HoldsText)
+            {
+                open.TryAdd(document.Path, new OpenText(document.Text.Snapshot, document.Encoding));
+            }
+        }
+        return open;
+    }
+
+    /// <summary>The open files edited since these texts of theirs were taken compared again, so their lines are counted of
+    /// what they hold now (<see cref="ChangedLines.Edit"/>).</summary>
+    internal void CompareEdited(IReadOnlyDictionary<string, OpenText> taken)
+    {
+        foreach (OpenDocument document in documents.Keys)
+        {
+            if (taken.TryGetValue(document.Path, out OpenText? then) && !ReferenceEquals(then.Text, document.Text.Snapshot))
+            {
+                IdeErrors.Observe(MarkAsync(document));
+            }
+        }
+    }
+
+    /// <summary>The commit HEAD named as the status last read it; null before the first commit.</summary>
+    internal string? HeadCommit => textsOf;
+
+    /// <summary>Canceled as the folder is left.</summary>
+    internal CancellationToken Leaving => lookupStop?.Token ?? CancellationToken.None;
+
+    /// <summary>What a commit takes of a changed file, against the last commit's version: the file as it is now, or as git's
+    /// index holds it (<see cref="GoesInAsStaged"/>) where the two differ, staged in part or edited and not saved since;
+    /// null for a change of no lines.</summary>
+    public FileVersions? ToCommit(FileChange change) =>
+        FileVersions.Between(change, FileVersions.Head, FileVersions.WorkingTree) is not { } whole ? null
+        : !GoesInAsStaged(change) || change.Staged is not StagedState.Part && Holding(change.Path) is not { IsModified: true } ? whole
+        // What the index has no file of (added, or deleted from it) git says itself, whatever the disk has.
+        : new FileVersions(FileVersions.Head, change.From ?? change.Path, FileVersions.Index, change.Path);
+
     /// <summary>The open file that holds the text of a path, or null.</summary>
     private OpenDocument? Holding(string path) => documents.Keys.FirstOrDefault(d => d.HoldsText && PathNames.Same(d.Path, path));
 
@@ -3557,6 +3647,10 @@ public sealed class VcsController : IDisposable
             if (generation == tracked.Generation && documents.ContainsKey(document))
             {
                 document.ChangeMarks = diff?.Marks ?? [];
+                if (document.HoldsText)
+                {
+                    Lines.Edit(document.Path, diff?.Text ?? document.Text.Snapshot, diff);
+                }
             }
         }
     }
