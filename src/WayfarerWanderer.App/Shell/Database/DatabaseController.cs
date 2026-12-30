@@ -1,5 +1,6 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseController.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words; a console's run ended by any failure.
+// literals in place of Words; a console's run ended by any failure. A console's own database is from e874e81e3,
+// KnownCatalog from 4d318cec2.
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
@@ -403,6 +404,21 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
         connected.Remove(id);
         databaseLists.Remove(id);
         ForgetCatalogs(id);
+    }
+
+    /// <summary>What completion read of a connection's database, where it is read already: a definition's lookup uses it and
+    /// starts no reading of it.</summary>
+    internal SqlCatalog? KnownCatalog(DatabaseSource source, string database)
+    {
+        UiThread.Check();
+        foreach (((Guid Id, string Through) of, Task<SqlCatalog?> read) in catalogs)
+        {
+            if (of.Id == source.Id && read is { IsCompletedSuccessfully: true } ended && ended.Result is { } catalog && catalog.Database == database)
+            {
+                return catalog;
+            }
+        }
+        return null;
     }
 
     /// <summary>What the database a console runs in holds, for its completion (<see cref="CatalogOf(DatabaseSource)"/>).</summary>

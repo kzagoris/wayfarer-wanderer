@@ -1,5 +1,6 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseClient.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; a value a driver cannot read failing its statement, and MySQL's zero dates read.
+// The SQL condition is from 7c6e244b1, ObjectsAsync and OwnSchemaAsync over an open connection from 4d318cec2.
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
@@ -363,6 +364,13 @@ internal static partial class DatabaseClient
             return await store.Objects(source, cancel);
         }
         await using DbConnection connection = await OpenAsync(source, cancel);
+        return await ObjectsAsync(connection, source, cancel);
+    }
+
+    /// <summary>What <see cref="ObjectsAsync(DatabaseSource, CancellationToken)"/> lists, over a connection open already.</summary>
+    internal static async Task<IReadOnlyList<(string Schema, IReadOnlyList<DatabaseObject> Objects)>> ObjectsAsync(
+        DbConnection connection, DatabaseSource source, CancellationToken cancel)
+    {
         List<DatabaseObject> objects = [];
         List<string> schemas = [];
         (string? Schemas, string Tables, string? Routines) sql = source.Sql.ObjectQueries;
@@ -398,6 +406,13 @@ internal static partial class DatabaseClient
         return [.. schemas.Union(listed.Select(o => o.Schema)).Select(schema => (schema, (IReadOnlyList<DatabaseObject>)[.. listed.Where(o => o.Schema == schema)]))];
     }
 
+    /// <summary>The schema a name with no schema is read in, as the session reads it: the first of PostgreSQL's search path
+    /// that is there; empty where the database has none, null where the session has none.</summary>
+    internal static async Task<string?> OwnSchemaAsync(DbConnection connection, DatabaseSource source, CancellationToken cancel) =>
+        source.Sql.OwnSchemaQuery is not { Length: > 0 } query ? string.Empty
+            : (await ReadAsync(connection, query, [], cancel, limit: 1)).Rows is [[{ } value, ..], ..] && value is not DBNull
+                ? Convert.ToString(value, CultureInfo.InvariantCulture) : null;
+
     /// <summary>The tables and views of the connection's database with their columns, for completion, each partition known
     /// as one (<see cref="DatabasePartitions"/>).</summary>
     internal static async Task<SqlCatalog> CatalogAsync(DatabaseSource source, CancellationToken cancel)
@@ -409,9 +424,7 @@ internal static partial class DatabaseClient
         await using DbConnection connection = await OpenAsync(source, cancel);
         (string, object?)[] named = source.Sql.CatalogParameters(source);
         DatabaseRows rows = await ReadAsync(connection, source.Sql.CatalogQuery, named, cancel, limit: 50000);
-        // The schema a name with no schema is read in, as the session reads it: the first of PostgreSQL's search path that is there.
-        string? own = source.Sql.OwnSchemaQuery is { Length: > 0 } asked ? (await ReadAsync(connection, asked, [], cancel, limit: 1)).Rows is [[{ } value, ..], ..] && value is not DBNull ? Text(value) : null
-            : string.Empty;
+        string? own = await OwnSchemaAsync(connection, source, cancel);
         string? databaseDefaultSchema = await source.Sql.DatabaseSchemaAsync(connection, named, cancel);
         DatabasePartitions partitions = await DatabasePartitions.ReadAsync(connection, source.Kind, cancel);
         HashSet<(string, string)> listed = [.. rows.Rows.Select(r => (Text(r[0]), Text(r[1])))];

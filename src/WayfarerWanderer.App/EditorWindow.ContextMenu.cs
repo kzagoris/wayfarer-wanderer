@@ -100,7 +100,7 @@ public sealed partial class EditorWindow
         Separator Separator() => new();
 
         Add(Item(A.QuickFix), Separator(), Clipboard(E.Cut, "Cut"), Clipboard(E.Copy, "Copy"), Clipboard(E.Paste, "Paste"), Item(A.CopyPathWithLine), Separator(),
-            Item(A.FindUsages),
+            Item(A.FindUsages), DefinitionOf(context) is not null ? Item(A.DatabaseScriptAlter) : null,
             Sub("Go To", Item(A.GoToDeclaration), Item(A.DerivedSymbols), Item(A.GoToImplementation), Item(A.GoToTypeDeclaration), Item(A.BaseSymbols),
                 Separator(), Item(A.CallHierarchy), Item(A.TypeHierarchy)),
             Sub("Refactor", Item(RenameAction), Item(A.RefactorThis), Separator(), Item(A.ChangeSignature), Item(A.Move), Item(A.SafeDelete), Separator(),

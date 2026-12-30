@@ -2,6 +2,7 @@
 // place of Words; the connections a JVM project names in place of a .NET one's, an AppHost's and a compose run's, the menu
 // places in MainMenuPlaces, and a found connection opened by an agent only once the person has opened it.
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -115,7 +116,14 @@ public sealed partial class EditorWindow
         Add(AppActions.DatabaseNewConsole, "New Query Console", () => OpenSqlConsoleAsync(fresh: true), WhyNotConsole);
         Add(AppActions.DatabaseShowDdl, "Show DDL", ShowDdlAsync, WhyNotShown);
         Add(AppActions.DatabaseScriptCreate, "Generate Create Script", () => ScriptIntoConsoleAsync(DdlScript.Create), WhyNotObject);
-        Add(AppActions.DatabaseScriptAlter, "Generate Alter Script", () => ScriptIntoConsoleAsync(DdlScript.Alter), WhyNotObject);
+        Actions.Registry.Add(new IdeAction(AppActions.DatabaseScriptAlter, "Generate Alter Script", DatabaseGroup,
+            context => IdeErrors.Observe(ScriptIntoConsoleAsync(DdlScript.Alter, DefinitionOf(context))))
+        {
+            // Of the definition shown, else of the object chosen in DB Deck.
+            WhyNot = context => DefinitionOf(context) is not { } shown ? WhyNotObject()
+                : shown.Current(controller) is { } source ? WhyNotOpened(source) ?? PersonsOwn() : Refusals.NoDatabaseConnection,
+            Words = ["Edit Definition"],
+        });
         Add(AppActions.DatabaseScriptDrop, "Generate Drop Script", () => ScriptIntoConsoleAsync(DdlScript.Drop), WhyNotObject);
         Add(AppActions.DatabaseDiagram, "Show Schema Diagram", ShowDiagramAsync, WhyNotSchema);
         Add(AppActions.DatabaseCompare, "Compare Schemas…", CompareSchemasAsync, WhyNotSchema);
@@ -649,6 +657,93 @@ public sealed partial class EditorWindow
     private (DatabaseKind Kind, Task<SqlCatalog?> Catalog)? LiveSql(string path) =>
         database?.ConsoleOf(path) is { Connection: { } id } console && database.Find(id) is { } source ? (source.Kind, database.CatalogOf(console, source)) : null;
 
+    /// <summary>The definition a tab shows: whose, and in which database.</summary>
+    private sealed record DdlTab(DatabaseSource Source, string Database, DatabaseObjectRef Target)
+    {
+        /// <summary>Its connection with the protections it has now; null once it leads to another server or login, where the
+        /// definition is not followed.</summary>
+        public DatabaseSource? Current(DatabaseController controller) =>
+            controller.Find(Source.Id) is { } source && source.GoesAs(Source) ? source : null;
+    }
+
+    /// <summary>The definitions shown, each let go with its document.</summary>
+    private readonly ConditionalWeakTable<OpenDocument, DdlTab> definitions = [];
+
+    private DdlTab? DefinitionOf(OpenDocument? document) => document is not null && definitions.TryGetValue(document, out DdlTab? tab) ? tab : null;
+
+    /// <summary>The definition an action asked in the editor is about; null where DB Deck asks it, of its own row.</summary>
+    private DdlTab? DefinitionOf(ActionContext context) => context.ToolWindow?.Id != ToolWindowIds.Database ? DefinitionOf(ShownFile) : null;
+
+    /// <summary>The connection whose objects a SQL file's names are followed to: a definition's own, or its console's; null
+    /// for a file of none. Opens none.</summary>
+    private DatabaseSource? SqlSource(OpenDocument document) => database is not { } controller
+        || Shell.Languages.Language.ForPath(document.Path) != Shell.Languages.Language.Sql ? null
+        : (DefinitionOf(document) is { } tab ? tab.Current(controller)
+            : controller.ConsoleOf(document.Path)?.Connection is { } id ? controller.Find(id) : null) is { Engine.SpeaksSql: true } source ? source : null;
+
+    /// <summary>The table, view or routine named at a place of the SQL file shown, read off the window's thread; null for none.</summary>
+    private Task<SqlChecks.ObjectName?> SqlObjectAtAsync(TextSnapshot text, int offset, DatabaseSource source, CancellationToken cancel) =>
+        BackgroundWork.Run(() => SqlChecks.ObjectAt(text.ToString(), offset, source.Kind), cancel);
+
+    /// <summary>Shows the definition of what the SQL file shown names, read in the database of the file it stands in even
+    /// where DB Deck shows another; several of the name are listed for the person to choose from.</summary>
+    private async Task ShowSqlDefinitionAsync(OpenDocument document, DatabaseSource source, SqlChecks.ObjectName name, TextSnapshot asked)
+    {
+        if (database is not { } controller)
+        {
+            return;
+        }
+        if (WhyNotOpened(source) is { } why)
+        {
+            Refuse(why);
+            return;
+        }
+        DdlTab? from = DefinitionOf(document);
+        string? chosen = from is null ? controller.ConsoleOf(document.Path)?.Database : null;
+        string within = from?.Database ?? DatabaseController.Within(chosen, source).Database;
+        if (name.OtherDatabase(within, source.Kind) is { } other)
+        {
+            // An alter script of the definition must be able to run in that database too, from a fresh console.
+            if (other != source.Database && source.Engine.UsingDatabase(other) is null)
+            {
+                Refuse(Refusals.DefinitionInAnotherDatabase(other));
+                return;
+            }
+            within = other;
+        }
+        SqlCatalog? catalog = controller.KnownCatalog(source, within);
+        bool Current() => ShownFile == document && ReferenceEquals(document.Text.Snapshot, asked) && SqlSource(document)?.OpensAs(source) == true
+            && (from is not null || controller.ConsoleOf(document.Path)?.Database == chosen);
+        if (await controller.ReadAsync(source, $"Reading {name.Name}'s definition…",
+            cancel => DatabaseDdl.MatchesAsync(source.In(within), name, catalog, cancel)) is not { } matches || !Current())
+        {
+            return;
+        }
+        if (matches.Count == 0)
+        {
+            Refuse(Refusals.NoDefinition(name.Name));
+            return;
+        }
+        if (matches.Count == 1)
+        {
+            await ShowDefinitionAsync(controller, new DdlTab(source, within, matches[0]), Current);
+            return;
+        }
+        if (AgentActs)
+        {
+            Refuse(Refusals.AsksThePerson);
+            return;
+        }
+        DefinitionsPopup popup = new(matches);
+        ShowSearch(popup, popup, picked =>
+        {
+            if (picked is not null && Current())
+            {
+                IdeErrors.Observe(ShowDefinitionAsync(controller, new DdlTab(source, within, picked), Current));
+            }
+        });
+    }
+
     /// <summary>Each open SQL file checked again, its connection's schema read anew or its connection changed.</summary>
     private void CheckConsoleMarks()
     {
@@ -857,18 +952,30 @@ public sealed partial class EditorWindow
         }
         // A column's definition is its table's.
         DatabaseObjectRef target = chosen.Kind == DatabaseObjectKind.Column ? chosen with { Kind = DatabaseObjectKind.Table, Name = chosen.Table, Table = string.Empty } : chosen;
-        DatabaseSource within = node.Source.In(node.Database);
-        if (await controller.ReadAsync(node.Source, $"Reading {target.ToString()}'s definition…", cancel => DatabaseDdl.ReadAsync(within, target, cancel)) is not { } text)
+        await ShowDefinitionAsync(controller, new DdlTab(node.Source, node.Database, target));
+    }
+
+    /// <param name="current">Whether it is still wanted, asked as its text comes; null where it always is.</param>
+    private async Task ShowDefinitionAsync(DatabaseController controller, DdlTab tab, Func<bool>? current = null)
+    {
+        DatabaseSource within = tab.Source.In(tab.Database);
+        if (await controller.ReadAsync(tab.Source, $"Reading {tab.Target.ToString()}'s definition…",
+            cancel => DatabaseDdl.ReadAsync(within, tab.Target, cancel)) is not { } text || current?.Invoke() == false)
         {
             return;
         }
-        await OpenSqlCopyAsync(DatabaseDdl.CopyOf(node.Source, node.Database, target), text, target.ToString());
+        string path = DatabaseDdl.CopyOf(tab.Source, tab.Database, tab.Target);
+        await OpenSqlCopyAsync(path, text, tab.Target.ToString(), current);
+        if (documents.GetValueOrDefault(Path.GetFullPath(path)) is { } shown)
+        {
+            definitions.AddOrUpdate(shown, tab);
+        }
     }
 
     /// <summary>SQL opened whole in a read-only tab from its copy in the state's cache (a definition's, a running program's
     /// command's), written off the window's thread as a file only the person may read, a tab showing the copy read again;
     /// why it was not written or opened said.</summary>
-    private async Task OpenSqlCopyAsync(string path, string text, string what)
+    private async Task OpenSqlCopyAsync(string path, string text, string what, Func<bool>? current = null)
     {
         try
         {
@@ -883,7 +990,17 @@ public sealed partial class EditorWindow
             Refuse($"{what} could not be opened: {Failures.Of(error)}");
             return;
         }
+        if (current?.Invoke() == false)
+        {
+            return;
+        }
         documents.GetValueOrDefault(Path.GetFullPath(path))?.Reload(overUnsaved: true);
+        if (current is not null)
+        {
+            // Followed from a name in the text, so Back returns to it.
+            NavigateTo(path, default);
+            return;
+        }
         if (OpenSqlFile(path) is { } failed)
         {
             Refuse(failed);
@@ -891,15 +1008,17 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Writes a script that makes, changes or drops the chosen object at the end of its connection's console,
-    /// chosen there and never run, so the person reads it before running it.</summary>
-    private async Task ScriptIntoConsoleAsync(DdlScript script)
+    /// chosen there and never run, so the person reads it before running it; one of a definition shown goes into a fresh
+    /// console.</summary>
+    private async Task ScriptIntoConsoleAsync(DdlScript script, DdlTab? from = null)
     {
-        if (databaseExplorer?.Chosen is not { Target: { } target } node || database is not { } controller)
+        DdlTab? tab = from ?? (databaseExplorer?.Chosen is { Target: { } selected } node ? new DdlTab(node.Source, node.Database, selected) : null);
+        if (tab is null || database is not { } controller || tab.Current(controller) is not { } source)
         {
             return;
         }
-        DatabaseSource source = node.Source;
-        DatabaseSource within = source.In(node.Database);
+        DatabaseObjectRef target = tab.Target;
+        DatabaseSource within = source.In(tab.Database);
         string writing = script switch
         {
             DdlScript.Create => $"Writing create script of {target.ToString()}…",
@@ -911,17 +1030,22 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        await IntoConsoleAsync(source, node.Database, text);
+        await IntoConsoleAsync(source, tab.Database, text, fresh: from is not null);
     }
 
     /// <summary>Writes a script at the end of a connection's console, opened, chosen there and never run, so the person reads
     /// it before running it: into another database than the connection's after its USE, or a comment saying so.</summary>
-    private async Task IntoConsoleAsync(DatabaseSource source, string within, string text)
+    private async Task IntoConsoleAsync(DatabaseSource source, string within, string text, bool fresh = false)
     {
-        await OpenSqlConsoleAsync(source);
+        await OpenSqlConsoleAsync(source, fresh);
         if (ShownFile is not { } console || database?.ConsoleOf(console.Path) is not { Connection: var id } shown || id != source.Id)
         {
             return;
+        }
+        if (fresh && within != source.Database && source.Engine.PicksDatabase)
+        {
+            // The console, made for the script, is given its database, which a USE run alone would not keep.
+            database.SetDatabase(shown, within);
         }
         string elsewhere = within == DatabaseController.Within(shown, source).Database || source.Engine.IsFile ? string.Empty
             : source.Engine.UsingDatabase(within) ?? $"-- Of database {within}, which this console's connection does not open\n";
@@ -1760,6 +1884,7 @@ public sealed partial class EditorWindow
     private void BindDatabase(ProjectSession next)
     {
         LetGoOfDatabaseState();
+        definitions.Clear();
         string stateRoot = KeptStateRoot ?? StateStore.DefaultRoot;
         database?.Bind(next, stateRoot);
         databasesMoved = false;
@@ -1775,6 +1900,7 @@ public sealed partial class EditorWindow
     private void UnbindDatabase()
     {
         LetGoOfDatabaseState();
+        definitions.Clear();
         database?.Unbind();
         databasesMoved = false;
     }

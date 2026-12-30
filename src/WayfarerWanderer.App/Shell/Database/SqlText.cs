@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/SqlText.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; ReadCondition from 7c6e244b1.
 namespace WayfarerWanderer.App.Shell.Database;
 
 /// <summary>What a statement does to its database, from least to most: reads, sets the session's own (or runs a

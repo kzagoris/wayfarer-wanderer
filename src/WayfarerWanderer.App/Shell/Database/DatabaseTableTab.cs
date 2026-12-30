@@ -1,5 +1,6 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseTableTab.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; a page's number taken by Enter, and the changes waiting said under the grid.
+// The SQL condition is from 7c6e244b1, the filter's shrinking row from b58f34012.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
