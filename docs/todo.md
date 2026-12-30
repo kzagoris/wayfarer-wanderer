@@ -246,6 +246,8 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
   `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer`, which failed again there.
 - In the full run after Run Tests with Coverage was merged (2026-12-30, Windows), `LinkedBuildTests.WithNoLinkACancelledImportHoldsNothingUp` (not closed) got "Gradle build daemon disappeared unexpectedly"
   and `CompletionDocumentationTests.AnAnswerForTheTextBeforeALetterWasTypedIsNotShown` waited 75 s for the card in vain. Both passed in the unchanged rerun.
+- In the full run after the agent permissions were put on that (2026-12-30, Windows), `ProfilerLiveUiTests.TheGuttersProfileIsRecordedRerunAndStoppedFromTheWindow` got no recording from the program it
+  profiled again and stopped at once (`second.Ended` was null). It passed in the unchanged rerun.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
