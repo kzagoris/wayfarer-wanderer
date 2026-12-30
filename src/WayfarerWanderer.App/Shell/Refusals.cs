@@ -560,6 +560,9 @@ public static class Refusals
     /// <summary>Stop Database Operation with none running.</summary>
     public const string NoDatabaseOperation = "No database operation is running";
 
+    /// <summary>Stop Background Work with nothing for it to end.</summary>
+    public const string NoBackgroundWork = "No background work that can be stopped is under way";
+
     /// <summary>A database action with none of the explorer's connections chosen.</summary>
     public const string NoDatabaseConnection = "Choose a database connection first";
 
@@ -678,6 +681,10 @@ public static class Refusals
     /// <summary>A run asked while its console's drop-down named another database than it runs in.</summary>
     public static string DatabaseShownOtherwise(string held) =>
         $"Nothing ran: the console runs in the database {ContainerSecrets.InSaid(held)}, and its drop-down said otherwise. It shows {ContainerSecrets.InSaid(held)} now";
+
+    /// <summary>A run asked while its console's commit drop-down showed another mode than <paramref name="held"/>, the one the
+    /// console is in, as the drop-down names it.</summary>
+    public static string CommitShownOtherwise(string held) => $"Nothing ran: the console is in {held}, and its drop-down said otherwise. It shows {held} now";
 
     /// <summary>A definition of another database than the connection opens, where no statement can go there.</summary>
     public static string DefinitionInAnotherDatabase(string database) =>

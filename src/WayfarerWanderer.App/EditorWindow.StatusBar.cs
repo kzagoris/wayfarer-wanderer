@@ -38,6 +38,11 @@ public sealed partial class EditorWindow
     {
         Classes = { StyleClasses.StatusItem, StyleClasses.Reaching }, Focusable = false, IsVisible = false,
     };
+    private readonly Button stopWorkButton = new()
+    {
+        Name = "StopWorkButton", Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false, Margin = new Thickness(-6, 0),
+        Content = new PathIcon { Classes = { StyleClasses.Status }, Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center },
+    };
     private readonly Button noticesButton = new()
     {
         Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false, Margin = new Thickness(-6, 0),
@@ -134,7 +139,8 @@ public sealed partial class EditorWindow
             Orientation = Orientation.Horizontal,
             Spacing = 18,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { updateButton, noticesButton, AgentButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, javaImportButton, readOnlyButton },
+            // Stop Background Work first, so nothing beside it moves as it comes and goes.
+            Children = { stopWorkButton, updateButton, noticesButton, AgentButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, javaImportButton, readOnlyButton },
         };
         DockPanel.SetDock(widgets, Dock.Right);
         // A gap before the widgets, as between them, so neither a deep path nor what the bar says runs on against them.
@@ -156,6 +162,7 @@ public sealed partial class EditorWindow
         {
             Orientation = Orientation.Horizontal, Spacing = 5, Children = { updateIcon, updateWorking, updateText, updateVersion },
         };
+        AddStopWork();
         Opened += (_, _) => RefreshUpdateButton();
         Closed += (_, _) => HandUpdatesOn();
         AddNoticesButton();
@@ -191,6 +198,7 @@ public sealed partial class EditorWindow
         Actions.Registry.Work.Changed += (_, change) =>
         {
             statusWorking.IsVisible = Actions.Registry.Work.Latest is not null;
+            ShowStopWork();
             if (!change.Ended)
             {
                 StatusText = change.Work.Stage;
@@ -202,12 +210,38 @@ public sealed partial class EditorWindow
         AddInlayHints();
     }
 
+    /// <summary>Stop Background Work, and the bar's own button of it, there while work is under way that Stop leaves alone
+    /// (<see cref="ActionWork.Background"/>), its tip saying what it ends.</summary>
+    private void AddStopWork()
+    {
+        ActionWork work = Actions.Registry.Work;
+        PathIcon icon = (PathIcon)stopWorkButton.Content!;
+        icon.Bind(PathIcon.DataProperty, icon.GetResourceObservable(IconKeys.Stop));
+        Actions.Add(new EditorAction(AppActions.StopWork, "Stop Background Work", () => work.Background is not null, () => work.Background?.Cancel())
+        {
+            WhyNot = () => work.Background is null ? Refusals.NoBackgroundWork : null,
+            Words = ["Cancel Background Task", "Stop Export", "Stop Import"],
+        });
+        stopWorkButton.Click += (_, _) => Actions.TryExecute(AppActions.StopWork);
+    }
+
+    private void ShowStopWork()
+    {
+        Working? background = Actions.Registry.Work.Background;
+        stopWorkButton.IsVisible = background is not null;
+        if (background is not null)
+        {
+            ActionTips.Set(stopWorkButton, AppActions.StopWork, $"Stop Background Work: {background.Stage}");
+        }
+    }
+
     /// <summary>A file read from disk: the bar follows how it is stored, and it opens read-only when its file is.</summary>
     private void FileOpened(OpenDocument document)
     {
         document.Text.IsReadOnly = !document.HoldsText || FileText.IsReadOnly(document.Path) || IsContainerCopy(document.Path) || DatabaseDdl.IsCopy(document.Path);
         document.StorageChanged += (_, _) => FollowInGroups(document);
         document.WriteFailed += (_, why) => StatusText = why;
+        document.Saved += (_, _) => FollowLanding(document);
         // An .editorconfig saved here: every open file reads what it says again.
         document.Saved += (_, _) =>
         {
@@ -241,7 +275,6 @@ public sealed partial class EditorWindow
         {
             indentText.Text = string.Empty;
         }
-        document.Saved += (_, _) => FollowLanding(document);
         FollowStorage(splits.Active);
         readOnlyButton.IsVisible = document?.IsReadOnly == true;
         ToolTip.SetTip(readOnlyButton, document is { IsReadOnly: true } ? $"{document.Name} is read-only. Click to make it writable" : null);

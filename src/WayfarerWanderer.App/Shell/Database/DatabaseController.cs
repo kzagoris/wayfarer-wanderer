@@ -380,7 +380,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         HeldConnections.LetGo(this, Sources.Select(s => s.Id), every: true);
         foreach (SqlConsole console in consoles.Values)
         {
-            LetGo(console);
+            LetGo(console, "the window closed");
         }
     }
 
@@ -388,15 +388,20 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     /// forgotten: their tunnels and Cassandra clusters, once no other window holds them (<see cref="HeldConnections"/>).</summary>
     private void LetGoOf(IReadOnlyCollection<Guid> connections) => HeldConnections.LetGo(this, connections);
 
-    /// <summary>Closes a console's held connection, an open transaction rolled back as it closes.</summary>
-    private static void LetGo(SqlConsole console)
+    /// <summary>Closes a console's held connection, an open transaction rolled back as it closes, the log told
+    /// <paramref name="why"/>.</summary>
+    private static void LetGo(SqlConsole console, string why)
     {
         if (console.Session is { } session)
         {
+            Log(console, $"lets go of its connection, {(session.InTransaction ? "a transaction open" : "no transaction open")}: {why}");
             console.Session = null;
             UnawaitedWork.Dismiss(BackgroundWork.Run(async () => await session.DisposeAsync()));
         }
     }
+
+    /// <summary>Writes to the log what a console's transactions depend on, its file named and none of its SQL.</summary>
+    private static void Log(SqlConsole console, string what) => IdeLog.Write(IdeLog.Ide, $"Database: the console {ContainerSecrets.InSaid(Path.GetFileName(console.Path))} {what}");
 
     public void Bind(ProjectSession next, string stateFolder) => Follow(next, Path.Combine(ProjectState.FolderOf(stateFolder, next.Root), DatabaseState.ConsolesFolder));
 
@@ -431,7 +436,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         foreach (SqlConsole console in consoles.Values)
         {
             console.Stop();
-            LetGo(console);
+            LetGo(console, "the folder was left");
         }
         consoles.Clear();
         Discovered = false;
@@ -465,7 +470,12 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         }
         foreach (string path in state.Value.ManualCommit)
         {
-            ConsoleAt(path).Manual = true;
+            SqlConsole held = ConsoleAt(path);
+            if (!held.Manual)
+            {
+                Log(held, "goes to manual commit, as the folder's state has it");
+                held.Manual = true;
+            }
         }
         foreach ((string path, string chosen) in state.Value.ConsoleDatabases)
         {
@@ -847,7 +857,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
                     // A session held reached its connection as it was: once its transaction ends, one edited since is opened anew.
                     if (console.Session is { } held && (held.Broken && !held.InTransaction || held.Source.Id != source.Id || !held.InTransaction && (held.Moved || !held.Source.OpensAs(source))))
                     {
-                        LetGo(console);
+                        LetGo(console, held.Broken ? "its connection broke" : "its connection was changed");
                     }
                     SqlSession session = console.Session ??= await BackgroundWork.Run(() => SqlSession.OpenAsync(source, stop), stop);
                     string stood = session.Standing;
@@ -980,7 +990,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
 
     /// <summary>Writes rows to a file as <paramref name="choice"/> says, read from the server as they come, through the
     /// window's export of a file (<paramref name="write"/>, given how its bytes are written: null once written, else why not),
-    /// under a <see cref="Working"/> that says how many it has written and that Stop ends, the file left as it was then; what
+    /// under a <see cref="Working"/> that says how many it has written and that Stop Database Operation ends, the file left as it was then; what
     /// it came to is said. Null once written, else why not.</summary>
     public async Task<string?> ExportAsync(ExportSource source, ExportChoice choice, Func<Func<Stream, Task>, Task<string?>> write)
     {
@@ -1057,7 +1067,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         : source.Mark == DatabaseMark.ReadOnly ? Refusals.ReadOnlyConnection(source.Named) : null;
 
     /// <summary>Writes a file's rows into a table as <paramref name="choice"/> maps them, in one transaction, under a
-    /// <see cref="Working"/> that says how many it has written and that Stop ends, nothing written then; what it came to is
+    /// <see cref="Working"/> that says how many it has written and that Stop Database Operation ends, nothing written then; what it came to is
     /// said, a row refused by its number. Null once written, else why not.</summary>
     public async Task<string?> ImportAsync(DatabaseSource source, ImportChoice choice)
     {
@@ -1226,10 +1236,11 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             console.Raise();
             return Refusals.NoTransactions(source.Engine.Title);
         }
+        Log(console, $"goes to {(manual ? "manual" : "automatic")} commit, as asked");
         console.Manual = manual;
         if (!manual)
         {
-            LetGo(console);
+            LetGo(console, "it went to automatic commit");
         }
         Keep();
         console.Raise();
@@ -1247,7 +1258,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         {
             return true;
         }
-        if (console.Running || work.Begin(action, commit ? "Committing…" : "Rolling back…") is not { } started)
+        if (console.Running || work.Begin(action, commit ? "Committing…" : "Rolling back…", stoppable: false) is not { } started)
         {
             return false;
         }
@@ -1270,7 +1281,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             said = Failure(error, session.Source);
             IdeErrors.Write($"Database {(commit ? "commit" : "rollback")} failed: {said}");
             working.Tell(false, said);
-            LetGo(console);
+            LetGo(console, "its transaction could not end as asked");
         }
         ForgetCatalogs(session.Source.Id);
         console.Ran(console.Results, said);
@@ -1286,7 +1297,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         UiThread.Check();
         console.Stop();
         console.ReachesEveryRow = false;
-        LetGo(console);
+        LetGo(console, "its tab closed");
         console.Raise();
         TakeHeldBack();
     }
@@ -1326,6 +1337,14 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     public async Task<bool> ReplaceAsync(DatabaseSource original, DatabaseSource replacement)
     {
         UiThread.Check();
+        if (original.Found is not null && replacement == original with { Name = replacement.Name })
+        {
+            // Its name alone: nothing kept of its secret or its server is touched, nor what works on it.
+            found = [.. found.Select(s => s.Id == original.Id ? Called(s, replacement.Name) : s)];
+            Keep();
+            Changed?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
         if (original.Found is not null)
         {
             (DatabaseSource given, bool overLasting) = KeptOver(Called(original, replacement.Name) with
@@ -1535,10 +1554,21 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>The import and the export under way, each a work of its own beside the explorer's reads.</summary>
+    public IReadOnlyList<Working> Moving => [.. new[] { work.Of(AppActions.DatabaseImport), work.Of(AppActions.DatabaseExport) }.OfType<Working>()];
+
+    /// <summary>Whether there is a database operation for Stop Database Operation to end.</summary>
+    public bool CanCancel => Busy || Moving.Count > 0;
+
+    /// <summary>Stop Database Operation: the explorer's read, an import and an export ended.</summary>
     public void CancelOperation()
     {
         UiThread.Check();
         running?.Cancel();
+        foreach (Working moving in Moving)
+        {
+            moving.Cancel();
+        }
     }
 
     /// <summary>Finds the folder's connections again, in its settings, run environments and running services, opening none.</summary>

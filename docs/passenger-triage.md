@@ -62,7 +62,9 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Wide query results show at once (`612dfc7f5`, #3732, v0.5.10, 2026-12-27)** — A pass over many cells (`Table.Cells`: fitting columns, a frame, a sort, Filter Rows, a copy, a screen reader’s text) and an agent’s query answer read the known secrets once, not once a cell. What is masked stays the same (`CellMaskingTests`). Left out: `TableSearch`, part of the table viewer.
 
-- **A console's failed transaction (`2c2801b19`, 2026-12-27)** — From branch `1.0.0`, ahead of a sync: a commit PostgreSQL answers by rolling back is no longer said to have saved, and a script's own `COMMIT` and `ROLLBACK` end the console's transaction. Adapted with clearer wording, a check before the commit is sent, and a commit whose answer is lost said as unknown. Left out: refusing Run when the transaction drop-down disagrees, and its extra logging.
+- **A console's failed transaction (`2c2801b19`, 2026-12-27)** — From branch `1.0.0`, ahead of a sync: a commit PostgreSQL answers by rolling back is no longer said to have saved, and a script's own `COMMIT` and `ROLLBACK` end the console's transaction. Adapted with clearer wording, a check before the commit is sent, and a commit whose answer is lost said as unknown. The rest came on 2026-12-30: Run is refused while the commit drop-down shows another mode than the console is in, and the log says why a console changed mode or let go of its connection (without upstream's stack trace).
+- **Stopping an import or export (`e11ca3519`, 2026-12-30)** — From branch `1.0.0`. Stop never ended them here, but nothing else did either. Stop Background Work (Tools, and a button in the status bar) and Stop Database Operation now do, and leaving the folder asks first. Work that cannot be stopped partway no longer offers it.
+- **A found connection's own name (`5bfefa67a`) and a console's database named in what it says (`fa6f09c41`)** — Compared on 2026-12-30: both were already here. Added: a change of name alone no longer touches the connection's secret or server, and a test.
 - **Vendor update to `32c967849` (2026-12-23)** — Brings two-byte Windows code pages (`ab245f6ee`), the system’s wheel lines (`8536bd722`), a scrollbar and ruler that fit at once (`622e14086`), the caret kept in sight as a view shrinks (`fa3a140d9`, `292d1bc0d`), cheaper signpost scrolling (`442c2345e`), no layout in a closed window (`fce794da1`), Windows screen reader order (`bef709bef`), nearest-answer trust rules (`eacaad6f0`) and the Vim engine work.
 
 - **DB Deck (`32c967849`, asked for by the user, 2026-12-24)** — `Database/` whole, with the grid of `Tables/` it shows rows in, `MainWindow.Database`, the graph drawing its schema diagrams use, `ContainerSecrets`’ masking and the agents’ `database` tool: 14 kinds of database over Passenger’s .NET drivers, their explorer, table data, query consoles, plans, DDL, diagrams, schema comparison, import, export, SSH tunnels and cloud sign-ins. In place of a .NET project’s settings, connections are found in Spring’s, Quarkus’s and Micronaut’s `application` files (`ConfiguredDatabases`, `JdbcUrls`) and the folder’s database files. An agent opens a server the folder’s files name only once the person has. `SqlAssist` is an `IFileAssist`. Left out: AppHost, compose and EF Core connections, the grid under a tool window’s titles (`CellGrid.Listing`), the table viewer of CSV and workbook files, DuckDB’s engine as a download (it ships in the app) and the setting for SQL keywords’ case ([`docs/todo.md`](todo.md)).
@@ -189,15 +191,6 @@ Needs a product decision:
 ### Left on the unreleased `1.0.0` (2026-12-30)
 
 Its database, editor, Git and run features picked on 2026-12-29 are ported (Section 1). The rest of the branch was filtered by path and title alone.
-
-DB Deck changes met while porting its shared connections, not yet compared with Wayfarer's copy:
-
-| Change | Commits |
-|---|---|
-| A connection found in the folder's files can be renamed | `5bfefa67a` |
-| What a console says of its runs names the database it chose | `fa6f09c41` |
-| Stop ends programs, tests and builds, and leaves an import or export under way | `e11ca3519` |
-| What is left of a manual commit's transactions after the part ported (Section 1) | `2c2801b19` |
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.

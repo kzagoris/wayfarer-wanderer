@@ -246,7 +246,7 @@ public sealed partial class EditorWindow
         }
         var asked = Asked();
         IReadOnlyList<BranchInfo> branches;
-        using (Working? reading = Actions.Registry.Work.Begin(A.CompareWithBranch, "Reading the branches and tags…"))
+        using (Working? reading = Actions.Registry.Work.Begin(A.CompareWithBranch, "Reading the branches and tags…", stoppable: false))
         {
             if (reading is null)
             {
@@ -276,7 +276,7 @@ public sealed partial class EditorWindow
         VcsController vcs = Vcs;
         var asked = Asked();
         IReadOnlyList<HistoryCommit> history;
-        using (Working? reading = Actions.Registry.Work.Begin(A.CompareWithRevision, $"Reading the history of {Path.GetFileName(path)}…"))
+        using (Working? reading = Actions.Registry.Work.Begin(A.CompareWithRevision, $"Reading the history of {Path.GetFileName(path)}…", stoppable: false))
         {
             if (reading is null || await ScopeOrSayAsync(path, null) is not { IsFolder: false } scope || vcs.Repository is not { } repository)
             {

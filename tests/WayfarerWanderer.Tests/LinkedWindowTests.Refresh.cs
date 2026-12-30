@@ -116,7 +116,7 @@ public sealed partial class LinkedWindowTests
         came.Clear();
         Task refresh = Window.RefreshProblemsAsync();
         await Wait.UntilAsync(() => ReadsOfAll(all)[1] == reads[1] + 1, "desktop to be read");
-        Window.Actions.Registry.Work.Stop();
+        Assert.True(Window.Actions.TryExecute(AppActions.StopWork));
         await Wait.ForTaskAsync(refresh, TimeSpan.FromSeconds(20));
         await Wait.UntilAsync(() => !RowNamed("desktop").IsImporting, "the import to end");
         Assert.Equal([reads[0], reads[1] + 1, reads[2]], ReadsOfAll(all));

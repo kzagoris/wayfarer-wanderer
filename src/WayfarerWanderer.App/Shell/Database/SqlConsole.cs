@@ -176,7 +176,7 @@ public sealed class SqlConsoleView : DockPanel
     private readonly ToolDropDown commits = new()
     {
         Name = "ConsoleCommit",
-        ItemsSource = DropDown.Choices(["Auto-commit", "Manual commit"]),
+        ItemsSource = DropDown.Choices([ModeNamed(false), ModeNamed(true)]),
         SelectedIndex = 0,
         [Avalonia.Automation.AutomationProperties.NameProperty] = "Commit",
         [ToolTip.TipProperty] = "Whether each statement commits as it runs, or statements wait in a transaction until Commit or Roll Back",
@@ -472,6 +472,12 @@ public sealed class SqlConsoleView : DockPanel
         return [new DatabaseChoice(null, own is null ? "Default database" : $"{ContainerSecrets.InSaid(own)} (default)"),
             .. names.Where(name => name != own).Select(name => new DatabaseChoice(name, ContainerSecrets.InSaid(name)))];
     }
+
+    /// <summary>A commit mode as the drop-down names it.</summary>
+    public static string ModeNamed(bool manual) => manual ? "Manual commit" : "Auto-commit";
+
+    /// <summary>Whether its commit drop-down says manual commit, as it must where the console shown is in it.</summary>
+    public bool SaysManual => commits.SelectedIndex == 1;
 
     /// <summary>Whether its database drop-down says the database the console shown runs in, as it must.</summary>
     public bool SaysDatabase => !databases.IsVisible || connections.SelectedItem is not DatabaseSource source

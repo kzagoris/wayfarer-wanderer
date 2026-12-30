@@ -266,6 +266,10 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
   times where two are allowed. `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (attach: connection refused),
   `LinkedBuildsStateTests.ALinkThatDoesNotReadAndOneWhoseFolderIsGoneAreThere`, `CompletionDocumentationTests.TheCardFollowsTheChoiceBesideTheListAndGoesWithIt` and the standalone SIGTERM check in
   `McpPhase5Tests` failed again. All passed in the unchanged rerun.
+- In the full run after the save and DB Deck stop changes (2026-12-30, Linux), `AccessibilityBusTests.OrcaIsToldOnceAndHowSoonWhatAWindowTellsAPerson` (nothing was heard),
+  `CsvViewerTests.SortFilterSearchCopyAndTruncationBannerWorkWithoutModifyingFile` (75 s for a cleared filter) and `ProjectTrustTests.TrustIsTakenBackWithinALockThatTheLinksLogWaitsFor` (not evaluating) failed.
+  `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `LinkedListTests.AnEntryThatChangedIsAnotherLink`,
+  `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and the standalone SIGTERM check in `McpPhase5Tests` failed again. All passed in the unchanged rerun.
 - In the affected runs of the line counts, gone branches and Mermaid work (2026-12-30), `ConcurrentRunsTests.ACopyRunsBesideTheFirstWithAConsoleInputAndStopOfItsOwn` (the process asked for was not running) and
   `HttpClientWindowTests.AnAgentSendsNothing` ("Import of shop failed" shown in place of what it waits for) each failed once and passed in the rerun. `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning`
   (attach: connection refused), `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `KotlinCutoverTests` (older model, agent's rename) and the standalone SIGTERM

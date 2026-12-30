@@ -96,7 +96,7 @@ public sealed partial class EditorWindow
         VcsController vcs = Vcs;
         PushStart start;
         PushPreview? first;
-        using (Working? reading = Actions.Registry.Work.Begin(elsewhere ? AppActions.PushTo : AppActions.Push, "Reading what Push sends…"))
+        using (Working? reading = Actions.Registry.Work.Begin(elsewhere ? AppActions.PushTo : AppActions.Push, "Reading what Push sends…", stoppable: false))
         {
             BranchInfo? pushed = branch ?? (await vcs.LocalBranchesAsync()).FirstOrDefault(b => b.IsCurrent);
             if (pushed is null)

@@ -5,9 +5,14 @@ namespace WayfarerWanderer.App.Shell;
 /// or handed over (a program running, a session open): a <see cref="Working"/> under the id of the action that starts it,
 /// saying its stage. While one works, its action starts nothing more (<see cref="ActionRegistry"/> says what is under way),
 /// a button that runs it shows it busy (<see cref="ActionButtons"/>), and the status bar says its stage beside a spinner.
-/// Stop ends the starts it can. UI thread only.</summary>
+/// Stop ends what it carries itself (<see cref="EndedByStop"/>), Stop Background Work any other that can be stopped. UI
+/// thread only.</summary>
 public sealed class ActionWork
 {
+    /// <summary>The works Stop ends as it ends programs and builds: the import of the project's build, and a folder on its way
+    /// to the Trash. No other's, as what a database export or a push does is not a program's.</summary>
+    private static readonly HashSet<string> EndedByStop = new(StringComparer.Ordinal) { EditorWindow.ImportWork, Editors.MadeFolders.Carrying };
+
     private static readonly AsyncLocal<Hearing?> hearing = new();
 
     private readonly List<Working> under = [];
@@ -22,7 +27,7 @@ public sealed class ActionWork
     /// <summary>Tells what an operation came to, in its words, to the action heard in its flow (<see cref="Hear"/>), if any.</summary>
     public static void Tell(bool succeeded, string said) => hearing.Value?.Came(succeeded, said);
 
-    /// <summary>Raised as a work begins, says a new stage, or ends.</summary>
+    /// <summary>Raised as a work begins, says a new stage, is asked to end, or ends.</summary>
     public event EventHandler<WorkChange>? Changed;
 
     /// <summary>Raised as a work tells what it came to (<see cref="Working.Tell"/>), whether it succeeded and in its words.</summary>
@@ -31,8 +36,9 @@ public sealed class ActionWork
     /// <summary>The work under way that said its stage last, which the status bar shows; null with none under way.</summary>
     public Working? Latest => under.Count > 0 ? under[^1] : null;
 
-    /// <summary>Whether Stop has a start under way to end.</summary>
-    public bool CanStop => under.Any(w => w.Stoppable);
+    /// <summary>The work under way that said its stage last of those Stop leaves alone and that can be stopped, which Stop
+    /// Background Work ends; null for none.</summary>
+    public Working? Background => under.FindLast(w => w.Stoppable && !w.IsStopped && !EndedByStop.Contains(w.Id));
 
     /// <summary>Begins an action's work, saying its first stage; null when that action's work is under way already, which
     /// <see cref="Of"/> then gives.</summary>
@@ -96,15 +102,6 @@ public sealed class ActionWork
     /// <summary>What a second ask for an action under way is told.</summary>
     public static string Busy(Working work) => $"Already under way: {work.Stage}";
 
-    /// <summary>Ends every start that Stop can end: each sees its <see cref="Working.Stopping"/> and ends itself.</summary>
-    public void Stop()
-    {
-        foreach (Working work in under.Where(w => w.Stoppable).ToList())
-        {
-            work.Cancel();
-        }
-    }
-
     internal void Said(Working work)
     {
         // A stage posted from a worker can land after its work has ended, which must leave it ended, not under way for good.
@@ -114,6 +111,15 @@ public sealed class ActionWork
         }
         under.Add(work);
         Changed?.Invoke(this, new WorkChange(work, Ended: false));
+    }
+
+    /// <summary>A work asked to end that goes on until it has: what offers to stop it follows.</summary>
+    internal void Stopped(Working work)
+    {
+        if (under.Contains(work))
+        {
+            Changed?.Invoke(this, new WorkChange(work, Ended: false));
+        }
     }
 
     internal void Came(bool succeeded, string said) => Told?.Invoke(this, (succeeded, said));
@@ -211,10 +217,10 @@ public sealed class Working : IDisposable
     /// <summary>What it is doing now, as the status bar says it ("Building Hello…").</summary>
     public string Stage { get; private set; }
 
-    /// <summary>Whether Stop ends it as it starts.</summary>
+    /// <summary>Whether it can be stopped, by Stop or by Stop Background Work: it sees its <see cref="Stopping"/> and ends itself.</summary>
     public bool Stoppable { get; }
 
-    /// <summary>Canceled when Stop asks the start to end.</summary>
+    /// <summary>Canceled when the person asks the work to end.</summary>
     public CancellationToken Stopping => stopping.Token;
 
     public bool IsStopped => stopping.IsCancellationRequested;
@@ -227,7 +233,12 @@ public sealed class Working : IDisposable
         owner.Said(this);
     }
 
-    internal void Cancel() => stopping.Cancel();
+    internal void Cancel()
+    {
+        UiThread.Check();
+        stopping.Cancel();
+        owner.Stopped(this);
+    }
 
     /// <summary>Tells what the work came to, in its words: to the window, and to the action an agent runs that began it, if
     /// one did.</summary>

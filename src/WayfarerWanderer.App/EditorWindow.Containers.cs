@@ -252,7 +252,7 @@ public sealed partial class EditorWindow
     {
         ContainerEngine asked = Engine;
         EngineState state;
-        using (Working? reading = Actions.Registry.Work.Begin(AppActions.ContainerPrune, "Asking the container engine…"))
+        using (Working? reading = Actions.Registry.Work.Begin(AppActions.ContainerPrune, "Asking the container engine…", stoppable: false))
         {
             if (reading is null)
             {

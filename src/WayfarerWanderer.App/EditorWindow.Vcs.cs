@@ -940,7 +940,7 @@ public sealed partial class EditorWindow
         RebasePlan? plan;
         RebaseTarget? target;
         string? onto = null;
-        using (Actions.Registry.Work.Begin(AppActions.InteractiveRebase, "Reading the commits…"))
+        using (Actions.Registry.Work.Begin(AppActions.InteractiveRebase, "Reading the commits…", stoppable: false))
         {
             (plan, target, string? why) = await vcs.RebasePlanAsync(from);
             if (plan is null || target is null)

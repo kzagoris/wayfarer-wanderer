@@ -800,7 +800,7 @@ public sealed partial class EditorWindow
     {
         Git? repository = Vcs.Repository;
         Task<bool> merging;
-        using (Working? reopening = Actions.Registry.Work.Begin(AppActions.ReopenConflict, $"Reopening the conflict in {Path.GetFileName(path)}"))
+        using (Working? reopening = Actions.Registry.Work.Begin(AppActions.ReopenConflict, $"Reopening the conflict in {Path.GetFileName(path)}", stoppable: false))
         {
             if (reopening is null || repository is null || !(await Vcs.ReopenConflictAsync(path)).Succeeded)
             {

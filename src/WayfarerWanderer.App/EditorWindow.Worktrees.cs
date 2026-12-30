@@ -59,7 +59,7 @@ public sealed partial class EditorWindow
             return;
         }
         WorktreeStart start;
-        using (Actions.Registry.Work.Begin(AppActions.NewWorktree, "Reading the branches and worktrees…"))
+        using (Actions.Registry.Work.Begin(AppActions.NewWorktree, "Reading the branches and worktrees…", stoppable: false))
         {
             (IReadOnlyList<BranchInfo> branches, _) = await vcs.BranchTreeAsync();
             IReadOnlyList<WorktreeInfo> worktrees = await vcs.WorktreesAsync();
@@ -100,7 +100,7 @@ public sealed partial class EditorWindow
             return null;
         }
         IReadOnlyList<WorktreeInfo> worktrees;
-        using (Actions.Registry.Work.Begin(AppActions.Worktrees, "Reading the worktrees…"))
+        using (Actions.Registry.Work.Begin(AppActions.Worktrees, "Reading the worktrees…", stoppable: false))
         {
             worktrees = await (LeftTree is { } left ? Git.WorktreesAsync(left.CommonDir) : vcs.WorktreesAsync());
         }

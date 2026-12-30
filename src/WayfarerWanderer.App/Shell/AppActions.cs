@@ -513,6 +513,8 @@ public static class AppActions
     public const string ProfileHere = "app.profile.here";
     public const string Stop = "app.stop";
     public const string StopAll = "app.stopAll";
+    // What the status bar says is under way that is no program and no build, ended by the bar's own Stop: no key of its own.
+    public const string StopWork = "app.stopWork";
     public const string Rerun = "app.rerun";
     public const string EditConfigurations = "app.editConfigurations";
 

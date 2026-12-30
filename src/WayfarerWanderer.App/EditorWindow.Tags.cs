@@ -25,7 +25,7 @@ public sealed partial class EditorWindow
     {
         VcsController vcs = Vcs;
         TagStart start;
-        using (Actions.Registry.Work.Begin(AppActions.NewTag, "Reading the remotes and how tags are signed…"))
+        using (Actions.Registry.Work.Begin(AppActions.NewTag, "Reading the remotes and how tags are signed…", stoppable: false))
         {
             start = new TagStart(at, moving, await vcs.SigningAsync(), await vcs.RemotesAsync(), vcs.WhyNotRemote);
         }

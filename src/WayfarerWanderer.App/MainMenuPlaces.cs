@@ -275,6 +275,7 @@ public static class MainMenuPlaces
 
         [AppActions.NewTerminalSession] = [new("Tools", 0, 0)],
         [AppActions.RenameTerminalTab] = [new("Tools", 0, 1)],
+        [AppActions.StopWork] = [new("Tools", 3, 0)],
         [AppActions.ShowProfiler] = [new("Tools", 1, 0)],
         [AppActions.ShowContainers] = [new("Tools", 2, 0)],
         [AppActions.ComposeUp] = [new("Tools", 2, 1)],
