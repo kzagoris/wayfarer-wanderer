@@ -285,7 +285,8 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         string does = ToolsInWords.Does(tool) ?? $"use its {tool} tool";
-        AskedRow[] asked = [.. arguments.Select(a => new AskedRow(ToolsInWords.Argument(tool, a.Name) ?? AskedArguments.Escaped(a.Name), AskedArguments.Shown(a.Value)))];
+        // The tool first, in the IDE's own words: the title opens with a name the agent chose.
+        AskedRow[] asked = [new("Tool", $"{ToolsInWords.Titled(tool) ?? tool} ({tool})"), .. arguments.Select(a => new AskedRow(ToolsInWords.Argument(tool, a.Name) ?? AskedArguments.Escaped(a.Name), AskedArguments.Shown(a.Value)))];
         return AllowAgentAsync(agent, key, ownWindows ? $"{tool} in {Product.Name}'s windows" : tool, $"{agent} waits for you: allow it to {does}?",
             new AgentToolDialog(agent, does, ownWindows, asked, !ownWindows && Folder is not null), cancel);
     }

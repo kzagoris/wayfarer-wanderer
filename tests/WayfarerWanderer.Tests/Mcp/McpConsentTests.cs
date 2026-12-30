@@ -222,6 +222,7 @@ public class McpConsentTests
             Task<string?> first = connection.AllowAsync(window, editTool, editArgs, null, Cancel);
             AgentToolDialog dialog = await ToolDialogAsync(window);
             Assert.Equal("tool-agent wants to edit a file", dialog.Title);
+            Assert.Contains(dialog.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Edit a file (edit)");
             SaveFrame(dialog, "mcp-tool-dialog.png");
             Button[] buttons = [.. dialog.GetLogicalDescendants().OfType<Button>().Where(b => b.Content is string)];
             Assert.DoesNotContain(buttons, b => b.IsDefault);
@@ -1077,6 +1078,15 @@ public class McpConsentTests
             TestFolders.Delete(folder);
             TestFolders.Delete(other);
         }
+    }
+
+    [Fact]
+    public void AnAgentsNameCannotPassForTheQuestionsOwnWords()
+    {
+        Assert.Equal("Claude Code", AgentConnection.NameOf(new Implementation { Name = "claude-code", Title = "Claude Code", Version = "1" }));
+        Assert.Equal("a\\nb\\u202E", AgentConnection.NameOf(new Implementation { Name = "a\nb\u202E", Version = "1" }));
+        Assert.Equal(new string('x', 40) + "…", AgentConnection.NameOf(new Implementation { Name = new string('x', 5000), Version = "1" }));
+        Assert.Equal("An agent", AgentConnection.NameOf(new Implementation { Name = "  ", Version = "1" }));
     }
 
     [Fact]

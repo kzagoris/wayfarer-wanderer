@@ -320,9 +320,20 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     /// <summary>Takes the agent's name from its client's own words.</summary>
     internal void Named(Implementation? client) => Agent = NameOf(client);
 
-    /// <summary>An agent's name as its client gives it (initialize's clientInfo: its title, else its name).</summary>
+    /// <summary>The longest an agent's name is shown, past the names agents have, short of a sentence of its own.</summary>
+    private const int LongestName = 40;
+
+    /// <summary>An agent's name as its client gives it (initialize's clientInfo: its title, else its name), as a person can
+    /// be shown it: the client chooses it, so what breaks a line or hides is escaped and a long one is cut, and it cannot
+    /// pass for the words of the question it stands in.</summary>
     internal static string NameOf(Implementation? client) =>
-        client is not null && (client.Title is { Length: > 0 } title ? title : client.Name) is { Length: > 0 } name ? name : "An agent";
+        client is not null && (client.Title is { Length: > 0 } title ? title : client.Name) is { Length: > 0 } name ? Shortened(name.Trim()) : "An agent";
+
+    private static string Shortened(string name)
+    {
+        string shown = AskedArguments.Escaped(name.Length > LongestName ? name[..LongestName] : name);
+        return shown.Length == 0 ? "An agent" : name.Length > LongestName || shown.Length > LongestName ? $"{shown[..Math.Min(shown.Length, LongestName)]}…" : shown;
+    }
 
     /// <summary>Lets the agent into a person's window before its call goes on, or says why not: at once while Enable
     /// MCP server is on, the folder's Always holds or nobody is at the window; else the person is asked, once for every
