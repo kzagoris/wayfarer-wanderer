@@ -172,20 +172,35 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
     {
         int first = text.GetLineFromOffset(start);
         int last = text.GetLineFromOffset(end);
-        if (Failure is not null || last - first > MostLinesNow)
+        // The lines above read as they stand: a pass still to land has not read those below an edit just made.
+        int known = 0;
+        if (table is { } lines && ReferenceEquals(text, document.Snapshot))
+        {
+            known = since.Aggregate(Math.Min(first, lines.StaleFrom), static (least, batch) => Math.Min(least, batch.First));
+        }
+        if (Failure is not null || last - known > MostLinesNow)
         {
             return null;
         }
         long began = Stopwatch.GetTimestamp();
         HashSet<int> strings = [];
         HashSet<int> scalars = [];
-        StateStack? state = first > 0 && BeginsInString(text, first) is not null ? table![first - 1].End : null;
+        StateStack? state = known > 0 ? table![known - 1].End : null;
         TimeSpan limit = LineTime;
         TimeSpan longLimit = LongLineTime;
         List<GrammarSpan> scratch = [];
         char[] buffer = [];
+        for (int number = known; number < first; number++)
+        {
+            if (Stopwatch.GetElapsedTime(began) > MostTimeNow)
+            {
+                return null;
+            }
+            state = ReadTo(text.GetLine(number));
+        }
         LineSpan opening = text.GetLine(first);
         bool within = InScope(ReadTo(opening with { Length = start - opening.Start }), IsRunningString);
+        bool endsWithin = false;
         for (int number = first; number <= last; number++)
         {
             if (Stopwatch.GetElapsedTime(began) > MostTimeNow)
@@ -193,6 +208,11 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
                 return null;
             }
             StateStack? before = state;
+            if (number == last)
+            {
+                LineSpan closing = text.GetLine(last);
+                endsWithin = InScope(ReadTo(closing with { Length = end - closing.Start }), IsRunningString);
+            }
             state = ReadTo(text.GetLine(number));
             if (InScope(state, IsRunningString))
             {
@@ -203,7 +223,7 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
                 scalars.Add(number);
             }
         }
-        return new StringLinesRead(strings, scalars, within || scalars.Contains(first));
+        return new StringLinesRead(strings, scalars, within || scalars.Contains(first), endsWithin);
 
         StateStack? ReadTo(LineSpan line)
         {

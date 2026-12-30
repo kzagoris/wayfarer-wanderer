@@ -289,6 +289,31 @@ public sealed class PastedBlockTests
         Assert.Equal(Text.Insert(first, Copied), Now());
     }
 
+    /// <summary>A string begun by the keys just before the paste, which no pass has read yet, keeps what is pasted in it.</summary>
+    [AvaloniaFact]
+    public void AStringBegunJustBeforeThePasteKeepsItsText()
+    {
+        using Folder folder = new(("A.kt", "fun a() {\n    val s = \n}\n"));
+        CodeEditor editor = folder.Open("A.kt");
+        int at = "fun a() {\n    val s = ".Length;
+        editor.Document.Edit([new TextEdit(at, 0, "\"\"\"\n")], editor.Selections, SelectionSet.Single(at + 4));
+        editor.Selections = SelectionSet.Single(at + 4);
+        editor.PasteText("  one\n  two", wholeLines: false);
+        Assert.Equal("fun a() {\n    val s = \"\"\"\n  one\n  two\n}\n", editor.Document.Snapshot.ToString());
+    }
+
+    /// <summary>A paste that closes the text block it goes into is not moved: its closing quotes say what indentation is the text's.</summary>
+    [AvaloniaFact]
+    public void APasteThatClosesATextBlockStandsAsItCame()
+    {
+        const string Before = "class A {\n    String s = \"\"\"\n        hello\n";
+        using Folder folder = new(("A.java", Before + "\n}\n"));
+        CodeEditor editor = folder.Open("A.java");
+        editor.Selections = SelectionSet.Single(Before.Length);
+        editor.PasteText("  world\n    \"\"\";", wholeLines: false);
+        Assert.Equal(Before + "  world\n    \"\"\";\n}\n", editor.Document.Snapshot.ToString());
+    }
+
     /// <summary>More lines than are moved are left as they came, at once.</summary>
     [AvaloniaFact]
     public void ABlockLongerThanIsMovedStandsAsItCame()

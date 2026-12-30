@@ -5,8 +5,9 @@ using Passenger.Text;
 namespace WayfarerWanderer.App.Shell.Languages;
 
 /// <summary>Where the lines of a text begin, as its grammar reads them (<see cref="TextMateHighlighter.StringLinesNow"/>): inside a
-/// string, or in a YAML block scalar; <paramref name="Within"/> where the place read from stands in either.</summary>
-internal sealed record StringLinesRead(IReadOnlySet<int> Strings, IReadOnlySet<int> Scalars, bool Within);
+/// string, or in a YAML block scalar; <paramref name="Within"/> where the place read from stands in either, <paramref name="EndsWithin"/> where
+/// the place read to stands in a string.</summary>
+internal sealed record StringLinesRead(IReadOnlySet<int> Strings, IReadOnlySet<int> Scalars, bool Within, bool EndsWithin);
 
 /// <summary>What strings hold of the white space beginning the lines of a paste (Passenger has it for C# in <c>StringLines.Pasted</c>).
 /// Most languages' strings keep all of it. A Java text block, a Kotlin raw string whose indentation is trimmed off it and a YAML block
@@ -54,7 +55,7 @@ internal static partial class PastedStringLines
         if (language == Language.Java && read.Within)
         {
             // Text put in a text block moves whole, unless it ends the block.
-            return Enumerable.Range(first + 1, last - first).All(inside.Contains) ? new PastedStrings(new Dictionary<int, int>(), InText: true) : asItCame;
+            return read.EndsWithin && Enumerable.Range(first + 1, last - first).All(inside.Contains) ? new PastedStrings(new Dictionary<int, int>(), InText: true) : asItCame;
         }
         if (read.Within)
         {
