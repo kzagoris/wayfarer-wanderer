@@ -176,7 +176,9 @@ public sealed partial class EditorWindow
     internal async Task RerunAsync()
     {
         if (Session is not { } session) return;
-        if (session.CurrentRun is { IsBeside: true } copy)
+        // Rerun of a step is of what it runs before or after.
+        ProgramRun? root = ProjectSession.RootOf(session.CurrentRun);
+        if (root is { IsBeside: true } copy)
         {
             await RerunCopyAsync(session, copy);
             return;
@@ -194,11 +196,15 @@ public sealed partial class EditorWindow
         }
         // What runs of a build that is linked no more goes on: it is not stopped for a start that is refused.
         (JvmLaunchConfiguration? its, GradleRunConfiguration? task) = (lastOfBuild, lastTask);
+        // A shell command chosen since is not what the program's own tab runs again.
+        if (its is null && task is null && SelectedShellRun() is not null) its = root?.Configuration;
         if (WhyNotRerun(its, task) is { } gone)
         {
             SayWhyNotLaunched(gone);
             return;
         }
+        session.LeaveStepsOut(root);
+        if (root != session.MainRun) session.LeaveStepsOut(session.MainRun);
         if (session.MainStop is { } stop)
         {
             object mine = rerunWaits = new();

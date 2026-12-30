@@ -27,6 +27,12 @@ public sealed partial class ProjectSession
     /// <summary>Those that run, are being started or are being ended.</summary>
     internal IReadOnlyList<ProgramRun> ActiveRuns => [.. Runs.Where(run => run.IsActive)];
 
+    /// <summary>Those of them that are programs of the JVM's: a shell command holds no classes, so it keeps nothing else from starting.</summary>
+    private IReadOnlyList<ProgramRun> Programs => [.. ActiveRuns.Where(run => !run.IsShell)];
+
+    /// <summary>Whether Stop has anything to end but an import.</summary>
+    internal bool HasRunning => IsRunning || ActiveRuns.Count > 0;
+
     /// <summary>The debug sessions there are now.</summary>
     internal IReadOnlyList<DebugRun> DebugSessions => [.. Runs.OfType<DebugRun>().Where(run => run.IsActive)];
 
@@ -54,7 +60,7 @@ public sealed partial class ProjectSession
     internal void TellRuns() => OnUi(() => RunsChanged?.Invoke());
 
     /// <summary>What Stop ends: the current program, else the one of the other window. Null where neither runs.</summary>
-    internal ProgramRun? StopTarget => CurrentRun.IsActive ? CurrentRun : SelectedDebug.IsActive ? SelectedDebug : SelectedRun.IsActive ? SelectedRun : null;
+    internal ProgramRun? StopTarget => CurrentRun.IsActive ? CurrentRun : StepNow(CurrentRun) is { } step ? step : SelectedDebug.IsActive ? SelectedDebug : SelectedRun.IsActive ? SelectedRun : null;
 
     /// <summary>Whether a build, a test run or a task has the operation, and no program.</summary>
     internal bool IsCommandRunning => operation is not null && !MainRun.IsActive && !MainDebug.IsActive || testRunActive;
@@ -67,7 +73,7 @@ public sealed partial class ProjectSession
         ? $"'{CurrentRun.Name}' has ended: choose the tab of '{other.Name}' to stop that, or use Stop All" : null;
 
     /// <summary>The program the profiler, or anything else of "the program that runs", means: the one Stop is of, else the only one there is.</summary>
-    private ProgramRun ProgramNow => StopTarget ?? (ActiveRuns is [{ } only] ? only : MainDebug.Target is not null ? MainDebug : MainRun);
+    private ProgramRun ProgramNow => (StopTarget is { IsShell: false } target ? target : null) ?? (Programs is [{ } only] ? only : MainDebug.Target is not null ? MainDebug : MainRun);
 
     /// <summary>What <see cref="ProgramNow"/>, or the tests under way, are of.</summary>
     private Worked? WorkedNow => ProgramNow is { IsBeside: true } copy ? copy.Worked : worked;
@@ -109,7 +115,9 @@ public sealed partial class ProjectSession
 
     /// <summary>Begins a start in a program's own page: of the workspace's one operation, or of a copy's own.</summary>
     /// <param name="reserved">The operation that a test debug holds already.</param>
-    private CancellationTokenSource Begin(ProgramRun run, JvmLaunchConfiguration? configuration, string name, CancellationToken cancellationToken, CancellationTokenSource? reserved = null)
+    /// <param name="isShown">Whether its page is shown: not a step's that runs after a program, whose output stays.</param>
+    private CancellationTokenSource Begin(ProgramRun run, JvmLaunchConfiguration? configuration, string name, CancellationToken cancellationToken, CancellationTokenSource? reserved = null,
+        bool isShown = true)
     {
         CancellationTokenSource running;
         if (run.IsBeside)
@@ -121,13 +129,14 @@ public sealed partial class ProjectSession
         else
         {
             running = reserved ?? BeginOperation(cancellationToken, besideCopies: true);
-            if (ActiveRuns.Count == 0) RemoveEnded();
+            if (Programs.Count == 0) RemoveEnded();
             run.Place = 1;
             run.Place = PlaceOf(run.Program = name, run);
         }
         run.Begin(running, configuration);
         run.WasStopped = false;
-        Select(run);
+        if (isShown) Select(run);
+        else TellRuns();
         return running;
     }
 
@@ -140,6 +149,7 @@ public sealed partial class ProjectSession
             if (!isReserved) EndOperation(ended);
             return;
         }
+        bool ran = run.HasStarted;
         run.WasStopped = run.IsShuttingDown || ended.IsCancellationRequested;
         if (!run.IsBeside && !isReserved) worked = null;
         run.End();
@@ -148,6 +158,7 @@ public sealed partial class ProjectSession
         run.Stop = null;
         stop?.Finish();
         TellRuns();
+        if (stepped.Values.FirstOrDefault(steps => steps.Root == run) is { } around) AfterProgram(around, ran, run.Stops);
     }
 
     /// <summary>A file for the build tool to make as the program it runs starts; null where there can be none, and then when it does is not known.</summary>
@@ -183,7 +194,7 @@ public sealed partial class ProjectSession
     /// <param name="run">The program started again; null for another copy.</param>
     internal string? WhyNotCompiledFor(JvmLaunchConfiguration configuration, ProgramRun? run)
     {
-        if (!ActiveRuns.Any(other => other != run) || Linked.Selected(WorkSelection.Of(configuration)).Build is not { } of) return null;
+        if (!Programs.Any(other => other != run) || Linked.Selected(WorkSelection.Of(configuration)).Build is not { } of) return null;
         bool usesTask = run is { IsBeside: false, IsDebug: false } && configuration.BuildTask.Length > 0;
         return JvmTarget.ForLaunch(of.Snapshot, usesTask ? configuration : configuration with { BuildTask = string.Empty }).Target is not { } target
             || !usesTask && Sibling(run, of, target) is not null ? null : WhyNotCompile(run, target);
@@ -194,12 +205,13 @@ public sealed partial class ProjectSession
     {
         ArgumentNullException.ThrowIfNull(configuration);
         IReadOnlyList<ProgramRun> active = ActiveRuns;
+        ProgramRun[] programs = [.. active.Where(run => !run.IsShell)];
         return !IsTrusted ? Refusals.Untrusted
             : testRunActive ? "Tests are running: wait for them to end"
             : IsCommandRunning ? "A build is running: wait for it to end"
-            : active.Count == 0 ? $"Nothing is running: use {(debug ? "Debug" : "Run")}"
+            : programs.Length == 0 ? $"Nothing is running: use {(debug ? "Debug" : "Run")}"
             : active.Count >= MostRuns ? $"{MostRuns} programs are running, the most there can be"
-            : active.FirstOrDefault(run => !run.HasStarted) is { } starting ? $"'{starting.Name}' is still starting: wait until it runs"
+            : programs.FirstOrDefault(run => !run.HasStarted) is { } starting ? $"'{starting.Name}' is still starting: wait until it runs"
             : WhyNotBeside(configuration, debug) ?? WhyNotCompiledFor(configuration, null);
     }
 
@@ -244,7 +256,7 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>Whether a program is being started, and may still be compiled.</summary>
-    internal bool IsStarting => ActiveRuns.Any(run => !run.HasStarted);
+    internal bool IsStarting => Programs.Any(run => !run.HasStarted);
 
     private ProgramRun AddCopy(JvmLaunchConfiguration configuration, bool debug)
     {
@@ -274,7 +286,7 @@ public sealed partial class ProjectSession
     /// <summary>The copies that have ended give up their tabs, as another program starts.</summary>
     private void RemoveEnded()
     {
-        foreach (ProgramRun ended in copies.Where(run => !run.IsActive && run.RestartWaits is null)) Remove(ended);
+        foreach (ProgramRun ended in copies.Where(run => run is { IsActive: false, RestartWaits: null, StepOf: null or { IsOver: true } })) Remove(ended);
     }
 
     private void Remove(ProgramRun run)
@@ -300,14 +312,20 @@ public sealed partial class ProjectSession
     {
         if (!run.IsBeside) return;
         run.RestartWaits = null;
+        LeaveStepsOut(run);
         await CancelRunAsync(run);
         if (copies.Contains(run)) Remove(run);
     }
 
     /// <summary>Stop of one program, as a person presses it: it is asked to end, and ended at the next press or once its time is up. One that is
     /// still being started is ended at once.</summary>
-    internal Task StopRunAsync(ProgramRun run, string saying = ProgramStop.Stopping) =>
-        run.Stop is { } stop ? stop.PressAsync(saying) : run.IsBeside ? CancelRunAsync(run) : CancelCommandAsync("Stop was pressed");
+    internal Task StopRunAsync(ProgramRun run, string saying = ProgramStop.Stopping)
+    {
+        // Of one still kept by a step before it, the step is what runs: once that has ended, it does not start.
+        if (run is { HasStarted: false } && StepNow(run) is { } step) run = step;
+        run.Stops++;
+        return run.Stop is { } stop ? stop.PressAsync(saying) : run.IsBeside ? CancelRunAsync(run) : CancelCommandAsync("Stop was pressed");
+    }
 
     /// <summary>Stop All: every program is asked to end, and what else runs is ended. Where all of them were asked before, they are ended at once.</summary>
     internal async Task StopAllAsync()

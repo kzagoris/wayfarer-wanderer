@@ -57,6 +57,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             : null);
         GradleRuns = new GradleRunConfigurations(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"), Root, () => linked?.HasLinks == true, () => linked?.KeepsLinks == true);
+        KeptRuns = new KeptRuns(cacheFile is null ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, RunsState.FileName));
         RecentCommands = new RecentCommands(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "run-commands.json"));
         GitKept = new KeptFile<GitKept>(cacheFile is null
@@ -282,7 +283,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
     internal JvmLaunchConfiguration? SavedLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration wanted) => JvmTarget.Saved(launches.Kept(), snapshot, wanted, Linked);
 
     /// <summary>Whether a program, a build or tests run: nothing but another copy of a program starts then.</summary>
-    public bool IsRunning => operation is not null || copies.Any(copy => copy.IsActive);
+    /// <remarks>Not a shell command that runs, beside which anything may start.</remarks>
+    public bool IsRunning => operation is not null || copies.Any(copy => copy is { IsActive: true, IsShell: false });
 
     public bool IsTrusted => WorkspaceTrust.Trusts(Root);
 
@@ -383,9 +385,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <param name="heading">What the window says first; null for one made here.</param>
     /// <param name="cancellationToken">Ends it.</param>
     /// <param name="runs">Whether it is a task a person named, which may run a program or tests: like those it goes on without its link.</param>
-    private async Task<ProcessResult> BuildAsync(WorkSelection selection, Func<SelectedBuild, JvmBuildRequest> asked, string? heading, CancellationToken cancellationToken, bool runs = false)
+    /// <param name="held">The workspace's operation where its caller has it, and ends it; null to take it here.</param>
+    private async Task<ProcessResult> BuildAsync(WorkSelection selection, Func<SelectedBuild, JvmBuildRequest> asked, string? heading, CancellationToken cancellationToken, bool runs = false,
+        CancellationTokenSource? held = null)
     {
-        CancellationTokenSource running = BeginOperation(cancellationToken);
+        CancellationTokenSource running = held ?? BeginOperation(cancellationToken);
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -444,7 +448,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         finally
         {
-            EndOperation(running);
+            if (held is null) EndOperation(running);
+            else OnUi(() => BuildRan?.Invoke());
         }
     }
 
@@ -496,6 +501,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
         bool buildFinished = false, asBuilt = false;
         try
         {
+            if (!run.IsBeside)
+            {
+                if (console is not null && !KeptRuns.Steps(TargetOf(configuration).Key).IsEmpty) console.Reset();
+                await RunBeforeAsync(TargetOf(configuration), run, running, running.Token);
+            }
             WorkSelection selection = WorkSelection.Of(configuration);
             SelectedBuild of = profile is null ? await BuildForWorkAsync(selection, running) : await BuildToProfileAsync(selection, running);
             WorkspaceSnapshot snapshot = of.Snapshot;
@@ -632,6 +642,22 @@ public sealed partial class ProjectSession : IAsyncDisposable
             int exitCode = await program.Exited.WaitAsync(running.Token);
             run.ExitCode = exitCode;
             return new ProcessResult(exitCode, [], time.Elapsed);
+        }
+        catch (StepFailedException kept) when (profile is not null)
+        {
+            run.Error = kept.Message;
+            throw new ProfilerFailure(kept.Message.TrimEnd('.') + ".");
+        }
+        catch (StepFailedException kept)
+        {
+            run.Error = kept.Message;
+            OnUi(() =>
+            {
+                if (console is not null) console.Say(kept.Message);
+                else BuildWindow.AppendError(kept.Message);
+                StepSaid?.Invoke(kept.Message, true);
+            });
+            return new ProcessResult(1, [], elapsed.Elapsed);
         }
         catch (OperationCanceledException) when (EndedBefore(running) is UntrustedFolderException lost)
         {
@@ -777,7 +803,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     private async Task CancelAsync(string why)
     {
-        Task copiesGone = Task.WhenAll(copies.Where(copy => copy.IsActive).Select(CancelRunAsync));
+        Task stepsGone = LeaveAllStepsOutAsync();
+        Task copiesGone = Task.WhenAll([stepsGone, .. copies.Where(copy => copy.IsActive).Select(CancelRunAsync)]);
         await CancelCommandAsync(why, withImports: true);
         if (!await EndsAsync(copiesGone, BuildStopLimit))
         {
@@ -792,6 +819,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         Interlocked.Increment(ref stops);
         if (withImports || !copies.Any(copy => copy is { IsActive: true, HasStarted: false })) await linked.CancelAsync(why);
         CancellationTokenSource? current = operation;
+        // One that its steps before keep has nothing to be stopped but those: gone with them, it may be started again at once.
+        Task kept = MainRun is { IsActive: true, HasStarted: false } && stepped.Values.Any(steps => steps.Root == MainRun) ? MainRun.Work : Task.CompletedTask;
         if (current is not null)
         {
             // One cancellation ends the whole operation: a build, a test run, or a test debug's build and
@@ -803,6 +832,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             pending.Cancel();
         }
         await MainDebug.Work;
+        await EndsAsync(kept, BuildStopLimit);
         // A profiled program's recording is written before the program is ended. Wait slightly past ProfileStopLimit so
         // an abandoned preparation releases its operation and reservation slots before Stop returns.
         if (profileWork is { } profiled && !await EndsAsync(profiled, ProfileStopLimit + TimeSpan.FromMilliseconds(200)))
@@ -896,7 +926,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         {
             throw new ObjectDisposedException(nameof(ProjectSession));
         }
-        if (copies.Any(copy => copy.IsActive && !(besideCopies && copy.HasStarted)))
+        if (copies.Any(copy => copy is { IsActive: true, IsShell: false } && !(besideCopies && copy.HasStarted)))
         {
             throw new InvalidOperationException("Another workspace command is running.");
         }

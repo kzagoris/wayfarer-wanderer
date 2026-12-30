@@ -107,9 +107,9 @@ public sealed partial class WayfarerTools
     });
 
     [McpServerTool(Name = McpTools.Run, Title = "Run a configuration", Destructive = true), Description(
-        "Runs a configuration as Run does (a saved Gradle configuration by name, a main class as 'module: class' or class name, " +
+        "Runs a configuration as Run does (a saved Gradle or shell command configuration by name, a main class as 'module: class' or class name, " +
         "or the toolbar's chosen one by default), saving modified files and building first, and waits up to waitSeconds for it " +
-        "to end. Returns whether it is still running, its exit code once it has one, status, and the last lines of output. " +
+        "to end, with what the configuration runs before itself. Returns whether it is still running, its exit code once it has one, status, and the last lines of output. " +
         "anotherCopy runs one more of a main class beside what runs, named in the answer; output and stop take that name.")]
     public Task<RunResult> Run(
         string? configuration = null,
@@ -118,7 +118,17 @@ public sealed partial class WayfarerTools
         bool anotherCopy = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, configuration), cancel);
+        // A shell command needs no project that reads, nor a language server.
+        ProjectSession? session = window.Session;
+        if (session is null || window.AgentShellRun(configuration) is null)
+        {
+            session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, configuration), cancel);
+        }
+        if (window.AgentShellRun(configuration) is { } shell)
+        {
+            if (anotherCopy) throw new InvalidOperationException("A shell command runs once at a time: name a main class");
+            return await RunShellAsync(session, shell, arguments, TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 0, 600)), cancel);
+        }
         if (session.IsRunning && !anotherCopy)
         {
             throw new InvalidOperationException("A build or run is already under way: stop ends it");
@@ -179,6 +189,10 @@ public sealed partial class WayfarerTools
 
             // Let ProgramConsole finish pumping the final PTY output lines if the program ran there.
             await Task.Delay(50, cancel);
+            if (run.KeptBy is { } kept)
+            {
+                throw new InvalidOperationException(kept);
+            }
             string consoleText = window.ConsoleOf(run).Text;
             string output = consoleText.Length > 0
                 ? TailText(consoleText, 200)
@@ -194,6 +208,31 @@ public sealed partial class WayfarerTools
             AgentCall.Say(null);
         }
     });
+
+    /// <summary>A shell command run beside whatever else does, answered with its own exit code and output.</summary>
+    private async Task<RunResult> RunShellAsync(ProjectSession session, ShellRunConfiguration shell, string? arguments, TimeSpan limit, CancellationToken cancel)
+    {
+        await window.WaitForAgentLaunchPreparedAsync(cancel);
+        EnsureCurrent(session, cancel);
+        EnsureAllSaved();
+        AgentCall.Say($"Running {shell.Name}: waiting up to {Durations.Said(limit)} for it to end");
+        try
+        {
+            (ProgramRun run, Task<ProcessResult> running) = window.StartShellForAgent(session, shell, arguments);
+            Shell.IdeErrors.Observe(running);
+            string name = run.Name;
+            ProgramConsole console = window.ConsoleOf(run);
+            if (!await WaitForTaskAsync(running, limit, cancel)) return new RunResult(true, null, $"Running {name}", TailText(console.Text, 200));
+            ProcessResult result = await running;
+            await Task.Delay(50, cancel);
+            return run.Error is { } why ? throw new InvalidOperationException(why)
+                : new RunResult(false, result.ExitCode, $"{name} exited with code {result.ExitCode}", TailText(console.Text, 200));
+        }
+        finally
+        {
+            AgentCall.Say(null);
+        }
+    }
 
     [McpServerTool(Name = McpTools.Stop, Title = "Stop", Destructive = true), Description(
         "Stops whatever build, run, test, debug session or import is currently running in the workspace. A program run or " +

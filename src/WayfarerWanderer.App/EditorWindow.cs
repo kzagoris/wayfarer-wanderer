@@ -108,6 +108,7 @@ public sealed partial class EditorWindow : Window
         AddNavigation();
         AddClipboardHistory();
         AddRunAnything();
+        AddShellRunActions();
         AddReportProblem();
         AddWhatsNew();
         AddSwitcher();
@@ -733,15 +734,16 @@ public sealed partial class EditorWindow : Window
         });
         AddTestActions();
         Actions.Add(new EditorAction(EditorActions.Run, "Run",
-            () => Session is { IsRunning: false } session && (!session.IsImporting || SelectedGradleRun() is null) && WhyNotRunOfBuild() is null, RunCurrent)
+            () => SelectedShellRun() is { } shell ? Session!.WhyNotShell(shell) is null
+                : Session is { IsRunning: false } session && (!session.IsImporting || SelectedGradleRun() is null) && (WhyNotRunOfBuild() ?? WhyNotSteps()) is null, RunCurrent)
         {
-            WhyNot = WhyNotRunOfBuild,
+            WhyNot = () => SelectedShellRun() is { } shell ? Session!.WhyNotShell(shell) : WhyNotRunOfBuild() ?? WhyNotSteps(),
         });
-        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false } && SelectedGradleRun() is null && WhyNotRunOfBuild() is null, DebugCurrent)
+        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false } && SelectedShellRun() is null && SelectedGradleRun() is null && (WhyNotRunOfBuild() ?? WhyNotSteps()) is null, DebugCurrent)
         {
-            WhyNot = () => SelectedGradleRun() is null ? WhyNotRunOfBuild() : "Gradle task configurations support Run",
+            WhyNot = () => WhyNotOfShell("Run alone starts") ?? (SelectedGradleRun() is null ? WhyNotRunOfBuild() ?? WhyNotSteps() : "Gradle task configurations support Run"),
         });
-        bool CanStop() => TrashWork is not null || Session is { IsRunning: true } or { IsImporting: true } && Session.WhyNotStop() is null;
+        bool CanStop() => TrashWork is not null || Session is { HasRunning: true } or { IsImporting: true } && Session.WhyNotStop() is null;
         Actions.Add(new EditorAction(EditorActions.Stop, "Stop", CanStop, () =>
         {
             if (TrashWork is { } copy)
@@ -778,6 +780,11 @@ public sealed partial class EditorWindow : Window
 
     private void RunCurrent()
     {
+        if (SelectedShellRun() is { } shell)
+        {
+            RunShell(shell);
+            return;
+        }
         if (Session is { IsTrusted: false })
         {
             UnawaitedWork.Observe(EnsureTrustedAndRunAsync("run", "Run", RunCurrent));

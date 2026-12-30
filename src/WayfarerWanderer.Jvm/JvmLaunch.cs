@@ -81,6 +81,10 @@ public sealed record JvmLaunchConfiguration
     /// the build tool's process says nothing of it. Null, as in every configuration kept, for none.</summary>
     [JsonIgnore]
     public string? StartedFile { get; init; }
+
+    /// <summary>What a later Wayfarer keeps with it, written back as it was read.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; init; }
 }
 
 public interface IJvmLaunchAdapter

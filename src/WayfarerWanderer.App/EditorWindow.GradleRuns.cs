@@ -26,7 +26,7 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Why it is not known which Gradle run was chosen, so that Run and Debug start nothing in its place.</summary>
-    private string? WhyNotChosenRun() => Session?.GradleRuns.WhyNotSelected;
+    private string? WhyNotChosenRun() => SelectedShellRun() is not null ? null : Session?.GradleRuns.WhyNotSelected;
 
     /// <summary>The builds that have Gradle tasks to run.</summary>
     private static IReadOnlyList<SelectedBuild> GradleBuilds(ProjectSession session) => [.. session.Linked.Builds.Where(build => build.Snapshot.BuildSystem == JvmBuildSystem.Gradle)];
@@ -47,7 +47,14 @@ public sealed partial class EditorWindow
     private IReadOnlyList<object?> RunConfigurationMenu()
     {
         List<object?> items = [EditorActions.Run, EditorActions.Debug, AppActions.RunAnotherCopy, AppActions.DebugAnotherCopy, null, EditorActions.ChooseRunJdk, EditorActions.EditVmOptions];
-        if (Session is not { } session || !HasGradleRuns(session))
+        if (Session is not { } session)
+        {
+            return items;
+        }
+        bool hasGradle = HasGradleRuns(session);
+        items.Add(AppActions.NewShellRun);
+        items.Add(AppActions.EditRunSteps);
+        if (!hasGradle && session.KeptRuns.Shells.Count == 0)
         {
             return items;
         }
@@ -57,12 +64,26 @@ public sealed partial class EditorWindow
         items.Add(null);
         items.Add(new ListedItem(runs.Selected is null && WhyNotChosenRun() is null ? "✓ Current File" : "Current File",
             () => ChangeGradleRuns(() => session.GradleRuns.Select(null))));
-        foreach (GradleRunConfiguration configuration in runs.Configurations.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+        ListShellRuns(session, items, runs.Selected);
+        foreach (GradleRunConfiguration configuration in (hasGradle ? runs.Configurations : []).OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             string name = RunCalled(session, configuration), label = configuration.Id == runs.Selected ? $"✓ {name}" : name;
             items.Add(new ListedItem(label, () => ChangeGradleRuns(() => session.GradleRuns.Select(configuration.Id))));
         }
         items.Add(null);
+        if (SelectedShellRun() is { } shell)
+        {
+            items.Add(new ListedItem("Edit Selected Configuration…", () => Later(() => EditShellRunAsync(shell))));
+            items.Add(new ListedItem("Remove Selected Configuration", () => ChangeGradleRuns(() =>
+            {
+                session.GradleRuns.Select(null);
+                session.KeptRuns.Remove(shell.Id);
+            })));
+        }
+        if (!hasGradle)
+        {
+            return items;
+        }
         string? editWhyNot = session.IsRunning ? "A build or run is under way" : GradleBuilds(session).Count == 0 ? "No Gradle build is open here" : null;
         bool canEdit = editWhyNot is null;
         // Defer past MenuItem.Click so the MenuFlyout closes before the dialog opens.
@@ -74,7 +95,11 @@ public sealed partial class EditorWindow
             items.Add(new ListedItem("Edit Selected Configuration…",
                 () => Dispatcher.UIThread.Post(() => UnawaitedWork.Observe(EditGradleRunAsync(selected))),
                 IsEnabled: canEdit, WhyNot: editWhyNot));
-            items.Add(new ListedItem("Remove Selected Configuration", () => ChangeGradleRuns(() => session.GradleRuns.Remove(selected.Id))));
+            items.Add(new ListedItem("Remove Selected Configuration", () => ChangeGradleRuns(() =>
+            {
+                session.GradleRuns.Remove(selected.Id);
+                session.KeptRuns.Remove(selected.Id);
+            })));
         }
         return items;
     }
@@ -102,7 +127,7 @@ public sealed partial class EditorWindow
         dialog.Closed += (_, _) => closed.Cancel();
         if (await dialog.ShowDialog<GradleRunConfiguration?>(this) is { } saved && Session == session)
         {
-            ChangeGradleRuns(() => session.GradleRuns.Save(saved));
+            ChangeGradleRuns(() => session.GradleRuns.Save(saved with { Unknown = configuration?.Unknown }));
         }
     }
 
@@ -125,7 +150,7 @@ public sealed partial class EditorWindow
     private async Task RunGradleConfigurationAsync(ProjectSession session, GradleRunConfiguration configuration)
     {
         RemembersTask(session, configuration);
-        Task running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…", owner: configuration.Owner, ownerProblem: configuration.OwnerProblem);
+        Task running = session.RunGradleAsync(configuration);
         UpdateToolbar();
         try
         {

@@ -35,12 +35,14 @@ public sealed partial class EditorWindow
             Words = ["Debug configuration", "Choose Debug Configuration"],
         });
         Actions.Registry.Add(new IdeAction(AppActions.EditConfigurations, "Edit Configurations…", "Run",
-            _ => IdeErrors.Observe(EditGradleRunAsync(SelectedGradleRun())))
+            _ => IdeErrors.Observe(SelectedShellRun() is { } shell ? EditShellRunAsync(shell) : EditsGradle() ? EditGradleRunAsync(SelectedGradleRun()) : EditShellRunAsync(null)))
         {
-            WhyNot = _ => Session is not { Snapshot.BuildSystem: JvmBuildSystem.Gradle } ? "Gradle configurations are edited for a Gradle project"
-                : Session.IsRunning ? "A build or run is under way" : null,
+            WhyNot = _ => WhyNotEditRuns() ?? (EditsGradle() && Session!.IsRunning ? "A build or run is under way" : null),
         });
     }
+
+    /// <summary>Whether Edit Configurations is of a Gradle task: the one chosen, or a new one in a Gradle project.</summary>
+    private bool EditsGradle() => SelectedShellRun() is null && Session is { Snapshot.BuildSystem: JvmBuildSystem.Gradle };
 
     /// <summary>Choose and Run, or Debug: a configuration chosen runs or is debugged (Shift+Enter the other
     /// way), and Edit Configurations is offered last.</summary>
@@ -82,6 +84,10 @@ public sealed partial class EditorWindow
         (SelectedBuild Of, JvmLaunchConfiguration Launch)? current = CurrentRun();
         yield return new RunOffer("Current File", current is { } run ? SelectionOwners.LaunchLabel(session.Linked, run.Of.Snapshot, run.Launch) : "Run configuration",
             Configuration: CurrentFileOffer, Refused: current is null ? WhyNotCurrentFile()?.TrimEnd('.') ?? WhyNoBuilds(session) ?? "No main class to run: open a file with a main method" : null);
+        foreach (ShellRunConfiguration shell in session.KeptRuns.Shells)
+        {
+            yield return new RunOffer(shell.Name, $"Shell: {shell.Summary}", Configuration: shell.Id.ToString(), Refused: session.WhyNotShell(shell));
+        }
         if (!HasGradleRuns(session))
         {
             yield break;
@@ -103,7 +109,7 @@ public sealed partial class EditorWindow
         }
         if (chosen?.Configuration is { } id && Session is { } session)
         {
-            if (HasGradleRuns(session))
+            if (HasGradleRuns(session) || session.KeptRuns.Shells.Count > 0)
             {
                 Guid? selected = id == CurrentFileOffer ? null : Guid.Parse(id);
                 // A choice that could not be kept runs nothing: Run would launch the one chosen before.

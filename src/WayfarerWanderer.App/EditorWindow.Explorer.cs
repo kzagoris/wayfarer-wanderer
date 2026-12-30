@@ -1554,6 +1554,7 @@ public sealed partial class EditorWindow
     /// <summary>The open files a move took elsewhere known by their new paths, the one shown too.</summary>
     private void FollowMoved(string from, string to)
     {
+        Session?.KeptRuns.Moved(from, to, Session.Root);
         foreach (string open in documents.Keys.Where(p => PathNames.Within(p, from)).ToList())
         {
             string now = PathNames.Moved(open, from, to);

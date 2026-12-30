@@ -47,6 +47,7 @@ public sealed partial class ProjectSession
         try
         {
             ProgramConsole? console = RunWindow?.Pages.Main.Console;
+            await RunBeforeAsync(TargetOf(configuration), run, running, running.Token);
             SelectedBuild of = await BuildForWorkAsync(WorkSelection.Of(configuration), running);
             JvmTarget target = await JvmTarget.ResolveAsync(of.Snapshot, configuration with { BuildTask = string.Empty }, running.Token);
             // It compiles as it starts, and at each change from then.
@@ -77,6 +78,12 @@ public sealed partial class ProjectSession
             int exitCode = await program.Exited.WaitAsync(running.Token);
             run.ExitCode = exitCode;
             return new ProcessResult(exitCode, [], time.Elapsed);
+        }
+        catch (StepFailedException kept)
+        {
+            run.Error = kept.Message;
+            StepSaid?.Invoke(kept.Message, false);
+            throw new InvalidDataException(kept.Message);
         }
         catch (OperationCanceledException) when (EndedBefore(running) is { } why)
         {

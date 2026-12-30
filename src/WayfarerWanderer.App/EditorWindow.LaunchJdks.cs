@@ -32,9 +32,9 @@ public sealed partial class EditorWindow
             return await new RunJdkDialog(configuration).ShowDialog<string?>(this);
         };
         AskVmOptions = configuration => new VmOptionsDialog(configuration).ShowDialog<string?>(this);
-        Actions.Add(new EditorAction(EditorActions.EditVmOptions, "Edit VM Options…", () => Session is { IsTrusted: true } && SelectedGradleRun() is null && CurrentLaunch() is not null,
+        Actions.Add(new EditorAction(EditorActions.EditVmOptions, "Edit VM Options…", () => Session is { IsTrusted: true } && SelectedShellRun() is null && SelectedGradleRun() is null && CurrentLaunch() is not null,
             () => UnawaitedWork.Observe(EditVmOptionsAsync())));
-        Actions.Add(new EditorAction(EditorActions.ChooseRunJdk, "Choose JDK for Run…", () => Session is { IsTrusted: true } && SelectedGradleRun() is null && CurrentLaunch() is not null,
+        Actions.Add(new EditorAction(EditorActions.ChooseRunJdk, "Choose JDK for Run…", () => Session is { IsTrusted: true } && SelectedShellRun() is null && SelectedGradleRun() is null && CurrentLaunch() is not null,
             () => UnawaitedWork.Observe(ChooseRunJdkAsync())));
     }
 

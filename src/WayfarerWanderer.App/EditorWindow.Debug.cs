@@ -703,7 +703,7 @@ public sealed partial class EditorWindow
     }
 
     /// <param name="set">The set the run is of; null for the one the import lists the class in.</param>
-    private static JvmLaunchConfiguration LaunchFor(JvmModule module, JvmMainClass main, JvmSourceSetKey? set = null) => new()
+    internal static JvmLaunchConfiguration LaunchFor(JvmModule module, JvmMainClass main, JvmSourceSetKey? set = null) => new()
     {
         Name = "Current",
         Module = module.Id,

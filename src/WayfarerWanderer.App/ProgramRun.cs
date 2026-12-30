@@ -35,6 +35,24 @@ internal class ProgramRun(ProjectSession session, bool isBeside)
     /// <summary>What it was started with last; null before any start, and for a JVM attached to.</summary>
     public JvmLaunchConfiguration? Configuration { get; set; }
 
+    /// <summary>The shell command it runs, or ran last; null for a program of the JVM's.</summary>
+    public ShellRunConfiguration? Shell { get; set; }
+
+    /// <summary>Whether it is a shell command, which holds no classes and no build: whatever else runs goes on beside it.</summary>
+    public bool IsShell => Shell is not null;
+
+    /// <summary>The start it is a step of, before or after another configuration's program; null for one started itself.</summary>
+    public StepsRun? StepOf { get; init; }
+
+    /// <summary>Where a step stands that has not begun: "waiting", or that it was left out; null once it has.</summary>
+    public string? Waits { get; set; }
+
+    /// <summary>How often a person or an agent has pressed Stop since it started.</summary>
+    public int Stops { get; set; }
+
+    /// <summary>Why it was not started, where one of its steps before kept it; null else.</summary>
+    public string? KeptBy { get; set; }
+
     /// <summary>Its page of the Run window; null for one that is debugged, and in a session with no Run window.</summary>
     public RunPage? Page { get; init; }
 
@@ -99,6 +117,7 @@ internal class ProgramRun(ProjectSession session, bool isBeside)
     {
         (Operation, Configuration) = (operation, configuration);
         (ExitCode, Error, StartedFile, isLaunched, IsBuilt) = (null, null, null, false, false);
+        (Stops, Waits, KeptBy) = (0, null, null);
     }
 
     /// <summary>All of it is gone.</summary>
@@ -120,12 +139,14 @@ internal class ProgramRun(ProjectSession session, bool isBeside)
     /// <summary>How it does, for its tab's mark.</summary>
     public virtual RunState State =>
         IsActive ? !HasStarted || IsShuttingDown ? RunState.Between : RunState.Running
+        : Waits is not null ? RunState.None
         : Error is not null || ExitCode is not (null or 0) && !WasStopped ? RunState.Failed
         : Program.Length == 0 ? RunState.None : RunState.Stopped;
 
     /// <summary>How it does, in words.</summary>
     public virtual string Said =>
         IsActive ? !HasStarted ? "starting" : IsShuttingDown ? "shutting down" : "running"
+        : Waits is { } waits ? waits
         : Error is { } why ? why
         : ExitCode is int code ? $"ended with exit code {code}"
         : Program.Length == 0 ? string.Empty : "ended";

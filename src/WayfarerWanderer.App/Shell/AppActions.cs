@@ -514,6 +514,10 @@ public static class AppActions
     public const string Rerun = "app.rerun";
     public const string EditConfigurations = "app.editConfigurations";
 
+    public const string NewShellRun = "app.run.newShellCommand";
+
+    public const string EditRunSteps = "app.run.beforeAndAfter";
+
     // Where the chosen configuration's app runs (a device, an emulator or a simulator), the widget beside the configuration's.
     public const string ChooseRunTarget = "app.chooseRunTarget";
 

@@ -232,6 +232,8 @@ public static class MainMenuPlaces
         [AppActions.ChooseRunConfiguration] = [new("Run", 0, 15)],
         [AppActions.ChooseDebugConfiguration] = [new("Run", 0, 16)],
         [AppActions.EditConfigurations] = [new("Run", 0, 17)],
+        [AppActions.NewShellRun] = [new("Run", 0, 18)],
+        [AppActions.EditRunSteps] = [new("Run", 0, 19)],
         [EditorActions.Continue] = [new("Run", 1, 0)],
         [EditorActions.Pause] = [new("Run", 1, 1)],
         [EditorActions.StepOver] = [new("Run", 1, 2)],
