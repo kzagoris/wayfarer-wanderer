@@ -265,6 +265,11 @@ public sealed class UntrustedGitProgramsTests
         Assert.Empty((await linked.StatusAsync()).Changes);
         Assert.Equal("other", await linked.BranchAsync());
         Assert.Equal(2, (await linked.WorktreesListedAsync()).Listed.Count);
+        // One gone already is not forgotten by the way round (prune) either.
+        await TestGit.RunAsync(tree, "worktree", "add", "-q", "-b", "gone", tree + "-gone");
+        TestFolders.Delete(tree + "-gone");
+        Assert.Equal(trusts, (await (await OpenAsync(tree)).ForgetWorktreeAsync(tree + "-gone")).Succeeded);
+        Assert.Equal(!trusts, Directory.Exists(Path.Combine(tree, ".git", "worktrees", Path.GetFileName(tree) + "-gone")));
         GitResult removed = await (await OpenAsync(tree)).ForgetWorktreeAsync(other);
         Assert.True(removed.Succeeded == trusts, removed.Message);
         Assert.Equal(!trusts, Directory.Exists(other));
@@ -324,24 +329,96 @@ public sealed class UntrustedGitProgramsTests
                 Assert.Equal(Refusals.Untrusted, window.Actions.Registry.Run(action));
             }
             Assert.Equal(Refusals.Untrusted, window.Vcs.WhyNotInteractiveRebase);
-            BranchInfo other = (await window.Vcs.LocalBranchesAsync()).Single(b => b.Name == "other");
-            foreach (Task<VcsOutcome> asked in new[] { window.Vcs.ContinueRebaseAsync(), window.Vcs.SkipRebaseAsync(), window.Vcs.AbortAsync(),
-                window.Vcs.RemoveWorktreeAsync(new WorktreeInfo(tree + "-other", "0285f32", null, false)) })
-            {
-                Assert.Equal((false, Refusals.Untrusted), ((await asked).Succeeded, (await asked).Message));
-            }
-            Assert.False((await window.Vcs.RebaseOntoAsync(other)).Succeeded);
-            Assert.False((await window.Vcs.CheckoutAndRebaseAsync(other)).Succeeded);
+            await RefusedAsync(window.Vcs.ContinueRebaseAsync, window.Vcs.SkipRebaseAsync, window.Vcs.AbortAsync,
+                () => window.Vcs.RemoveWorktreeAsync(new WorktreeInfo(tree + "-other", "0285f32", null, false)));
 
             WorkspaceTrust.Trust(tree);
             await Wait.UntilAsync(() => window.Vcs.WhyNotContinueRebase is null && window.Vcs.WhyNotSkip is null && window.Vcs.WhyNotAbort is null);
-            await window.Vcs.RefreshAsync();
+            // The window reads the repository again by itself, as trusted.
             await Wait.UntilAsync(() => File.Exists(mark));
+
+            // Taken back, each is refused at once, before anything is read again.
+            WorkspaceTrust.TakeBack(tree);
+            Assert.Equal((Refusals.Untrusted, Refusals.Untrusted, Refusals.Untrusted), (window.Vcs.WhyNotAbort, window.Vcs.WhyNotSkip, window.Vcs.WhyNotContinueRebase));
         }
         finally
         {
             window.Close();
             WorkspaceTrust.TakeBack(tree);
+        }
+    }
+
+    /// <summary>On a branch, with nothing under way, no rebase begins in a folder not trusted, by whichever way it is asked for.</summary>
+    [AvaloniaFact]
+    public async Task NoRebaseBeginsInAFolderNotTrusted()
+    {
+        string tree = await NewAsync();
+        await BranchAsync(tree, "other", "b.txt");
+        await CommitAsync(tree, "c.txt");
+        string before = await TestGit.RunAsync(tree, "rev-parse", "HEAD", "other");
+        VcsController vcs = new();
+        try
+        {
+            await vcs.OpenAsync(tree);
+            await vcs.RefreshAsync();
+            Assert.Equal("main", vcs.Branch);
+            BranchInfo other = (await vcs.LocalBranchesAsync()).Single(b => b.Name == "other");
+            await RefusedAsync(() => vcs.RebaseOntoAsync(other), () => vcs.CheckoutAndRebaseAsync(other));
+        }
+        finally
+        {
+            vcs.Dispose();
+        }
+        Assert.Equal(before, await TestGit.RunAsync(tree, "rev-parse", "HEAD", "other"));
+    }
+
+    /// <summary>What an abort goes back to is read as any commit gone to: a submodule there whose settings can't be answered for
+    /// keeps it from running, as does a file that names no commit.</summary>
+    [Fact]
+    public async Task AnAbortReadsTheSubmodulesOfTheCommitItGoesBackTo()
+    {
+        string tree = await NewAsync();
+        await PlantedAsync(tree, "cat");
+        await TestGit.RunAsync(Path.Combine(tree, "sub"), "config", "include.path", "nothing-there");
+        string planted = (await TestGit.RunAsync(tree, "rev-parse", "planted")).Trim();
+        string state = Directory.CreateDirectory(Path.Combine(tree, ".git", "rebase-merge")).FullName;
+        foreach ((string head, bool fits) in new[] { (planted, false), ("--exec=x", false), ((await TestGit.RunAsync(tree, "rev-parse", "main")).Trim(), true) })
+        {
+            File.WriteAllText(Path.Combine(state, "orig-head"), head + "\n");
+            string[] abort = ["rebase", "--abort"];
+            Words? why = await UntrustedGit.FitAsync(ChildProcesses.Command("git", abort, tree), "git", tree, abort, TestContext.Current.CancellationToken);
+            Assert.Equal(fits ? null : WorkspaceTrust.Untrusted, why);
+        }
+    }
+
+    /// <summary>A repository open already whose own file comes to name another machine: no git starts to ask of its filters.</summary>
+    [Fact]
+    public async Task ARepositoryOpenAlreadyIsLookedAtAgainBeforeItsFiltersAreAskedFor()
+    {
+        string tree = await NewAsync();
+        await OpenAsync(tree);
+        await TestGit.RunAsync(tree, "config", "core.excludesFile", "//127.0.0.1/none/x");
+        int gits = 0;
+        void OnStarted(object? sender, ChildStart start) => gits += PathNames.Same(start.Folder, tree) ? 1 : 0;
+        ChildProcesses.Started += OnStarted;
+        try
+        {
+            Assert.Null(await UntrustedGit.DriversAsync("git", tree));
+        }
+        finally
+        {
+            ChildProcesses.Started -= OnStarted;
+        }
+        Assert.Equal(0, gits);
+    }
+
+    /// <summary>Each says that the folder is not trusted, one asked after another.</summary>
+    private static async Task RefusedAsync(params Func<Task<VcsOutcome>>[] asked)
+    {
+        foreach (Func<Task<VcsOutcome>> ask in asked)
+        {
+            VcsOutcome outcome = await ask();
+            Assert.Equal((false, Refusals.Untrusted), (outcome.Succeeded, outcome.Message));
         }
     }
 

@@ -53,6 +53,14 @@ internal static class UntrustedGit
         {
             return Unanswered(folder, $"git {writing![0]} goes where no commit named tells");
         }
+        if (writing?.Contains("--abort") is true)
+        {
+            if (await BackgroundWork.Run(() => Rewound(folder), cancel) is not { } rewound)
+            {
+                return Unanswered(folder, $"git {writing[0]} --abort goes back to what names no commit");
+            }
+            reached = [.. reached, .. rewound];
+        }
         List<(string Key, string Value)> given = [.. Always];
         HashSet<string> read = new(PathNames.Comparer);
         Queue<string> repositories = new([folder]);
@@ -192,12 +200,37 @@ internal static class UntrustedGit
                 "drop" or "store" => [],
                 _ => null,
             },
-            "restore" => [head],
+            "restore" when command.Contains("--source=HEAD") => [head],
             // Of the index, whose submodules are read.
             "checkout" when command.Skip(1).All(word => word is "--ours" or "--theirs" || word.StartsWith("--pathspec-", StringComparison.Ordinal)) => [],
             "rm" or "read-tree" => [],
             _ => null,
         };
+    }
+
+    /// <summary>The commits an abort puts the tree back to, as git keeps them in files of what is under way: a rebase's branch as
+    /// it was, a sequence of picks' first head. None where it goes back to HEAD; null where one of them names no commit.</summary>
+    private static IReadOnlyList<(string[] Names, bool Must)>? Rewound(string folder)
+    {
+        if (GitFolders.Of(OwnTop(folder) ?? folder) is not { } git)
+        {
+            return [];
+        }
+        List<(string[], bool)> commits = [];
+        foreach (string state in (string[])["rebase-merge/orig-head", "rebase-merge/head", "rebase-apply/orig-head", "sequencer/head"])
+        {
+            string file = Path.Combine(git, state);
+            if (!Path.Exists(file))
+            {
+                continue;
+            }
+            if (GitPointers.Text(file)?.Trim() is not { Length: 40 or 64 } commit || !commit.All(char.IsAsciiHexDigit))
+            {
+                return null;
+            }
+            commits.Add(([commit], true));
+        }
+        return commits;
     }
 
     /// <summary>The working tree a repository's own settings name (core.worktree) where it is not the folder its .git is
@@ -234,9 +267,14 @@ internal static class UntrustedGit
 
     /// <summary>The drivers of the filters a configuration gives a program (clean, smudge or process), none of which runs
     /// in a folder not trusted: a file one of them stores goes in, and is written out, as git keeps it, never as its
-    /// filter would (git-lfs's pointer in place of the file). Null where git could not say.</summary>
+    /// filter would (git-lfs's pointer in place of the file). Null where git could not say, or a file of the
+    /// repository's own would send it to another machine (<see cref="GitPointers"/>), as it may since it was opened.</summary>
     public static async Task<IReadOnlySet<string>?> DriversAsync(string git, string repository)
     {
+        if (await BackgroundWork.Run(() => GitPointers.Away(repository)) is not null)
+        {
+            return null;
+        }
         try
         {
             ChildResult listed = await ReadAsync(git, repository, OwnTop(repository), ["config", "--list", "--name-only", "-z"], bytes: true);

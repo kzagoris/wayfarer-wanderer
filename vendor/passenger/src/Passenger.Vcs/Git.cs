@@ -3567,9 +3567,9 @@ public sealed partial class Git
         }
         ProcessStartInfo start = ChildProcesses.Command(git, arguments, folder);
         string[] command = CommandAt(arguments) is >= 0 and int at ? [.. arguments.Skip(at)] : [];
-        // A worktree is removed by a status git starts in it, with settings of its own. A restore into the index and the files
+        // A worktree is removed by a status git starts in it, with settings of its own, and one added is of a branch nobody has read. A restore into the index and the files
         // both (Wayfarer's: WritesWorkTree takes its --staged for one of the index alone) reaches the last commit's submodules.
-        bool writes = WritesWorkTree(arguments) || command is ["worktree", "remove", ..] or ["restore", ..];
+        bool writes = WritesWorkTree(arguments) || command is ["worktree", "remove" or "add", ..] or ["restore", ..];
         if (command is not ["clone" or "init", ..] && !WorkspaceTrust.Trusts(folder)
             && await UntrustedGit.FitAsync(start, git, folder, writes ? command : null, cancel) is { } why)
         {

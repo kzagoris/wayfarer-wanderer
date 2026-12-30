@@ -25,6 +25,10 @@ internal static partial class GitPointers
             for (; at is not null; at = Path.GetDirectoryName(at))
             {
                 string own = Path.Combine(at, ".git");
+                if (LinksAway(own))
+                {
+                    return own;
+                }
                 if (File.Exists(own))
                 {
                     return OfLink(own, at);
@@ -69,19 +73,27 @@ internal static partial class GitPointers
             return null;
         }
         string named = text["gitdir:".Length..].Trim();
-        return Leaves(named) ? file : named.Length > 0 && Path.GetFullPath(named, tree) is var git && Directory.Exists(git) ? OfRepository(git) : null;
+        return Leaves(named, tree) ? file : named.Length > 0 && Path.GetFullPath(named, tree) is var git && Directory.Exists(git) ? OfRepository(git) : null;
     }
 
     private static string? OfRepository(string git)
     {
+        if (LinkedAway(git) is { } link)
+        {
+            return link;
+        }
         string named = Path.Combine(git, "commondir"), common = git;
         if (File.Exists(named))
         {
-            if (Text(named)?.Trim() is not { } shared || Leaves(shared))
+            if (Text(named)?.Trim() is not { } shared || Leaves(shared, git))
             {
                 return named;
             }
             common = shared.Length > 0 ? Path.GetFullPath(shared, git) : git;
+            if (LinkedAway(common) is { } further)
+            {
+                return further;
+            }
         }
         foreach (string file in (string[])[Path.Combine(git, "config.worktree"), Path.Combine(common, "config"), Path.Combine(common, "config.worktree")])
         {
@@ -94,7 +106,7 @@ internal static partial class GitPointers
         foreach (string kept in Directory.Exists(worktrees) ? Directory.EnumerateDirectories(worktrees) : [])
         {
             string tree = Path.Combine(kept, "gitdir");
-            if (File.Exists(tree) && (Text(tree) is not { } at || Leaves(at.Trim())))
+            if (File.Exists(tree) && (Text(tree) is not { } at || Leaves(at.Trim(), kept)))
             {
                 return tree;
             }
@@ -105,7 +117,15 @@ internal static partial class GitPointers
     /// <summary>Which list of further object folders leads away, a folder's own or that of one it leads to.</summary>
     private static string? OfObjects(string objects, int deep)
     {
+        if (LinksAway(objects) || LinksAway(Path.Combine(objects, "info")))
+        {
+            return objects;
+        }
         string list = Path.Combine(objects, "info", "alternates");
+        if (LinksAway(list))
+        {
+            return list;
+        }
         if (!File.Exists(list))
         {
             return null;
@@ -117,7 +137,7 @@ internal static partial class GitPointers
         foreach (string line in text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             // One in quotes may write each of its characters by its number.
-            if (Leaves(line) || line[0] == '"')
+            if (line[0] != '#' && Leaves(line, objects) || line[0] == '"')
             {
                 return list;
             }
@@ -158,8 +178,36 @@ internal static partial class GitPointers
     private static bool Leaves(string path) => path.Length > 0 && !FoundPaths.Askable(path)
         && (path is ['/' or '\\', '/' or '\\' or '?', ..] || FoundPaths.WhyNotAsked(path) is FoundPathRefusal.Automounted);
 
+    /// <summary>The same of a path as a file names it from a folder: as written, and as it is from there, which may climb out
+    /// of the folder to an automount root (../../net/host).</summary>
+    private static bool Leaves(string path, string from) => Leaves(path) || path.Length > 0 && Leaves(Path.GetFullPath(path, from));
+
+    /// <summary>The entry of a repository's folder that is a link away: a repository unpacked from an archive may hold one in any
+    /// file's place, which git follows as it reads the file.</summary>
+    private static string? LinkedAway(string git) =>
+        ((string[])["", "HEAD", "commondir", "config", "config.worktree", "index", "packed-refs", "shallow", "info", "info/attributes", "info/exclude",
+            "info/grafts", "refs", "worktrees", "modules", "hooks", "logs", "rebase-merge", "rebase-apply", "sequencer"])
+            .Select(name => Path.Combine(git, name)).FirstOrDefault(LinksAway);
+
+    /// <summary>Whether a path is a link that leads to another machine, by however many links; read without going there. One in
+    /// a circle is taken for such.</summary>
+    private static bool LinksAway(string path)
+    {
+        string at = Path.TrimEndingDirectorySeparator(path);
+        for (int links = 0; new FileInfo(at).LinkTarget is { } target; links++)
+        {
+            string from = Path.GetDirectoryName(at) ?? at;
+            if (links == 40 || Leaves(target, from))
+            {
+                return true;
+            }
+            at = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target, from));
+        }
+        return false;
+    }
+
     /// <summary>A file's text; null where it is none that git writes so: too large, no file as such, or not to be read.</summary>
-    private static string? Text(string file)
+    internal static string? Text(string file)
     {
         try
         {

@@ -85,11 +85,14 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0 && window.MarkdownPreview.Text.Contains("The end.", StringComparison.Ordinal));
             Assert.Empty(window.MarkdownPreview.Pictures);
             window.OpenSource(picture);
-            await Wait.UntilAsync(() => window.SvgPreview.Drawn > 0 && (window.SvgPreview.Picture is not null || window.SvgPreview.Said is not null));
+            await Wait.UntilAsync(() => window.SvgPreview.Picture is not null || window.SvgPreview.Said is not null);
+            Assert.Null(window.SvgPreview.Said);
+            Assert.Contains("on the web", window.SvgPreview.LeftOut, StringComparison.Ordinal);
             window.OpenSource(page);
             Assert.Null(window.Actions.Registry.Run(AppActions.HtmlPreview));
             await Wait.UntilAsync(() => window.HtmlPreview.Drawn > 0);
             Assert.Equal(Refusals.Untrusted, window.HtmlPreview.Why);
+            Assert.False(window.HtmlPreview.Shows);
             Assert.False(web.Pending(), "A preview in a folder not trusted reached a server its file names");
         }
         finally

@@ -779,7 +779,7 @@ public sealed class VcsController : IDisposable
             status = await repository.StatusAsync();
             submodules = await repository.SubmodulesAsync();
             merge = await repository.MergeStateAsync(status.Branch, status.Head);
-            aside = merge.Operation is not MergeOperation.None && !WorkspaceTrust.Trusts(repository.Root) && await repository.SetAsideAsync();
+            aside = merge.Operation is not MergeOperation.None && await repository.SetAsideAsync();
             solved = merge.Operation is MergeOperation.None ? [] : await repository.SolvedConflictsAsync();
             refs = history ? await repository.RefsAsync() : null;
             worktrees = history ? repository.LinkedWorktreesStamp : null;
@@ -3174,6 +3174,10 @@ public sealed class VcsController : IDisposable
         if (operation.Command() is not { } name)
         {
             return Report(false, "Nothing is under way to abort");
+        }
+        if (WhyNotAbort is { } refused)
+        {
+            return Report(false, refused);
         }
         string id = operation switch
         {

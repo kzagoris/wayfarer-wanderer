@@ -84,6 +84,31 @@ public sealed class GitPointersTests : IDisposable
         Assert.True(Directory.Exists(inner));
     }
 
+    [Fact]
+    public void APathThatClimbsToAnAutomountRootOrALinkThereIsToldFromWhereItIsNamed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "no automount roots, and a link needs Developer Mode there");
+        string git = Repository("tree/.git");
+        // As many steps up as reach the root from that folder and no more, so from a deeper one they would not.
+        string Up(string from) => string.Concat(Enumerable.Repeat("../", In(from).Split('/').Length - 1)) + "net/no-such-host/x";
+
+        Assert.Equal(Written("tree/.git/objects/info/alternates", Up("tree/.git/objects") + "\n"), GitPointers.Away(In("tree")));
+        File.Delete(In("tree/.git/objects/info/alternates"));
+        Assert.Equal(Written("tree/.git/commondir", Up("tree/.git") + "\n"), GitPointers.Away(In("tree")));
+        File.Delete(In("tree/.git/commondir"));
+        Made("linked");
+        Assert.Equal(Written("linked/.git", $"gitdir: {Up("linked")}\n"), GitPointers.Away(In("linked")));
+        Assert.Null(GitPointers.Away(In("tree")));
+
+        File.CreateSymbolicLink(In("hop"), "/net/no-such-host/x");
+        Directory.CreateDirectory(Path.Combine(git, "info"));
+        File.CreateSymbolicLink(Path.Combine(git, "info", "exclude"), "../../../hop");
+        Assert.Equal(Path.Combine(git, "info", "exclude"), GitPointers.Away(In("tree")));
+        File.Delete(Path.Combine(git, "info", "exclude"));
+        File.CreateSymbolicLink(Path.Combine(git, "info", "exclude"), "nothing-there");
+        Assert.Null(GitPointers.Away(In("tree")));
+    }
+
     private string In(string path) => Path.GetFullPath(path, folder);
 
     private string Made(string path) => Directory.CreateDirectory(In(path)).FullName;
