@@ -452,6 +452,11 @@ for that method, class, or program. **Run Tests** and **Debug Tests** in the **T
 a test starts the test JVM suspended on a loopback port Wayfarer chooses, then attaches to it with the
 window's breakpoints, for Maven and Gradle alike.
 
+**Run Tests with Coverage**, in the Tests menu and beside each test, runs Gradle or Maven tests and then marks the lines
+they ran beside the line numbers: a full stripe for covered, half for partly covered, an outline for not covered. The
+**Coverage** tool window lists lines, branches, methods and classes for each package and class. It needs no change to
+your build files.
+
 The **Tests** tool window shows the last run as a tree: module, class, then method, with parameterized and
 repeated invocations nested under their base method. Each row carries its outcome and time, and the header
 carries the counts and total duration (for example `1 failed, 3 passed · 142 ms`, or `Running…` with the

@@ -8,6 +8,9 @@ def testDebugPort = System.getProperty('wayfarer.testDebugPort')
 // wait for a debugger that is on its way to the one asked for.
 def encodedJvmArgs = System.getProperty('wayfarer.testJvmArgs')
 def testJvmArgs = encodedJvmArgs ? new groovy.json.JsonSlurper().parseText(new String(Base64.urlDecoder.decode(encodedJvmArgs), 'UTF-8')) : null
+// When the caller measures coverage it supplies the JVM option that does, URL-safe Base64: for the one test task, else for all.
+def encodedCoverage = System.getProperty('wayfarer.testCoverage')
+def testCoverage = encodedCoverage ? new String(Base64.urlDecoder.decode(encodedCoverage), 'UTF-8') : null
 def testTask = System.getProperty('wayfarer.testTask')
 // ':lib:core' for a project of an included build, whose own path is ':core': Gradle 8.3's buildTreePath, an internal
 // identity path before it.
@@ -35,6 +38,14 @@ gradle.beforeProject { project ->
                 suspend = true
             }
             task.maxParallelForks = 1
+        }
+        if (testCoverage && (!testTask || taskPath == testTask)) {
+            // Results from the build cache would come with nothing recorded.
+            task.outputs.doNotCacheIf('coverage is recorded as the tests run') { true }
+            task.doFirst { org.gradle.api.tasks.testing.Test t ->
+                t.extensions.findByName('jacoco')?.enabled = false
+                t.jvmArgs(testCoverage)
+            }
         }
         if (testJvmArgs && taskPath == testTask) {
             // As the task starts, after the build script has set its own options and forks: one JVM writes the recording.

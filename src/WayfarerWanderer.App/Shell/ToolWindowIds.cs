@@ -20,6 +20,7 @@ public static class ToolWindowIds
     public const string Structure = "structure";
     public const string Hierarchy = "hierarchy";
     public const string Profiler = "profiler";
+    public const string Coverage = "coverage";
     public const string Database = "database";
     public const string Containers = "containers";
     public const string Endpoints = "endpoints";

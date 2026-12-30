@@ -2,6 +2,19 @@
 
 Work left for later, each with what it needs.
 
+## Run Tests with Coverage: what was left out (2026-12-30)
+
+Tests run with JaCoCo's agent (Gradle and Maven), the gutter marks the lines they ran and the Coverage window sums them. Left out:
+
+- **Programs.** Only tests are measured; IntelliJ also runs a `main` with coverage. The agent's option would go where the
+  profiler's does (`JvmProfilingLaunch`).
+- **Percentages in the Project window, a merge of several runs, and an HTML export.** JaCoCo's tool can write the HTML.
+- **An agent's tool.** `ide_action` starts `app.tests.coverage`, but no MCP tool reads the percentages.
+- **IntelliJ projects,** which have no JUnit runner here, and **Android** variants, whose classes the Android plugin changes.
+- **Kover.** A Gradle project's own JaCoCo is turned off for the run. Kover's agent is not, and may change classes before
+  JaCoCo reads them, which then count as not run.
+- **Undo.** A line typed over loses its mark and does not get it back by Undo.
+
 ## CSV / TSV table viewer: what was left out (2026-12-29)
 
 CSV and TSV files open as read-only tables (`TableFile`, `TableViewer`, `TableSearch`, `FilteredTable`) with

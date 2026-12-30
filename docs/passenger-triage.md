@@ -146,7 +146,7 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 | Table Viewer: workbooks and `.resx` | `Workbook.cs`, `ResourceTable.cs` | CSV and TSV are ported (Section 1) |
 | Discord Rich Presence | `Discord/` (~0.6k lines) | Low priority unless requested |
 | Web / JSON / YAML Language Servers | ~6.7k lines | Wayfarer focuses on JVM languages; web files have TextMate colouring |
-| Code Coverage | `Testing/Coverage*` | Upstream instruments .NET; JVM requires JaCoCo agent + XML report integration |
+| Code Coverage | `Testing/Coverage*` | Built for the JVM as Wayfarer's own on 2026-12-30, with JaCoCo's agent and XML report (`src/WayfarerWanderer.Jvm/Coverage`). Upstream instruments .NET, so its code is not ported |
 
 ---
 

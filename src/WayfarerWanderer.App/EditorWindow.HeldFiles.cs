@@ -108,6 +108,7 @@ public sealed partial class EditorWindow
             return;
         }
         filesUsed.Went(document);
+        ForgetCoverageOf(document.Document);
         if (shown.TryGetValue(document.Document, out Shown? held))
         {
             RememberFolds(held);

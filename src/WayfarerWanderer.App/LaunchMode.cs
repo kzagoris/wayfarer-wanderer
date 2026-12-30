@@ -6,4 +6,7 @@ public enum LaunchMode
     Run,
     Debug,
     Profile,
+
+    /// <summary>Tests alone: what they run of the project's code is recorded.</summary>
+    Coverage,
 }

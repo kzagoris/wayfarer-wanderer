@@ -742,6 +742,9 @@ public static class AppActions
     public const string DebugTests = "app.tests.debug";
     public const string RunAllTests = "app.tests.runAll";
     public const string RunTestsUntilFailure = "app.tests.runUntilFailure";
+    public const string RunTestsWithCoverage = "app.tests.coverage";
+    public const string HideCoverage = "app.coverage.hide";
+    public const string ShowCoverage = "app.showCoverage";
     public const string RerunTests = "app.tests.rerun";
     public const string RerunFailedTests = "app.tests.rerunFailed";
     public const string StopTests = "app.tests.stop";
