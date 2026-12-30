@@ -186,14 +186,17 @@ debugging, JUnit, refactoring) rather than a generic shell import from Passenger
 Put the post, each opening, the tweet, the first comment and the first reply in their own ` ```text ` blocks, never
 Markdown blockquotes.
 
-**Card PNG:** one headline and one real screenshot, readable at phone width.
+**Card PNG:** one headline beside one real screenshot of the app, tilted. The headline is readable at phone width.
 
 - Copy [`card.html`](card.html) to `artifacts/release-X.Y.Z/card.html` and replace every `{{…}}`. The headline says what
-  the reader can now do, in two lines of at most 30 characters. Leave the template's layout alone: feature bullets,
-  extra panels and captions are what made the 0.5.0 and 0.6.0 cards unreadable in the feed.
+  the reader can now do, in the `wayfarer-copy` voice: "Manage Docker Compose from your Java IDE", not a slogan. Break
+  it with `<br>` into three to five lines of about 11 characters, so that none reaches the window. Leave the template's
+  layout alone: feature bullets, extra panels and captions are what made the 0.5.0 and 0.6.0 cards unreadable in the feed.
 - The screenshot shows the story's change in the running app: a picture from `docs/readme/` when one does, otherwise a
-  new one rendered as the README step's Pictures describes. Never draw the UI in HTML. Set `--shot-width`,
-  `--shot-left` and `--shot-up` to crop to the part that matters.
+  new one rendered as the README step's Pictures describes. Never draw the UI in HTML. The card
+  shows about the left 900 and top 800 pixels of a 1500×914 window, so set `--shot-width`, `--shot-left` and `--shot-up`
+  to bring the part that matters there. The picture must fill the window: a 2304×1404 one does at the default width, a
+  2304×1200 one needs `--shot-width: 1760px`.
 - Render it from the repository root. `$browser` is `chromium` on Linux and
   `"/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"` in Git Bash on Windows; `$root` is the checkout's
   absolute path (`pwd`, or `pwd -W` on Windows). The window is taller than the card because headless browsers can leave
@@ -207,6 +210,7 @@ Markdown blockquotes.
     "$dir/card-full.png" "$dir/wayfarer-$version-card.png"
   ```
 
-- Read the PNG at full size and again scaled to 400 pixels wide. Done means the headline and the subject of the
-  screenshot are both clear at 400, no `{{` is left, and nothing private shows. Then delete `card-full.png` and
+- Read the PNG at full size and again scaled to 400 pixels wide. Done means the headline is clear and the subject
+  of the screenshot recognisable at 400, no headline line touches the window, no `{{…}}` is left to replace (the comment
+  at the top keeps its own), and nothing private shows. Then delete `card-full.png` and
   `browser/`, and send the user the PNG with the drafts, plus one line of alt text for it.
