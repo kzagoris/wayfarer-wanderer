@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds Wayfarer Wanderer's JVM project host, its FXML and Compose previewers and its GUI form compiler and form
 previewer and stages them under artifacts/jvm-host, artifacts/fxml-previewer, artifacts/compose-previewer,
-artifacts/form-compiler and artifacts/form-previewer.
+artifacts/form-compiler and artifacts/form-previewer, and JaCoCo's jars for Run with Coverage under artifacts/coverage.
 
 All five are built by the host's checked-in Gradle wrapper (jvm/project-host; the previewers, jvm/fxml-previewer,
 jvm/compose-previewer and jvm/form-previewer, the form compiler, jvm/form-compiler, and the wire they share,
@@ -11,7 +11,8 @@ names one, else the java on PATH. A clean clone also needs network access once, 
 dependencies.
 
     python tools/build-jvm-host.py [--stage DIR] [--previewer-stage DIR] [--compose-previewer-stage DIR]
-                                   [--form-compiler-stage DIR] [--form-previewer-stage DIR] [--test]
+                                   [--form-compiler-stage DIR] [--form-previewer-stage DIR] [--coverage-stage DIR]
+                                   [--test]
 
 --test also runs the previewers' and the form compiler's tests, which draw with JavaFX, Compose and Swing. On Linux JavaFX
 needs a display (X11 or Wayland) even offscreen: without one its drawing tests are skipped, so run them under xvfb-run.
@@ -85,21 +86,24 @@ def main() -> int:
                         help="folder to stage the GUI form compiler into")
     parser.add_argument("--form-previewer-stage", type=Path, default=ROOT / "artifacts" / "form-previewer",
                         help="folder to stage the GUI form previewer into")
+    parser.add_argument("--coverage-stage", type=Path, default=ROOT / "artifacts" / "coverage",
+                        help="folder to stage JaCoCo's agent and report tool into")
     parser.add_argument("--test", action="store_true", help="also run the host's and the previewer's own tests")
     args = parser.parse_args()
 
     home = java_home()
     wrapper = HOST / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    tasks = ["stage", "stagePreviewer", "stageComposePreviewer", "stageFormCompiler", "stageFormPreviewer"] + (["test"] if args.test else [])
+    tasks = ["stage", "stagePreviewer", "stageComposePreviewer", "stageFormCompiler", "stageFormPreviewer", "stageCoverage"] + (["test"] if args.test else [])
     command = [str(wrapper), "--no-daemon", "--quiet", "--console=plain", *tasks, f"-PstageDir={args.stage.resolve()}",
                f"-PpreviewerStageDir={args.previewer_stage.resolve()}",
                f"-PcomposePreviewerStageDir={args.compose_previewer_stage.resolve()}",
                f"-PformCompilerStageDir={args.form_compiler_stage.resolve()}",
-               f"-PformPreviewerStageDir={args.form_previewer_stage.resolve()}"]
+               f"-PformPreviewerStageDir={args.form_previewer_stage.resolve()}",
+               f"-PcoverageStageDir={args.coverage_stage.resolve()}"]
     environment = dict(os.environ, JAVA_HOME=str(home))
     print(f"build-jvm-host: building with {home} into {args.stage.resolve()}, {args.previewer_stage.resolve()}, "
-          f"{args.compose_previewer_stage.resolve()}, {args.form_compiler_stage.resolve()} and "
-          f"{args.form_previewer_stage.resolve()}", flush=True)
+          f"{args.compose_previewer_stage.resolve()}, {args.form_compiler_stage.resolve()}, "
+          f"{args.form_previewer_stage.resolve()} and {args.coverage_stage.resolve()}", flush=True)
     completed = subprocess.run(command, cwd=HOST, env=environment)
     if completed.returncode != 0:
         print("build-jvm-host: the host's Gradle build failed (a clean clone needs network access once for the "
@@ -120,6 +124,10 @@ def main() -> int:
     if not (args.form_previewer_stage / "form-previewer.jar").exists():
         print(f"build-jvm-host: the build left no form-previewer.jar in {args.form_previewer_stage}", file=sys.stderr)
         return 1
+    for jar in ("jacoco-agent.jar", "coverage.jar"):
+        if not (args.coverage_stage / jar).exists():
+            print(f"build-jvm-host: the build left no {jar} in {args.coverage_stage}", file=sys.stderr)
+            return 1
     # Each previewer's manifest names the wire it speaks in lib/ beside it; without it the previewer cannot start.
     for stage in (args.previewer_stage, args.compose_previewer_stage, args.form_previewer_stage):
         if not (stage / "lib" / "preview-wire.jar").exists():

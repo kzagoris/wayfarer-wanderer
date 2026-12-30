@@ -258,6 +258,7 @@ public sealed partial class EditorWindow
         LightBulbFollowFile();
         DiagnosticsFollowFile();
         RunMarksFollowFile();
+        CoverageFollowsFile(splits.Active);
         HttpFollowsFile();
     }
 

@@ -643,6 +643,8 @@ public sealed partial class ProjectTrustTests
         "App.Updates.VelopackUpdater.StartAgain",
         "Jvm.CheckedStart.Async",
         "Jvm.ChildProcessRunner.RunAsync",
+        // JaCoCo's report tool, which is Wayfarer's own, after a run of the tests that needed trust.
+        "Jvm.Coverage.JvmCoverage.ReadAsync",
         "Jvm.DebugAdapterTransportFactory.StartAsync",
         "Jvm.HelperFolders.Own",
         "Jvm.IChildProcessRunner.RunAsync",
@@ -687,6 +689,7 @@ public sealed partial class ProjectTrustTests
         "JvmBuild.DiscoverGradleTasksAsync",
         "JvmBuild.RunAsync",
         "JvmBuildAdapter.RunAsync",
+        "JvmCoverage.ReadAsync",
         "JvmDebugSession.AttachAsync",
         "JvmDebugSession.DebugTargetAsync",
         "JvmDebugSession.StartAsync",

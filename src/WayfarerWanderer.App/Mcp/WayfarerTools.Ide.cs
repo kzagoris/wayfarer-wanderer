@@ -972,6 +972,7 @@ public sealed partial class WayfarerTools
         EditorActions.ReloadProject,
         EditorActions.ExecuteBuildTask,
         EditorActions.RunTests,
+        AppActions.RunTestsWithCoverage,
         EditorActions.Run,
         AppActions.RunAnotherCopy,
         AppActions.DebugAnotherCopy,

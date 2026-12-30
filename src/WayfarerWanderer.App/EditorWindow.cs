@@ -56,8 +56,13 @@ public sealed partial class EditorWindow : Window
                 LinkedBuilds?.Dispose();
                 LinkedBuilds = null;
             }
+            bool another = session != value;
             session = value;
             FollowWorktreeHold(value);
+            if (another)
+            {
+                ShowCoverageOf(value);
+            }
         }
     }
 
@@ -377,6 +382,7 @@ public sealed partial class EditorWindow : Window
                 }
             }
         };
+        FollowCoverage(opened);
         localHistoryView?.CloseAll();
         AgentsGoTo(root, opener);
         FollowImports(opened);
@@ -509,6 +515,7 @@ public sealed partial class EditorWindow : Window
         AddStructureWindow();
         AddHierarchyWindow();
         AddProfiler();
+        AddCoverage();
         AddDatabase();
         AddUnsavedTexts();
         AddContainers();
@@ -732,6 +739,7 @@ public sealed partial class EditorWindow : Window
             TitleNow = () => RunTestsTitleNow(debug: true),
         });
         AddTestActions();
+        AddCoverageActions();
         Actions.Add(new EditorAction(EditorActions.Run, "Run",
             () => Session is { IsRunning: false } session && (!session.IsImporting || SelectedGradleRun() is null) && WhyNotRunOfBuild() is null, RunCurrent)
         {

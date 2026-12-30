@@ -1598,6 +1598,7 @@ public sealed partial class EditorWindow
             if (documents.Remove(open, out var closed))
             {
                 gone.Add(closed);
+                ForgetCoverageOf(closed.Document);
                 heldFiles.Remove(closed);
                 TakeFromOtherGroups(closed);
                 Shell.Workspace.OpenDocument? candidate = EditorTabs.Remove(closed);

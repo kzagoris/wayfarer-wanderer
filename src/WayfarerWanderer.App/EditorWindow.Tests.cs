@@ -199,6 +199,18 @@ public sealed partial class EditorWindow
         menu.Items.Add(run);
         menu.Items.Add(debug);
         menu.Items.Add(profile);
+        if (mark.Kind != RunMarkKind.Main)
+        {
+            MenuItem cover = new() { Header = $"Run '{mark.Label}' with Coverage" };
+            cover.Click += (_, _) => StartMark(mark, LaunchMode.Coverage);
+            if ((whyNoBuild?.TrimEnd('.') ?? (of is not null && Stating(of, TargetForMark(of.Snapshot, mark)) is { } target ? WhyNotCoverageOf(target) : null)) is { } unmeasured)
+            {
+                cover.IsEnabled = false;
+                ToolTip.SetTip(cover, unmeasured);
+                ToolTip.SetShowOnDisabled(cover, true);
+            }
+            menu.Items.Add(cover);
+        }
         OpenRunMarkMenu(menu, editor, column, mark, at);
     }
 
@@ -338,7 +350,7 @@ public sealed partial class EditorWindow
             : new TestCaretTarget(new TestSelector(snapshot.BuildSystem, id, className, kind == RunMarkKind.TestMethod ? methodName : null) { SourceSet = set }, null, id, label);
     }
 
-    private static string TestSimpleName(string className)
+    internal static string TestSimpleName(string className)
     {
         string afterPackage = className[(className.LastIndexOf('.') + 1)..];
         int nested = afterPackage.LastIndexOf('$');
@@ -445,7 +457,7 @@ public sealed partial class EditorWindow
     {
         if (Session is { IsTrusted: false })
         {
-            UnawaitedWork.Observe(EnsureTrustedAndRunAsync(VerbOf(mode) + " tests", $"{mode} Tests", () => StartCaretTarget(mode)));
+            UnawaitedWork.Observe(EnsureTrustedAndRunAsync(VerbOf(mode) + " tests", TestsTitleOf(mode), () => StartCaretTarget(mode)));
             return;
         }
         UnawaitedWork.Observe(StartAsync());
@@ -826,11 +838,14 @@ public sealed partial class EditorWindow
         if (Session is { IsTrusted: false })
         {
             UnawaitedWork.Observe(EnsureTrustedAndRunAsync(VerbOf(mode) + " tests",
-                $"{mode} Tests", () => StartTarget(mode, target)));
+                TestsTitleOf(mode), () => StartTarget(mode, target)));
             return;
         }
         UnawaitedWork.Observe(StartTargetAsync(mode, target));
     }
+
+    /// <summary>What running tests in a mode is called where trust is asked for it.</summary>
+    private static string TestsTitleOf(LaunchMode mode) => mode == LaunchMode.Coverage ? "Run Tests with Coverage" : $"{mode} Tests";
 
     private void SayWhyNotRun(string whyNot)
     {
@@ -857,6 +872,11 @@ public sealed partial class EditorWindow
             SayWhyNotRun(whyNot);
             return;
         }
+        if (mode == LaunchMode.Coverage && WhyNotCoverageOf(target) is { } unmeasured)
+        {
+            SayWhyNotRun(unmeasured + ".");
+            return;
+        }
         if (target.MainClass is { } mainClass)
         {
             await RunMainTargetAsync(session, target, mainClass, mode);
@@ -875,6 +895,10 @@ public sealed partial class EditorWindow
         else if (mode == LaunchMode.Profile)
         {
             await ProfileOrSayAsync(() => session.ProfileTestsAsync(target.Selector!));
+        }
+        else if (mode == LaunchMode.Coverage)
+        {
+            await session.RunTestsWithCoverageAsync(target.Selector!);
         }
         else
         {

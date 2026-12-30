@@ -67,6 +67,9 @@
          form-previewer/lib, JvmHost.targets). -->
     <None Include="../../jvm/form-compiler/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/Apache-2.0.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/BSD-3-Clause.txt"
           Link="notices/FormCompiler/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- JaCoCo's agent and report tool, which Run Tests with Coverage starts (coverage/, JvmHost.targets). -->
+    <None Include="../WayfarerWanderer.Jvm/Coverage/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/EPL-2.0.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/BSD-3-Clause.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/MIT.txt"
+          Link="notices/Coverage/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The packages the HTML and SVG previews show their files with (Shell/Previews/). -->
     <None Include="Shell/Previews/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/MIT.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/MS-PL.txt"
           Link="notices/Previews/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
