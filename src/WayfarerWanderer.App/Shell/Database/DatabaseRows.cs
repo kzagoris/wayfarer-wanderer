@@ -70,14 +70,24 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     internal string? FileOpened => Kind.Engine.IsFile && Kind.Engine.FileOf(ConnectionString) is { Length: > 0 } file && file != ":memory:"
         && !file.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? Path.GetFullPath(file) : null;
 
+    /// <summary>The database of its server a console chose to run in (<see cref="DatabaseController.Within(string, DatabaseSource)"/>), said beside its name.</summary>
+    public string? Chosen { get; init; }
+
     /// <summary>Its name as it is said wherever it is named, its secrets masked: the folder's files' in their words, any other
-    /// its own, with what tells it apart from another of its name, so nothing said of a run names another than it runs in.</summary>
+    /// its own, with the database a console chose and what tells it apart from another of its name, so nothing said of a run
+    /// names another than it runs in.</summary>
     public string Named
     {
         get
         {
             string name = IsFolderFiles && NameThere is null ? "Folder files" : ContainerSecrets.InSaid(Name);
-            return Apart is { } apart ? $"{name} ({apart})" : name;
+            return (Chosen is null ? null : ContainerSecrets.InSaid(Chosen), Apart) switch
+            {
+                ({ } chosen, { } apart) => $"{name} ({DatabaseText.Beside(chosen, apart)})",
+                ({ } only, null) => $"{name} ({only})",
+                (null, { } apart) => $"{name} ({apart})",
+                _ => name,
+            };
         }
     }
 
@@ -276,7 +286,12 @@ public sealed class AbsentField
 
 /// <summary>What one run of a statement or batch came to: its result sets, the rows it changed, or why it failed, in each
 /// reader's language where Wayfarer refused it, else in the database's own words.</summary>
-public sealed record SqlResult(string Statement, IReadOnlyList<DatabaseRows> Sets, int Affected, string? Error, TimeSpan Took);
+public sealed record SqlResult(string Statement, IReadOnlyList<DatabaseRows> Sets, int Affected, string? Error, TimeSpan Took)
+{
+    /// <summary>The database it ran in, where its console had chosen one then or a USE had gone to one: the console may run in
+    /// another since. Null for the one its connection opens.</summary>
+    public string? Within { get; init; }
+}
 
 public sealed class DatabaseRows(string[] columns, object?[][] rows, bool more = false, int affected = -1) : Table
 {

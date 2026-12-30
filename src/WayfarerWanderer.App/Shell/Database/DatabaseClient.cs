@@ -434,6 +434,9 @@ internal static partial class DatabaseClient
     internal static async Task<bool> RunOnAsync(DatabaseSource source, DbConnection connection, DbTransaction? transaction, IReadOnlyList<string> runs, int limit,
         Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values = null, bool alone = false, SqlSession? held = null)
     {
+        string? stood = source.Engine.PicksDatabase ? connection.Database : null;
+        Action<SqlResult> heard = told;
+        told = result => heard(result with { Within = stood is not null && connection.Database is { Length: > 0 } now && now != stood ? now : source.Chosen });
         // A read-only connection's text was read as reading in MySQL's usual mode, which its session must then be in.
         if (source is { Engine: SqlEngine { HasSqlModes: true }, Mark: DatabaseMark.ReadOnly } && runs.FirstOrDefault(run => !SqlText.ReadSurely(run, source.Kind)) is { } unsure
             && await InOtherModeAsync(connection, cancel))

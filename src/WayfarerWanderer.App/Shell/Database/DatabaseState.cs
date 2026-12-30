@@ -42,6 +42,9 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
     /// <summary>The consoles that run in manual commit, by their files.</summary>
     public List<string> ManualCommit { get; init; } = [];
 
+    /// <summary>The database of its connection's server each console that chose one runs in, by its file.</summary>
+    public Dictionary<string, string> ConsoleDatabases { get; init; } = [];
+
     /// <summary>The marks of connections the folder's files name, by <see cref="DatabaseSource.FoundKey"/>: none kept too, where
     /// another kept by the same name has one (<see cref="MarkOf"/>).</summary>
     public Dictionary<string, DatabaseMark> FoundMarks { get; init; } = [];
@@ -93,6 +96,7 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
         RecentConsoles = [.. (RecentConsoles ?? []).Where(c => c is { File.Length: > 0, Connection.Length: > 0 } && FileNames.Safe(c.File) == c.File)
             .DistinctBy(c => c.File, PathNames.Comparer).Take(MostConsoles)],
         ManualCommit = [.. (ManualCommit ?? []).Where(p => p is { Length: > 0 }).Distinct().Take(MostConsoles)],
+        ConsoleDatabases = (ConsoleDatabases ?? []).Where(c => c.Key.Length > 0 && c.Value is { Length: > 0 }).Take(MostConsoles).ToDictionary(),
         FoundMarks = (FoundMarks ?? []).Where(m => m.Key.Length > 0 && Enum.IsDefined(m.Value)).Take(500).ToDictionary(),
         FoundSettings = (FoundSettings ?? []).Where(f => f.Key.Length > 0 && f.Value is not null)
             .Select(f => KeyValuePair.Create(f.Key, f.Value with
@@ -122,8 +126,9 @@ public sealed record FoundSetting(string Over, SshTunnel? Tunnel, CloudSignIn? S
 /// <summary>Where the person left a table's box in a diagram, in the diagram's units.</summary>
 public sealed record DiagramSpot(double X, double Y);
 
-/// <summary>A statement or batch run on a connection, when, and what it came to.</summary>
-public sealed record SqlRan(string Statement, DateTime At, string Outcome, bool Failed = false);
+/// <summary>A statement or batch run on a connection, when, what it came to, and the database of its server it ran in where
+/// that was another than the connection opens.</summary>
+public sealed record SqlRan(string Statement, DateTime At, string Outcome, bool Failed = false, string? Within = null);
 
 /// <summary>A connection made by hand, its connection string with every secret part taken out, its mark, its tunnel and its
 /// cloud sign-in.</summary>

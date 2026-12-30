@@ -601,7 +601,25 @@ public sealed partial class EditorWindow
     private SqlConsoleView MakeConsoleView(DatabaseController controller)
     {
         SqlConsoleView view = new(() => controller.Sources, console => console.Connection is { } id && controller.Find(id) is { } source ? controller.HistoryOf(source) : [],
-            RequestDatabase);
+            RequestDatabase)
+        {
+            DatabasesOf = controller.DatabasesOf,
+        };
+        view.DatabasesWanted += (_, source) =>
+        {
+            if (WhyNotOpened(source) is null)
+            {
+                IdeErrors.Observe(controller.LoadDatabasesAsync(source));
+            }
+        };
+        view.DatabaseChosen += (_, chosen) =>
+        {
+            if (controller.SetDatabase(chosen.Console, chosen.Database) is { } why)
+            {
+                Refuse(why);
+                view.Refresh();
+            }
+        };
         view.HistoryChosen += (_, chosen) => WriteIntoConsole(chosen.Console, SqlConsole.Ended(chosen.Ran.Statement));
         view.ConnectionChosen += (_, chosen) =>
         {
@@ -629,7 +647,7 @@ public sealed partial class EditorWindow
     /// <summary>A console's database and what its connection holds, for its completion and marks (<see cref="SqlAssist"/>); null
     /// for a file of no connection. Opens none.</summary>
     private (DatabaseKind Kind, Task<SqlCatalog?> Catalog)? LiveSql(string path) =>
-        database?.ConsoleOf(path) is { Connection: { } id } && database.Find(id) is { } source ? (source.Kind, database.CatalogOf(source)) : null;
+        database?.ConsoleOf(path) is { Connection: { } id } console && database.Find(id) is { } source ? (source.Kind, database.CatalogOf(console, source)) : null;
 
     /// <summary>Each open SQL file checked again, its connection's schema read anew or its connection changed.</summary>
     private void CheckConsoleMarks()
@@ -905,7 +923,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        string elsewhere = within == source.Database || source.Engine.IsFile ? string.Empty
+        string elsewhere = within == DatabaseController.Within(shown, source).Database || source.Engine.IsFile ? string.Empty
             : source.Engine.UsingDatabase(within) ?? $"-- Of database {within}, which this console's connection does not open\n";
         WriteIntoConsole(shown, elsewhere + text);
     }
@@ -1030,6 +1048,14 @@ public sealed partial class EditorWindow
             Refuse(why);
             return;
         }
+        if (splits.Groups.Select(g => g.Console).OfType<SqlConsoleView>().FirstOrDefault(v => v.Console == console && !v.SaysDatabase) is { } elsewhere)
+        {
+            elsewhere.Refresh();
+            string why = Refusals.DatabaseShownOtherwise(source.Database);
+            console.Ran(console.Results, why);
+            Refuse(why);
+            return;
+        }
         // A read-only MySQL connection's text is read in the usual mode, its session held to it as it runs (DatabaseClient.RunOnAsync).
         bool usual = source is { Engine: SqlEngine { HasSqlModes: true }, Mark: DatabaseMark.ReadOnly };
         string[] changing = [.. runs.Where(r => SqlText.EffectOf(r, source.Kind, usual) >= SqlEffect.ChangesData)];
@@ -1061,8 +1087,7 @@ public sealed partial class EditorWindow
             console.Ran(console.Results, "Not run.");
             return;
         }
-        if (console.Connection != source.Id || controller.Find(source.Id) is not { } now || !now.OpensAs(source)
-            || manual && !console.Manual && changing.Length > 0)
+        if (!controller.RunsStill(console, source) || manual && !console.Manual && changing.Length > 0)
         {
             string moved = Refusals.ConnectionMoved(source.Named);
             console.Ran(console.Results, moved);
@@ -1100,9 +1125,13 @@ public sealed partial class EditorWindow
         {
             return false;
         }
+        if (source.Chosen is { } within)
+        {
+            said = $"{said} It runs in the database {ContainerSecrets.InSaid(within)}.";
+        }
         ConfirmDialog dialog = new(DatabaseText.EveryRowTitle(deletes), DatabaseText.EveryRowAsked(said), "Run", lasting: true, notAgainHere: "Don't ask again in this console");
         bool agreed = await dialog.ShowDialog<bool>(this);
-        if (agreed && dialog.NotAgain && console.Connection == source.Id && controller.Find(source.Id) is { } now && now.OpensAs(source))
+        if (agreed && dialog.NotAgain && controller.RunsStill(console, source))
         {
             console.ReachesEveryRow = true;
         }
@@ -1208,12 +1237,13 @@ public sealed partial class EditorWindow
             console = picked;
             FollowConsole(splits.Active);
         }
-        DatabaseSource source = controller.Find(console.Connection!.Value)!;
-        if (WhyNotOpened(source) is { } why)
+        DatabaseSource opening = controller.Find(console.Connection!.Value)!;
+        if (WhyNotOpened(opening) is { } why)
         {
             Refuse(why);
             return null;
         }
+        DatabaseSource source = DatabaseController.Within(console, opening);
         CodeEditor editor = Editor;
         return (console, source, controller, editor.Document.Snapshot.ToString(), editor.Selections.Primary);
     }
@@ -1341,10 +1371,11 @@ public sealed partial class EditorWindow
         });
 
         // A result read whole is written as held; one cut short is run again where its statement only reads and its connection opens what it did.
-        ExportSource Exported(SqlConsole console, DatabaseSource connection, SqlResult run, DatabaseRows rows, string title)
+        ExportSource Exported(SqlConsole console, DatabaseSource ran, SqlResult run, DatabaseRows rows, string title)
         {
+            DatabaseSource connection = run.Within is { } moved && moved != ran.Chosen ? DatabaseController.Within(moved, ran) : ran;
             bool again = rows.More && SqlText.EffectOf(run.Statement, connection.Kind) == SqlEffect.Reads
-                && controller.Find(connection.Id) is { } now && now.GoesAs(connection);
+                && controller.Find(connection.Id) is { } now && DatabaseController.Within(connection.Chosen, now).GoesAs(connection);
             bool asks = SqlParameters.Of([run.Statement], connection.Kind)[0].Count > 0;
             string said = !rows.More ? $"Writes the {Plural.Of(rows.RowCount, "row")} of {title} to a file."
                 : again ? $"Writes every row its statement returns to a file, running it again on {connection.Named}: {ContainerSecrets.InSaid(Shortened(run.Statement))}"

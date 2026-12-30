@@ -26,7 +26,12 @@ public sealed class SqlConsole(string path)
     /// <summary>The connection it runs against, by id.</summary>
     public Guid? Connection { get; internal set; }
 
-    /// <summary>The connection the results shown were read on: the console may run on another since.</summary>
+    /// <summary>The database of its connection's server it runs in, where it chose one (<see cref="DatabaseEngine.PicksDatabase"/>);
+    /// null for the one its connection opens.</summary>
+    public string? Database { get; internal set; }
+
+    /// <summary>The connection the results shown were read on, in the database chosen then: the console may run on another since.
+    /// Where a USE took one of them elsewhere, its <see cref="SqlResult.Within"/> says so.</summary>
     public DatabaseSource? RanOn { get; internal set; }
 
     /// <summary>What the last run's statements came to, in turn.</summary>
@@ -122,6 +127,9 @@ public sealed class SqlConsole(string path)
         : result.Sets.Count > 0 ? result.Sets.Select(s => s.More ? $"first {Numbers.Said(RowLimit)} rows" : Plural.Of(s.RowCount, "row")).Aggregate(DatabaseText.Beside)
         : result.Affected >= 0 ? $"{Plural.Of(result.Affected, "row")} changed" : "done";
 
+    /// <summary>Where a statement ran, said after what it came to, where that is another database than its connection's.</summary>
+    internal static string In(string? database) => database is null ? string.Empty : $" · in {ContainerSecrets.InSaid(database)}";
+
     /// <summary>What a run's results say in a line: each statement's rows or changes, or the failure that ended it.</summary>
     public static string Summary(IReadOnlyList<SqlResult> results, TimeSpan took) => results switch
     {
@@ -156,6 +164,12 @@ public sealed class SqlConsoleView : DockPanel
         Name = "ConsoleConnection",
         [Avalonia.Automation.AutomationProperties.NameProperty] = "Connection",
         [ToolTip.TipProperty] = "The database this file's SQL runs against",
+    };
+    private readonly ToolDropDown databases = new("Default database")
+    {
+        Name = "ConsoleDatabase",
+        [Avalonia.Automation.AutomationProperties.NameProperty] = "Database",
+        [ToolTip.TipProperty] = DatabaseTip,
     };
     private readonly ToolDropDown commits = new()
     {
@@ -228,6 +242,25 @@ public sealed class SqlConsoleView : DockPanel
                 ConnectionChosen?.Invoke(this, (shown, chosen));
             }
         };
+        ReusedRows.Use(databases, () =>
+        {
+            TextBlock text = new();
+            return text.Showing<DatabaseChoice>(row => text.Text = row.Label);
+        });
+        databases.SelectionChanged += (_, _) =>
+        {
+            if (!showing && shown is not null && databases.SelectedItem is DatabaseChoice chosen)
+            {
+                DatabaseChosen?.Invoke(this, (shown, chosen.Name));
+            }
+        };
+        databases.DropDownOpened += (_, _) =>
+        {
+            if (shown is not null && connections.SelectedItem is DatabaseSource source)
+            {
+                DatabasesWanted?.Invoke(this, source);
+            }
+        };
         commits.SelectionChanged += (_, _) =>
         {
             if (!showing && shown is not null && commits.SelectedIndex >= 0)
@@ -249,6 +282,7 @@ public sealed class SqlConsoleView : DockPanel
                 ToolButtons.Of(AppActions.DatabaseExplain, IconKeys.DatabasePlan, "Explain Plan", request),
                 ToolButtons.Of(AppActions.DatabaseHistory, IconKeys.History, "Query History", request),
                 connections,
+                databases,
                 commits,
                 commit,
                 rollback,
@@ -377,7 +411,7 @@ public sealed class SqlConsoleView : DockPanel
         return line.Showing<SqlRan>(row =>
         {
             statement.Text = SqlConsole.Line(row.Statement);
-            outcome.SetValue(TextBlock.TextProperty, $"{Moments.Words(row.At).Shown} · {ContainerSecrets.InSaid(row.Outcome)}");
+            outcome.SetValue(TextBlock.TextProperty, $"{Moments.Words(row.At).Shown} · {ContainerSecrets.InSaid(row.Outcome)}{SqlConsole.In(row.Within)}");
         });
     }
 
@@ -386,6 +420,42 @@ public sealed class SqlConsoleView : DockPanel
 
     /// <summary>A commit chosen for the console shown: true for manual.</summary>
     public event EventHandler<(SqlConsole Console, bool Manual)>? CommitChosen;
+
+    /// <summary>A database of the connection's server chosen for the console shown, null for the one the connection opens.</summary>
+    public event EventHandler<(SqlConsole Console, string? Database)>? DatabaseChosen;
+
+    /// <summary>The person opened the database drop-down of the connection shown: its server's databases are wanted.</summary>
+    public event EventHandler<DatabaseSource>? DatabasesWanted;
+
+    /// <summary>The databases of a connection's server a console may choose from, as the controller has read them.</summary>
+    public Func<DatabaseSource, IReadOnlyList<string>> DatabasesOf { get; init; } = _ => [];
+
+    private const string DatabaseTip = "The database of the connection's server this file's SQL runs in, and whose tables and columns completion offers";
+
+    /// <summary>A row of the database drop-down: a database by its name, or the one the connection opens (null).</summary>
+    private sealed record DatabaseChoice(string? Name, string Label)
+    {
+        /// <summary>Its words, which typing over the drop-down finds it by.</summary>
+        public override string ToString() => Label;
+    }
+
+    /// <summary>The rows of the database drop-down: first the one the connection opens, named where its string names one, then
+    /// the server's databases as last read, the one the console chose among them even where the server no longer lists it.</summary>
+    private List<DatabaseChoice> DatabaseChoices(DatabaseSource source, string? chosen)
+    {
+        string? own = source.Database is { Length: > 0 } opened ? opened : null;
+        List<string> names = [.. DatabasesOf(source)];
+        if (chosen is { Length: > 0 } && !names.Contains(chosen))
+        {
+            names.Insert(0, chosen);
+        }
+        return [new DatabaseChoice(null, own is null ? "Default database" : $"{ContainerSecrets.InSaid(own)} (default)"),
+            .. names.Where(name => name != own).Select(name => new DatabaseChoice(name, ContainerSecrets.InSaid(name)))];
+    }
+
+    /// <summary>Whether its database drop-down says the database the console shown runs in, as it must.</summary>
+    public bool SaysDatabase => !databases.IsVisible || connections.SelectedItem is not DatabaseSource source
+        || ((databases.SelectedItem as DatabaseChoice)?.Name ?? source.Database) == (shown?.Database is { Length: > 0 } chosen ? chosen : source.Database);
 
     /// <summary>Shows the console again as its connections changed (one renamed or marked).</summary>
     public void Refresh() => Follow(keepTab: true);
@@ -451,6 +521,20 @@ public sealed class SqlConsoleView : DockPanel
             connections.SelectedItem = source;
             // Two names may be cut alike in the closed box, so its tip begins with the whole.
             connections.SetValue(ToolTip.TipProperty, source is null ? "The database this file's SQL runs against" : $"{source.Choice}\nThe database this file's SQL runs against");
+            databases.IsVisible = source?.Engine.PicksDatabase == true;
+            if (source is not null && databases.IsVisible)
+            {
+                List<DatabaseChoice> choices = DatabaseChoices(source, shown?.Database);
+                // Given again only as it changed, so a list open while the window follows something else stays open.
+                if (databases.ItemsSource is not List<DatabaseChoice> held || !held.SequenceEqual(choices))
+                {
+                    databases.ItemsSource = held = choices;
+                }
+                string? wanted = shown?.Database is { Length: > 0 } picked && picked != source.Database ? picked : null;
+                databases.SelectedItem = held.FirstOrDefault(c => c.Name == wanted) ?? held[0];
+                // Two long names may be cut alike in the closed box, so its tip begins with the whole.
+                databases.SetValue(ToolTip.TipProperty, wanted is null ? DatabaseTip : $"{ContainerSecrets.InSaid(wanted)}\n{DatabaseTip}");
+            }
             bool manual = shown?.Manual == true;
             commits.SelectedIndex = manual ? 1 : 0;
             commit.IsVisible = manual;
@@ -547,9 +631,9 @@ public sealed class SqlConsoleView : DockPanel
             string statement = ContainerSecrets.InSaid(result.Statement);
             if (result.Error is not null)
             {
-                return $"{statement}\n-- {SqlConsole.Outcome(result)}";
+                return $"{statement}\n-- {SqlConsole.Outcome(result)}{SqlConsole.In(result.Within)}";
             }
-            string ran = $"{statement}\n-- {SqlConsole.Outcome(result)} in {Durations.Said(result.Took)}";
+            string ran = $"{statement}\n-- {SqlConsole.Outcome(result)} in {Durations.Said(result.Took)}{SqlConsole.In(result.Within)}";
             return rollsBack ? DatabaseText.OutputRollsBack(ran) : ran;
         }
     }

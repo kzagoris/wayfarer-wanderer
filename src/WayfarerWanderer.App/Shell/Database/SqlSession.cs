@@ -60,6 +60,15 @@ public sealed class SqlSession(DatabaseSource source, DbConnection connection) :
 
     private const string Savepoint = "wayfarer_open";
 
+    /// <summary>The database the connection stood in as it was opened.</summary>
+    private readonly string opened = connection.Database;
+
+    /// <summary>The database its next statement runs in, which a USE may have changed since it was opened.</summary>
+    internal string Standing => connection.Database;
+
+    /// <summary>Whether it stands in another database of its server than it was opened in, where a console says which.</summary>
+    internal bool Moved => Source.Engine.PicksDatabase && Standing != opened;
+
     /// <summary>Whether the connection itself is out of the transaction begun on it: it was lost, SQLite rolls one back by itself
     /// (an INSERT OR ROLLBACK, a trigger's RAISE), and SQL Server's driver lets go of one a batch ended.</summary>
     private bool Lost => transaction is { } open && (Broken || open.Connection is null
