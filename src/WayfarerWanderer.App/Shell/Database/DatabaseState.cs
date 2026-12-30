@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseState.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; LoginServersState from 949dfafcf.
 using System.Buffers;
 using System.Data.Common;
 using System.Globalization;
@@ -52,8 +52,12 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
     /// <summary>The SSL, tunnels and names given connections the folder's files name, by <see cref="DatabaseSource.FoundKey"/>.</summary>
     public Dictionary<string, FoundSetting> FoundSettings { get; init; } = [];
 
-    /// <summary>The server each connection's cloud sign-in belongs to, by <see cref="DatabaseSource.SettingsAccount"/>.</summary>
-    public Dictionary<string, SignInServer> SignInServers { get; init; } = [];
+    /// <summary>The server each connection's cloud sign-in belongs to as an earlier Wayfarer kept it, by
+    /// <see cref="DatabaseSource.SettingsAccount"/>: read until where its login belongs is kept (<see cref="LoginServersState"/>).</summary>
+    public Dictionary<string, LoginServer> SignInServers { get; init; } = [];
+
+    /// <summary>What the person alone has of each connection the project folder shares, by its id.</summary>
+    public Dictionary<string, SharedOwn> SharedOwn { get; init; } = [];
 
     /// <summary>Where the person left a diagram's boxes, by its connection, database and schema (<see cref="DatabaseController.DiagramKey"/>) and table.</summary>
     public Dictionary<string, Dictionary<string, DiagramSpot>> Diagrams { get; init; } = [];
@@ -83,8 +87,9 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
     public static T? KeptOf<T>(Dictionary<string, T> kept, DatabaseSource source, string after = "")
         where T : class => kept.GetValueOrDefault(source.HistoryKey + after) ?? (source.Found is null ? null : kept.GetValueOrDefault(source.SharedKey + after));
 
-    /// <summary>Whether a kept tunnel names a host, a port in range (0 for ssh's configuration's) and its keys.</summary>
-    private static bool Usable(SshTunnel? tunnel) => tunnel is { Host.Length: > 0, Port: >= 0 and < 65536, User: not null, HostKeys: not null };
+    /// <summary>Whether a kept tunnel is whole; one whose host, port or user can be none is kept, and refused as it opens, never
+    /// left out for its connection to go without.</summary>
+    private static bool Usable(SshTunnel? tunnel) => tunnel is { Host: not null, User: not null, HostKeys: not null };
 
     public DatabaseState Clamped() => this with
     {
@@ -108,12 +113,36 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
             }))
             .Where(f => f.Value.Over.Length > 0 || f.Value.Tunnel is not null || f.Value.SignIn is not null || f.Value.Name is not null).Take(500).ToDictionary(),
         SignInServers = (SignInServers ?? []).Where(s => s.Key.Length > 0 && s.Value is { Server: not null, Through: not null }).Take(500).ToDictionary(),
+        SharedOwn = (SharedOwn ?? []).Where(s => s.Key.Length > 0 && s.Value is { Options: not null, HostKeys: not null } && Enum.IsDefined(s.Value.Kind))
+            .Select(s => CloudSignIns.Usable(s.Value.SignIn) ? s : KeyValuePair.Create(s.Key, s.Value with { SignIn = null })).TakeLast(500).ToDictionary(),
         Diagrams = (Diagrams ?? []).Where(d => d.Key.Length > 0 && d.Value is not null).Take(200)
             .ToDictionary(d => d.Key, d => d.Value.Where(s => s.Key.Length > 0 && s.Value is { X: var x, Y: var y } && double.IsFinite(x) && double.IsFinite(y)).Take(1000).ToDictionary()),
         Parameters = (Parameters ?? []).Where(p => p.Key.Length > 0 && p.Value is not null).Take(500)
             .ToDictionary(p => p.Key, p => p.Value.Where(v => v.Key.Length > 0 && v.Value is not null).Take(100).ToDictionary()),
         History = (History ?? []).Where(h => h.Key.Length > 0 && h.Value is not null).Take(200)
             .ToDictionary(h => h.Key, h => h.Value.Where(r => r is { Statement.Length: > 0 and <= LongestRun, Outcome: not null }).Take(MostRuns).ToList()),
+    };
+}
+
+/// <summary>Where each connection's login belongs (<see cref="LoginServers"/>), by <see cref="DatabaseSource.SettingsAccount"/>:
+/// the person's alone, kept once for every folder in the state folder, as the system's store keeps their secrets.</summary>
+public sealed record LoginServersState : IStateDocument<LoginServersState>
+{
+    /// <summary>The most connections kept, the oldest let go first.</summary>
+    private const int Most = 5000;
+
+    public Dictionary<string, LoginServer> Servers { get; init; } = [];
+
+    /// <summary>The mark the person last saw on each connection a project folder shares, by the same accounts.</summary>
+    public Dictionary<string, DatabaseMark> Marks { get; init; } = [];
+
+    public static IReadOnlyList<Action<JsonObject>> Upgrades { get; } = [StateStore.Unversioned];
+
+    public LoginServersState Clamped() => this with
+    {
+        Servers = (Servers ?? []).Where(s => s.Key.Length > 0 && s.Value is { Server: not null, Through: not null, User: not null, Authority: not null, TunnelUser: not null, TunnelKey: not null, Options: not null })
+            .TakeLast(Most).ToDictionary(StringComparer.Ordinal),
+        Marks = (Marks ?? []).Where(m => m.Key.Length > 0 && Enum.IsDefined(m.Value)).TakeLast(Most).ToDictionary(StringComparer.Ordinal),
     };
 }
 
@@ -190,12 +219,12 @@ public sealed record KeptConnection(Guid Id, string Name, DatabaseKind Kind, str
     /// as written there), or StackExchange.Redis's configuration's password= part; null where it holds none.</summary>
     private static (string Without, string Password)? PasswordIn(string key, string value)
     {
-        if (key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && !value.Contains("://", StringComparison.Ordinal))
+        if (IsConfiguration(key, value))
         {
             string[] options = value.Split(',');
-            int at = Array.FindIndex(options, o => o.Trim().StartsWith("password=", StringComparison.OrdinalIgnoreCase));
-            return at < 0 || options[at].Trim().Length == "password=".Length ? null
-                : (string.Join(',', options.Where((_, i) => i != at)), options[at].Trim()["password=".Length..]);
+            // Of several its driver takes the last.
+            return options.LastOrDefault(IsPassword) is not { } last || last[(last.IndexOf('=') + 1)..].Trim() is not { Length: > 0 } password ? null
+                : (string.Join(',', options.Where(o => !IsPassword(o))), password);
         }
         if (UserInfo(value) is not { } user)
         {
@@ -208,13 +237,22 @@ public sealed record KeptConnection(Guid Id, string Name, DatabaseKind Kind, str
     /// <summary>A part's value with a kept password put back inside it, where it has a user and no password of its own.</summary>
     private static string WithPassword(string key, string value, string password)
     {
-        if (key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && !value.Contains("://", StringComparison.Ordinal))
+        if (IsConfiguration(key, value))
         {
-            return value.Split(',').Any(o => o.Trim().StartsWith("password=", StringComparison.OrdinalIgnoreCase)) ? value : $"{value},password={password}";
+            return value.Split(',').Any(IsPassword) ? value : $"{value},password={password}";
         }
         return UserInfo(value) is { } user && value.IndexOf(':', user.Start, user.End - user.Start) < 0
             ? value[..user.End] + ":" + password + value[user.End..] : value;
     }
+
+    /// <summary>Whether a part's value is StackExchange.Redis's configuration: no URL, though an option of it may hold one.</summary>
+    private static bool IsConfiguration(string key, string value)
+    {
+        int scheme = value.IndexOf("://", StringComparison.Ordinal);
+        return key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && (scheme < 0 || value.AsSpan(0, scheme).ContainsAnyExcept(SchemeCharacters));
+    }
+
+    private static bool IsPassword(string option) => option.IndexOf('=') is var at and > 0 && option.AsSpan(0, at).Trim().Equals("password", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Where a URL's user (and its password) stand, from after its scheme's // to its @; null where it names none.</summary>
     private static (int Start, int End)? UserInfo(string value)
@@ -233,7 +271,7 @@ public sealed record KeptConnection(Guid Id, string Name, DatabaseKind Kind, str
     /// <summary>Whether a part's value is one a password is kept from inside of: StackExchange.Redis's configuration, a URL
     /// naming a user.</summary>
     private static bool HoldsPassword(string key, string value) =>
-        key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && !value.Contains("://", StringComparison.Ordinal) || UserInfo(value) is not null;
+        IsConfiguration(key, value) || UserInfo(value) is not null;
 
     private static readonly SearchValues<char> SchemeCharacters =
         SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.");

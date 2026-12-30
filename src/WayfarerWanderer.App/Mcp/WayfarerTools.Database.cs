@@ -35,7 +35,8 @@ public sealed partial class WayfarerTools
         if (connection is null)
         {
             return new DatabaseConnections([.. sources.Select(s => new DatabaseConnectionInfo(ContainerSecrets.InSaid(s.Named), s.Engine.Title, ContainerSecrets.InSaid(s.Database),
-                s.Found ?? "made by hand", s.Mark == DatabaseMark.None ? null : s.Mark.ToString()))]);
+                s.Found ?? (s.Shared ? $"shared in {SharedConnections.Said}" : "made by hand"), s.Mark == DatabaseMark.None ? null : s.Mark.ToString(),
+                MarkNotice.Said(s, controller.MarkGone(s)) is { } gone ? $"{ContainerSecrets.InSaid(gone)}. Ask the person before anything writes there" : null))]);
         }
         DatabaseSource named = ConnectionNames.By(sources, connection) switch
         {
@@ -309,7 +310,7 @@ public sealed partial class WayfarerTools
 public sealed record DatabaseConnections(IReadOnlyList<DatabaseConnectionInfo> Connections);
 
 /// <summary>A connection: its name, kind, the database it opens, where it was found (or made by hand), and its mark.</summary>
-public sealed record DatabaseConnectionInfo(string Name, string Kind, string Database, string Found, string? Mark);
+public sealed record DatabaseConnectionInfo(string Name, string Kind, string Database, string Found, string? Mark, string? MarkGone = null);
 
 /// <summary>What a connection holds: the database it opened, the server's databases, and each schema's objects.</summary>
 public sealed record DatabaseHolds(string Database, IReadOnlyList<string> Databases, IReadOnlyList<DatabaseSchemaInfo> Schemas)

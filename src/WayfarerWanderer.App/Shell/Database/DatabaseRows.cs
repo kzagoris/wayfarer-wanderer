@@ -46,6 +46,10 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     /// <summary>The name it was found by in the folder's files.</summary>
     internal string NameFound => NameThere ?? Name;
 
+    /// <summary>Whether it is made by hand and shared in the project folder's own file (<see cref="SharedConnections"/>), which
+    /// others write too.</summary>
+    public bool Shared { get; init; }
+
     /// <summary>Its connection string as the files it was found in gave it, with those files; null for one made by hand or a
     /// database file of the folder. One an agent's call wrote there anew an agent connects only once the person has
     /// (<see cref="Mcp.AgentReach.WroteAnew"/>).</summary>
@@ -128,6 +132,9 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     /// <summary>The tunnel's password or key passphrase as the connection dialog was given it, until the connection is kept
     /// and it is put in the system's credential store (<see cref="TunnelAccount"/>); never kept here.</summary>
     internal string? TunnelSecret { get; init; }
+
+    /// <summary>Whether the person agreed, as the connection dialog gave it, to where its login goes, until it is kept.</summary>
+    internal bool AgreedAnew { get; init; }
 
     /// <summary>What a found connection's mark is kept by, the same each time the folder's files name it and no other's.</summary>
     public string FoundKey => $"{Kind}|{Found}|{NameFound}{(Place is null ? string.Empty : $"|{Place}")}";

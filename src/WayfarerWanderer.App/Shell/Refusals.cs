@@ -306,6 +306,13 @@ public static class Refusals
     /// <summary>A connection through an SSH tunnel with no bastion, or no user on it, named.</summary>
     public const string NoSshHost = "Name the SSH host and its user";
 
+    /// <summary>A connection's SSH tunnel refused before ssh sees it, its host holding what no host has.</summary>
+    public static string NotSshHost(string host) => $"\"{host}\" can't be an SSH host, so nothing was connected: edit the connection's tunnel";
+
+    public static string NotSshPort(int port) => string.Create(CultureInfo.InvariantCulture, $"{port} can't be an SSH port, so nothing was connected: edit the connection's tunnel");
+
+    public static string NotSshUser(string user) => $"\"{user}\" can't be an SSH user, so nothing was connected: edit the connection's tunnel";
+
     /// <summary>Why a button is greyed while what it does runs already (Connect while connecting, Refresh while refreshing), after its name in its tip: "Refresh: Already under way".</summary>
     public const string UnderWay = "Already under way";
 
@@ -314,6 +321,31 @@ public static class Refusals
 
     /// <summary>Why an AI agent's input cannot answer whether a connection's cloud sign-in goes to the server it names.</summary>
     public const string SignInServerByThePerson = "Only the person chooses which server a sign-in goes to, never an agent";
+
+    /// <summary>A connection the project folder shares that the person has not agreed to yet; "yourself" is the person, as an agent is told this too.</summary>
+    public static string SharedNotOpened(string connection, string server) => $"The project shares {connection}, which connects to {server}: open it in DB Deck yourself first";
+
+    public static string SharedFileOutside(string connection) => $"{connection}'s file is not in the project folder, so it isn't opened";
+
+    /// <summary>Why a connection can't be written to the project folder's shared file.</summary>
+    public static string NotShared(string connection, string why) => $"{connection} can't be shared: {why}";
+
+    public const string SharesFound = "The project's own files name this connection already";
+
+    public const string NotSharedYet = "This connection isn't shared";
+
+    public const string SharedAlready = "This connection is shared already";
+
+    public static string ConnectionInUse(string connection) => $"{connection} is in use: finish or stop what runs on it first";
+
+    public static string SharedWriting(string connection) => $"{connection} is being written to the project's shared connections: try again in a moment";
+
+    /// <summary>Why an AI agent can't answer that a shared connection is no longer marked read-only or production.</summary>
+    public const string MarkByThePerson = "Only the person marks a connection again or closes that notice, never an agent";
+
+    /// <summary>A connection refused, its server the same but its user, encryption or another setting changed since its login was
+    /// saved; "yourself" is the person, as an agent is told this too.</summary>
+    public static string LoginChanged(string connection) => $"How {connection} signs in was changed, so its sign-in wasn't sent: confirm the change in DB Deck yourself";
 
     /// <summary>A change of a console's commit, or of its connection, while its transaction is open.</summary>
     public const string TransactionOpen = "Commit or roll back the open transaction first";

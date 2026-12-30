@@ -47,13 +47,13 @@ public sealed partial class EditorWindow
         DatabaseController controller = database = new DatabaseController(Actions.Registry.Work, said => StatusText = said, Refuse)
         {
             ByAgent = () => AgentActs,
-            HoldsEdits = id => documents.Values.Any(d => d.DatabaseTable is { Edits.IsEmpty: false } t && t.Connection == id),
-            AskServer = AskSignInServerAsync,
+            HoldsEdits = id => documents.Values.Any(d => d.DatabaseTable is { HoldsConnection: true } t && t.Connection == id),
+            AskServer = AskLoginServerAsync,
             SignInToEntra = AskForDatabaseTokenAsync,
         };
         ToolWindow shown = new(ToolWindowIds.Database, "DB Deck", IconKeys.Database, () =>
         {
-            DatabaseExplorer view = databaseExplorer = new DatabaseExplorer(controller, WhyNotOpened, WhyNotTrusted, id => DatabaseItem(id),
+            DatabaseExplorer view = databaseExplorer = new DatabaseExplorer(controller, WhyNotOpened, source => WhyNotTrusted(source) ?? controller.WhyWaits(source), id => DatabaseItem(id),
                 id => Actions.Registry.WhyNot(id, DatabaseContext()));
             view.ActionRequested += (_, action) => RequestDatabase(action);
             ActionButtons.ShowMarked(view, Actions.Registry);
@@ -88,6 +88,7 @@ public sealed partial class EditorWindow
                 UiThread.Post(DiscoverDatabasesIfShown);
             }
         };
+        Activated += (_, _) => controller.LookAgain();
         Closed += (_, _) =>
         {
             controller.Stop();
@@ -99,11 +100,15 @@ public sealed partial class EditorWindow
         });
         Add(AppActions.DatabaseAdd, "New Database Connection…", () => EditDatabaseConnectionAsync(null), () => Session is null ? Refusals.NoFolder : PersonsOwn());
         Add(AppActions.DatabaseConnectionEdit, "Edit Database Connection…", () => EditDatabaseConnectionAsync(ChosenConnection()),
-            () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : controller.InTransaction(chosen) ? Refusals.TransactionOpen : PersonsOwn());
+            () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : controller.InTransaction(chosen) ? Refusals.TransactionOpen : WhyNotChanged(chosen));
         Add(AppActions.DatabaseConnectionRename, "Rename Database Connection…", RenameDatabaseConnectionAsync,
-            () => ChosenConnection() is null ? Refusals.NoDatabaseConnection : PersonsOwn());
+            () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : WhyNotChanged(chosen));
+        Add(AppActions.DatabaseConnectionShare, "Share Database Connection in Project…", ShareDatabaseConnectionAsync,
+            () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : chosen.Shared ? Refusals.SharedAlready : controller.WhyNotShare(chosen) ?? PersonsOwn());
+        Add(AppActions.DatabaseConnectionUnshare, "Stop Sharing Database Connection…", UnshareDatabaseConnectionAsync,
+            () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : !chosen.Shared ? Refusals.NotSharedYet : controller.WhyNotShare(chosen) ?? PersonsOwn());
         Add(AppActions.DatabaseConnectionRemove, "Remove Database Connection…", RemoveDatabaseConnectionAsync,
-            () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : controller.InTransaction(chosen) ? Refusals.TransactionOpen : PersonsOwn());
+            () => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : controller.InTransaction(chosen) ? Refusals.TransactionOpen : WhyNotChanged(chosen));
         // Opening shows what a connection holds and asks nothing of itself: a question on the way (a tunnel's host key) is the person's.
         Add(AppActions.DatabaseOpenTable, "Open Table Data", OpenDatabaseTableAsync,
             () => databaseExplorer?.Chosen is not { Table: not null } chosen ? Refusals.NoDatabaseTable : WhyNotOpened(chosen.Source),
@@ -312,7 +317,7 @@ public sealed partial class EditorWindow
                 }
             })
             {
-                WhyNot = _ => ChosenConnection() is null ? Refusals.NoDatabaseConnection : PersonsOwn(),
+                WhyNot = _ => ChosenConnection() is not { } chosen ? Refusals.NoDatabaseConnection : WhyNotChanged(chosen),
                 IsChecked = _ => ChosenConnection()?.Mark == mark,
             });
         }
@@ -341,6 +346,9 @@ public sealed partial class EditorWindow
             : WhyNotOpened(chosen.Source) ?? PersonsOwn();
 
         string? PersonsOwn() => AgentActs ? Refusals.AsksThePerson : null;
+
+        // A shared connection's change is written to the project's file.
+        string? WhyNotChanged(DatabaseSource source) => source.Shared && Session is { IsTrusted: false } ? Refusals.Untrusted : PersonsOwn();
     }
 
     /// <summary>Why a connection may not be opened: one the folder's own files name waits for the folder to be trusted
@@ -349,13 +357,13 @@ public sealed partial class EditorWindow
 
     /// <summary>Why a connection the folder's own files name (its settings, a database file it holds) waits: the folder is
     /// not trusted yet, which DB Deck's row says greyed.</summary>
-    private string? WhyNotTrusted(DatabaseSource source) => source.Found is not null && Session is { IsTrusted: false } ? Refusals.Untrusted : null;
+    private string? WhyNotTrusted(DatabaseSource source) => (source.Found is not null || source.Shared) && Session is { IsTrusted: false } ? Refusals.Untrusted : null;
 
     /// <summary>Why an agent may not connect a connection: one a file of the folder names may reach a server an agent chose,
     /// as agents write the folder's files, with the person's credentials, so it waits for the person to have connected it
     /// (<see cref="DatabaseController.PersonConnected"/>); a database file reaches no server.</summary>
     internal string? WhyNotAgentsConnection(DatabaseSource source) =>
-        !source.Engine.IsFile && source.FoundAs is not null && !Database.PersonConnected(source) ? Refusals.AgentConnectsFound(source.Named) : null;
+        !source.Engine.IsFile && (source.FoundAs is not null || source.Shared) && !Database.PersonConnected(source) ? Refusals.AgentConnectsFound(source.Named) : null;
 
     /// <summary>Whether the work in this flow is an agent's: its tool call, or an action it runs.</summary>
     private static bool AgentActs => Mcp.AgentCall.Current is not null;
@@ -609,7 +617,7 @@ public sealed partial class EditorWindow
     private SqlConsoleView MakeConsoleView(DatabaseController controller)
     {
         SqlConsoleView view = new(() => controller.Sources, console => console.Connection is { } id && controller.Find(id) is { } source ? controller.HistoryOf(source) : [],
-            RequestDatabase)
+            RequestDatabase, new MarkNotice(controller, "ConsoleMarkGone"))
         {
             DatabasesOf = controller.DatabasesOf,
         };
@@ -843,19 +851,34 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Asks the person whether a connection's cloud sign-in goes to the server it names, listed over the one it was
-    /// chosen for (null for none), saying so where that server is not the cloud's own.</summary>
-    private Task<bool> AskSignInServerAsync(DatabaseSource source, SignInServer? was)
+    /// <summary>Asks the person whether a connection's login goes where it names now: its server listed over the one the login
+    /// belongs to where that is another, then each other thing that changed, as it is and as it was.</summary>
+    private Task<bool> AskLoginServerAsync(LoginElsewhere asked)
     {
-        string asked = was is null ? $"You haven't confirmed the server {source.Named} signs in to." : $"{source.Named} now points to a different server.";
-        // Each server whole, as its name's end says whose it is: the one it would go to strong, the one chosen before muted.
-        AskedRow now = new(was is null ? "Server" : "New", SignInServers.Of(source).Shown, StyleClasses.Strong);
-        StackPanel servers = FormRows.Asked(was is null ? [now] : [now, new("You chose", was.Shown, StyleClasses.Muted)]);
-        return new ConfirmDialog(was is null ? "Send Your Sign-In to This Server?" : "Send Your Sign-In to a Different Server?",
-            SignInServers.IsClouds(source) ? asked : DatabaseText.SignInServerNotClouds(asked, SignInServers.CloudOf(source.SignIn!)), "Send Sign-In", detail: servers)
+        (DatabaseSource source, LoginServer now, LoginServer? was, _) = asked;
+        // Each server whole, as its name's end says whose it is: the one it would go to strong, the one before muted.
+        bool moved = was is not null && !was.SameServer(now);
+        List<AskedRow> rows = [new(moved ? "New" : "Server", now.Shown, StyleClasses.Strong)];
+        if (moved)
+        {
+            rows.Add(new("You chose", was!.Shown, StyleClasses.Muted));
+        }
+        rows.AddRange((was?.Changes(now) ?? []).Select(change => new AskedRow(change.Label, $"{change.Now} (was {change.Was})", null)));
+        bool first = source.Shared && was is null;
+        if (first)
+        {
+            // Others wrote it, so all it uses is said, not only its server.
+            rows.AddRange(now.Uses.Select(use => new AskedRow(use.Label, use.Now, null)));
+        }
+        (string title, string question) = first ? ("Connect to This Server?", $"The project shares {source.Named}, and you haven't connected to it before.")
+            : was is null ? ("Send Your Sign-In to This Server?", $"You haven't confirmed the server {source.Named} signs in to.")
+            : moved ? ("Send Your Sign-In to a Different Server?", $"{source.Named} now points to a different server.")
+            : ("Send Your Sign-In After This Change?", $"{source.Named} now signs in another way.");
+        return new ConfirmDialog(title, source.SignIn is not { } cloud || LoginServers.IsClouds(source) ? question : DatabaseText.SignInServerNotClouds(question, LoginServers.CloudOf(cloud)),
+            first ? "Connect" : "Send Sign-In", detail: FormRows.Asked(rows))
         {
             EnterAgrees = false, PersonsAlone = Refusals.SignInServerByThePerson,
-        }.ShowDialog<bool>(this);
+        }.ShowDialog<bool>(OwnedWindows.OfType<DatabaseConnectionDialog>().FirstOrDefault() as Window ?? this);
     }
 
     private async Task EditDatabaseConnectionAsync(DatabaseSource? original)
@@ -864,7 +887,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        DatabaseConnectionDialog dialog = new(folder, original, Browse, WhyNotOpened);
+        DatabaseConnectionDialog dialog = new(folder, original, Browse, WhyNotOpened, AskLoginServerAsync);
         if (await dialog.ShowDialog<DatabaseSource?>(this) is not { } source || Session != current)
         {
             return;
@@ -875,7 +898,10 @@ public sealed partial class EditorWindow
         }
         else
         {
-            database!.Replace(original, source);
+            if (!await database!.ReplaceAsync(original, source) || Session != current)
+            {
+                return;
+            }
             DatabaseExplorer.Forget(original);
         }
         ToolDock.Show(ToolWindowIds.Database);
@@ -908,13 +934,47 @@ public sealed partial class EditorWindow
         return Task.CompletedTask;
     }
 
+    /// <summary>Shares the chosen connection in the project folder, once the person read what of it is written there.</summary>
+    private async Task ShareDatabaseConnectionAsync()
+    {
+        if (ChosenConnection() is not { } source || database is not { } controller)
+        {
+            return;
+        }
+        (string? written, IReadOnlyList<string> stays, string? why) = controller.SharedAs(source);
+        if (written is null)
+        {
+            Refuse(why!);
+            return;
+        }
+        string asked = $"This is written to {SharedConnections.Said}, for everyone who has the project. Your password is never written."
+            + (stays.Count > 0 ? $" This also stays yours alone: {string.Join(", ", stays)}." : string.Empty)
+            + "\n\nThe connection then comes and goes with that file, as on another branch. Stop Sharing Database Connection takes it out again.";
+        if (await new ConfirmDialog("Share Database Connection in Project", asked, "Share", detail: ReadOnlyText(written)).ShowDialog<bool>(this))
+        {
+            await controller.ShareAsync(source);
+        }
+    }
+
+    private static TextBox ReadOnlyText(string text) => new() { Name = "SharedConnectionText", Text = text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxHeight = 220 };
+
+    private async Task UnshareDatabaseConnectionAsync()
+    {
+        if (ChosenConnection() is { } source && database is { } controller && await new ConfirmDialog("Stop Sharing Database Connection",
+            $"Take {source.Named} out of {SharedConnections.Said}? You keep it as your own connection. Others lose it once they get the changed file.", "Stop Sharing").ShowDialog<bool>(this))
+        {
+            await controller.UnshareAsync(source);
+        }
+    }
+
     private async Task RemoveDatabaseConnectionAsync()
     {
         if (ChosenConnection() is not { } source)
         {
             return;
         }
-        string asked = source.Found is null ? $"Remove {source.Named}? Its password is taken out of the system's credential store." : $"Remove {source.Named}? It is found again as the folder's settings name it.";
+        string asked = source.Shared ? $"Remove {source.Named}? It is taken out of {SharedConnections.Said} too, so others lose it once they get the changed file. Your password is taken out of the system's credential store."
+            : source.Found is null ? $"Remove {source.Named}? Its password is taken out of the system's credential store." : $"Remove {source.Named}? It is found again as the folder's settings name it.";
         if (await new ConfirmDialog("Remove Database Connection", asked, "Remove") .ShowDialog<bool>(this))
         {
             database!.Remove(source);
@@ -1893,7 +1953,7 @@ public sealed partial class EditorWindow
         if (EditorApplication.State is { } state)
         {
             databaseHeld = next.Root;
-            database?.Keep(state.Hold(next.Root).Database);
+            database?.Keep(state.Hold(next.Root).Database, state.DatabaseLogins);
         }
         UiThread.Post(DiscoverDatabasesIfShown);
     }

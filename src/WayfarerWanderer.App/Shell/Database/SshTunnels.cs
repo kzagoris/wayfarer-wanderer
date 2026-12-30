@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/SshTunnels.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; a tunnel's names held to what can be one from c3f139807.
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
@@ -360,6 +360,7 @@ public static partial class SshTunnels
                     Open.Remove(key);
                 }
                 kept?.Close();
+                LoginServers.Check(source);
                 string? secret = source.TunnelSecret ?? SystemCredentials.Read(DatabaseController.CredentialService, source.TunnelAccount);
                 Forward route = await RouteAsync(tunnel, secret, (host, port), stop.Token);
                 bool late;
@@ -438,9 +439,19 @@ public static partial class SshTunnels
     internal static async Task CheckAsync(SshTunnel tunnel, string? secret, CancellationToken cancel) =>
         (await RouteAsync(tunnel, secret, null, cancel)).Close();
 
+    /// <summary>Why a tunnel's host, port (0 for ssh's configuration's) or user can be none, which nothing of ssh's is then given; null where each may be one.</summary>
+    internal static string? WhyNotNamed(SshTunnel tunnel) => !SshNames.IsHost(tunnel.Host) ? Refusals.NotSshHost(tunnel.Host)
+        : tunnel.Port != 0 && !SshNames.IsPort(tunnel.Port) ? Refusals.NotSshPort(tunnel.Port)
+        : tunnel.User.Length > 0 && !SshNames.IsUser(tunnel.User) ? Refusals.NotSshUser(tunnel.User) : null;
+
     /// <summary>The hosts a tunnel goes through, each as ssh's configuration names it: ProxyJump's in order, then its own.</summary>
     internal static IReadOnlyList<SshHost> Hops(SshTunnel tunnel)
     {
+        // Before ssh's configuration is read, which may run a command given the host.
+        if (WhyNotNamed(tunnel) is { } refused)
+        {
+            throw new DatabaseClientException(refused);
+        }
         SshHost last = SshFiles.Resolve(tunnel.Host);
         last = last with { Port = tunnel.Port > 0 ? tunnel.Port : last.Port, User = tunnel.User is { Length: > 0 } named ? named : last.User };
         List<SshHost> hops = [];

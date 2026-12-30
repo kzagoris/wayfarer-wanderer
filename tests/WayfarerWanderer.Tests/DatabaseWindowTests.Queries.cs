@@ -64,7 +64,7 @@ public sealed partial class DatabaseWindowTests
         EditorWindow window = await OpenAsync(stateRoot: stateRoot);
         try
         {
-            window.Database.Keep(kept.Hold(root).Database);
+            window.Database.Keep(kept.Hold(root).Database, kept.DatabaseLogins);
             DatabaseNode sqlite = await ConnectionAsync(window);
             DatabaseSource added = new("Shops", DatabaseKind.Postgres, root) { ConnectionString = server.ConnectionString("shop") };
             window.Database.Add(added);
@@ -167,7 +167,7 @@ public sealed partial class DatabaseWindowTests
         EditorWindow again = await OpenAsync(stateRoot: stateRoot);
         try
         {
-            again.Database.Keep(kept.Hold(root).Database);
+            again.Database.Keep(kept.Hold(root).Database, kept.DatabaseLogins);
             Assert.Equal("stock", again.Database.ConsoleOf(path)?.Database);
         }
         finally

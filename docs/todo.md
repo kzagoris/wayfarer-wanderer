@@ -425,6 +425,14 @@ DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
   in another database opens where the engine has a `USE`; on PostgreSQL and SQLite it is refused, saying why. A definition
   opened again as a plain file (Reopen Closed Tab) is no longer tied to its connection.
 - **The console's database** is tested against a stand-in server (`PostgresStandIn`), not MySQL or SQL Server.
+- **Shared connections** (`.wayfarer/databases.json`) hold only options known to say where a connection goes, so a MongoDB
+  URI's or a Redis configuration's option outside that list refuses the share, and any other option stays the person's own. A
+  database file or certificate is shared only from inside the project.
+- **A shared connection belongs to the file**, so it goes with a branch that lacks it. What the person has of it (secrets, SSH
+  key, trusted host keys, cloud sign-in) stays and is there again as it comes back, with nothing to clear it but Remove.
+- **A shared certificate is trusted by its path**, not its content: one changed by a pull asks nothing again.
+- **The shared file's own secrets are not looked for.** An entry somebody wrote a password into is left out and said; the
+  password is in the file, and its history, until they take it out.
 
 ## Containers window: what the port left out (2026-12-24)
 

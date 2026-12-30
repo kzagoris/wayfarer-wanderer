@@ -11,15 +11,18 @@ internal sealed record StandInAnswer(string[] Columns, string[][] Rows, string? 
 
 /// <summary>A PostgreSQL server of several databases as far as its driver sees one, on this computer's loopback: it takes any
 /// login, reads each statement and answers what <paramref name="answer"/> says of it in the database connected to, every
-/// column text. For what a console asks of a server's databases where no server is there to ask.</summary>
+/// column text. One that <c>asksPassword</c> has each client's in clear first and keeps it. For what a console asks of a server's databases where no server is there to ask.</summary>
 internal sealed class PostgresStandIn : IDisposable
 {
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop = new();
     private readonly Func<string, string, Task<StandInAnswer?>> answer;
+    private readonly bool asksPassword;
+    private int came;
 
-    public PostgresStandIn(Func<string, string, Task<StandInAnswer?>> answer)
+    public PostgresStandIn(Func<string, string, Task<StandInAnswer?>> answer, bool asksPassword = false)
     {
+        this.asksPassword = asksPassword;
         this.answer = answer;
         listener.Start();
         _ = AcceptAsync();
@@ -28,8 +31,15 @@ internal sealed class PostgresStandIn : IDisposable
     /// <summary>Every statement asked, with the database it was asked in.</summary>
     public ConcurrentQueue<(string Database, string Sql)> Asked { get; } = [];
 
+    /// <summary>Every password given, where it asks for one, and how many connections came at all.</summary>
+    public ConcurrentQueue<string> Passwords { get; } = [];
+
+    public int Came => Volatile.Read(ref came);
+
+    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+
     public string ConnectionString(string database) =>
-        $"Host=127.0.0.1;Port={((IPEndPoint)listener.LocalEndpoint).Port};Username=ada;Database={database};SSL Mode=Disable;Pooling=False;Server Compatibility Mode=NoTypeLoading";
+        $"Host=127.0.0.1;Port={Port};Username=ada;Database={database};SSL Mode=Disable;Pooling=False;Server Compatibility Mode=NoTypeLoading";
 
     public void Dispose()
     {
@@ -56,6 +66,7 @@ internal sealed class PostgresStandIn : IDisposable
     private async Task ServeAsync(TcpClient client, CancellationToken cancel)
     {
         using TcpClient held = client;
+        Interlocked.Increment(ref came);
         NetworkStream stream = client.GetStream();
         try
         {
@@ -80,6 +91,14 @@ internal sealed class PostgresStandIn : IDisposable
                 }
             }
             using MemoryStream said = new();
+            if (asksPassword)
+            {
+                Say(said, 'R', Int(3));
+                await stream.WriteAsync(said.ToArray(), cancel);
+                said.SetLength(0);
+                await stream.ReadExactlyAsync(new byte[1], cancel);
+                Passwords.Enqueue(Encoding.UTF8.GetString(await BodyAsync(stream, cancel)).TrimEnd('\0'));
+            }
             Say(said, 'R', Int(0));
             foreach ((string name, string value) in new[] { ("server_version", "16.0"), ("client_encoding", "UTF8"), ("standard_conforming_strings", "on"), ("integer_datetimes", "on"), ("TimeZone", "UTC"), ("DateStyle", "ISO, MDY") })
             {

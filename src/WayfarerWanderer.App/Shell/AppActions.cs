@@ -165,6 +165,8 @@ public static class AppActions
     public const string DatabaseConnectionEdit = "app.database.connectionEdit";
     public const string DatabaseConnectionRename = "app.database.connectionRename";
     public const string DatabaseConnectionRemove = "app.database.connectionRemove";
+    public const string DatabaseConnectionShare = "app.database.connectionShare";
+    public const string DatabaseConnectionUnshare = "app.database.connectionUnshare";
     public const string DatabaseOpenTable = "app.database.openTable";
     public const string DatabaseCancel = "app.database.cancel";
     // An object's DDL: Show DDL on Go to Declaration's keys in DB Deck, as Rider's Jdbc.OpenEditor.DDL takes them

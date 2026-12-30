@@ -44,7 +44,7 @@ public sealed class DatabaseConnectionDialog : IdeWindow
     private readonly FormFold sslFold = new() { Said = "SSL" };
     private readonly FormDropDown signIn = new()
     {
-        Name = "DatabaseSignIn", ItemsSource = DropDown.Choices(["The password above", "AWS IAM authentication", "AWS Secrets Manager secret", "Microsoft Entra ID"]), SelectedIndex = 0,
+        Name = "DatabaseSignIn", ItemsSource = DropDown.Choices(["The password above", .. CloudSignIns.Titles]), SelectedIndex = 0,
     };
     private readonly FormDropDown awsProfile = new() { Name = "DatabaseAwsProfile", ItemsSource = DropDown.Choices(["Environment, else default"]), SelectedIndex = 0 };
     private readonly TextBox awsRegion = new() { Name = "DatabaseAwsRegion", PlaceholderText = "The one the host names, else the profile's" };
@@ -104,8 +104,9 @@ public sealed class DatabaseConnectionDialog : IdeWindow
 
     /// <summary>A connection made or edited here, Entra's sign-in page opened through <paramref name="browse"/>, the window's,
     /// and tried only where the window may open it (<paramref name="whyNotOpened"/>: one the folder's files name waits for the
-    /// folder's trust).</summary>
-    public DatabaseConnectionDialog(string folder, DatabaseSource? initial = null, Action<Uri>? browse = null, Func<DatabaseSource, string?>? whyNotOpened = null)
+    /// folder's trust); a login its file sent elsewhere before the person edited it is asked about through <paramref name="askServer"/>.</summary>
+    public DatabaseConnectionDialog(string folder, DatabaseSource? initial = null, Action<Uri>? browse = null, Func<DatabaseSource, string?>? whyNotOpened = null,
+        Func<LoginElsewhere, Task<bool>>? askServer = null)
     {
         this.initial = initial;
         this.folder = folder;
@@ -269,7 +270,10 @@ public sealed class DatabaseConnectionDialog : IdeWindow
             }
             if (tunnel.IsChecked != true || !made.Engine.Tunnels)
             {
-                await EndAsync(made with { Tunnel = null }, testOnly);
+                if (await GoesAsync(made with { Tunnel = null }) is { } direct)
+                {
+                    await EndAsync(direct, testOnly);
+                }
                 return;
             }
             if (sshHost.Text?.Trim() is not { Length: > 0 } through)
@@ -279,13 +283,17 @@ public sealed class DatabaseConnectionDialog : IdeWindow
             }
             string typed = sshSecret.Text ?? string.Empty;
             ContainerSecrets.Mark(typed);
-            string? secret = typed.Length > 0 ? typed
-                : initial?.Tunnel is not null ? SystemCredentials.Read(DatabaseController.CredentialService, initial.TunnelAccount) : null;
             SshTunnel given = new(through, sshPort.Value is { } number ? decimal.ToInt32(decimal.Truncate(number)) : 0, sshUser.Text?.Trim() ?? string.Empty)
             {
                 KeyFile = Located(sshKey),
                 HostKeys = trusted,
             };
+            if (await GoesAsync(made with { Tunnel = given }) is not { } agreed)
+            {
+                return;
+            }
+            string? secret = typed.Length > 0 ? typed
+                : initial?.Tunnel is not null ? SystemCredentials.Read(DatabaseController.CredentialService, initial.TunnelAccount) : null;
             ToolButtons.Grey(connect, Refusals.UnderWay);
             ToolButtons.Grey(test, Refusals.UnderWay);
             try
@@ -325,13 +333,41 @@ public sealed class DatabaseConnectionDialog : IdeWindow
                 ToolButtons.Grey(test, null);
                 Progress(null);
             }
-            await EndAsync(made with { Tunnel = given, TunnelSecret = typed.Length > 0 ? typed : null }, testOnly);
+            await EndAsync(agreed with { Tunnel = given, TunnelSecret = typed.Length > 0 ? typed : null }, testOnly);
+        }
+
+        // Where a kept login goes is the person's to change here; one the file had sent elsewhere before is asked about first.
+        async Task<DatabaseSource?> GoesAsync(DatabaseSource source)
+        {
+            // A cloud sign-in's server is asked of as it ends, but a tunnel is opened, its own login sent, before that.
+            if (initial is null || source.SignIn is not null && source.Tunnel is null && !source.Shared || !LoginServers.Reads(initial))
+            {
+                return source;
+            }
+            // As it would be kept: a password typed is given anew, and no change of where it goes.
+            DatabaseSource asKept = source with
+            {
+                ConnectionString = source.Found is null ? KeptConnection.Split(source.Kind, source.ConnectionString).Kept : source.ConnectionString,
+                Over = source.Over.Length > 0 ? KeptConnection.Split(source.Kind, source.Over).Kept : string.Empty,
+            };
+            bool belonged = LoginServers.Belongs(initial);
+            if ((!belonged || !(password.Text is { Length: > 0 } && source.Tunnel is null) && LoginServers.Moves(initial, asKept)) && Mcp.AgentCall.Current is not null)
+            {
+                Say(Refusals.SignInServerByThePerson);
+                return null;
+            }
+            if (belonged)
+            {
+                return source;
+            }
+            LoginElsewhere? elsewhere = await BackgroundWork.Run(() => LoginServers.Elsewhere(asKept));
+            return elsewhere is null or { FirstOfItsOwn: true } || askServer is not null && await askServer(elsewhere) ? source with { AgreedAnew = true } : null;
         }
 
         // Where a sign-in goes is the person's alone to choose, to keep it or to try it.
         async Task EndAsync(DatabaseSource source, bool testOnly)
         {
-            if (SignInServers.Chooses(initial, source) && Mcp.AgentCall.Current is not null)
+            if (LoginServers.Chooses(initial, source) && Mcp.AgentCall.Current is not null)
             {
                 Say(Refusals.SignInServerByThePerson);
             }
@@ -374,8 +410,8 @@ public sealed class DatabaseConnectionDialog : IdeWindow
                         browse(page);
                     }, code => SayEntra($"Sign in on the page your browser opened: enter the code {code}", code), cancel));
                 checking = await BackgroundWork.Run(() => DatabaseController.AsGiven(source), stop.Token);
-                SignInServers.Keep(checking.SettingsAccount, source.SignIn is null ? null
-                    : SignInServers.Chooses(initial, source) ? SignInServers.TakenFor(initial, source) : SignInServers.ChosenFor(source));
+                LoginServers.Keep(checking.SettingsAccount, source.SignIn is null ? null
+                    : LoginServers.Chooses(initial, source) ? LoginServers.TakenFor(initial, source) : LoginServers.ChosenFor(source));
                 await BackgroundWork.Run(() => DatabaseClient.CheckAsync(checking, stop.Token), stop.Token);
                 stop.Token.ThrowIfCancellationRequested();
                 Progress($"Connected to {source.Named}");
@@ -397,7 +433,7 @@ public sealed class DatabaseConnectionDialog : IdeWindow
             {
                 if (checking is not null)
                 {
-                    SignInServers.Keep(checking.SettingsAccount, null);
+                    LoginServers.Keep(checking.SettingsAccount, null);
                     HeldConnections.LetGo(this, [checking.Id]);
                 }
                 if (trying == stop)
@@ -496,7 +532,7 @@ public sealed class DatabaseConnectionDialog : IdeWindow
         {
             bool named = foundOnly || !string.IsNullOrWhiteSpace(host.Text) || !string.IsNullOrWhiteSpace(connection.Text);
             (SslChoice? held, string? said) = SignedIn() is { SignIn: { } cloud } given
-                ? (DatabaseSsl.HeldTo(given.Kind, given.ConnectionString, cloud.Kind), named ? SignInServers.Said(given, cloud) : null) : (null, null);
+                ? (DatabaseSsl.HeldTo(given.Kind, given.ConnectionString, cloud.Kind), named ? LoginServers.Said(given, cloud) : null) : (null, null);
             holdingSsl = true;
             ssl.SelectedIndex = (int)(held ?? ownSsl);
             holdingSsl = false;

@@ -148,6 +148,9 @@ public sealed class DatabaseTableTab : IDatabaseTab
         : !Now.Engine.EditsRows ? Refusals.NoRowEdits(Now.Engine.Title)
         : schema is not null && !schema.Columns.Any(c => c.Primary) ? Refusals.NoPrimaryKey(Table.ToString()) : null;
 
+    /// <summary>Whether its connection is to stay as it is: changes wait to be written, or something runs on it.</summary>
+    public bool HoldsConnection => !NoEdits || operation is not null;
+
     private string? Busy => operation is not null || !Valid ? Refusals.DatabaseBusy : null;
 
     private bool NoEdits => edits.IsEmpty && grid?.HasTypedChange != true;
@@ -690,6 +693,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
         {
             operation = null;
             Follow();
+            owner.TakeHeldBack();
         }
         return false;
     }
@@ -731,6 +735,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
         TextBlock summary = MutedText.Summary();
         summary.Name = "DatabaseTabSummary";
         Banner marked = new() { Name = "DatabaseTabMark" };
+        MarkNotice markGone = new(owner, "DatabaseTabMarkGone");
         TextBlock header = MutedText.Wrapped(string.Empty);
         header.Name = "DatabaseTabHeader";
         header.Margin = new Thickness(Gaps.Normal, Gaps.Tight);
@@ -766,7 +771,18 @@ public sealed class DatabaseTableTab : IDatabaseTab
                 e.Handled = true;
             }
         }
-        cells.WritingChanged += (_, _) => PaintEditButtons();
+        cells.WritingChanged += (_, _) =>
+        {
+            PaintEditButtons();
+            // Once what was typed is a change of the table's or given up.
+            UiThread.Post(() =>
+            {
+                if (!HoldsConnection)
+                {
+                    owner.TakeHeldBack();
+                }
+            });
+        };
         cells.CellWritten += (_, write) => Write(write);
         cells.RowsDeleted += (_, write) => Delete([.. write.Rows]);
         cells.WriteRefused += (_, why) => Say(WhyNotEdited ?? why ?? Refusals.CellNotWritten);
@@ -970,7 +986,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
         FilterChip chip = new("Clear Table Data Filter") { Name = "DatabaseTabFilter", Margin = new Thickness(0, 0, Gaps.Small, 0), [DockPanel.DockProperty] = Dock.Left };
         chip.Cleared += (_, _) => request(AppActions.DatabaseTableClearFilter);
         DockPanel said = new() { Margin = summary.Margin, LastChildFill = false, Children = { chip } };
-        DockPanel page = TablePage.Of(body, TablePage.Bar(bar), filterError, header, marked, said);
+        DockPanel page = TablePage.Of(body, TablePage.Bar(bar), filterError, header, marked, markGone.Banner, said);
         DockPanel.SetDock(summary, Dock.Bottom);
         page.Children.Insert(0, summary);
         page.Children.Insert(0, filterPopup);
@@ -1059,6 +1075,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
             cells.Table = shown;
             place.Show(shown is not null, Said);
             DatabaseSource now = Now;
+            markGone.Show(now);
             marked.Say(now.Mark switch
             {
                 DatabaseMark.Production => $"{now.Named} is marked production: Submit asks before it writes",
