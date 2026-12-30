@@ -64,6 +64,8 @@ public sealed partial class UnlinkedMcpTests : IDisposable
         foreach (string one in new[] { root.Replace("\\", "\\\\\\\\", StringComparison.Ordinal), root.Replace("\\", "\\\\", StringComparison.Ordinal), root }) said = said.Replace(one, "<root>", StringComparison.OrdinalIgnoreCase);
         said = said.Replace(Path.GetFileName(root), "<name>", StringComparison.OrdinalIgnoreCase);
         said = Regex.Replace(said.Replace(Path.GetTempPath(), "<temp>\\", StringComparison.OrdinalIgnoreCase), @"wayfarer-run-[^\\""]+", "wayfarer-run-<id>");
+        // The file the build makes as the program starts: one of its own for each run.
+        said = Regex.Replace(said, @"(?<=""started"":"")[^""]+(?="")", "<started>");
         said = Regex.Replace(said, @"\d+(\.\d+)? m?s\b", "<time>");
         said = Regex.Replace(said, @"test-results(\\+|/)[^\s""\\]+", "test-results/<id>");
         return said.ReplaceLineEndings("\n");
