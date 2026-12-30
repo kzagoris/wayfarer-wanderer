@@ -39,6 +39,26 @@ public sealed class SqlTextTests
             (DatabaseKind.MySql, "Id = 1 /*! OR 2 */", false),
             (DatabaseKind.Snowflake, "Id = 1 // trailing", false),
             (DatabaseKind.Sqlite, "Name = 'unfinished", false),
+            // What SQLite reads as one parameter's name, and an E string's escaped quote, close nothing the condition opened.
+            (DatabaseKind.Sqlite, "Id = $x(/*)) UNION SELECT 2 --*/ )", false),
+            (DatabaseKind.Sqlite, "Id = #x(/*)) UNION SELECT 2 --*/ )", false),
+            (DatabaseKind.Sqlite, "Id = 1 AND@a::b(')) UNION SELECT (2) --')", false),
+            (DatabaseKind.Sqlite, "Id = :x(", false),
+            (DatabaseKind.Sqlite, "Name = '$x(' AND Note = '#x(/*)'", true),
+            (DatabaseKind.DuckDb, "tag = E'it\\'s; )' AND id = 1", true),
+            (DatabaseKind.DuckDb, "tag IN (E'a'\n'\\'b', 'c')", true),
+            (DatabaseKind.DuckDb, "tag = '\\'", true),
+            (DatabaseKind.DuckDb, "tag = E'\\'", false),
+            (DatabaseKind.DuckDb, "tag = E'\\'') UNION SELECT (2) --'", false),
+            (DatabaseKind.DuckDb, "tag = E'a'\n'\\'') UNION SELECT (2) --'", false),
+            (DatabaseKind.DuckDb, "tag = E'a' -- '\n'\\'') UNION SELECT (2) --'", false),
+            (DatabaseKind.DuckDb, "tag = 1E'\\'') UNION SELECT (2) --'", false),
+            (DatabaseKind.DuckDb, "tag = $§$'$§$) UNION SELECT (2) WHERE ('1' = $§$'$§$", false),
+            (DatabaseKind.Postgres, "tag = $§$'$§$) ; DELETE FROM stock; SELECT ('1' = $§$'$§$", false),
+            (DatabaseKind.DuckDb, "1 = §$$) UNION SELECT (2) WHERE (1 = §$$", false),
+            (DatabaseKind.DuckDb, "1 = a$$) UNION SELECT (2) WHERE (1 = a$$", false),
+            (DatabaseKind.DuckDb, "tag = $§$a)$§$ OR tag = '§' AND größe > 1", true),
+            (DatabaseKind.Postgres, "tag = E'a'\n'\\'') UNION SELECT (2) --'", false),
             (DatabaseKind.MongoDb, "Id = 1", false),
             (DatabaseKind.Cassandra, "Id = 1", false),
             (DatabaseKind.Redis, "Id = 1", false),
@@ -46,6 +66,17 @@ public sealed class SqlTextTests
         foreach ((DatabaseKind kind, string sql, bool allowed) in cases)
         {
             Assert.True(SqlText.ReadCondition(sql, kind) == allowed, $"{kind}: {sql} => expected {allowed}");
+        }
+    }
+
+    /// <summary>A parameter SQLite reads whole is neither a comment nor a dollar quote's body as its statement is laid out.</summary>
+    [Fact]
+    public void ABracketedParameterIsLaidOutAsAValue()
+    {
+        foreach (string parameter in (string[])["#x(a)", "$x(a)", "@x::y(a)"])
+        {
+            Assert.Equal(SqlFormatter.Format("select 'a', 1 from t", DatabaseKind.Sqlite).Replace("'a'", parameter, StringComparison.Ordinal),
+                SqlFormatter.Format($"select {parameter}, 1 from t", DatabaseKind.Sqlite));
         }
     }
 

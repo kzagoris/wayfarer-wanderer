@@ -1,4 +1,4 @@
-// From Passenger 32c967849 src/Passenger.App/Database/DatabaseClient.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 49530c75e src/Passenger.App/Database/DatabaseClient.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; a value a driver cannot read failing its statement, and MySQL's zero dates read.
 // The SQL condition is from 7c6e244b1, ObjectsAsync and OwnSchemaAsync over an open connection from 4d318cec2.
 using System.Data;
@@ -621,7 +621,7 @@ internal static partial class DatabaseClient
 
     /// <summary>A statement as it is sent: DuckDB's with a relative path where it reads a file made the open folder's, once the
     /// folder is trusted (<see cref="SqlText.Rooted"/>); any other as written.</summary>
-    private static string InFolder(DatabaseSource source, string statement) =>
+    internal static string InFolder(DatabaseSource source, string statement) =>
         DatabaseReach.Of(source) is { } folder ? source.Sql.Sent(statement, folder) : statement;
 
     /// <summary>A statement's plan as its database explains it without running it (<see cref="SqlPlans"/>), its parameters
