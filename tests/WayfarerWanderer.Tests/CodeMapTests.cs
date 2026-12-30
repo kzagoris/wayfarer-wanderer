@@ -28,7 +28,7 @@ public sealed class CodeMapTests
 
     private static Point InWindow(Window window, CodeEditor editor, Point at) => editor.TranslatePoint(at, window)!.Value;
 
-    private static Color Pixel(Window window, Point at)
+    internal static Color Pixel(Window window, Point at)
     {
         using WriteableBitmap frame = window.CaptureRenderedFrame()!;
         using ILockedFramebuffer buffer = frame.Lock();

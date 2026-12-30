@@ -74,6 +74,31 @@ public sealed class BlurredPopupsTests
         }
     }
 
+    /// <summary>A menu's shadow, and a menu button's list's, is drawn round its frame, not cut off at the menu's bounds.</summary>
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMenusShadowIsDrawnRoundItsFrame(bool isFlyout)
+    {
+        BlurredPopups.Follow(Application.Current!, null);
+        Control menu = isFlyout ? new MenuFlyoutPresenter { ItemsSource = (MenuItem[])[new MenuItem { Header = "Cut" }] } : new ContextMenu { ItemsSource = (MenuItem[])[new MenuItem { Header = "Cut" }] };
+        (menu.HorizontalAlignment, menu.VerticalAlignment) = (Avalonia.Layout.HorizontalAlignment.Left, Avalonia.Layout.VerticalAlignment.Top);
+        Window window = new() { Width = 300, Height = 200, Content = menu, TransparencyLevelHint = [WindowTransparencyLevel.Transparent] };
+        window.Show();
+        try
+        {
+            StickyLinesTests.Settle(window);
+            Border frame = menu.GetVisualDescendants().OfType<Border>().First();
+            Assert.Contains(Enumerable.Range(0, frame.BoxShadow.Count), i => frame.BoxShadow[i].Color.A > 0);
+            Point foot = frame.TranslatePoint(new Point(frame.Bounds.Width / 2, frame.Bounds.Height), window)!.Value;
+            Assert.NotEqual(CodeMapTests.Pixel(window, foot + new Point(0, 60)), CodeMapTests.Pixel(window, foot + new Point(0, 4)));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     /// <summary>A popup over the window (Go to File) stands square too, and an empty variable is no Hyprland.</summary>
     [AvaloniaFact]
     public void ACardOverTheWindowIsSquareAndAnEmptyVariableIsNoHyprland()
