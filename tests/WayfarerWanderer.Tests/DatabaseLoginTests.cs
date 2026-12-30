@@ -143,4 +143,19 @@ public sealed class DatabaseLoginTests
         Assert.All(["ann", "ann.lee", "CORP\\ann lee", "ann@corp.example", "BUILD01$"], user => Assert.True(SshNames.IsUser(user), user));
         Assert.All(["", "-l", "$(b)", "a;b", "a`b`", "a\nb", "a$b", "a\"b"], user => Assert.False(SshNames.IsUser(user), user));
     }
+
+    [Fact]
+    public void AMySqlDriverPutsOffItsCertificateCheckOnlyWhereItIsTheOneChecking()
+    {
+        const string Whole = "Server=localhost;User ID=ann;Password=x;SslMode=VerifyFull;DeferCertificateValidation=true";
+        SqlEngine engine = Assert.IsAssignableFrom<SqlEngine>(DatabaseKind.MySql.Engine);
+        Assert.True(Defers(held: false));
+        Assert.False(Defers(held: true));
+
+        bool Defers(bool held)
+        {
+            using System.Data.Common.DbConnection made = engine.Connect(new SqlOpening(Whole, ReadOnly: false, Through: null, held, Transacted: false));
+            return new MySqlConnector.MySqlConnectionStringBuilder(made.ConnectionString).DeferCertificateValidation;
+        }
+    }
 }

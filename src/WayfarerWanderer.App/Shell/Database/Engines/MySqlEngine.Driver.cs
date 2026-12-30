@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/Engines/MySqlEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words; dates of no such day read as they stand.
+// literals in place of Words; dates of no such day read as they stand. With 258e21d0b's DeferCertificateValidation.
 using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -91,6 +91,8 @@ public sealed partial class MySqlEngine
         {
             my.SslMode = MySqlSslMode.Required;
             my.SslCa = string.Empty;
+            // The driver refuses it beside a check of our own.
+            my.DeferCertificateValidation = false;
         }
         MySqlConnection connection = new(my.ConnectionString);
         if (verified)
