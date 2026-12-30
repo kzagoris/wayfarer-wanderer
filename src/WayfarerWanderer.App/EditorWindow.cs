@@ -157,6 +157,7 @@ public sealed partial class EditorWindow : Window
         Notices.Add(JavaAdviceNotice());
         Notices.Add(GeneratedSourcesNotice());
         Notices.Add(MakeGradleRunsNotice());
+        Notices.Add(MakeKeptFilesNotice());
         frame = new DockPanel { Children = { bar, TrustBanner, UnsavedTextBanner, GoneBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Panel root = new() { Children = { frame, searchLayer } };
         Content = root;

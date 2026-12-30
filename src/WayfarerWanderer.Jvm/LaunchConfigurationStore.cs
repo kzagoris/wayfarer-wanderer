@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace WayfarerWanderer.Jvm;
 
@@ -36,68 +37,125 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
         opened = new(() => LinkAdmission.Folder(Path.Combine(this.root, "..", "..")));
     }
 
-    public async Task SaveAsync(JvmLaunchConfiguration configuration, CancellationToken cancellationToken = default)
+    /// <summary>The most files that are looked at: they come with the project.</summary>
+    internal const int MostFiles = 1000;
+
+    /// <summary>Saves the configuration, over its file as that is now: of a file that another window saved since this configuration was read, what was not
+    /// changed here stays. A file that does not read is set aside first, and told of.</summary>
+    /// <exception cref="IOException">It was not written, and why.</exception>
+    public Task SaveAsync(JvmLaunchConfiguration configuration, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         Validate(configuration);
-        JvmLaunchConfiguration written = Written(configuration);
-        Directory.CreateDirectory(root);
-        string destination = FileOf(configuration.Id);
-        string staging = destination + ".new";
+        string file = FileOf(configuration.Id);
+        return Task.Run(() => KeptFiles.Change(file, () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            JsonObject? there = null;
+            try
+            {
+                there = KeptFiles.Read(file);
+                if (there is not null) Parsed(there);
+            }
+            catch (Exception damaged) when (damaged is JsonException or ArgumentException or InvalidOperationException)
+            {
+                KeptFiles.SetAside(file, damaged, "a new one is begun");
+                there = null;
+            }
+            KeptFiles.Write(file, Merged(configuration, there), JsonOptions);
+        }), cancellationToken);
+    }
+
+    /// <summary>What to write: the configuration, but for what it still has as it was read and the file has otherwise by now.</summary>
+    private JsonObject Merged(JvmLaunchConfiguration configuration, JsonObject? there)
+    {
+        JsonObject mine = Document(Written(configuration));
+        if (there is null)
+        {
+            return mine;
+        }
+        JsonObject? read = configuration.AsRead.Text is { } text ? JsonNode.Parse(text)!.AsObject() : null;
+        // As it would have been written unchanged, with what an older file does not say.
+        JsonObject? unchanged = read is null ? null : Document(Written(Taken(Parsed(read))));
+        foreach (string key in mine.Select(entry => entry.Key).Union(there.Select(entry => entry.Key)).ToList())
+        {
+            bool isMine = unchanged is null ? mine.ContainsKey(key) : !JsonNode.DeepEquals(mine[key], unchanged[key]);
+            if (isMine)
+            {
+                continue;
+            }
+            if (there.TryGetPropertyValue(key, out JsonNode? theirs))
+            {
+                mine[key] = theirs?.DeepClone();
+            }
+            else if (read?.ContainsKey(key) == true)
+            {
+                mine.Remove(key);
+            }
+        }
+        return mine;
+    }
+
+    private static JsonObject Document(JvmLaunchConfiguration written) => JsonSerializer.SerializeToNode(written, JsonOptions)!.AsObject();
+
+    /// <summary>The configuration that a file holds, its owner as it is written.</summary>
+    /// <exception cref="JsonException">It holds none.</exception>
+    /// <exception cref="ArgumentException">It lacks what every configuration has.</exception>
+    private static JvmLaunchConfiguration Parsed(JsonObject file)
+    {
+        JvmLaunchConfiguration read = file.Deserialize<JvmLaunchConfiguration>(JsonOptions) ?? throw new JsonException("it holds no configuration");
+        Validate(read);
+        return read;
+    }
+
+    private JvmLaunchConfiguration Taken(JvmLaunchConfiguration parsed) => WithOwner(parsed) with { IsSaved = true };
+
+    /// <summary>The configuration of a file; null for no file.</summary>
+    private JvmLaunchConfiguration? ReadFile(string file) => KeptFiles.Read(file) is not { } read ? null
+        : Taken(Parsed(read)) with { AsRead = new(read.ToJsonString()) };
+
+    public Task<JvmLaunchConfiguration?> LoadAsync(string id, CancellationToken cancellationToken = default)
+    {
+        string file = FileOf(id);
+        return Task.Run(() => ReadFile(file), cancellationToken);
+    }
+
+    /// <summary>Every configuration that reads. A file that does not is left as it is and told of, and keeps no other from being listed.</summary>
+    public Task<IReadOnlyList<JvmLaunchConfiguration>> ListAsync(CancellationToken cancellationToken = default) => Task.Run(() =>
+    {
         try
         {
-            await using (FileStream stream = new(staging, FileMode.Create, FileAccess.Write, FileShare.None, 4096,
-                             FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await JsonSerializer.SerializeAsync(stream, written, JsonOptions, cancellationToken).ConfigureAwait(false);
-            }
-            File.Move(staging, destination, overwrite: true);
+            return ReadAll(Files(), cancellationToken).Read;
         }
-        finally
-        {
-            if (File.Exists(staging))
-            {
-                File.Delete(staging);
-            }
-        }
-    }
-
-    public async Task<JvmLaunchConfiguration?> LoadAsync(string id, CancellationToken cancellationToken = default)
-    {
-        string path = FileOf(id);
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-        await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
-        JvmLaunchConfiguration? configuration = await JsonSerializer.DeserializeAsync<JvmLaunchConfiguration>(
-            stream,
-            JsonOptions,
-            cancellationToken).ConfigureAwait(false);
-        return configuration is null ? null : ValidateAndReturn(configuration);
-    }
-
-    public async Task<IReadOnlyList<JvmLaunchConfiguration>> ListAsync(CancellationToken cancellationToken = default)
-    {
-        if (!Directory.Exists(root))
+        catch (DirectoryNotFoundException)
         {
             return [];
         }
+    }, cancellationToken);
+
+    private FileInfo[] Files() => Directory.Exists(root)
+        ? [.. new DirectoryInfo(root).EnumerateFiles("*.json").Take(MostFiles).OrderBy(file => file.FullName, StringComparer.Ordinal)] : [];
+
+    /// <summary>What the files hold, and whether each could be opened.</summary>
+    private (IReadOnlyList<JvmLaunchConfiguration> Read, bool IsAll) ReadAll(IEnumerable<FileInfo> files, CancellationToken cancel = default)
+    {
         List<JvmLaunchConfiguration> configurations = [];
-        foreach (string file in Directory.EnumerateFiles(root, "*.json").Order(StringComparer.Ordinal))
+        bool isAll = true;
+        foreach (FileInfo file in files)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
-            JvmLaunchConfiguration? configuration = await JsonSerializer.DeserializeAsync<JvmLaunchConfiguration>(
-                stream,
-                JsonOptions,
-                cancellationToken).ConfigureAwait(false);
-            if (configuration is not null)
+            cancel.ThrowIfCancellationRequested();
+            try
             {
-                configurations.Add(ValidateAndReturn(configuration));
+                if (ReadFile(file.FullName) is { } read) configurations.Add(read);
+                KeptFiles.Reads(file.FullName);
+            }
+            catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
+            {
+                isAll &= unreadable is not (IOException or UnauthorizedAccessException);
+                KeptFiles.Say(file.FullName, $"The launch configuration {file.Name} does not read ({KeptFiles.Words(unreadable)}), so it is not listed. It is left as it is: {file.FullName}");
             }
         }
-        return configurations;
+        return (configurations, isAll);
     }
 
     private readonly Lock foundGate = new();
@@ -116,12 +174,13 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
         {
             try
             {
-                FileInfo[] files = Directory.Exists(root)
-                    ? [.. new DirectoryInfo(root).EnumerateFiles("*.json").OrderBy(file => file.FullName, StringComparer.Ordinal)] : [];
+                FileInfo[] files = Files();
                 string stamp = string.Join('\n', files.Select(file => $"{file.Name}/{file.LastWriteTimeUtc.Ticks}/{file.Length}"));
                 if (stamp != found.Stamp)
                 {
-                    found = (stamp, [.. files.Select(Read).OfType<JvmLaunchConfiguration>()]);
+                    (IReadOnlyList<JvmLaunchConfiguration> read, bool isAll) = ReadAll(files);
+                    // One being written is asked for again.
+                    found = (isAll ? stamp : "?", read);
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -129,18 +188,6 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
                 // Being written: asked again soon.
             }
             return found.Saved;
-        }
-
-        JvmLaunchConfiguration? Read(FileInfo file)
-        {
-            try
-            {
-                return JsonSerializer.Deserialize<JvmLaunchConfiguration>(File.ReadAllText(file.FullName), JsonOptions) is { } read ? WithOwner(read) with { IsSaved = true } : null;
-            }
-            catch (JsonException)
-            {
-                return null;
-            }
         }
     }
 
@@ -171,12 +218,6 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
         ArgumentException.ThrowIfNullOrWhiteSpace(configuration.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(configuration.Module);
         ArgumentException.ThrowIfNullOrWhiteSpace(configuration.MainClass);
-    }
-
-    private JvmLaunchConfiguration ValidateAndReturn(JvmLaunchConfiguration configuration)
-    {
-        Validate(configuration);
-        return WithOwner(configuration) with { IsSaved = true };
     }
 
     /// <summary>A configuration as its file has it. What names no owner is written as it was read.</summary>

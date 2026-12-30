@@ -754,7 +754,7 @@ public sealed class LinkedBuildsPageTests : IAsyncLifetime
         Assert.Equal(2, reads.Count);
     }
 
-    /// <summary>A window that has not heard of a link another one made does not write over a damaged file of Gradle runs, and has the notice of it from then on. With no link kept it does, as at 65b553f9.</summary>
+    /// <summary>A window that has not heard of a link another one made does not write over a damaged file of Gradle runs, and has the notice of it from then on. With no link kept it is the same.</summary>
     [AvaloniaFact]
     public async Task ADamagedFileOfRunsIsKeptThoughTheLinkIsAnotherWindows()
     {
@@ -781,8 +781,11 @@ public sealed class LinkedBuildsPageTests : IAsyncLifetime
 
         await second.DisposeAsync();
         File.Delete(list);
+        Assert.Throws<IOException>(() => first.GradleRuns.Select(null));
+        Assert.Equal("{ one", File.ReadAllText(file));
+        first.GradleRuns.SetAside();
+        Assert.Equal("{ one", File.ReadAllText(file + ".bad"));
         first.GradleRuns.Select(null);
-        Assert.NotEqual("{ one", File.ReadAllText(file));
         Assert.Null(first.GradleRuns.WhyNotOwn);
     }
 

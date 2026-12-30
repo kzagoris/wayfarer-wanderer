@@ -276,6 +276,7 @@ public sealed partial class EditorWindow
         TrimmedTip.Set(RunConfigWidget, (shell is not null ? $"Shell: {shell.Summary}" : gradleRun?.Task) ?? unread ?? launch?.MainClass ?? "Run configuration");
         FollowActionButtons();
         ShowGradleRunsNotice();
+        TakeKeptFilesNews();
         profilerMade?.Memory.OfferSnapshot(WhyNotMemorySnapshot());
         profilerMade?.RefreshRecordingActions();
     }

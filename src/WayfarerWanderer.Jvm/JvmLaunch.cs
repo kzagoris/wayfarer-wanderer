@@ -50,6 +50,10 @@ public sealed record JvmLaunchConfiguration
     [JsonIgnore]
     public bool IsSaved { get; init; }
 
+    /// <summary>What its file held as it was read, by which a save tells what was changed here from what another window saved since.</summary>
+    [JsonIgnore]
+    internal LaunchAsRead AsRead { get; init; }
+
     public string WorkingDirectory { get; init; } = string.Empty;
 
     /// <summary>The JDK this configuration runs on, by its name in the JDK table, never a path, so a shared
@@ -85,6 +89,18 @@ public sealed record JvmLaunchConfiguration
     /// <summary>What a later Wayfarer keeps with it, written back as it was read.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Unknown { get; init; }
+}
+
+/// <summary>A launch file's text as it was read. It is no part of what a configuration is, so any two are equal.</summary>
+internal readonly struct LaunchAsRead(string? text) : IEquatable<LaunchAsRead>
+{
+    public string? Text { get; } = text;
+
+    public bool Equals(LaunchAsRead other) => true;
+
+    public override bool Equals(object? obj) => obj is LaunchAsRead;
+
+    public override int GetHashCode() => 0;
 }
 
 public interface IJvmLaunchAdapter

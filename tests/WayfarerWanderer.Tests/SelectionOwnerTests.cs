@@ -237,28 +237,19 @@ public sealed class SelectionOwnerTests : IDisposable
         Assert.Equal("Own again", Assert.Single(new GradleRunConfigurations(Runs, root).Read().Configurations).Name);
     }
 
-    /// <summary>A first file that does not read, where runs of links are kept or builds are linked, is no empty one: what was chosen is not known, and it is not written over.</summary>
+    /// <summary>A first file that does not read is no empty one, whether runs of links are kept or not: what was chosen is not known, and it is not written over.</summary>
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public void AFirstFileThatDoesNotReadIsNotTakenForEmpty(bool hasRunsOfLinks, bool isLinked)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFirstFileThatDoesNotReadIsNotTakenForEmpty(bool hasRunsOfLinks)
     {
-        GradleRunConfigurations runs = new(Runs, root, () => isLinked);
+        GradleRunConfigurations runs = new(Runs, root);
         runs.Save(new(One, "Own", "run", []));
         if (hasRunsOfLinks) runs.Save(new(Two, "Linked", "run", []) { Owner = Key(Path.Combine(root, "server"), JvmBuildSystem.Gradle) });
         Assert.Null(runs.WhyNotSelected);
         string? linked = hasRunsOfLinks ? File.ReadAllText(LinkedRuns) : null;
         File.WriteAllText(Runs, "{ \"configurations\": [");
         runs.Reload();
-        if (!hasRunsOfLinks && !isLinked)
-        {
-            // As 4fb74d1c does.
-            Assert.Null(runs.WhyNotSelected);
-            runs.Select(null);
-            Assert.Equal(Files.Gradle("none"), File.ReadAllText(Runs));
-            return;
-        }
         Assert.Contains("is damaged", runs.WhyNotSelected, StringComparison.Ordinal);
         foreach (Action change in new Action[] { () => runs.Select(null), () => runs.Remove(Two), () => runs.Save(new(One, "Own again", "run", [])) })
             Assert.Contains("is damaged", Assert.Throws<IOException>(change).Message, StringComparison.Ordinal);

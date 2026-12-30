@@ -549,18 +549,21 @@ public sealed partial class LinkedWindowTests : IDisposable
         Assert.False(Window.GradleRunsNotice.IsVisible);
     });
 
-    /// <summary>With no link such a file is an empty one, as at 65b553f9, and there is no notice.</summary>
+    /// <summary>With no link such a file is kept and told of too.</summary>
     [AvaloniaFact]
-    public Task WithNoLinkADamagedFileOfGradleRunsHasNoNotice() => ClosedAfterAsync(async () =>
+    public Task WithNoLinkADamagedFileOfGradleRunsHasTheNotice() => ClosedAfterAsync(async () =>
     {
         await OpenAsync(true);
         Window.OpenSource(Main("."));
         Session.GradleRuns.Save(new(Guid.NewGuid(), "Kept", "where", []));
-        File.WriteAllText(Assert.Single(Directory.GetFiles(state, "gradle-runs.json", SearchOption.AllDirectories)), "{");
+        string file = Assert.Single(Directory.GetFiles(state, "gradle-runs.json", SearchOption.AllDirectories));
+        File.WriteAllText(file, "{");
         Assert.NotNull(Session.GradleRuns.Reload().OwnProblem);
-        Assert.Equal("Main", Toolbar);
-        Assert.Null(WhyNot(EditorActions.Run));
-        Assert.False(Window.GradleRunsNotice.IsVisible);
+        Window.UpdateToolbar();
+        Assert.Contains("is damaged", WhyNot(EditorActions.Run), StringComparison.Ordinal);
+        Assert.True(Window.GradleRunsNotice.IsVisible);
+        Assert.Throws<IOException>(() => Session.GradleRuns.Save(new(Guid.NewGuid(), "Other", "where", [])));
+        Assert.Equal("{", File.ReadAllText(file));
     });
 
     /// <summary>The exceptions offered for a breakpoint are those of the JDK that the open file's build runs on.</summary>

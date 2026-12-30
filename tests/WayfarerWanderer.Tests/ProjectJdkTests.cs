@@ -237,7 +237,7 @@ public sealed class ProjectJdkTests : IDisposable
         Assert.Equal(("paidRelease", null), ProjectJdk.AndroidVariant(root));
         Assert.DoesNotContain("mavenProfiles", File.ReadAllText(ProjectJdk.FileOf(root)), StringComparison.Ordinal);
 
-        File.WriteAllText(ProjectJdk.FileOf(root), new string(' ', ProjectJdk.LongestSettings) + "{}");
+        File.WriteAllText(ProjectJdk.FileOf(root), new string(' ', KeptFiles.Longest) + "{}");
         Assert.Equal((null, ".wayfarer/project.json does not read, so the Android variant it asks for is not known"), ProjectJdk.AndroidVariant(root));
 
         // It is what an Android module is imported by, and no other: the settings that every Gradle build's kept model stands by have nothing of it.

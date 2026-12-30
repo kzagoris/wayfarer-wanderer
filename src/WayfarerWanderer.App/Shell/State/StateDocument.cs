@@ -752,7 +752,7 @@ internal static class StateFile
     }
 
     /// <summary>Something for a window keeping its state where a file is to say, a click there showing <paramref name="kept"/>.</summary>
-    private static void Tell(string file, string said, string kept)
+    internal static void Tell(string file, string said, string kept)
     {
         lock (Unsaid)
         {

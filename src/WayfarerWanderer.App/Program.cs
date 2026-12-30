@@ -107,6 +107,7 @@ public partial class EditorApplication : Application
                 }
             }
             State = StateStore.Open(StateStore.DefaultRoot);
+            EditorWindow.HearOfKeptFiles();
             WayfarerWanderer.Jvm.JdkEnvironment.Current = WayfarerWanderer.Jvm.JdkEnvironment.In(State.Root);
             WayfarerWanderer.Jvm.IdeaPlatform.Current = new WayfarerWanderer.Jvm.IdeaPlatform(Path.Combine(State.Root, "path-variables.json"));
             // What cut-off JDK downloads left: their .part files and staging folders.

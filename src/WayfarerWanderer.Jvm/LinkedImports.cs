@@ -435,9 +435,6 @@ public sealed class LinkedImports : IAsyncDisposable
         }
     }
 
-    /// <summary>Whether the kept list has a link by now, one too that another window made; so it is where the list does not read. Reads the disk.</summary>
-    public bool KeepsLinks => registry is { Exists: true } && registry.Read() is { Problem: not null } or { Links.Count: > 0 };
-
     /// <summary>A line for the log about a link: raised on a pool thread, one at a time and in order. Nothing is raised once closed.</summary>
     public event Action<string>? Said;
 

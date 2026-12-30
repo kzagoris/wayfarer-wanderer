@@ -135,9 +135,9 @@ Add **`JdkRegistry`** in `WayfarerWanderer.Jvm`, kept in Wayfarer's per-user sta
     `.iml`: those are shared, so their name stays and resolves by feature and vendor.
   - **A kept JDK whose home is gone** stays listed as missing (greyed, with Remove and Locate…) instead of vanishing,
     so a JDK on an unplugged drive comes back.
-- **Two processes writing `jdks.json`.** `AtomicFile.Write` keeps the file whole but loses one of two concurrent
-  changes. Reload and reapply the change just before writing (read, merge by name, write), and watch the file so
-  another window's change shows up.
+- **Two processes writing `jdks.json`.** Each change is applied to the file as it is then, with every other window kept out
+  (`KeptFiles.Change`), and another window's change shows up as the table is next asked for. A file that does not read is
+  set aside, never written over.
 
 ### 3.2 Projects name a requirement, not a path
 

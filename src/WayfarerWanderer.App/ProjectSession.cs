@@ -56,7 +56,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             ? Path.Combine(ProjectState.FolderOf(state.Root, Root), WorkspaceModelCache.FileName)
             : null);
         GradleRuns = new GradleRunConfigurations(cacheFile is null
-            ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"), Root, () => linked?.HasLinks == true, () => linked?.KeepsLinks == true);
+            ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"), Root);
         TerminalNames = new(cacheFile is null ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, Shell.Terminal.TerminalTabsState.FileName));
         KeptRuns = new KeptRuns(cacheFile is null ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, RunsState.FileName));
         RecentCommands = new RecentCommands(cacheFile is null

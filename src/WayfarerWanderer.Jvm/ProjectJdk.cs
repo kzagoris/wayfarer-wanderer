@@ -164,19 +164,44 @@ public static partial class ProjectJdk
     public static void WriteMavenProfiles(string projectRoot, IReadOnlyList<string> profiles)
     {
         ArgumentNullException.ThrowIfNull(profiles);
-        JsonObject document = Read(projectRoot) ?? new JsonObject { ["schema"] = 2 };
-        if (profiles.Count == 0) document.Remove("mavenProfiles");
-        else document["mavenProfiles"] = new JsonArray([.. profiles.Select(profile => (JsonNode)profile)]);
+        Change(projectRoot, document =>
+        {
+            if (document.Count == 0) document["schema"] = Schema;
+            if (profiles.Count == 0) document.Remove("mavenProfiles");
+            else document["mavenProfiles"] = new JsonArray([.. profiles.Select(profile => (JsonNode)profile)]);
+            return document;
+        });
+    }
+
+    /// <summary>The newest <c>schema</c> of the file that is known, and the one written.</summary>
+    private const int Schema = 2;
+
+    /// <summary>Changes the file as it is now. One that does not read is set aside first, and told of; one of a newer Wayfarer is not written.</summary>
+    /// <exception cref="IOException">It was not written, and why.</exception>
+    private static void Change(string projectRoot, Func<JsonObject, JsonObject> change)
+    {
         string file = FileOf(projectRoot);
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        AtomicFile.Write(file, Encoding.UTF8.GetBytes(document.ToJsonString(JsonOptions)));
+        KeptFiles.Change(file, () =>
+        {
+            JsonObject? document = null;
+            try
+            {
+                document = KeptFiles.Read(file);
+            }
+            catch (JsonException damaged)
+            {
+                KeptFiles.SetAside(file, damaged, "a new one is begun");
+            }
+            if (document is not null && KeptFiles.NewerSchema(document, Schema) is { } newer)
+            {
+                throw new IOException($".wayfarer/project.json was written by a newer Wayfarer (schema {newer}), so it was not changed.");
+            }
+            KeptFiles.Write(file, change(document ?? []), JsonOptions);
+        });
     }
 
     /// <summary>The longest name of an Android variant that is read.</summary>
     internal const int LongestVariant = 200;
-
-    /// <summary>The longest settings file that is read, in bytes. It comes with the project, and is a few lines.</summary>
-    internal const int LongestSettings = 1024 * 1024;
 
     /// <summary>Whether a word may be the name of a variant: letters, digits and <c>_</c>, a letter first.</summary>
     internal static bool IsVariantName(string word) => word.Length is > 0 and <= LongestVariant && char.IsAsciiLetter(word[0]) && word.All(each => char.IsAsciiLetterOrDigit(each) || each == '_');
@@ -223,23 +248,23 @@ public static partial class ProjectJdk
         (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 } environment ? environment : null);
 
     /// <summary>Writes <paramref name="requirement"/> as the project's JDK in schema 2, keeping every other key the file
-    /// holds (<c>mavenProfiles</c> and whatever else shares it). A file that does not read is replaced.</summary>
+    /// holds (<c>mavenProfiles</c> and whatever else shares it). A file that does not read is set aside.</summary>
     public static void Write(string projectRoot, JdkRequirement requirement)
     {
         ArgumentNullException.ThrowIfNull(requirement);
-        JsonObject document = Read(projectRoot) ?? [];
-        JsonObject written = new() { ["schema"] = 2, ["jdk"] = Node(requirement) };
-        foreach ((string key, JsonNode? value) in document.ToList())
+        Change(projectRoot, document =>
         {
-            if (key is not ("schema" or "jdk"))
+            JsonObject written = new() { ["schema"] = Schema, ["jdk"] = Node(requirement) };
+            foreach ((string key, JsonNode? value) in document.ToList())
             {
-                document.Remove(key);
-                written[key] = value;
+                if (key is not ("schema" or "jdk"))
+                {
+                    document.Remove(key);
+                    written[key] = value;
+                }
             }
-        }
-        string file = FileOf(projectRoot);
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        AtomicFile.Write(file, Encoding.UTF8.GetBytes(written.ToJsonString(JsonOptions)));
+            return written;
+        });
     }
 
     /// <summary>The text of a new project file asking for <paramref name="requirement"/>.</summary>
@@ -308,19 +333,15 @@ public static partial class ProjectJdk
     private static JsonObject? Read(string projectRoot)
     {
         string file = FileOf(projectRoot);
-        if (!File.Exists(file))
-        {
-            return null;
-        }
         try
         {
-            using FileStream stream = File.OpenRead(file);
-            if (stream.Length > LongestSettings) return null;
-            using StreamReader reader = new(stream);
-            return JsonNode.Parse(reader.ReadToEnd()) as JsonObject;
+            JsonObject? document = KeptFiles.Read(file);
+            KeptFiles.Reads(file);
+            return document;
         }
         catch (Exception failure) when (failure is JsonException or IOException or UnauthorizedAccessException)
         {
+            KeptFiles.Say(file, $".wayfarer/project.json does not read ({KeptFiles.Words(failure)}), so the JDK, the Maven profiles and the Android variant it asks for are not in use: {file}");
             return null;
         }
     }
@@ -335,15 +356,14 @@ public sealed class ProjectJdkChoices
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
-    private readonly Lock gate = new();
-    private List<Choice> choices;
+    private readonly KeptTable<Table> table;
 
     /// <param name="file">Where the choices are saved; null keeps them in memory only.</param>
     /// <param name="keeps">Whether a choice made is saved there; false reads the file and keeps what is chosen in memory.</param>
     public ProjectJdkChoices(string? file, bool keeps = true)
     {
         File = keeps ? file : null;
-        choices = Load(file);
+        table = new(file, keeps, 1, new Table([]), Table.Read, Table.Write, JsonOptions);
     }
 
     public string? File { get; }
@@ -352,35 +372,24 @@ public sealed class ProjectJdkChoices
     public string? Chosen(string projectRoot)
     {
         string folder = Path.GetFullPath(projectRoot);
-        lock (gate)
-        {
-            return choices.FirstOrDefault(choice => PathNames.Same(choice.Folder, folder))?.Jdk;
-        }
+        return table.Value.Choices.FirstOrDefault(choice => PathNames.Same(choice.Folder, folder))?.Jdk;
     }
 
     /// <summary>Chooses the JDK named <paramref name="jdk"/> for the project, or forgets the choice for null, and saves.</summary>
     public void Choose(string projectRoot, string? jdk)
     {
         string folder = Path.GetFullPath(projectRoot);
-        lock (gate)
+        table.Change(now =>
         {
-            List<Choice> others = [.. choices.Where(choice => !PathNames.Same(choice.Folder, folder))];
-            choices = jdk is { Length: > 0 } ? [.. others, new Choice(folder, jdk)] : others;
-            if (File is not null)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(File))!);
-                AtomicFile.Write(File, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Table(1, choices), JsonOptions)));
-            }
-        }
+            List<Choice> others = [.. now.Choices.Where(choice => !PathNames.Same(choice.Folder, folder))];
+            return new Table(jdk is { Length: > 0 } ? [.. others, new Choice(folder, jdk)] : others);
+        });
     }
 
     /// <summary>The project folders whose choice is the JDK named <paramref name="jdk"/>.</summary>
     public IReadOnlyList<string> Users(string jdk)
     {
-        lock (gate)
-        {
-            return [.. choices.Where(choice => string.Equals(choice.Jdk, jdk, StringComparison.OrdinalIgnoreCase)).Select(choice => choice.Folder)];
-        }
+        return [.. table.Value.Choices.Where(choice => string.Equals(choice.Jdk, jdk, StringComparison.OrdinalIgnoreCase)).Select(choice => choice.Folder)];
     }
 
     /// <summary>Points every choice of <paramref name="jdk"/> at <paramref name="newName"/>, as a JDK's rename does.</summary>
@@ -392,42 +401,19 @@ public sealed class ProjectJdkChoices
     public void Forget(string jdk) =>
         Replace(choice => string.Equals(choice.Jdk, jdk, StringComparison.OrdinalIgnoreCase) ? null : choice);
 
-    private void Replace(Func<Choice, Choice?> change)
+    private void Replace(Func<Choice, Choice?> change) => table.Change(now =>
     {
-        lock (gate)
-        {
-            List<Choice> next = [.. choices.Select(change).OfType<Choice>()];
-            if (next.SequenceEqual(choices))
-            {
-                return;
-            }
-            choices = next;
-            if (File is not null)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(File))!);
-                AtomicFile.Write(File, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Table(1, choices), JsonOptions)));
-            }
-        }
-    }
-
-    private static List<Choice> Load(string? file)
-    {
-        if (file is null || !System.IO.File.Exists(file))
-        {
-            return [];
-        }
-        try
-        {
-            Table? table = JsonSerializer.Deserialize<Table>(System.IO.File.ReadAllText(file), JsonOptions);
-            return [.. (table?.Choices ?? []).Where(choice => choice is { Folder.Length: > 0, Jdk.Length: > 0 } && Path.IsPathFullyQualified(choice.Folder))];
-        }
-        catch (Exception unreadable) when (unreadable is JsonException or IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
+        List<Choice> next = [.. now.Choices.Select(change).OfType<Choice>()];
+        return next.SequenceEqual(now.Choices) ? null : new Table(next);
+    });
 
     private sealed record Choice(string Folder, string Jdk);
 
-    private sealed record Table(int Schema, IReadOnlyList<Choice>? Choices);
+    private sealed record Table(IReadOnlyList<Choice> Choices)
+    {
+        public static Table Read(JsonObject file) =>
+            new([.. (file["choices"].Deserialize<IReadOnlyList<Choice>>(JsonOptions) ?? []).Where(choice => choice is { Folder.Length: > 0, Jdk.Length: > 0 } && Path.IsPathFullyQualified(choice.Folder))]);
+
+        public static void Write(Table table, JsonObject file) => file["choices"] = JsonSerializer.SerializeToNode(table.Choices, JsonOptions);
+    }
 }

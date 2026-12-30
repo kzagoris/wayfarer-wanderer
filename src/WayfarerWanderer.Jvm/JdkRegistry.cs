@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Xml;
 using Passenger.Core;
@@ -53,10 +54,7 @@ public sealed class JdkRegistry
 
     private readonly Func<IEnumerable<string>> candidates;
     private readonly string? intelliJConfig;
-    private readonly Lock gate = new();
-    private List<Kept> kept;
-    private string? tooling;
-    private DateTime loaded;
+    private readonly KeptTable<Table> table;
 
     /// <param name="file">Where the kept JDKs are saved; null keeps them in memory only.</param>
     /// <param name="candidates">JDK homes to detect; the usual install folders when null.</param>
@@ -68,8 +66,7 @@ public sealed class JdkRegistry
         File = keeps ? file : null;
         this.candidates = candidates ?? JdkScanner.Candidates;
         this.intelliJConfig = intelliJConfig;
-        (kept, tooling) = Load(file);
-        loaded = Stamp(File);
+        table = new(file, keeps, 1, new Table([], null), Table.Read, Table.Write, JsonOptions);
     }
 
     /// <summary>The file the table is saved to; null for one kept in memory.</summary>
@@ -80,35 +77,15 @@ public sealed class JdkRegistry
     /// rename follows it.</summary>
     public string? ToolingName
     {
-        get
-        {
-            lock (gate)
-            {
-                Refresh();
-                return tooling;
-            }
-        }
-        set
-        {
-            lock (gate)
-            {
-                Reload();
-                tooling = value is { Length: > 0 } ? value : null;
-                Save();
-            }
-        }
+        get => table.Value.Tooling;
+        set => table.Change(now => now with { Tooling = value is { Length: > 0 } ? value : null });
     }
 
     /// <summary>Every JDK on this machine, kept ones first, then IntelliJ's, then detected ones; each home once, each
     /// name once. A kept JDK whose home no longer holds one is left out (and stays kept, should it come back).</summary>
     public IReadOnlyList<Jdk> All()
     {
-        List<Kept> saved;
-        lock (gate)
-        {
-            Refresh();
-            saved = [.. kept];
-        }
+        IReadOnlyList<Kept> saved = table.Value.Jdks;
         List<Jdk> all = [];
         HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
         void Offer(string home, string? name, JdkOrigin origin)
@@ -146,11 +123,7 @@ public sealed class JdkRegistry
     /// <see cref="All"/> goes by beside what it finds on disk, which is not looked at.</summary>
     public IReadOnlyList<(string Name, string Home)> NamedHomes(bool intelliJ)
     {
-        lock (gate)
-        {
-            Refresh();
-            return [.. kept.Select(jdk => (jdk.Name, jdk.Home)), .. intelliJ ? IntelliJTable(intelliJConfig ?? JdkScanner.IntelliJConfig()) : []];
-        }
+        return [.. table.Value.Jdks.Select(jdk => (jdk.Name, jdk.Home)), .. intelliJ ? IntelliJTable(intelliJConfig ?? JdkScanner.IntelliJConfig()) : []];
     }
 
     /// <summary>Keeps the JDK at <paramref name="home"/> under <paramref name="name"/> (one suggested from its vendor and
@@ -160,12 +133,9 @@ public sealed class JdkRegistry
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(home);
         ToolingJvm jvm = JdkRelease.At(Resolved(home)) ?? throw new ArgumentException($"{home} is not a JDK: it has no bin/java and release file.", nameof(home));
-        lock (gate)
+        if (table.Value.Jdks.FirstOrDefault(jdk => PathNames.Same(jdk.Home, jvm.Home)) is { } already)
         {
-            if (kept.FirstOrDefault(jdk => PathNames.Same(jdk.Home, jvm.Home)) is { } already)
-            {
-                return All().First(jdk => PathNames.Same(jdk.Home, already.Home));
-            }
+            return All().First(jdk => PathNames.Same(jdk.Home, already.Home));
         }
         List<Jdk> others = [.. All().Where(jdk => !PathNames.Same(jdk.Home, jvm.Home))];
         string chosen;
@@ -182,39 +152,26 @@ public sealed class JdkRegistry
             HashSet<string> taken = new(others.Where(jdk => jdk.Origin != JdkOrigin.Detected).Select(jdk => jdk.Name), StringComparer.OrdinalIgnoreCase);
             chosen = Unique(SuggestName(jvm.Vendor, jvm.Feature), jvm, taken);
         }
-        lock (gate)
-        {
-            Reload();
-            kept = [.. kept.Where(jdk => !PathNames.Same(jdk.Home, jvm.Home)), new Kept(chosen, jvm.Home, origin)];
-            Save();
-        }
+        table.Change(now => now with { Jdks = [.. now.Jdks.Where(jdk => !PathNames.Same(jdk.Home, jvm.Home)), new Kept(chosen, jvm.Home, origin)] });
         return All().First(jdk => PathNames.Same(jdk.Home, jvm.Home));
     }
 
     /// <summary>The kept JDKs whose homes hold no JDK now, in the table's order.</summary>
-    public IReadOnlyList<MissingKeptJdk> MissingKept()
-    {
-        lock (gate)
-        {
-            Refresh();
-            return [.. kept.Where(jdk => JdkRelease.At(Resolved(jdk.Home)) is null).Select(jdk => new MissingKeptJdk(jdk.Name, jdk.Home, jdk.Origin))];
-        }
-    }
+    public IReadOnlyList<MissingKeptJdk> MissingKept() =>
+        [.. table.Value.Jdks.Where(jdk => JdkRelease.At(Resolved(jdk.Home)) is null).Select(jdk => new MissingKeptJdk(jdk.Name, jdk.Home, jdk.Origin))];
 
     /// <summary>Points the kept JDK <paramref name="name"/> at a new home (Locate… for a missing one), keeping its name.</summary>
     /// <exception cref="ArgumentException">No kept JDK has that name, or the folder holds no JDK.</exception>
     public Jdk Locate(string name, string home)
     {
         ToolingJvm jvm = JdkRelease.At(Resolved(home)) ?? throw new ArgumentException($"{home} is not a JDK: it has no bin/java and release file.", nameof(home));
-        lock (gate)
+        table.Change(now =>
         {
-            Reload();
-            Kept found = kept.FirstOrDefault(jdk => string.Equals(jdk.Name, name, StringComparison.OrdinalIgnoreCase))
+            Kept found = now.Jdks.FirstOrDefault(jdk => string.Equals(jdk.Name, name, StringComparison.OrdinalIgnoreCase))
                 ?? throw new ArgumentException($"No kept JDK is named {name}.", nameof(name));
             // Another kept entry for the new home gives way to the located one.
-            kept = [.. kept.Where(jdk => ReferenceEquals(jdk, found) || !PathNames.Same(jdk.Home, jvm.Home)).Select(jdk => ReferenceEquals(jdk, found) ? jdk with { Home = jvm.Home } : jdk)];
-            Save();
-        }
+            return now with { Jdks = [.. now.Jdks.Where(jdk => ReferenceEquals(jdk, found) || !PathNames.Same(jdk.Home, jvm.Home)).Select(jdk => ReferenceEquals(jdk, found) ? jdk with { Home = jvm.Home } : jdk)] };
+        });
         return All().First(jdk => PathNames.Same(jdk.Home, jvm.Home));
     }
 
@@ -239,17 +196,9 @@ public sealed class JdkRegistry
         {
             throw new ArgumentException($"Another JDK is already named {newName}.", nameof(newName));
         }
-        lock (gate)
-        {
-            Reload();
-            JdkOrigin origin = jdk.Origin == JdkOrigin.Detected ? JdkOrigin.Added : jdk.Origin;
-            kept = [.. kept.Where(k => !PathNames.Same(k.Home, jdk.Home)), new Kept(newName, jdk.Home, origin)];
-            if (string.Equals(tooling, jdk.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                tooling = newName;
-            }
-            Save();
-        }
+        JdkOrigin origin = jdk.Origin == JdkOrigin.Detected ? JdkOrigin.Added : jdk.Origin;
+        table.Change(now => new Table([.. now.Jdks.Where(k => !PathNames.Same(k.Home, jdk.Home)), new Kept(newName, jdk.Home, origin)],
+            string.Equals(now.Tooling, jdk.Name, StringComparison.OrdinalIgnoreCase) ? newName : now.Tooling));
         choices?.Rename(jdk.Name, newName);
         return All().First(k => PathNames.Same(k.Home, jdk.Home));
     }
@@ -274,14 +223,7 @@ public sealed class JdkRegistry
         if (removed)
         {
             choices?.Forget(name);
-            lock (gate)
-            {
-                if (string.Equals(tooling, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    tooling = null;
-                    Save();
-                }
-            }
+            table.Change(now => string.Equals(now.Tooling, name, StringComparison.OrdinalIgnoreCase) ? now with { Tooling = null } : null);
         }
         return removed;
     }
@@ -313,21 +255,11 @@ public sealed class JdkRegistry
     }
 
     /// <summary>Forgets a kept JDK, leaving its files alone; false when no kept JDK has that name.</summary>
-    public bool Remove(string name)
+    public bool Remove(string name) => table.Change(now =>
     {
-        lock (gate)
-        {
-            Reload();
-            int before = kept.Count;
-            kept = [.. kept.Where(jdk => !string.Equals(jdk.Name, name, StringComparison.OrdinalIgnoreCase))];
-            if (kept.Count == before)
-            {
-                return false;
-            }
-            Save();
-            return true;
-        }
-    }
+        List<Kept> left = [.. now.Jdks.Where(jdk => !string.Equals(jdk.Name, name, StringComparison.OrdinalIgnoreCase))];
+        return left.Count == now.Jdks.Count ? null : now with { Jdks = left };
+    });
 
     /// <summary>The name IntelliJ would suggest for a JDK: its distribution and feature release, such as
     /// <c>temurin-21</c> or <c>corretto-17</c>.</summary>
@@ -475,69 +407,23 @@ public sealed class JdkRegistry
         }
     }
 
-    private static (List<Kept> Kept, string? Tooling) Load(string? file)
-    {
-        if (file is null || !System.IO.File.Exists(file))
-        {
-            return ([], null);
-        }
-        try
-        {
-            Table? table = JsonSerializer.Deserialize<Table>(System.IO.File.ReadAllText(file), JsonOptions);
-            return ([.. (table?.Jdks ?? []).Where(jdk => jdk is { Name.Length: > 0, Home.Length: > 0 })], table?.Tooling is { Length: > 0 } name ? name : null);
-        }
-        catch (Exception unreadable) when (unreadable is JsonException or IOException or UnauthorizedAccessException)
-        {
-            return ([], null);
-        }
-    }
-
-    private void Save()
-    {
-        if (File is null)
-        {
-            return;
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(File))!);
-        AtomicFile.Write(File, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Table(1, kept, tooling), JsonOptions)));
-        loaded = Stamp(File);
-    }
-
-    /// <summary>The table as another window last wrote it, read again just before a change is made to it, so two
-    /// windows' changes both stand (read, change, write). Under the gate.</summary>
-    private void Reload()
-    {
-        if (File is not null && System.IO.File.Exists(File))
-        {
-            (kept, tooling) = Load(File);
-            loaded = Stamp(File);
-        }
-    }
-
-    /// <summary>Reads the table again when another window changed it since. Under the gate.</summary>
-    private void Refresh()
-    {
-        if (File is not null && Stamp(File) != loaded)
-        {
-            Reload();
-        }
-    }
-
-    private static DateTime Stamp(string? file)
-    {
-        try
-        {
-            return file is not null && System.IO.File.Exists(file) ? System.IO.File.GetLastWriteTimeUtc(file) : default;
-        }
-        catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
-        {
-            return default;
-        }
-    }
-
     private sealed record Kept(string Name, string Home, JdkOrigin Origin);
 
-    private sealed record Table(int Schema, IReadOnlyList<Kept>? Jdks, string? Tooling = null);
+    private sealed record Table(IReadOnlyList<Kept> Jdks, string? Tooling)
+    {
+        public static Table Read(JsonObject file)
+        {
+            IReadOnlyList<Kept>? jdks = file["jdks"].Deserialize<IReadOnlyList<Kept>>(JsonOptions);
+            string? tooling = file["tooling"].Deserialize<string>(JsonOptions);
+            return new([.. (jdks ?? []).Where(jdk => jdk is { Name.Length: > 0, Home.Length: > 0 })], tooling is { Length: > 0 } name ? name : null);
+        }
+
+        public static void Write(Table table, JsonObject file)
+        {
+            file["jdks"] = JsonSerializer.SerializeToNode(table.Jdks, JsonOptions);
+            file["tooling"] = table.Tooling;
+        }
+    }
 }
 
 /// <summary>Where JDKs are looked for on disk: the configured tooling JVM, <c>JAVA_HOME</c>, the <c>java</c> on
