@@ -68,10 +68,27 @@ public sealed class SqlSessionTests
         }
     }
 
+    /// <summary>A USE in a transaction takes the session elsewhere, and what runs there later says so, not what the
+    /// console had chosen as the session opened.</summary>
+    [Fact]
+    public async Task WhatRunsAfterAUseSaysTheDatabaseTheConsoleThenChooses()
+    {
+        DatabaseSource source = new("shop", DatabaseKind.SqlServer, "") { ConnectionString = "Data Source=here;Initial Catalog=stock", Chosen = "stock" };
+        await using SqlSession session = new(source, new StandIn());
+        List<SqlResult> results = [];
+        await session.RunAsync(["update t set a = 1 where b = 2"], 10, results.Add, Cancel, asked: source);
+        await session.RunAsync(["use stock2"], 10, results.Add, Cancel, asked: source);
+        await session.RunAsync(["update t set a = 1 where b = 2"], 10, results.Add, Cancel, asked: source with { Chosen = "stock2" });
+        await session.RunAsync(["update t set a = 1 where b = 2"], 10, results.Add, Cancel, asked: source with { Chosen = null });
+        Assert.All(results, r => Assert.Null(r.Error));
+        Assert.Equal(["stock", "stock2", "stock2", null], results.Select(r => r.Within));
+    }
+
     private sealed class StandIn : DbConnection
     {
         private ConnectionState state = ConnectionState.Open;
         private bool failed;
+        private string database = "shop";
 
         public List<string> Heard { get; } = [];
         public bool LosesCommit { get; init; }
@@ -82,6 +99,10 @@ public sealed class SqlSessionTests
         {
             Check();
             Heard.Add(sql);
+            if (sql.StartsWith("use ", StringComparison.Ordinal))
+            {
+                database = sql[4..];
+            }
             if (failed)
             {
                 throw new PostgresException("current transaction is aborted", "ERROR", "ERROR", PostgresErrorCodes.InFailedSqlTransaction);
@@ -115,7 +136,7 @@ public sealed class SqlSessionTests
 
         [AllowNull]
         public override string ConnectionString { get; set; } = string.Empty;
-        public override string Database => "shop";
+        public override string Database => database;
         public override string DataSource => "shop";
         public override string ServerVersion => "17";
         public override ConnectionState State => state;

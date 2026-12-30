@@ -846,6 +846,11 @@ public sealed class DatabaseTableTab : IDatabaseTab
                 return;
             }
             HideError();
+            if (WhyNotRead is { } waits)
+            {
+                Refused(waits);
+                return;
+            }
             if (await Read(0, next, pageSize, refresh: true))
             {
                 // The person goes on in the rows, unless they went elsewhere as the rows were read: the popup's greyed field hands the keys back by itself.
@@ -859,10 +864,15 @@ public sealed class DatabaseTableTab : IDatabaseTab
             }
             else if (Said != Canceled)
             {
-                TextBlock error = filterPopup.IsOpen ? popupError : filterError;
-                error.Text = Said;
-                error.IsVisible = true;
+                Refused(Said);
                 (withSql ? sql : value).Focus();
+            }
+
+            void Refused(string why)
+            {
+                TextBlock error = filterPopup.IsOpen ? popupError : filterError;
+                error.Text = why;
+                error.IsVisible = true;
             }
         };
         filterCleared = () =>

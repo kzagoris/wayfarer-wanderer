@@ -728,7 +728,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
                     string stood = session.Standing;
                     try
                     {
-                        await BackgroundWork.Run(() => session.RunAsync(runs, SqlConsole.RowLimit, told, stop, values), stop);
+                        await BackgroundWork.Run(() => session.RunAsync(runs, SqlConsole.RowLimit, told, stop, values, source), stop);
                     }
                     finally
                     {

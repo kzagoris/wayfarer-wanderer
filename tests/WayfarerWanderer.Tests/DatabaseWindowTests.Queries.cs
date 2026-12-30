@@ -123,7 +123,7 @@ public sealed partial class DatabaseWindowTests
             await Wait.UntilAsync(() => server.Asked.Any(a => a.Sql.Contains("slow", StringComparison.Ordinal)), "the slow statement to be asked");
             Assert.Equal(Refusals.SqlRunning, window.Database.SetDatabase(console, null));
             Assert.Equal("stock", console.Database);
-            slow.SetResult();
+            slow.TrySetResult();
             await Wait.UntilAsync(() => !console.Running, "the slow statement", () => console.Said);
             Assert.Equal("stock", console.Results[0].Sets[0].Cell(0, 0));
 
@@ -156,6 +156,8 @@ public sealed partial class DatabaseWindowTests
         }
         finally
         {
+            slow.TrySetResult();
+            listing?.TrySetResult();
             await CloseAsync(window);
         }
 
@@ -368,6 +370,25 @@ public sealed partial class DatabaseWindowTests
             await LateAsync(() => Assert.True(window.RunFromMenu(AppActions.DatabaseRun)), () => !console.Running && !ReferenceEquals(console.Results[0].Sets[0], whole)
                 && ReferenceEquals(grid.Table?.Unsorted.NarrowedFrom, console.Results[0].Sets[0]) && grid.Table.RowCount == 111);
             whole = console.Results[0].Sets[0];
+
+            // A split closed lets go of its search and its console, which stays open beside it.
+            SqlConsoleView kept = view;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            window.UpdateLayout();
+            SqlConsoleView split = window.GetVisualDescendants().OfType<SqlConsoleView>().Single(v => v != kept && v.IsEffectivelyVisible);
+            TextBox beside = split.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "ConsoleFilter");
+            using (split.HoldTyping())
+            {
+                beside.Text = "value 1";
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(split.Searches);
+                Assert.True(window.RunFromMenu(AppActions.CloseTab));
+                await Wait.UntilAsync(() => split.Console is null, "the split to let go of its console");
+                Assert.False(split.Searches);
+            }
+            Assert.Same(console, kept.Console);
+            window.UpdateLayout();
+
             await LateAsync(() => Assert.True(window.RunFromMenu(AppActions.CloseTab)), () => grid.Table is null, () => $"{window.StatusText} {string.Join(",", window.OwnedWindows.Select(w => w.Title))} {Shown(window)?.Path}");
 
             double[] Widths() => [.. Enumerable.Range(0, 3).Select(c => grid.SortArrow(c).X)];
@@ -378,10 +399,14 @@ public sealed partial class DatabaseWindowTests
                 Dispatcher.UIThread.RunJobs();
                 TaskCompletionSource late = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 view.HoldSearch(late.Task);
-                filter.Text = "value 1";
-                filter.Focus();
-                window.KeyPress(Avalonia.Input.Key.Enter, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
-                Assert.True(view.Searches);
+                // Held open, so that a pause ending before Enter starts no search that takes the hold with it.
+                using (view.HoldTyping())
+                {
+                    filter.Text = "value 1";
+                    filter.Focus();
+                    window.KeyPress(Avalonia.Input.Key.Enter, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
+                    Assert.True(view.Searches);
+                }
                 window.Editor.Focus();
                 meanwhile();
                 await Wait.UntilAsync(shown, "what came meanwhile", () => $"{grid.Table?.RowCount} rows {why?.Invoke()}");

@@ -120,7 +120,7 @@ public sealed partial class EditorWindow
             context => IdeErrors.Observe(ScriptIntoConsoleAsync(DdlScript.Alter, DefinitionOf(context))))
         {
             // Of the definition shown, else of the object chosen in DB Deck.
-            WhyNot = context => DefinitionOf(context) is not { } shown ? WhyNotObject()
+            WhyNot = context => controller.Busy ? Refusals.DatabaseBusy : DefinitionOf(context) is not { } shown ? WhyNotObject()
                 : shown.Current(controller) is { } source ? WhyNotOpened(source) ?? PersonsOwn() : Refusals.NoDatabaseConnection,
             Words = ["Edit Definition"],
         });
@@ -965,8 +965,7 @@ public sealed partial class EditorWindow
             return;
         }
         string path = DatabaseDdl.CopyOf(tab.Source, tab.Database, tab.Target);
-        await OpenSqlCopyAsync(path, text, tab.Target.ToString(), current);
-        if (documents.GetValueOrDefault(Path.GetFullPath(path)) is { } shown)
+        if (await OpenSqlCopyAsync(path, text, tab.Target.ToString(), current) && documents.GetValueOrDefault(Path.GetFullPath(path)) is { } shown)
         {
             definitions.AddOrUpdate(shown, tab);
         }
@@ -974,8 +973,8 @@ public sealed partial class EditorWindow
 
     /// <summary>SQL opened whole in a read-only tab from its copy in the state's cache (a definition's, a running program's
     /// command's), written off the window's thread as a file only the person may read, a tab showing the copy read again;
-    /// why it was not written or opened said.</summary>
-    private async Task OpenSqlCopyAsync(string path, string text, string what, Func<bool>? current = null)
+    /// why it was not written or opened said, and false.</summary>
+    private async Task<bool> OpenSqlCopyAsync(string path, string text, string what, Func<bool>? current = null)
     {
         try
         {
@@ -988,23 +987,25 @@ public sealed partial class EditorWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             Refuse($"{what} could not be opened: {Failures.Of(error)}");
-            return;
+            return false;
         }
         if (current?.Invoke() == false)
         {
-            return;
+            return false;
         }
         documents.GetValueOrDefault(Path.GetFullPath(path))?.Reload(overUnsaved: true);
         if (current is not null)
         {
             // Followed from a name in the text, so Back returns to it.
             NavigateTo(path, default);
-            return;
+            return true;
         }
         if (OpenSqlFile(path) is { } failed)
         {
             Refuse(failed);
+            return false;
         }
+        return true;
     }
 
     /// <summary>Writes a script that makes, changes or drops the chosen object at the end of its connection's console,
@@ -1037,8 +1038,8 @@ public sealed partial class EditorWindow
     /// it before running it: into another database than the connection's after its USE, or a comment saying so.</summary>
     private async Task IntoConsoleAsync(DatabaseSource source, string within, string text, bool fresh = false)
     {
-        await OpenSqlConsoleAsync(source, fresh);
-        if (ShownFile is not { } console || database?.ConsoleOf(console.Path) is not { Connection: var id } shown || id != source.Id)
+        // Where it was not opened, or the person went on to another file, no other console takes the script.
+        if (await OpenSqlConsoleAsync(source, fresh) is not { } shown || ShownFile is not { } file || database?.ConsoleOf(file.Path) != shown || shown.Connection != source.Id)
         {
             return;
         }
@@ -1132,19 +1133,20 @@ public sealed partial class EditorWindow
         await IntoConsoleAsync(answer.Target, answer.Database, SchemaCompare.Script(source.Kind, differences, from, to, answer.Schema));
     }
 
-    /// <summary>Opens the chosen connection's last console, or a fresh one, kept with the folder's state.</summary>
-    private async Task OpenSqlConsoleAsync(DatabaseSource? of = null, bool fresh = false)
+    /// <summary>Opens the chosen connection's last console, or a fresh one, kept with the folder's state; null where it was not.</summary>
+    private async Task<SqlConsole?> OpenSqlConsoleAsync(DatabaseSource? of = null, bool fresh = false)
     {
         if ((of ?? ChosenConnection()) is not { } source || database is not { } controller || await controller.OpenConsoleAsync(source, fresh) is not { } console)
         {
-            return;
+            return null;
         }
         if (OpenSqlFile(console.Path) is { } failed)
         {
             Refuse(failed);
-            return;
+            return null;
         }
         FollowConsole(splits.Active);
+        return console;
     }
 
     /// <summary>Runs the SQL file's chosen statements, or the one the caret stands in, or <paramref name="whole"/> every

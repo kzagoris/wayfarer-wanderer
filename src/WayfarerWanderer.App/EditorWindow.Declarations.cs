@@ -176,6 +176,9 @@ public sealed partial class EditorWindow
         StatusText = $"{glob} matches {Plural.Of(files.Count, "file")}{partial}";
     }
 
+    /// <summary>The longest SQL text read as the pointer moves over it with Ctrl held; the key follows a name in any.</summary>
+    private const int LongestSqlPointedAt = 500_000;
+
     /// <summary>What Ctrl+click reaches at an offset: an address there, else the name there where a running server declares
     /// it; null for neither. Starts no server.</summary>
     private async Task<TextRange?> ReachAsync(int offset, CancellationToken cancel)
@@ -194,8 +197,8 @@ public sealed partial class EditorWindow
         }
         if (ShownFile is { } sql && SqlSource(sql) is { } source)
         {
-            // Read from the text alone: pointing at a name never connects.
-            return Editor.TokenAt(offset) is { } word && await SqlObjectAtAsync(Editor.Document.Snapshot, offset, source, cancel) is not null ? word : null;
+            // Read from the text alone: pointing at a name never connects. A dump's text is not read again at each move.
+            return Editor.Document.Snapshot.Length <= LongestSqlPointedAt && Editor.TokenAt(offset) is { } word && await SqlObjectAtAsync(Editor.Document.Snapshot, offset, source, cancel) is not null ? word : null;
         }
         if (SourcePath is not { } path || Editor.TokenAt(offset) is not { } token)
         {
