@@ -241,6 +241,7 @@ public sealed partial class EditorWindow
         {
             indentText.Text = string.Empty;
         }
+        document.Saved += (_, _) => FollowLanding(document);
         FollowStorage(splits.Active);
         readOnlyButton.IsVisible = document?.IsReadOnly == true;
         ToolTip.SetTip(readOnlyButton, document is { IsReadOnly: true } ? $"{document.Name} is read-only. Click to make it writable" : null);

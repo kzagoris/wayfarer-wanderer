@@ -191,9 +191,10 @@ public sealed partial class EditorWindow
         UiThread.Check();
         try
         {
-            LookBeforeWriting(doc);
+            FileText? stands = LookBeforeWriting(doc);
             string text = doc.Text.Snapshot.ToString();
-            (FileText written, _) = FileText.SaveOver(doc.Path, doc.File, text);
+            (FileText written, _) = FileText.SaveOver(doc.Path, doc.File, text, stands: stands);
+            doc.KeepLanded();
             doc.Text.MarkSaved();
             doc.OnSaved(written);
             NotifyDocumentSaved(doc.Path, text);
@@ -284,6 +285,7 @@ public sealed partial class EditorWindow
                     try
                     {
                         (FileText written, _) = FileText.SaveOver(part.Path, reopened.File, target);
+                        reopened.KeepLanded();
                         reopened.Text.MarkSaved();
                         reopened.OnSaved(written);
                     }
@@ -377,7 +379,7 @@ public sealed partial class EditorWindow
                     }
                     try
                     {
-                        FileText.SaveOver(part.Path, standing, target);
+                        FileText.SaveOver(part.Path, standing, target, stands: standing);
                         return null;
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -497,7 +499,7 @@ public sealed partial class EditorWindow
                         {
                             try
                             {
-                                FileText.SaveOver(path, standing, back);
+                                FileText.SaveOver(path, standing, back, stands: standing);
                             }
                             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                             {

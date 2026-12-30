@@ -89,17 +89,13 @@ public sealed partial class EditorWindow
     /// classes where its own saves do.</summary>
     private void WriteDocument(OpenDocument source, DiskLook? over = null)
     {
-        LookBeforeWriting(source, over);
+        FileText? stands = LookBeforeWriting(source, over);
         ApplyFinalLineBreak(source);
         var (document, _) = source;
-        if (source.Landing.IsCompleted)
-        {
-            source.Landed = (document.LastSave, source.File);
-        }
         (FileText Written, Words? Converted) saved;
         try
         {
-            saved = FileText.SaveOver(source.Path, source.File, document.Snapshot.ToString());
+            saved = FileText.SaveOver(source.Path, source.File, document.Snapshot.ToString(), stands: stands);
         }
         catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
         {
@@ -107,22 +103,30 @@ public sealed partial class EditorWindow
             Cue(Shell.SoundCue.SaveRefused);
             throw;
         }
+        source.KeepLanded();
         document.MarkSaved();
         source.OnSaved(saved.Written);
         FollowSaved(source);
         NotifyDocumentSaved(source.Path, document.Snapshot.ToString());
+    }
+
+    /// <summary>Whatever saved an open file (Save, an agent, an undo, a change of its encoding or breaks) and is still landing it
+    /// is followed to its end: from the file's own <see cref="OpenDocument.Saved"/>.</summary>
+    private void FollowLanding(OpenDocument source)
+    {
         Task<Exception?>? landing = LandingOverride?.Invoke(source.Path) ?? FileText.Landed(source.Path);
         source.NewestLanding = landing;
         if (landing is not null)
         {
-            source.Landing = ObserveLandingAsync(source, source.Landing, landing, (document.LastSave, source.File));
+            source.Landing = ObserveLandingAsync(source, source.Landing, landing, (source.Text.LastSave, source.File));
         }
     }
 
     /// <summary>The look every save of an open file takes right before it writes: refused where something else changed the file
     /// since (<see cref="ChangedOnDiskException"/>), unless it is still as <paramref name="over"/> has it; the encoding or the
-    /// breaks alone changed there are taken as the file's.</summary>
-    private void LookBeforeWriting(OpenDocument source, DiskLook? over = null)
+    /// breaks alone changed there are taken as the file's. What the file holds, for the save to land over nothing else; null for one
+    /// the person answered to write over that is not there or cannot be read.</summary>
+    private FileText? LookBeforeWriting(OpenDocument source, DiskLook? over = null)
     {
         DiskLook look = source.LookAtDisk();
         if (look.IsOutside && over?.IsAs(look) != true)
@@ -131,10 +135,12 @@ public sealed partial class EditorWindow
         }
         saidOutside.Remove(source);
         source.TakeStorage(look);
+        FileText? stands = look.State is DiskState.Gone or DiskState.Unread ? null : look.Text ?? source.File;
         if (look is { State: DiskState.Breaks, Text: { } disk })
         {
             TakeBreaks(source, disk);
         }
+        return stands;
     }
 
     /// <summary>A save of <paramref name="source"/> still landing on Windows, followed after the

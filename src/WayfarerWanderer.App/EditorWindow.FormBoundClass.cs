@@ -509,7 +509,7 @@ public sealed partial class EditorWindow
             {
                 changed = changed.Remove(change.Start, change.Length).Insert(change.Start, change.Text);
             }
-            FileText.SaveOver(full, file, changed);
+            FileText.SaveOver(full, file, changed, stands: file);
             controllerTexts.Remove(path);
             message = $"{edit.Words} ({Path.GetFileName(path)} saved)";
             return true;

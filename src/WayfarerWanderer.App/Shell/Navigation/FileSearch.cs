@@ -744,7 +744,7 @@ public static class FileSearch
             {
                 return (ChangedWhy, null);
             }
-            return (null, FileText.SaveOver(plan.Path, file, after).Converted?.Shown);
+            return (null, FileText.SaveOver(plan.Path, file, after, stands: file).Converted?.Shown);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

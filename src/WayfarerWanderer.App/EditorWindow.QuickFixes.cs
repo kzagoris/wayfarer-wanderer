@@ -938,7 +938,7 @@ public sealed partial class EditorWindow
                 catch (Exception)
                 {
                     // Not a file Wayfarer opens (a binary one): leave it written whole, recorded closed.
-                    FileText.SaveOver(created.Path, made.Written, created.AfterText);
+                    FileText.SaveOver(created.Path, made.Written, created.AfterText, stands: made.Written);
                     recording.CreatedClosed(created.Path, created.AfterText);
                     continue;
                 }
@@ -980,6 +980,7 @@ public sealed partial class EditorWindow
                             if (diskBefore is not null)
                             {
                                 FileText.SaveOver(modPath, diskBefore, diskBefore.Text);
+                                still.KeepLanded();
                                 still.OnSaved(diskBefore);
                             }
                             if (!wasModified)
@@ -1000,7 +1001,7 @@ public sealed partial class EditorWindow
                     string path = modified.Path;
                     rollback.Add(() => FileText.SaveOver(path, before, before.Text));
                     recording.WroteClosed(modified.Path, before, modified.AfterText);
-                    FileText.SaveOver(modified.Path, before, modified.AfterText);
+                    FileText.SaveOver(modified.Path, before, modified.AfterText, stands: before);
                 }
             }
         }

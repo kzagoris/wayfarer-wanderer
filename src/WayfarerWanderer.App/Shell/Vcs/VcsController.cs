@@ -3190,7 +3190,7 @@ public sealed class VcsController : IDisposable
             {
                 if (InConflict(path) is { } before)
                 {
-                    FileText.SaveOver(path, before, LineEndings.In(text, before.Break));
+                    FileText.SaveOver(path, before, LineEndings.In(text, before.Break), stands: before);
                 }
                 else
                 {

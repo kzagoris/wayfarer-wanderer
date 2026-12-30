@@ -466,7 +466,7 @@ public sealed partial class EditorWindow
             {
                 return since;
             }
-            FileText.SaveOver(full, file, changed);
+            FileText.SaveOver(full, file, changed, stands: file);
             controllerTexts.Remove(path);
             return $"{edit.Words} ({Path.GetFileName(path)} saved)";
         }

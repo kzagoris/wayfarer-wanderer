@@ -435,7 +435,7 @@ public sealed partial class EditorWindow
                 : null;
             if (why is null && FileText.Load(path) is { } now)
             {
-                FileText.SaveOver(path, now, string.Concat(now.Text.AsSpan(0, edit.Start), edit.Text, now.Text.AsSpan(edit.Start + edit.Length)));
+                FileText.SaveOver(path, now, string.Concat(now.Text.AsSpan(0, edit.Start), edit.Text, now.Text.AsSpan(edit.Start + edit.Length)), stands: now);
                 StatusText = $"Rolled back {what} of {Path.GetFileName(path)} to {version}";
             }
         }

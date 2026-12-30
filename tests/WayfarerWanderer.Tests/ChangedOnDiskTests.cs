@@ -405,6 +405,71 @@ public sealed class ChangedOnDiskTests : IDisposable
     private static void Type(OpenDocument open, string typed = Typed) =>
         open.Text.Edit([new TextEdit(0, 0, typed)], SelectionSet.Single(0), SelectionSet.Single(0));
 
+    /// <summary>A file Windows lets nothing read just as a save begins, right after it was found unchanged: the save waits and
+    /// lands over what the file held alone. What another program wrote in that gap stands, the text unsaved again, and the next
+    /// Save asks.</summary>
+    [AvaloniaTheory]
+    [InlineData("save", false)]
+    [InlineData("save", true)]
+    [InlineData("agent", false)]
+    [InlineData("agent", true)]
+    [InlineData("breaks", false)]
+    [InlineData("breaks", true)]
+    public async Task AFileUnreadAsASaveBeginsIsNotWrittenOverBlind(string by, bool changedInTheGap)
+    {
+        if (by == "agent")
+        {
+            await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+        }
+        OpenDocument a = Edited("A.txt");
+        if (by == "breaks")
+        {
+            Save();
+        }
+        string held = Read("A.txt");
+        void Outside(string path)
+        {
+            FileText.Writing -= Outside;
+            if (changedInTheGap)
+            {
+                File.WriteAllText(At("A.txt"), Theirs);
+            }
+        }
+        FileText.UnreadForTest = At("A.txt");
+        FileText.Writing += Outside;
+        try
+        {
+            switch (by)
+            {
+                case "agent":
+                    Assert.Null(window.SaveDocumentForAgent(a).Refused);
+                    break;
+                case "breaks":
+                    window.ConvertLineSeparators(a, LineSeparator.CRLF);
+                    break;
+                default:
+                    Save();
+                    break;
+            }
+        }
+        finally
+        {
+            FileText.UnreadForTest = null;
+            FileText.Writing -= Outside;
+        }
+        // Held for now, whatever the file holds.
+        Assert.Equal(changedInTheGap ? Theirs : held, Read("A.txt"));
+        Assert.False(a.Landing.IsCompleted);
+        await Wait.UntilAsync(() => a.Landing.IsCompleted && a.IsModified == changedInTheGap, "the save to land or be refused", () => window.StatusText ?? string.Empty);
+        Assert.Equal(changedInTheGap ? Theirs : by == "breaks" ? held.ReplaceLineEndings("\r\n") : Typed + "A.txt\n", Read("A.txt"));
+        Assert.Empty(asked);
+        Answer(ChangedOnDiskChoice.Cancel);
+        Type(a);
+        Save();
+        Assert.Equal(changedInTheGap ? 1 : 0, asked.Count);
+        Assert.Equal(changedInTheGap, Read("A.txt") == Theirs);
+    }
+
     /// <summary>A save Windows held back lands over what the file held as it began, or the save before it, and over nothing another program wrote meanwhile.</summary>
     [AvaloniaTheory]
     [InlineData("before", true)]

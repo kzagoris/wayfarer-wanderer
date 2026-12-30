@@ -926,13 +926,10 @@ most; Stop All ends them all. The workspace's one operation is still the ordinar
   Save / Don't Save / Cancel choice.
 - **A file changed on disk is said, not asked about, where a tab or a folder closes** (2026-12-30): closing its tab saves nothing over the change and keeps the tab, and Save All before files are left stops the
   leave. Save and Save All ask. The look and the write are two steps, so a change landing between them, in well under a millisecond, is still written over.
-- **On Windows, a held-up save compares before each try** (`FileText.LandAsync`, 2026-12-30), but where the other program lets nothing read the file as the save begins there is nothing to compare with, and the save
-  lands as before.
-- **On Windows, a save another program briefly holds up is followed to its end only for Save, Save All and
-  autosave** (`EditorWindow.Debug.cs`, `WriteDocument`), and waited for only before another folder opens in the
-  window, the project closes or the window does. An agent's save and edits, a command's undo and redo, and
-  changing a file's encoding or line breaks still take such a save as written, as does closing a tab straight
-  after one. Renaming, moving or deleting a file in that moment can bring the old file back when the save lands. Not seen happening; it needs
+- **On Windows, a held-up save compares before each try** (`FileText.LandAsync`, 2026-12-30). A file nothing can read as the save begins is compared with what it held when last read. A rollback of a failed change, and
+  Local History's revert, still write over such a file without comparing.
+- **On Windows, a save another program briefly holds up is followed to its end** (`EditorWindow.Debug.cs`, `FollowLanding`), but waited for only before another folder opens in the
+  window, the project closes or the window does. Closing a tab straight after such a save takes it as written. Renaming, moving or deleting a file in that moment can bring the old file back when the save lands. Not seen happening; it needs
   the file held by another program at that instant.
 - **`McpBuildTests.BuildRunOutputAndProgressWorkThroughProjectSession` fails since before Item 7.** Its debug run
   ends in "Unresolved compilation problem: GreetingKt cannot be resolved", which is the Eclipse compiler's

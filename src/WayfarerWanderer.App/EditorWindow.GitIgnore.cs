@@ -89,7 +89,7 @@ public sealed partial class EditorWindow
             }
             else
             {
-                FileText.SaveOver(ignore, file, file.Text + (file.Text.Length > 0 && !file.Text.EndsWith('\n') ? file.Break : string.Empty) + line + file.Break);
+                FileText.SaveOver(ignore, file, file.Text + (file.Text.Length > 0 && !file.Text.EndsWith('\n') ? file.Break : string.Empty) + line + file.Break, stands: file);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

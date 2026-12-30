@@ -530,10 +530,11 @@ public sealed partial class EditorWindow
         }
         try
         {
-            LookBeforeWriting(source);
+            FileText? stands = LookBeforeWriting(source);
             string text = source.Text.Snapshot.ToString();
-            (FileText written, Words? convertedWords) = FileText.SaveOver(source.Path, source.File, text);
+            (FileText written, Words? convertedWords) = FileText.SaveOver(source.Path, source.File, text, stands: stands);
             string? converted = convertedWords?.Shown;
+            source.KeepLanded();
             source.Text.MarkSaved();
             source.OnSaved(written);
             NotifyDocumentSaved(source.Path, text);
@@ -569,9 +570,10 @@ public sealed partial class EditorWindow
         {
             try
             {
-                LookBeforeWriting(open);
+                FileText? stands = LookBeforeWriting(open);
                 string text = open.Text.Snapshot.ToString();
-                (FileText written, _) = FileText.SaveOver(open.Path, open.File, text);
+                (FileText written, _) = FileText.SaveOver(open.Path, open.File, text, stands: stands);
+                open.KeepLanded();
                 open.Text.MarkSaved();
                 open.OnSaved(written);
                 NotifyDocumentSaved(open.Path, text);

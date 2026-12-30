@@ -27,6 +27,15 @@ public sealed partial class OpenDocument
     /// landing on Windows (<see cref="Landing"/>) never reaches the disk.</summary>
     internal (SaveMark Mark, FileText File) Landed;
 
+    /// <summary>Called before a save is taken as written: with none still landing, what stands as saved now is on the disk.</summary>
+    internal void KeepLanded()
+    {
+        if (Landing.IsCompleted)
+        {
+            Landed = (Text.LastSave, File);
+        }
+    }
+
     /// <summary>Completes once every save still landing (Windows only) has reached the disk or been given up.</summary>
     internal Task Landing { get; set; } = Task.CompletedTask;
 

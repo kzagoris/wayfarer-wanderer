@@ -293,13 +293,16 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     /// (<paramref name="ownersAlone"/>, <see cref="ModeOf"/>), one new or deleted since it was opened is made, a read-only one
     /// refused. A text the encoding cannot hold is written as UTF-8, the result saying so; a CR file (<paramref name="crBreaks"/>)
     /// has each break written as '\r'. A folder gone is made again only given <paramref name="makeFolder"/> (<see cref="FolderGoneException"/>).</summary>
+    /// <param name="stands">What the file holds as far as the caller has read it: where Windows lets nothing read the file as the
+    /// save begins, the save waits and lands over that alone. Null where the caller does not know, or the person answered to
+    /// write over a file that cannot be read.</param>
     public static (FileText Written, Words? Converted) Save(string path, string text, Encoding encoding, bool bom, bool crBreaks = false, bool makeFolder = true,
-        bool ownersAlone = false)
+        bool ownersAlone = false, FileText? stands = null)
     {
         string? unheld = Unheld(encoding, text);
         FileText written = unheld is null ? new FileText(text, encoding, bom, crBreaks) : new FileText(text, new UTF8Encoding(false), false, crBreaks);
         Writing?.Invoke(path);
-        Write(path, Encoded(text, written.Encoding, written.HasBom, crBreaks), written.Encoding, makeFolder, ownersAlone);
+        Write(path, Encoded(text, written.Encoding, written.HasBom, crBreaks), written.Encoding, makeFolder, ownersAlone, stands);
         return (written, Converted(path, encoding, bom, unheld));
     }
 
@@ -416,8 +419,10 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     /// <summary>Writes a file's new text as the file was stored (<paramref name="had"/>), as <see cref="Save"/> writes: its
     /// encoding and byte order mark, and a CR file's breaks as '\r'.</summary>
     /// <param name="ownersAlone">As <see cref="Save"/>'s.</param>
-    public static (FileText Written, Words? Converted) SaveOver(string path, FileText had, string text, bool ownersAlone = false) =>
-        Save(path, text, had.Encoding, had.HasBom, had.CrBreaks, ownersAlone: ownersAlone);
+    /// <param name="stands">As <see cref="Save"/>'s: <paramref name="had"/> again where the file holds it, which one put back or
+    /// written elsewhere does not.</param>
+    public static (FileText Written, Words? Converted) SaveOver(string path, FileText had, string text, bool ownersAlone = false, FileText? stands = null) =>
+        Save(path, text, had.Encoding, had.HasBom, had.CrBreaks, ownersAlone: ownersAlone, stands: stands);
 
     /// <summary>The line break its text holds, which what is added to it takes: "\r\n" where its first line ends so, else
     /// '\n' (a CR file's, held so).</summary>
@@ -502,7 +507,8 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     }
 
     /// <param name="encoding">What the text was written in; null for bytes put back as a file had them.</param>
-    private static void Write(string path, byte[] bytes, Encoding? encoding, bool makeFolder, bool ownersAlone)
+    /// <param name="stands">As <see cref="Save"/>'s.</param>
+    private static void Write(string path, byte[] bytes, Encoding? encoding, bool makeFolder, bool ownersAlone, FileText? stands = null)
     {
         bool there = File.Exists(path) || new FileInfo(path).LinkTarget is not null;
         string target = AtomicFile.Target(path);
@@ -534,8 +540,15 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         }
         byte[]? before = Wrote is not null && there ? Before(target) : null;
         // Only Windows refuses a save, which lands later then.
-        byte[]? stood = OperatingSystem.IsWindows() && there ? PrintOf(target) : null;
-        if (Put(target, bytes, mode, encoding) is { } held)
+        bool isUnread = there && target == UnreadForTest;
+        byte[]? stood = OperatingSystem.IsWindows() && there && !isUnread ? PrintOf(target) : null;
+        // Not read now, so held: it lands once it can be read, over what it held when it last was.
+        bool waits = stood is null && stands is not null && there && (OperatingSystem.IsWindows() || isUnread);
+        if (waits)
+        {
+            stood = SHA256.HashData(Encoded(stands!.Text, stands.Encoding, stands.HasBom, stands.CrBreaks));
+        }
+        if (Put(target, bytes, mode, encoding, waits) is { } held)
         {
             lock (Landing)
             {
@@ -550,8 +563,9 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     /// <summary>Writes the temporary file and puts it in the target's place: null once it is there, else the temporary
     /// file, left for a later try, Windows having refused it while another program holds the target (a virus scanner, a
     /// build reading it). A failed write leaves the old file as it was, and nothing of its own beside it. A target another
-    /// hard link names is written in place on macOS and Linux (<see cref="AtomicFile"/>), keeping all it had.</summary>
-    private static string? Put(string target, byte[] bytes, UnixFileMode? mode, Encoding? encoding)
+    /// hard link names is written in place on macOS and Linux (<see cref="AtomicFile"/>), keeping all it had. One that
+    /// <paramref name="waits"/> is left for the later try at once.</summary>
+    private static string? Put(string target, byte[] bytes, UnixFileMode? mode, Encoding? encoding, bool waits = false)
     {
         string? held = null;
         bool moved = false;
@@ -563,7 +577,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
                 MacFileMetadata.Copy(at, temporary, encoding);
             }
             Placing?.Invoke(temporary);
-            held = Placed(temporary, at) ? null : temporary;
+            held = !waits && Placed(temporary, at) ? null : temporary;
         });
         if (!moved && OperatingSystem.IsMacOS())
         {
@@ -658,7 +672,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
 
         void Unchanged()
         {
-            if (stood is null)
+            if (stood is null && saved is null)
             {
                 return;
             }
@@ -674,6 +688,9 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
             }
         }
     }
+
+    /// <summary>A file (its full path) a save takes for one nothing can read as it begins, for a test: only Windows has one.</summary>
+    internal static string? UnreadForTest { get; set; }
 
     /// <summary>A digest of what a file holds; null where it cannot be read now.</summary>
     internal static byte[]? PrintOf(string target)

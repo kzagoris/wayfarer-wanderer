@@ -301,18 +301,28 @@ public sealed partial class OpenDocument
         {
             throw new IOException(readOnly);
         }
-        if (write && !overOthers && LookAtDisk() is { IsOutside: true } outside)
+        FileText? stands = null;
+        if (write && !overOthers)
         {
-            throw new ChangedOnDiskException(Name, outside);
+            DiskLook look = LookAtDisk();
+            if (look.IsOutside)
+            {
+                throw new ChangedOnDiskException(Name, look);
+            }
+            stands = look.Text ?? File;
         }
         Stored before = Current;
         TextEdit[] sorted = [.. edits.OrderBy(e => e.Start)];
         string changed = Text.Snapshot.Apply(sorted).ToString();
         // Written before anything changes, so a write that fails leaves the file and the editor as they were.
-        FileText? written = write ? FileText.Save(Path, changed, after.Encoding, after.Bom, after.Separator == LineSeparator.CR, makeFolder: false).Written : null;
+        FileText? written = write ? FileText.Save(Path, changed, after.Encoding, after.Bom, after.Separator == LineSeparator.CR, makeFolder: false, stands: stands).Written : null;
         Text.Perform(sorted, carets, TextEditing.MapThrough(carets, sorted).Clamp(changed.Length),
             () => Settle(before, write),
             () => Settle(after, write));
+        if (write)
+        {
+            KeepLanded();
+        }
         Restore(after);
         if (written is not null)
         {
@@ -329,21 +339,26 @@ public sealed partial class OpenDocument
     private void Settle(Stored stored, bool write)
     {
         // Looked at in the encoding the file has, before it is taken back.
-        DiskLook? outside = write && LookAtDisk() is { IsOutside: true } look ? look : null;
+        DiskLook? look = write ? LookAtDisk() : null;
+        FileText stands = look?.Text ?? File;
+        if (write)
+        {
+            KeepLanded();
+        }
         Restore(stored);
         if (!write)
         {
             MarkSavedIfOnDisk();
             return;
         }
-        if (outside is not null)
+        if (look is { IsOutside: true })
         {
-            WriteFailed?.Invoke(this, new ChangedOnDiskException(Name, outside).Message);
+            WriteFailed?.Invoke(this, new ChangedOnDiskException(Name, look).Message);
             return;
         }
         try
         {
-            FileText written = FileText.Save(Path, Text.Snapshot.ToString(), Encoding, HasBom, File.CrBreaks, makeFolder: false).Written;
+            FileText written = FileText.Save(Path, Text.Snapshot.ToString(), Encoding, HasBom, File.CrBreaks, makeFolder: false, stands: stands).Written;
             Text.MarkSaved();
             OnSaved(written);
         }
