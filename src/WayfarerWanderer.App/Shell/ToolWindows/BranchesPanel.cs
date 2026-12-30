@@ -153,6 +153,7 @@ public sealed class BranchesPanel : DockPanel
         {
             { Branch: { } branch } => Menu(branch),
             { Worktree: { } worktree } => WorktreeMenu(worktree),
+            { Kind: BranchNodeKind.Group, Key: "local" } => [ListMenus.Item("Delete Local Branches Gone from Remote…", () => DeleteGoneRequested?.Invoke(this, EventArgs.Empty))],
             { Kind: BranchNodeKind.Remote } or { Kind: BranchNodeKind.Group, Key: "remote" } => [ListMenus.Item("Manage Remotes…", () => RemotesRequested?.Invoke(this, EventArgs.Empty))],
             _ => [],
         });
@@ -263,6 +264,9 @@ public sealed class BranchesPanel : DockPanel
     public event EventHandler<BranchInfo>? RenameRequested;
 
     public event EventHandler<BranchInfo>? DeleteRequested;
+
+    /// <summary>The local branches whose upstream is gone from its remote, to list and delete.</summary>
+    public event EventHandler? DeleteGoneRequested;
 
     public event EventHandler<BranchInfo>? CompareRequested;
 
@@ -726,10 +730,14 @@ public sealed class BranchesPanel : DockPanel
     private string? WhyNotUpdate(BranchInfo? branch) => branch switch
     {
         { Kind: RefKind.Local, Upstream: null } => Refusals.Untracked(branch.Name),
+        { Kind: RefKind.Local, UpstreamGone: true, Upstream: { } gone } => Gone(gone),
         { Kind: RefKind.Local } => vcs.WhyNotRemote,
         { Kind: RefKind.Remote } => Refusals.FetchedNotUpdated(branch.Name),
         _ => Refusals.NoLocalBranchChosen,
     };
+
+    /// <summary>What is said of a branch whose upstream the remote no longer has.</summary>
+    private static string Gone(string upstream) => $"{upstream} is gone from the remote, as last fetched";
 
     /// <summary>Why Delete can't act: git deletes no branch while it is checked out, and a remote's only where the remote
     /// can be reached.</summary>
@@ -793,7 +801,7 @@ public sealed class BranchesPanel : DockPanel
 
     /// <summary>A row for whichever group, branch or tag the list hands its container: a group's chevron, a branch's or
     /// tag's mark (a favourite's star; the current branch's in the chosen mark's colour, which reads on every ground a row
-    /// stands on, the chosen row's too), its name, and where a local branch pushes.</summary>
+    /// stands on, the chosen row's too), its name, where a local branch pushes, and a tag where that is gone.</summary>
     private Control Row()
     {
         RowExpander chevron = RowExpander.Of<BranchNode>(Toggle);
@@ -802,7 +810,11 @@ public sealed class BranchesPanel : DockPanel
         // Where it pushes and pulls, muted after its name.
         TextBlock tracked = new() { Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0, 0, 0) };
         tracked.Classes.Add(StyleClasses.Muted);
-        ShrinkingRow row = new() { Height = ListRow.Height, Children = { chevron, mark, name, tracked } };
+        // Before what it tracks, which gives way to it.
+        Border gone = Tags.Of("gone", TokenKeys.Vcs_RefText, TokenKeys.Vcs_Ref);
+        gone.Margin = new Thickness(Gaps.Normal, 0, 0, 0);
+        ShrinkingRow.SetKeepsWidth(gone, true);
+        ShrinkingRow row = new() { Height = ListRow.Height, Children = { chevron, mark, name, gone, tracked } };
         return row.Showing<BranchNode>(node =>
         {
             row.Margin = new Thickness(node.Depth * Gaps.Indent, 0, 0, 0);
@@ -817,7 +829,8 @@ public sealed class BranchesPanel : DockPanel
             string? detail = Detail(node);
             tracked.IsVisible = detail is not null;
             tracked.Text = detail;
-            ToolTip.SetTip(row, node.Removal?.Stayed);
+            gone.IsVisible = node.Branch?.UpstreamGone == true;
+            ToolTip.SetTip(row, node.Branch is { UpstreamGone: true, Upstream: { } was } ? Gone(was) : node.Removal?.Stayed);
         });
     }
 }

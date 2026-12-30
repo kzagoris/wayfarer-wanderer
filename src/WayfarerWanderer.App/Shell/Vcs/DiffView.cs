@@ -881,20 +881,6 @@ public sealed class DiffView : DockPanel, IOwnKeys
     /// lines do not.</summary>
     public string Said => count.Text ?? string.Empty;
 
-    /// <summary>Whether what it compares is lines of a file's; false where they only stand for something else (a submodule's
-    /// commits), whose number would say nothing.</summary>
-    public bool CountsLines
-    {
-        get => countsLines;
-        set
-        {
-            countsLines = value;
-            Count();
-        }
-    }
-
-    private bool countsLines = true;
-
     /// <summary>What is compared, as the bar names it.</summary>
     public string Subject { get; }
 
@@ -931,7 +917,7 @@ public sealed class DiffView : DockPanel, IOwnKeys
 
     private void Count()
     {
-        lines.Lines = highlighting == DiffHighlighting.None || !countsLines ? null : LinesChanged.Of(Hunks);
+        lines.Lines = highlighting == DiffHighlighting.None ? null : LinesChanged.Of(Hunks);
         string differences = highlighting == DiffHighlighting.None ? "Differences highlighting is off" : Hunks.Count switch
         {
             0 => "No differences",

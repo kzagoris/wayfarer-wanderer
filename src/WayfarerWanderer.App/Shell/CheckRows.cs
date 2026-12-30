@@ -1,5 +1,5 @@
-// From Passenger 72f86ac4 src/Passenger.App/CheckRows.cs, MIT (notices/Passenger/LICENSE): CheckChoice and the project's
-// icon before a row's name (ProjectLabel) cut, Wayfarer offering no check rows of .NET projects or backing services.
+// From Passenger 72f86ac4 src/Passenger.App/CheckRows.cs, MIT (notices/Passenger/LICENSE): the project's icon
+// before a row's name (ProjectLabel) cut, Wayfarer offering no check rows of .NET projects or backing services.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -21,6 +21,26 @@ public interface ICheckChoice
     bool CanChoose { get; }
 
     bool IsChosen { get; set; }
+}
+
+/// <summary>A choice a list of check rows offers, with what it stands for, checked while it is to be taken.</summary>
+public sealed class CheckChoice(string name, string detail, bool chosen, object value) : Observable, ICheckChoice
+{
+    private bool isChosen = chosen;
+
+    public string Name { get; } = name;
+
+    public string Detail { get; } = detail;
+
+    public bool CanChoose => true;
+
+    public object Value { get; } = value;
+
+    public bool IsChosen
+    {
+        get => isChosen;
+        set => Set(ref isChosen, value);
+    }
 }
 
 /// <summary>A row a person checks or clears, at least as tall as every list's row (<see cref="ListRow.Height"/>): its box

@@ -389,6 +389,10 @@ public sealed class CommandHistory
 
         /// <summary>Puts it back (or again, given true), whole: null once done, else why not, everything as it was.</summary>
         Task<string?> PutAsync(bool redo);
+
+        /// <summary>The question asked before it is put, where it changed no file that names it (branches); null for the
+        /// one of its <see cref="Paths"/>.</summary>
+        string? Asked(bool redo) => null;
     }
 
     /// <summary>One file or folder a command moved, from where it was to where it stands.</summary>

@@ -896,6 +896,7 @@ public static class AppActions
     public const string VcsOperations = "app.vcs.operations";
     public const string NewBranch = "app.vcs.newBranch";
     public const string Branches = "app.vcs.branches";
+    public const string DeleteGoneBranches = "app.vcs.deleteGoneBranches";
     public const string NextChange = "app.vcs.nextChange";
     public const string PreviousChange = "app.vcs.previousChange";
     public const string RollbackLines = "app.vcs.rollbackLines";

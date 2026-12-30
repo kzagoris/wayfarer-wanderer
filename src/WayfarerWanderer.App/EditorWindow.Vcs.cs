@@ -233,6 +233,7 @@ public sealed partial class EditorWindow
             branches.RenameRequested += (_, branch) =>
                 Ask(ClosingAsking(new NamePopup($"Rename {branch.Name}", branch.Name, async name => (await Vcs.RenameBranchAsync(branch, name)).Problem)));
             branches.DeleteRequested += (_, branch) => ObserveGit(DeleteBranchAsync(branch));
+            branches.DeleteGoneRequested += (_, _) => ObserveGit(ShowGoneBranchesAsync());
             branches.WorkingTreeDiffRequested += (_, branch) => ShowWorkingTreeDiff(WorkingTreeComparison.Of(branch));
         }
         return view;
@@ -506,6 +507,7 @@ public sealed partial class EditorWindow
         Add(AppActions.Fetch, "Fetch", () => IdeErrors.Observe(Vcs.FetchAsync()), remote: true);
         Add(AppActions.UpdateSubmodules, "Update Submodules", () => IdeErrors.Observe(Vcs.UpdateSubmodulesAsync()), () => Vcs.WhyNotUpdateSubmodules, remote: true);
         Add(AppActions.Branches, "Branches…", ShowAllBranches);
+        Add(AppActions.DeleteGoneBranches, "Delete Local Branches Gone from Remote…", () => ObserveGit(ShowGoneBranchesAsync()));
         // At the commit chosen in the Git log where the log has the keys, else at HEAD; the dialog takes any other.
         Add(AppActions.NewTag, "New Tag…", () => ObserveGit(ShowNewTagAsync(
             (FocusManager?.GetFocusedElement() as Visual)?.FindAncestorOfType<GitLogView>(includeSelf: true)?.Selected?.Hash ?? "HEAD")));
@@ -967,18 +969,6 @@ public sealed partial class EditorWindow
         };
         Ask(popup);
         return popup;
-    }
-
-    /// <summary>A branch deleted once the person agrees, forced only once they agree again where it is not merged.</summary>
-    private async Task DeleteBranchAsync(BranchInfo branch)
-    {
-        bool merged = branch.Kind != RefKind.Local || await Vcs.IsMergedAsync(branch);
-        string what = branch.Kind == RefKind.Tag ? "tag" : branch.Kind == RefKind.Remote ? "remote branch" : "branch";
-        string text = merged ? $"Delete the {what} {branch.Name}?" : $"{branch.Name} is not fully merged. Delete it, and the commits only it has?";
-        if (await new ConfirmDialog($"Delete {branch.Name}", text, "Delete").ShowDialog<bool>(this))
-        {
-            await Vcs.DeleteRefAsync(branch, force: !merged);
-        }
     }
 
     /// <summary>The Git window's Reset Current Branch to Here: a hard reset, which drops changes, only once confirmed.</summary>

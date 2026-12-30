@@ -2271,17 +2271,60 @@ public sealed class VcsController : IDisposable
     public Task<VcsOutcome> RenameBranchAsync(BranchInfo branch, string name) =>
         SwitchAsync(repository => repository.RenameBranchAsync(branch.Name, name), $"Branch {branch.Name} was renamed to {name}", "Git branch");
 
-    /// <summary>Whether a local branch's commits are all in HEAD's history, so deleting it loses none.</summary>
-    public async Task<bool> IsMergedAsync(BranchInfo branch) => git is { } repository && await repository.IsMergedAsync(branch.Ref.FullName);
+    /// <summary>Those of some local branches with commits nothing else holds, by their full names (<see cref="Git.WithOwnCommitsAsync"/>).</summary>
+    public async Task<IReadOnlySet<string>> WithOwnCommitsAsync(IReadOnlyList<BranchInfo> branches) =>
+        git is { } repository ? await repository.WithOwnCommitsAsync(branches, Leaving) : new HashSet<string>(StringComparer.Ordinal);
 
-    /// <summary>Delete: a local branch (one not merged only when <paramref name="force"/>), a remote's branch on the
-    /// remote, or a tag.</summary>
-    public Task<VcsOutcome> DeleteRefAsync(BranchInfo branch, bool force = false, IReadOnlyList<string>? remotes = null)
+    /// <summary>Local branches deleted one after another, whatever they hold, until git refuses one: what came of it, and those
+    /// that went, as <see cref="RestoreBranchesAsync"/> brings them back.</summary>
+    public async Task<(VcsOutcome Outcome, IReadOnlyList<DeletedBranch> Deleted)> DeleteBranchesAsync(IReadOnlyList<(string Name, string Hash)> branches)
+    {
+        List<DeletedBranch> gone = [];
+        VcsOutcome outcome = await SwitchAsync(async repository =>
+        {
+            GitResult last = new(0, string.Empty, string.Empty);
+            foreach ((string name, string hash) in branches)
+            {
+                DeletedBranch? was = null;
+                try
+                {
+                    (last, was) = await repository.DeleteBranchAsync(name, hash);
+                }
+                catch (GitUnreadException unread) when (gone.Count > 0)
+                {
+                    last = new GitResult(1, string.Empty, unread.Message);
+                }
+                if (was is null)
+                {
+                    return gone.Count == 0 ? last : new GitResult(1, string.Empty, $"{(gone.Count == 1 ? "One branch was" : $"{gone.Count} branches were")} deleted, the rest not: {last.Message}");
+                }
+                gone.Add(was);
+            }
+            return last;
+        }, branches is [var only] ? $"Deleted branch {only.Name}" : $"Deleted {branches.Count} branches", "Git branch");
+        return (outcome, gone);
+    }
+
+    /// <summary>Deleted branches brought back, those there still passed over: null once each is, else why the first that could
+    /// not be was not.</summary>
+    public async Task<string?> RestoreBranchesAsync(IReadOnlyList<DeletedBranch> deleted) => (await SwitchAsync(async repository =>
+    {
+        GitResult? failed = null;
+        foreach (DeletedBranch was in deleted)
+        {
+            if (await repository.RestoreBranchAsync(was) is { Succeeded: false } unmade)
+            {
+                failed ??= new GitResult(1, string.Empty, $"{was.Name} could not be put back: {unmade.Message}");
+            }
+        }
+        return failed ?? new GitResult(0, string.Empty, string.Empty);
+    }, deleted is [var only] ? $"Put back branch {only.Name}" : $"Put back {deleted.Count} branches", "Git branch")).Problem;
+
+    /// <summary>Delete of a remote's branch, on the remote, or of a tag.</summary>
+    public Task<VcsOutcome> DeleteRefAsync(BranchInfo branch, IReadOnlyList<string>? remotes = null)
     {
         switch (branch.Kind)
         {
-            case RefKind.Local:
-                return SwitchAsync(repository => repository.DeleteBranchAsync(branch.Name, force), $"Deleted branch {branch.Name}", "Git branch");
             case RefKind.Tag:
                 return SwitchAsync(repository => repository.DeleteTagAsync(branch.Name), $"Deleted tag {branch.Name} here: a remote that has it keeps it until it is deleted there (Delete on Remote…)", "Git tag");
             default:
