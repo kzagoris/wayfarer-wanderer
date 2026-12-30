@@ -1,4 +1,4 @@
-// From Passenger 32c967849 src/Passenger.App/Database/Engines/SqlEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 49530c75e src/Passenger.App/Database/Engines/SqlEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using System.Data.Common;
 using System.Globalization;
@@ -92,6 +92,11 @@ public abstract partial class SqlEngine
 
     /// <summary>A statement as it is sent, where it reads files of the open folder.</summary>
     internal virtual string Sent(string statement, string folder) => statement;
+
+    /// <summary>Whether the library that runs this database in Wayfarer's own process finds one statement alone in an agent's
+    /// text, as it is sent, asked before any of it runs; true for a database whose server is asked instead (<see
+    /// cref="DatabaseEngine.HeldRead"/>), and of a text the library can't read, which fails so as it runs.</summary>
+    public virtual bool ReadsAlone(DbConnection connection, string text) => true;
 
     /// <summary>Whether a session's mode can change how its text reads (a backslash in a string, a double quote), which a
     /// read-only connection then checks (<see cref="DatabaseClient.InOtherModeAsync"/>).</summary>

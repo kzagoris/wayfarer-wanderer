@@ -1,5 +1,6 @@
-// From Passenger 32c967849 src/Passenger.App/Database/SqlText.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words; ReadCondition from 7c6e244b1.
+// From Passenger 49530c75e src/Passenger.App/Database/SqlText.cs, MIT (notices/Passenger/LICENSE): English
+// literals in place of Words; ReadCondition from 7c6e244b1; SQLite's #x(…) and a parameter just after a word, and an E
+// string going on over a line, read too.
 namespace WayfarerWanderer.App.Shell.Database;
 
 /// <summary>What a statement does to its database, from least to most: reads, sets the session's own (or runs a
@@ -70,7 +71,7 @@ public static class SqlText
                 }
                 else
                 {
-                    text |= c is not ('-' or '/' or '#');
+                    text |= c is not ('-' or '/' or '#') || c == '#' && kind.Engine.BracketedParameters;
                 }
                 i = past;
                 continue;
@@ -210,10 +211,15 @@ public static class SqlText
             int end = sql.IndexOf(tag, at + tag.Length, StringComparison.Ordinal);
             return end < 0 ? sql.Length : end + tag.Length;
         }
+        if (c is '$' or '@' or ':' or '#' && engine.BracketedParameters && BracketedParameter(sql, at) is { } parameter)
+        {
+            return parameter;
+        }
         bool escapes = engine.BackslashEscapes || engine.EscapeStrings && at > 0 && sql[at - 1] is 'E' or 'e'
             && (at < 2 || !SqlNames.Continues(sql[at - 2]));
         return c switch
         {
+            '\'' when escapes && !engine.BackslashEscapes => EscapeString(sql, at),
             '\'' => Quoted(sql, at, '\'', escapes),
             '"' => Quoted(sql, at, '"', engine.DoubleQuoteEscapes),
             '`' when engine.BacktickNames => Quoted(sql, at, '`', engine.BacktickEscapes),
@@ -281,6 +287,43 @@ public static class SqlText
         _ => false,
     };
 
+    /// <summary>Where a parameter whose name ends in brackets, starting at <paramref name="at"/>, ends, as SQLite reads one: its
+    /// name, which :: may part, then the brackets and all in them up to white space, which leaves them unclosed; null where
+    /// none starts there, a name going on through a $ among them. The other marks are of no name, so one begins a parameter
+    /// just after a word too (SELECT@x).</summary>
+    private static int? BracketedParameter(string sql, int at)
+    {
+        if (sql[at] == '$' && at > 0 && Named(sql[at - 1]))
+        {
+            return null;
+        }
+        int named = 0;
+        for (int i = at + 1; i < sql.Length; i++)
+        {
+            if (Named(sql[i]))
+            {
+                named++;
+            }
+            else if (sql[i] == '(' && named > 0)
+            {
+                int end = sql.AsSpan(i + 1).IndexOfAny(") \t\n\v\f\r");
+                return end < 0 ? sql.Length : i + 1 + end + (sql[i + 1 + end] == ')' ? 1 : 0);
+            }
+            else if (sql[i] == ':' && i + 1 < sql.Length && sql[i + 1] == ':')
+            {
+                i++;
+            }
+            else
+            {
+                return null;
+            }
+        }
+        return null;
+
+        // SQLite's own characters of a name: ASCII's letters and digits, an underscore, a dollar sign and all beyond ASCII.
+        static bool Named(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '$' or >= '\x80';
+    }
+
     /// <summary>A dollar quote's tag ($$ or $name$) starting at <paramref name="at"/>; null where a parameter ($1) stands.</summary>
     private static string? DollarTag(string sql, int at)
     {
@@ -294,6 +337,36 @@ public static class SqlText
             i++;
         }
         return i < sql.Length && sql[i] == '$' ? sql[at..(i + 1)] : null;
+    }
+
+    /// <summary>Past an E'…' string at its quote, with the strings that go on from it: one that only white space and comments
+    /// with a line's end among them part from it is the same string to PostgreSQL and DuckDB, its backslashes escapes too.</summary>
+    private static int EscapeString(string sql, int at)
+    {
+        int end = Quoted(sql, at, '\'', true);
+        bool line = false;
+        for (int i = end; i < sql.Length;)
+        {
+            if (sql[i] == '\'' && line)
+            {
+                end = i = Quoted(sql, i, '\'', true);
+                line = false;
+            }
+            else if (sql[i] == '-' && i + 1 < sql.Length && sql[i + 1] == '-' && sql.IndexOfAny(['\r', '\n'], i) is int past and >= 0)
+            {
+                i = past;
+            }
+            else if (char.IsWhiteSpace(sql[i]))
+            {
+                line |= sql[i] is '\r' or '\n';
+                i++;
+            }
+            else
+            {
+                break;
+            }
+        }
+        return end;
     }
 
     /// <summary>Past a run quoted by <paramref name="end"/>, its quote doubled inside it, or after a backslash where those escape.</summary>
@@ -394,7 +467,7 @@ public static class SqlText
                 {
                     break;
                 }
-                through = sql[i] is '-' or '/' or '#' ? through : past;
+                through = sql[i] is '-' or '/' || sql[i] == '#' && !kind.Engine.BracketedParameters ? through : past;
                 i = past;
             }
             return through;
@@ -622,13 +695,18 @@ public static class SqlText
             }
             ReadOnlySpan<char> whole = run.AsSpan(i, past - i);
             char opens = whole[0];
+            // A parameter's name in brackets: no value is asked for one, and none is needed to read.
+            if (kind.Engine.BracketedParameters && opens is '$' or '@' or ':' or '#')
+            {
+                return false;
+            }
             if (opens is '/' && whole[1] == '*' ? whole.Length < 4 || !whole.EndsWith("*/") || whole[2..].Contains("/*", StringComparison.Ordinal)
                 : opens is '-' or '/' or '#' ? whole.Contains('\0') || past < run.Length && run[past] == '\r' && (past + 1 >= run.Length || run[past + 1] != '\n')
                 : opens is '$' ? whole.Length < 4 || whole[^1] != '$' || whole.Contains('\0')
                 : whole.Length < 2 || whole[^1] != (opens == '[' ? ']' : opens) || whole.Contains('\0') || modes && BackslashBefore(whole, opens)
-                    // PostgreSQL's name written by its characters' codes, and a number running into an E string.
-                    || kind.Engine.SpeaksPostgres && i > 1 && (opens == '"' && run[i - 1] == '&' && run[i - 2] is 'u' or 'U'
-                        || opens == '\'' && run[i - 1] is 'E' or 'e' && char.IsAsciiDigit(run[i - 2])))
+                    // PostgreSQL's name written by its characters' codes, and a number running into an E string, DuckDB's too.
+                    || i > 1 && (kind.Engine.SpeaksPostgres && opens == '"' && run[i - 1] == '&' && run[i - 2] is 'u' or 'U'
+                        || kind.Engine.EscapeStrings && opens == '\'' && run[i - 1] is 'E' or 'e' && char.IsAsciiDigit(run[i - 2])))
             {
                 return false;
             }

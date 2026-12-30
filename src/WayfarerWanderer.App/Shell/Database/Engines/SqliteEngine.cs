@@ -1,4 +1,4 @@
-// From Passenger 32c967849 src/Passenger.App/Database/Engines/SqliteEngine.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 49530c75e src/Passenger.App/Database/Engines/SqliteEngine.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using System.Text.RegularExpressions;
 using Passenger.Core;
@@ -42,6 +42,8 @@ public sealed partial class SqliteEngine : SqlEngine
     public override bool BacktickNames => true;
 
     public override bool BracketNames => true;
+
+    public override bool BracketedParameters => true;
 
     public override bool EndCommits => true;
 

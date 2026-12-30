@@ -1,6 +1,8 @@
-// From Passenger 32c967849 src/Passenger.App/Database/Engines/DuckDbEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 49530c75e src/Passenger.App/Database/Engines/DuckDbEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using System.Data.Common;
+using DuckDB.NET.Data;
+using DuckDB.NET.Native;
 using Passenger.Core;
 
 namespace WayfarerWanderer.App.Shell.Database;
@@ -113,6 +115,27 @@ public sealed partial class DuckDbEngine
     public override string UsualSchema => "main";
 
     internal override bool ReadsInReadOnlyTransaction => true;
+
+    /// <summary>One statement alone never leaves the read-only transaction it runs in, as one after a COMMIT would. DuckDB
+    /// parts statements at a semicolon alone, so a text with none but at its end holds one, though DuckDB may make several of
+    /// it (a PIVOT's).</summary>
+    public override bool ReadsAlone(DbConnection connection, string text)
+    {
+        // The driver hands the library the text up to its first NUL alone, whatever stands after it.
+        if (text.Contains('\0'))
+        {
+            return false;
+        }
+        if (!text.AsSpan().TrimEnd("; \t\r\n").Contains(';'))
+        {
+            return true;
+        }
+        int found = NativeMethods.ExtractStatements.DuckDBExtractStatements(((DuckDBConnection)connection).NativeConnection, text, out DuckDBExtractedStatements statements);
+        using (statements)
+        {
+            return found <= 1;
+        }
+    }
 
     public override string? DriverPackage => "DuckDB.NET.Data";
 

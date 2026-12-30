@@ -1,4 +1,4 @@
-// From Passenger 32c967849 src/Passenger.App/Database/Engines/DuckDbEngine.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 49530c75e src/Passenger.App/Database/Engines/DuckDbEngine.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using Passenger.Core;
 
@@ -35,6 +35,8 @@ public sealed partial class DuckDbEngine : SqlEngine
     public override bool NestsComments => true;
 
     public override bool DollarQuotes => true;
+
+    public override bool EscapeStrings => true;
 
     public override bool PostgresOperators => true;
 
