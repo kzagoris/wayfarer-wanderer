@@ -444,6 +444,10 @@ And it builds the GUI form previewer (`jvm/form-previewer`, staged to
 `.form` headless, in Metal, on the module's runtime JDK and classpath, from a
 stand-in class, so the form's bound class never runs. It needs no display.
 
+It also stages JaCoCo's agent and report tool, unchanged from Maven Central, to `artifacts/coverage` for **Run Tests with
+Coverage** (`src/WayfarerWanderer.Jvm/Coverage`). Their version is in `jvm/project-host/build.gradle.kts`; their notices are in
+[`src/WayfarerWanderer.Jvm/Coverage/NOTICES.md`](../src/WayfarerWanderer.Jvm/Coverage/NOTICES.md).
+
 See [JVM backend validation](validation/jvm-backends.md) for the
 mixed-language fixture results.
 

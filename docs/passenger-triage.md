@@ -35,6 +35,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **DB Deck (`e874e81e3`, `7c6e244b1`, `28b954446`, `4d318cec2`, `9159b9d19`, from `1.0.0`, 2026-12-30)** — a console chooses its database, tables filter by one SQL condition that reads, definitions and alter scripts open from SQL, and results filter off the UI thread by the CSV table's own row search.
 - **Pasted blocks (`fab15bc8f`, `0b7ef6938`, `23e14dac4`, from `1.0.0`, 2026-12-30)** — moved to the level they land on, one Undo step where upstream has two. Strings are told by the grammars.
 - **Back after a click far away (`3ef5169f2`), popups under Hyprland (`a0fa4317e`), Restore Defaults (`38af4b6eb`) and Orca (`ff3e0ea3b`, `9e7f78f92`, `21f84c061`, `4505d7f2f`), from `1.0.0`, 2026-12-30** — Orca's brings the build-only Krafs.Publicizer: an Avalonia upgrade must pass `AccessibilityBusTests`.
+- **Agent tool permissions (`8259e5ec1`, `3c62e77db`, asked for by the user, 2026-12-30)** — An agent tool’s question says what the tool does, shows its arguments by name and takes Allow Once, Allow until Close, Allow Always or Deny. Until Close and Always hold for any agent in the folder. Differences: Always is kept in `settings.json` by canonical folder and tool (`AllowedAgentTool`), so taking it back reaches every window at the next call, and Settings › Agents lists every folder’s; an Always for every tool leaves input to Wayfarer’s own windows asking; shutting an agent out ends what was allowed until Close; Enter answers no Allow; and agents’ file tools never write `settings.json` or `trust.json`. Left out: `AgentAsks.PersonsAlone`, as `KeptFromAgents` already keeps agents’ input from the question and Settings.
 - **Commit window model (`fcdc6ee3f`, `872a04ae2`, `6802a515e`, `192739eb0`, `501166c35`, `8c92fdd23`, and `ab9852973` from `1.0.0`, asked for by the user, 2026-12-30)** — one list whatever Git’s index holds, in place of Staged and Unstaged: unticked files wait under Held Back, a file going in in part stays under Changes with “1 of 2 changes”, staged files are tagged and go in as staged, and `vcs_commit` leaves out what is held back. Holds are kept as hashes in the folder’s `git-kept.json`. `CommitView` takes them in its constructor, as upstream lists the first files before it knows them.
 - **A failed Git read is never "not there" (`37e241d1f`, `fe141fbbf`, from `1.0.0`, 2026-12-29)** — `GitAnswers` tells a file or commit that is not there from one Git could not read; Unstage, commit, merge, push, rebase, update, stash and Amend refuse and say why.
 - **Typed text kept across a crash (`3d402594b`, from `1.0.0`, 2026-12-29)** — `UnsavedTexts` keeps any open file's unsaved text in owner-only drafts and offers it at the next start. It took over DB Deck's `ConsoleRecovery`.
@@ -163,7 +164,7 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 | Table Viewer: workbooks and `.resx` | `Workbook.cs`, `ResourceTable.cs` | CSV and TSV are ported (Section 1) |
 | Discord Rich Presence | `Discord/` (~0.6k lines) | Low priority unless requested |
 | Web / JSON / YAML Language Servers | ~6.7k lines | Wayfarer focuses on JVM languages; web files have TextMate colouring |
-| Code Coverage | `Testing/Coverage*` | Upstream instruments .NET; JVM requires JaCoCo agent + XML report integration |
+| Code Coverage | `Testing/Coverage*` | Built for the JVM as Wayfarer's own on 2026-12-30, with JaCoCo's agent and XML report (`src/WayfarerWanderer.Jvm/Coverage`). Upstream instruments .NET, so its code is not ported |
 
 ---
 
@@ -178,9 +179,6 @@ Suggested for the next sync, not yet approved. Compare each diff with Wayfarer�
 | Change | Commits |
 |---|---|
 | Cubicle’s bottom tool windows share one place | `4a7f8882d` |
-
-Needs a product decision:
-- **Agent tool permissions** (`8259e5ec1`, `3c62e77db`) — Allow Once, Allow until Close and Allow Always, with questions in plain words.
 
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 

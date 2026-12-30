@@ -425,13 +425,19 @@ public sealed class TestInvocation
     /// <paramref name="profiling"/>, the selected module's test task runs in one fork started with those JVM options too, beside the
     /// build's own: Surefire adds <c>maven.surefire.debug</c> to the <c>argLine</c> it has, where setting
     /// <c>argLine</c> here would replace the project's or be ignored for it. The module and the task are those of
-    /// <paramref name="target"/> (<see cref="JvmTarget.ForTests"/>); of none, the selector's module as it is called, and <c>test</c>.</summary>
-    public JvmBuildRequest BuildRequest(int? debugPort = null, IReadOnlyList<string>? profiling = null, JvmTarget? target = null)
+    /// <paramref name="target"/> (<see cref="JvmTarget.ForTests"/>); of none, the selector's module as it is called, and <c>test</c>.
+    /// With <paramref name="coverage"/>, every JVM of those tests is started with that option, however many the build starts, and
+    /// the JaCoCo a project applies itself is left out of this run: two of its agents in one JVM read each other's changed classes.</summary>
+    public JvmBuildRequest BuildRequest(int? debugPort = null, IReadOnlyList<string>? profiling = null, JvmTarget? target = null, string? coverage = null)
     {
         string task = target?.Task ?? "test", module = target?.Selector ?? Selector.Module;
         if (debugPort is not null && profiling is not null)
         {
             throw new ArgumentException("Tests are debugged or profiled, not both at once.", nameof(profiling));
+        }
+        if (coverage is not null && (debugPort is not null || profiling is not null))
+        {
+            throw new ArgumentException("Tests are run with coverage alone, not debugged or profiled too.", nameof(coverage));
         }
         List<string> arguments = [.. Selector.Arguments()];
         if (Selector.BuildSystem == JvmBuildSystem.Gradle)
@@ -443,6 +449,11 @@ public sealed class TestInvocation
                 arguments.Add("-Dwayfarer.testDebugPort=" + gradlePort);
                 // Never another test task that this one depends on, whose JVM would wait for a debugger too. All of the project's
                 // tests are of no one task.
+                if (module is not "") arguments.Add("-Dwayfarer.testTask=" + GradleJvmBuildAdapter.TaskPath(module is "." ? ":" : module, task));
+            }
+            if (coverage is not null)
+            {
+                arguments.Add("-Dwayfarer.testCoverage=" + System.Buffers.Text.Base64Url.EncodeToString(System.Text.Encoding.UTF8.GetBytes(coverage)));
                 if (module is not "") arguments.Add("-Dwayfarer.testTask=" + GradleJvmBuildAdapter.TaskPath(module is "." ? ":" : module, task));
             }
             if (profiling is not null)
@@ -467,6 +478,11 @@ public sealed class TestInvocation
                 // One fork serves every class in the invocation, so the single suspended JDWP JVM is the one
                 // Wayfarer attaches to; a fresh fork per class would suspend again with nobody to attach.
                 arguments.Add("-DreuseForks=true");
+            }
+            if (coverage is not null)
+            {
+                arguments.Add("-Dmaven.surefire.debug=" + SurefireQuoted(coverage));
+                arguments.Add("-Djacoco.skip=true");
             }
             if (profiling is not null)
             {

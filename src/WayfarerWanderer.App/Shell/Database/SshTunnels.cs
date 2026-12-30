@@ -499,6 +499,8 @@ public static partial class SshTunnels
                 catch (Exception failed) when (failed is SshException or SocketException or IOException or InvalidOperationException)
                 {
                     client.Dispose();
+                    // A connection given up can end as the socket's own error ("Operation canceled").
+                    cancel.ThrowIfCancellationRequested();
                     if (refused is not null)
                     {
                         throw refused;

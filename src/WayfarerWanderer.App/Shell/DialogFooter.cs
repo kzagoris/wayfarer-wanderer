@@ -122,12 +122,12 @@ public static class DialogFooter
     /// <see cref="Paragraph"/>, or what it is about, as a list), each wrapping, at one width and as tall as they are; its
     /// answers in the footer's bar, and what goes beside them (Don't ask again) at the bar's left. Its words are the
     /// window's description too, for a screen reader to say with its title.</summary>
-    public static void Question(Window dialog, string title, IEnumerable<Control> paragraphs, StackPanel answers, Control? left = null)
+    public static void Question(Window dialog, string title, IEnumerable<Control> paragraphs, StackPanel answers, Control? left = null, double width = DialogWidths.Question)
     {
         Control[] said = [.. paragraphs];
-        AutomationProperties.SetHelpText(dialog, string.Join(" ", said.OfType<TextBlock>().Select(words => words.Text)));
+        AutomationProperties.SetHelpText(dialog, string.Join(" ", said.SelectMany(part => part is TextBlock words ? [words.Text ?? string.Empty] : part is Panel form ? FormRows.Said(form) : [])));
         dialog.Title = title;
-        dialog.Width = DialogWidths.Question;
+        dialog.Width = width;
         dialog.SizeToContent = SizeToContent.Height;
         dialog.CanResize = false;
         dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;

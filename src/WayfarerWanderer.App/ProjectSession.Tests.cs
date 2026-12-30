@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using WayfarerWanderer.Jvm;
+using WayfarerWanderer.Jvm.Coverage;
 using WayfarerWanderer.Jvm.Profiling;
 
 namespace WayfarerWanderer.App;
@@ -139,13 +140,18 @@ public sealed partial class ProjectSession
         TestSelector selector,
         Action<IReadOnlyList<JunitCase>>? onProgress = null,
         CancellationToken cancellationToken = default) =>
-        RunTestsAsync(selector, onProgress, null, cancellationToken);
+        RunTestsAsync(selector, onProgress, null, false, cancellationToken);
+
+    /// <summary>Runs tests as Run does, recording what they run of the project's own code: <see cref="Coverage"/> is then of this run.</summary>
+    public Task<TestRunResult> RunTestsWithCoverageAsync(TestSelector selector, CancellationToken cancellationToken = default) =>
+        RunTestsAsync(selector, null, null, true, cancellationToken);
 
     /// <summary>Runs tests, with the profiler in their one JVM where <paramref name="profile"/> says how much it samples.</summary>
     private async Task<TestRunResult> RunTestsAsync(
         TestSelector selector,
         Action<IReadOnlyList<JunitCase>>? onProgress,
         ProfilerReservation? profile,
+        bool withCoverage,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selector);
@@ -155,6 +161,7 @@ public sealed partial class ProjectSession
         ProcessResult process = new(-1, [], TimeSpan.Zero);
         bool cancelled = false;
         ProfiledTests? profiled = null;
+        JvmCoverage? coverage = null;
         Task<ProcessResult>? buildTask = null;
         try
         {
@@ -181,7 +188,15 @@ public sealed partial class ProjectSession
             {
                 profiled = ProfileTests(worked, selector, profile.Preset);
             }
-            JvmBuildRequest request = invocation.BuildRequest(profiling: profiled?.JvmArguments, target: target);
+            if (withCoverage)
+            {
+                if (JvmCoverage.WhyNot(snapshot, selector) is { } unmeasured)
+                {
+                    throw new TestsRefused(unmeasured + ".");
+                }
+                coverage = JvmCoverage.Prepare(Path.Combine(Root, ".wayfarer", "coverage"));
+            }
+            JvmBuildRequest request = invocation.BuildRequest(profiling: profiled?.JvmArguments, target: target, coverage: coverage?.JvmArgument);
             if (of.IsLink) request = request with { Owner = of.Owner };
             SayOlderModel(of, target?.Module);
             OnUi(() => TestWindow.Reset());
@@ -252,8 +267,12 @@ public sealed partial class ProjectSession
             process = await buildTask;
             // A build that ended by itself as it was told to stop ran only some of the tests.
             running.Token.ThrowIfCancellationRequested();
+            if (coverage is not null)
+            {
+                await ReadCoverageAsync(coverage, snapshot, selector, target?.Of, running.Token);
+            }
         }
-        catch (Exception refused) when (refused is TestsRefused or SelectionRefusedException && profile is null)
+        catch (Exception refused) when (refused is TestsRefused or CoverageFailure or SelectionRefusedException && profile is null)
         {
             refusal = refused.Message;
         }
@@ -290,6 +309,7 @@ public sealed partial class ProjectSession
                 if (buildTask is null or { IsCompleted: true })
                 {
                     profiled?.Build.Dispose();
+                    coverage?.Delete();
                 }
                 testRunActive = false;
                 worked = null;

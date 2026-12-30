@@ -38,8 +38,9 @@ public sealed class AgentAdmissionDialog : IdeWindow
                 $"It asked through {Product.Name}'s MCP server. Allowed, it can read and search {where}, inspect symbols, "
                 + $"diagnostics and Git history, read settings and see the window without asking again; {Product.Name} asks "
                 + "you before it edits or formats files, refactors, builds, runs, tests, debugs, uses Git or the terminal, "
-                + "changes settings, runs actions, clicks or types in the window, or opens another folder here. Enable MCP "
-                + "server in Settings lets agents in without asking, and Settings › MCP Server lists the folders allowed "
+                + "changes settings, runs actions, clicks or types in the window, or opens another folder here, and a tool you may "
+                + "allow once, until the window closes or always. Enable MCP "
+                + "server in Settings lets agents in without asking, and Settings › Agents lists the folders and tools allowed "
                 + "always, each to take back."),
         ], DialogFooter.Answers(allow, dontAllow), folder is null ? null : always);
     }

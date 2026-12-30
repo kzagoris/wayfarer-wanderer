@@ -57,3 +57,20 @@ tasks.register<Sync>("stageFormPreviewer") {
     from(project(":form-previewer").tasks.named("jar")) { rename { "form-previewer.jar" } }
     from(project(":form-previewer").configurations.named("runtimeClasspath")) { into("lib") }
 }
+
+// Stages JaCoCo's agent, which records what the tests run, and its command line tool, which reads the recording, as they are
+// published (EPL 2.0): Run with Coverage starts both as they are. Each is one jar with nothing beside it.
+// ./gradlew stageCoverage -PcoverageStageDir=<folder>
+val jacocoVersion = "0.8.16"
+val coverageAgent = configurations.create("coverageAgent") { isTransitive = false }
+val coverageReader = configurations.create("coverageReader") { isTransitive = false }
+dependencies {
+    add(coverageAgent.name, "org.jacoco:org.jacoco.agent:$jacocoVersion:runtime")
+    add(coverageReader.name, "org.jacoco:org.jacoco.cli:$jacocoVersion:nodeps")
+}
+tasks.register<Sync>("stageCoverage") {
+    val target = providers.gradleProperty("coverageStageDir").orElse(layout.buildDirectory.dir("stage-coverage").map { it.asFile.path })
+    into(target)
+    from(coverageAgent) { rename { "jacoco-agent.jar" } }
+    from(coverageReader) { rename { "coverage.jar" } }
+}

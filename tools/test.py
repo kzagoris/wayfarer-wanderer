@@ -23,7 +23,7 @@ GUARD = "NoPassengerInUiTests"
 # These import with Gradle. Two processes that share a Gradle daemon end each other's builds, so a parallel run gives each process
 # that takes some of these a Gradle home of its own. Add new ones here.
 GRADLE = set("""
-BuildJdksTests CompilationModelTests CompilerSettingsTests FileOwnerParityTests GeneratedSourcesTests
+BuildJdksTests CompilationModelTests CompilerSettingsTests CoverageRunTests FileOwnerParityTests GeneratedSourcesTests
 GradleTaskConfigurationTests JavaProjectionParityTests JvmDebugTests JvmMeasurementTests JvmProcessOwnershipTests
 JvmProfilingIntegrationTests JvmRuntimeFoundationTests KotlinClassBridgeTests KotlinCutoverServerTests
 KotlinImportTests KotlinModelMeasurementTests KotlinVariantImportTests KotlinVariantTests KotlinWorkspaceModelTests

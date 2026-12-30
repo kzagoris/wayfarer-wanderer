@@ -268,7 +268,10 @@ public static class MainMenuPlaces
         [EditorActions.RerunFailedTests] = [new("Tests", 0, 3)],
         [EditorActions.RunAllTests] = [new("Tests", 0, 4)],
         [EditorActions.RunTestsUntilFailure] = [new("Tests", 0, 5)],
+        [AppActions.RunTestsWithCoverage] = [new("Tests", 0, 6)],
         [EditorActions.StopTests] = [new("Tests", 1, 0)],
+        [AppActions.ShowCoverage] = [new("Tests", 2, 0)],
+        [AppActions.HideCoverage] = [new("Tests", 2, 1)],
 
         [AppActions.NewTerminalSession] = [new("Tools", 0, 0)],
         [AppActions.RenameTerminalTab] = [new("Tools", 0, 1)],

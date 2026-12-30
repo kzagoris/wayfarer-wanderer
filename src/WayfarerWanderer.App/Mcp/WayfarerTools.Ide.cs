@@ -836,7 +836,7 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.SettingsSet, Title = "Change settings", Destructive = true), Description(
         "Changes settings as Settings' OK does: changes maps each settings.json name settings lists to a JSON value of its kind " +
         "({\"editorFontSize\": 15, \"theme\": \"Dark\"}): numbers are brought into range, choices matched by name, objects merged. " +
-        "Anything Settings lacks or refuses is refused, changing nothing. mcpServer, agentFolders, checkForUpdates and the settings naming a program (terminalShell, javaLanguageServer…) are the " +
+        "Anything Settings lacks or refuses is refused, changing nothing. mcpServer, agentFolders, agentTools, checkForUpdates and the settings naming a program (terminalShell, javaLanguageServer…) are the " +
         "person's alone and always refused. Returns each setting as it was and is now.")]
     public Task<IReadOnlyList<SettingChange>> SetSettings(
         Dictionary<string, JsonElement> changes,
@@ -972,6 +972,7 @@ public sealed partial class WayfarerTools
         EditorActions.ReloadProject,
         EditorActions.ExecuteBuildTask,
         EditorActions.RunTests,
+        AppActions.RunTestsWithCoverage,
         EditorActions.Run,
         AppActions.RunAnotherCopy,
         AppActions.DebugAnotherCopy,

@@ -3,8 +3,8 @@
        jvm/compose-previewer), the GUI form compiler (jvm/form-compiler) and the GUI form previewer
        (jvm/form-previewer), subprojects of the host's build, with the host's own Gradle wrapper and stages them under
        artifacts/jvm-host, artifacts/fxml-previewer, artifacts/compose-previewer, artifacts/form-compiler and
-       artifacts/form-previewer, then carries the staged files to the output as jvm-host/, fxml-previewer/,
-       compose-previewer/, form-compiler/ and form-previewer/, beside the app and in every project that references
+       artifacts/form-previewer, and JaCoCo's jars for Run with Coverage under artifacts/coverage, then carries the staged files to the output as jvm-host/, fxml-previewer/,
+       compose-previewer/, form-compiler/, form-previewer/ and coverage/, beside the app and in every project that references
        this one. Incremental on their sources and pinned build files;
        never part of restore. -p:WayfarerSkipJvmHost=true skips the Gradle build (whatever is staged already is still
        carried). -->
@@ -21,6 +21,7 @@
     <WayfarerPreviewWireSource>$(WayfarerRepositoryRoot)jvm/preview-wire/</WayfarerPreviewWireSource>
     <WayfarerFormPreviewerSource>$(WayfarerRepositoryRoot)jvm/form-previewer/</WayfarerFormPreviewerSource>
     <WayfarerFormPreviewerStage>$(WayfarerRepositoryRoot)artifacts/form-previewer/</WayfarerFormPreviewerStage>
+    <WayfarerCoverageStage>$(WayfarerRepositoryRoot)artifacts/coverage/</WayfarerCoverageStage>
     <WayfarerPython Condition="'$(WayfarerPython)' == '' and '$(OS)' == 'Windows_NT'">python</WayfarerPython>
     <WayfarerPython Condition="'$(WayfarerPython)' == ''">python3</WayfarerPython>
   </PropertyGroup>
@@ -41,12 +42,12 @@
   <Target Name="WayfarerBuildJvmHost"
           Condition="'$(WayfarerSkipJvmHost)' != 'true'"
           Inputs="@(WayfarerJvmHostInput)"
-          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerFxmlPreviewerStage)lib/preview-wire.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerComposePreviewerStage)lib/preview-wire.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar;$(WayfarerFormPreviewerStage)lib/preview-wire.jar">
-    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot; --compose-previewer-stage &quot;$(WayfarerComposePreviewerStage.TrimEnd('/'))&quot; --form-compiler-stage &quot;$(WayfarerFormCompilerStage.TrimEnd('/'))&quot; --form-previewer-stage &quot;$(WayfarerFormPreviewerStage.TrimEnd('/'))&quot;"
+          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerFxmlPreviewerStage)lib/preview-wire.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerComposePreviewerStage)lib/preview-wire.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar;$(WayfarerFormPreviewerStage)lib/preview-wire.jar;$(WayfarerCoverageStage)jacoco-agent.jar;$(WayfarerCoverageStage)coverage.jar">
+    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot; --compose-previewer-stage &quot;$(WayfarerComposePreviewerStage.TrimEnd('/'))&quot; --form-compiler-stage &quot;$(WayfarerFormCompilerStage.TrimEnd('/'))&quot; --form-previewer-stage &quot;$(WayfarerFormPreviewerStage.TrimEnd('/'))&quot; --coverage-stage &quot;$(WayfarerCoverageStage.TrimEnd('/'))&quot;"
           WorkingDirectory="$(WayfarerRepositoryRoot)"
           IgnoreStandardErrorWarningFormat="true" />
     <!-- The stage keeps its old timestamps when nothing changed, so mark it current for the next incremental check. -->
-    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerFxmlPreviewerStage)lib/preview-wire.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerComposePreviewerStage)lib/preview-wire.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar;$(WayfarerFormPreviewerStage)lib/preview-wire.jar" />
+    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerFxmlPreviewerStage)lib/preview-wire.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerComposePreviewerStage)lib/preview-wire.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar;$(WayfarerFormPreviewerStage)lib/preview-wire.jar;$(WayfarerCoverageStage)jacoco-agent.jar;$(WayfarerCoverageStage)coverage.jar" />
   </Target>
 
   <Target Name="WayfarerCarryJvmHost" BeforeTargets="AssignTargetPaths" DependsOnTargets="WayfarerBuildJvmHost">
@@ -69,6 +70,11 @@
       <WayfarerFormCompilerStaged Include="$(WayfarerFormCompilerStage)**/*" />
       <None Include="@(WayfarerFormCompilerStaged)"
             Link="form-compiler/%(RecursiveDir)%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+      <WayfarerCoverageStaged Include="$(WayfarerCoverageStage)*.jar" />
+      <None Include="@(WayfarerCoverageStaged)"
+            Link="coverage/%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest"
             CopyToPublishDirectory="PreserveNewest" />
       <WayfarerFormPreviewerStaged Include="$(WayfarerFormPreviewerStage)**/*" />

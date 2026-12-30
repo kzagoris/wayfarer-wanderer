@@ -143,7 +143,7 @@ public sealed partial class ProjectSession
     {
         WorkspaceTrust.Check(Root);
         ProfilerReservation mine = ReserveProfiler(preset);
-        return Hold(WithReservationAsync(mine, () => RunTestsAsync(selector, null, mine, cancellationToken)));
+        return Hold(WithReservationAsync(mine, () => RunTestsAsync(selector, null, mine, false, cancellationToken)));
     }
 
     /// <summary>Takes the one recording's place, at once: a <see cref="ProfilerFailure"/> where another has it.</summary>

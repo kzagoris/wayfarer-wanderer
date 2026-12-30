@@ -329,6 +329,7 @@ public sealed partial class EditorWindow
         FollowStorage(group);
         NavigationFollowsFile(group);
         group.RunMarks.Follow(FileIn(group)?.Document);
+        CoverageFollowsFile(group);
     }
 
     /// <summary>The window follows the file now worked on, one just opened or shown in the split now worked in: the Project

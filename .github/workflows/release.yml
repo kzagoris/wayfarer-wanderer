@@ -111,6 +111,7 @@ jobs:
           $actual = [Diagnostics.FileVersionInfo]::GetVersionInfo($assembly).ProductVersion
           if ($actual -ne "$version+$env:GITHUB_SHA") { throw "Unexpected product version $actual" }
           if (!(Test-Path "$publish/jvm-host/host.jar")) { throw "Missing JVM project host" }
+          if (!(Test-Path "$publish/coverage/jacoco-agent.jar") -or !(Test-Path "$publish/coverage/coverage.jar")) { throw "Missing JaCoCo" }
           if (!(Test-Path "$publish/fxml-previewer/fxml-previewer.jar")) { throw "Missing FXML previewer" }
           if (!(Test-Path "$publish/compose-previewer/compose-previewer.jar")) { throw "Missing Compose previewer" }
           if (!(Test-Path "$publish/form-compiler/form-compiler.jar")) { throw "Missing GUI form compiler" }

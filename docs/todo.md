@@ -2,6 +2,19 @@
 
 Work left for later, each with what it needs.
 
+## Run Tests with Coverage: what was left out (2026-12-30)
+
+Tests run with JaCoCo's agent (Gradle and Maven), the gutter marks the lines they ran and the Coverage window sums them. Left out:
+
+- **Programs.** Only tests are measured; IntelliJ also runs a `main` with coverage. The agent's option would go where the
+  profiler's does (`JvmProfilingLaunch`).
+- **Percentages in the Project window, a merge of several runs, and an HTML export.** JaCoCo's tool can write the HTML.
+- **An agent's tool.** `ide_action` starts `app.tests.coverage`, but no MCP tool reads the percentages.
+- **IntelliJ projects,** which have no JUnit runner here, and **Android** variants, whose classes the Android plugin changes.
+- **Kover.** A Gradle project's own JaCoCo is turned off for the run. Kover's agent is not, and may change classes before
+  JaCoCo reads them, which then count as not run.
+- **Undo.** A line typed over loses its mark and does not get it back by Undo.
+
 ## CSV / TSV table viewer: what was left out (2026-12-29)
 
 CSV and TSV files open as read-only tables (`TableFile`, `TableViewer`, `TableSearch`, `FilteredTable`) with
@@ -239,14 +252,20 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
   `LightBulbTests.NothingWaitsOrAsksOnceTheWindowHasClosed` and `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice` (one after the other, with the light bulb's
   background work left over), and `ProjectHostTests.OneHostNamesItselfAnswersInPartsSurvivesAnErrorAndACancelAndOutlastsSilence` (the host silent for its 1 s limit). `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone`
   (Maven, evaluating), `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and the standalone SIGTERM check in `McpPhase5Tests` failed again there.
-- In the full run after the four ports of 2026-12-29 were merged, `SshTunnelTests.OneWhoStopsWaitingLeavesTheOtherItsTunnel` got a `DatabaseClientException` ("Operation canceled", from a `SocketException`)
-  where it expects an `OperationCanceledException`: a cancelled connection can end as a socket error, and `SshTunnels` then reports it as a tunnel that could not be opened. It passed in the unchanged rerun, as did
-  `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (attach: connection refused), `KotlinCutoverTests` (older model, agent's action; queued, nothing) and
-  `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer`, which failed again there.
+- In the full run after the four ports of 2026-12-29 were merged, `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (attach: connection refused), `KotlinCutoverTests` (older model, agent's action; queued,
+  nothing) and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` failed again, and passed in the unchanged rerun. `SshTunnelTests.OneWhoStopsWaitingLeavesTheOtherItsTunnel` failed there and in the next
+  one, and is mended: a cancel that the socket tells as its own error is a cancel.
+- In the full run after the second group of ports of 2026-12-30, `LinkedBuildTests.ACancelOfOneBuildStopsNoOther` (not waiting; the build wrote once after it was to have stopped),
+  `CompletionDocumentationTests.TheCardFollowsTheChoiceBesideTheListAndGoesWithIt` (the card passed was still open) and `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (`VMDisconnectedException` from
+  setBreakpoints, again) each failed once and passed in the unchanged rerun.
 - In the affected runs of the line counts, gone branches and Mermaid work (2026-12-30), `ConcurrentRunsTests.ACopyRunsBesideTheFirstWithAConsoleInputAndStopOfItsOwn` (the process asked for was not running) and
   `HttpClientWindowTests.AnAgentSendsNothing` ("Import of shop failed" shown in place of what it waits for) each failed once and passed in the rerun. `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning`
   (attach: connection refused), `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `KotlinCutoverTests` (older model, agent's rename) and the standalone SIGTERM
   check in `McpPhase5Tests` failed again there, and passed in the rerun.
+- In the full run after Run Tests with Coverage was merged (2026-12-30, Windows), `LinkedBuildTests.WithNoLinkACancelledImportHoldsNothingUp` (not closed) got "Gradle build daemon disappeared unexpectedly"
+  and `CompletionDocumentationTests.AnAnswerForTheTextBeforeALetterWasTypedIsNotShown` waited 75 s for the card in vain. Both passed in the unchanged rerun.
+- In the full run after the agent permissions were put on that (2026-12-30, Windows), `ProfilerLiveUiTests.TheGuttersProfileIsRecordedRerunAndStoppedFromTheWindow` got no recording from the program it
+  profiled again and stopped at once (`second.Ended` was null). It passed in the unchanged rerun.
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
@@ -549,8 +568,6 @@ JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Re
   it holds each; Wayfarer's Local History has no such look, so the question says that this cannot be undone.
 - **Staging has no Undo here**, so upstream's refusal to stage where the index does not read (`IndexChangedAsync`) has
   nothing to guard; `VcsController.IndexEntriesAsync` throws where git could not say, for when it comes.
-- **Changes held back from a commit** (upstream's Held Back) do not exist here, nor their guard against a last commit that
-  does not read.
 
 ## Cross-file Undo: upstream CommandHistory's remaining fidelity
 

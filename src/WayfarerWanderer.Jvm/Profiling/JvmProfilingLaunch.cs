@@ -307,7 +307,7 @@ public static class JvmProfilingLaunch
 
     /// <summary>Whether the nearest POM that says how Surefire starts a module's tests has it start none. One that says it with
     /// a property takes ours.</summary>
-    private static bool TestsInMaven(string root, JvmModule module)
+    internal static bool TestsInMaven(string root, JvmModule module)
     {
         string? folder = Path.GetFullPath(module.Root);
         while (folder is not null && (PathNames.Same(folder, root) || PathNames.IsUnder(folder, root)))

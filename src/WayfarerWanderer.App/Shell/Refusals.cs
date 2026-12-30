@@ -188,6 +188,9 @@ public static class Refusals
     /// <summary>An agent's settings_set trying to change the folders agents join unasked.</summary>
     public const string AgentFoldersAreThePersons = "The folders agents join unasked are the person's to change, by the window's question and in Settings, never an agent's";
 
+    /// <summary>An agent's settings_set of the tools agents use without asking the person.</summary>
+    public const string AgentToolsAreThePersons = "The tools agents use unasked are the person's to allow, in a tool's question, and to take back in Settings, never an agent's";
+
     /// <summary>An agent's settings_set trying to turn Check for updates on or off.</summary>
     public static readonly string UpdateChecksAreThePersons =
         $"Check for updates automatically is the person's to change in Settings, never an agent's: turned off, {Product.Name} hears of no newer release, a security release included";

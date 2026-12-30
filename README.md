@@ -452,6 +452,11 @@ for that method, class, or program. **Run Tests** and **Debug Tests** in the **T
 a test starts the test JVM suspended on a loopback port Wayfarer chooses, then attaches to it with the
 window's breakpoints, for Maven and Gradle alike.
 
+**Run Tests with Coverage**, in the Tests menu and beside each test, runs Gradle or Maven tests and then marks the lines
+they ran beside the line numbers: a full stripe for covered, half for partly covered, an outline for not covered. The
+**Coverage** tool window lists lines, branches, methods and classes for each package and class. It needs no change to
+your build files.
+
 The **Tests** tool window shows the last run as a tree: module, class, then method, with parameterized and
 repeated invocations nested under their base method. Each row carries its outcome and time, and the header
 carries the counts and total duration (for example `1 failed, 3 passed · 142 ms`, or `Running…` with the
@@ -483,8 +488,9 @@ the window.
   moving your caret. On Linux and macOS, an attached agent keeps its session across in-place Wayfarer updates
   (sessions pinned to an explicit PID report that the updated window must be rejoined).
 - **Consent and Workspace Trust for attached sessions:** your window asks before admitting an agent (with an
-  option to remember a folder in **Settings › MCP Server**), before any tool changes files or runs code, and
-  before opening another folder. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests,
+  option to remember a folder in **Settings › Agents**), before any tool changes files or runs code, and
+  before opening another folder. You allow a tool once, until the window closes, or always in that folder;
+  **Settings › Agents** lists what you allowed always, each to take back. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests,
   debugging, terminal commands, commands in containers, and dependency edits are refused until you trust the project. Start with
   `--no-mcp` to disable the agent socket for a window.
 - **Standalone headless IDE (`--mcp [FOLDER]`):** runs a headless Wayfarer directly on standard input and output

@@ -70,7 +70,7 @@ public static class McpHost
         Use an app's UI
         - {McpTools.AppTree} lists the elements of a Swing or JavaFX app (app run or debug) or of {Product.Name} itself (ide), {McpTools.AppScreenshot} shows it, and {McpTools.AppClick}, {McpTools.AppType}, {McpTools.AppKey} and {McpTools.AppScroll} use it.
 
-        Also: git (vcs_), {McpTools.LibrarySearch} and {McpTools.LibraryAdd}, {McpTools.Jdks}, {McpTools.ProjectStructure}, databases, read only ({McpTools.Database}), a shell ({McpTools.TerminalRun}), Docker ({McpTools.Containers}, {McpTools.ContainerExec}, {McpTools.ContainerAction}), {McpTools.Settings} ({McpTools.SettingsSet} refuses mcpServer, agentFolders, checkForUpdates and those naming a program), and other IDE commands ({McpTools.IdeAction}, listed by {McpTools.IdeActions}).
+        Also: git (vcs_), {McpTools.LibrarySearch} and {McpTools.LibraryAdd}, {McpTools.Jdks}, {McpTools.ProjectStructure}, databases, read only ({McpTools.Database}), a shell ({McpTools.TerminalRun}), Docker ({McpTools.Containers}, {McpTools.ContainerExec}, {McpTools.ContainerAction}), {McpTools.Settings} ({McpTools.SettingsSet} refuses mcpServer, agentFolders, agentTools, checkForUpdates and those naming a program), and other IDE commands ({McpTools.IdeAction}, listed by {McpTools.IdeActions}).
         """;
 
     /// <summary>What a person's window asks them, and what it refuses while its folder is not trusted.</summary>
@@ -80,6 +80,7 @@ public static class McpHost
         - An {McpTools.Open} of what another window has open goes to that window, where you work from then.
         - They may be asked before each call that changes something, {McpTools.SaveAll}, {McpTools.Stop} and stepping included, or opens another folder. The call waits up to 2 minutes; if refused, a later one asks again. Reading never asks.
         - Before several changes, {McpTools.RequestFullAccess} asks once for them all.
+        - They allow a call alone, or the tool for any agent until the window closes or always in this folder. Input to {Product.Name}'s own windows (app ide) is asked apart, and never allowed always.
         - Until they trust the folder, none of its code runs: no import, no language server, and {Plural.Listed([.. McpTools.Untrusted.Keys])} are refused.
         """;
 

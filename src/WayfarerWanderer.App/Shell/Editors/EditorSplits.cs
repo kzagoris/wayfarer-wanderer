@@ -37,7 +37,7 @@ public sealed class EditorGroup
         Bookmarks = new BookmarkColumn(Editor);
         Changes = new ChangeColumn(Editor);
         RunMarks = runMarks(this);
-        Editor.SetGutterColumns([Blame, Bookmarks, Breakpoints, RunMarks], [Changes]);
+        Editor.SetGutterColumns([Blame, Bookmarks, Breakpoints, RunMarks], [Coverage, Changes]);
         foreach (FilePreview preview in Previews)
         {
             Layout.AddPreview(preview);
@@ -96,6 +96,9 @@ public sealed class EditorGroup
 
     /// <summary>The gutter's change bars.</summary>
     public ChangeColumn Changes { get; }
+
+    /// <summary>Which lines the last tests run with coverage ran.</summary>
+    public CoverageColumn Coverage { get; } = new();
 
     /// <summary>The Markdown preview, beside the editor while a Markdown file shows with one.</summary>
     public MarkdownPreview MarkdownPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
@@ -233,6 +236,7 @@ public sealed class EditorGroup
         consolePlace.Content = null;
         Blame.Show(null);
         RunMarks.Follow(null);
+        Coverage.Show(null);
         Editor.IsVisible = false;
         Editor.Highlighter = null;
         Editor.SetGutterColumns([], []);

@@ -92,6 +92,7 @@ public sealed partial class EditorWindow
             }
         };
         group.RunMarks.Pressed += (mark, at) => ShowRunMarkMenu(group.Editor, group.RunMarks, mark, at);
+        group.Coverage.Pressed += (line, of, at) => ShowCoverageMenu(group.Editor, group.Coverage, line, of, at);
     });
 
     /// <summary>The open file the editor shows, if any.</summary>

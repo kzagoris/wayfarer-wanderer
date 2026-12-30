@@ -12,6 +12,9 @@ public sealed class StateStore
 {
     public const string SettingsFile = "settings.json";
 
+    /// <summary>The file <see cref="Trust"/> is kept in.</summary>
+    public const string TrustFile = "trust.json";
+
     /// <summary>The file of what New Project made for Git with the last project (<see cref="NewProject"/>).</summary>
     public const string NewProjectFile = "newProject.json";
 
@@ -44,7 +47,7 @@ public sealed class StateStore
         Layout = new(Path.Combine(root, "layout.json"));
         Placement = new(Path.Combine(root, "windowPlacement.json"));
         Recent = new(Path.Combine(root, RecentFile));
-        Trust = new(Path.Combine(root, "trust.json"));
+        Trust = new(Path.Combine(root, TrustFile));
         NewProject = new(Path.Combine(root, NewProjectFile));
         FxmlViews = new(Path.Combine(root, FxmlViewsFile));
         FormViews = new(Path.Combine(root, FormViewsFile));

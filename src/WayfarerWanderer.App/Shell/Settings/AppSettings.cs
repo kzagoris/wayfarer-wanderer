@@ -461,6 +461,11 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// settings_set refuses it, as it refuses <see cref="McpServer"/>.</summary>
     public IReadOnlyList<string> AgentFolders { get; init; } = [];
 
+    /// <summary>The tools any agent uses unasked in a folder (Allow Always, in the tool's question), each with its folder;
+    /// Settings › Agents lists them, each taken back by Remove. The person's alone: settings_set refuses it, as it refuses
+    /// <see cref="AgentFolders"/>.</summary>
+    public IReadOnlyList<Mcp.AllowedAgentTool> AgentTools { get; init; } = [];
+
     /// <summary>Offer to connect installed agents: as a trusted folder with projects opens, the window looks for the AI agents
     /// installed on this computer, by their commands and their own settings files, and offers once to connect those that
     /// aren't; Settings › Agents lists them. Off, nothing looks, and the page lists none.</summary>
@@ -570,9 +575,9 @@ public sealed record AppSettings : IStateDocument<AppSettings>
 
     public static IReadOnlyList<Action<JsonObject>> Upgrades { get; } = [StateStore.Unversioned, MouseShortcutsKept, ThemesFromTheirRepository, CodeSizeOwnOnlyWhereSet];
 
-    /// <summary><see cref="AgentFolders"/> and <see cref="ThemeSources"/> are sets: a folder let in always (a source added)
+    /// <summary><see cref="AgentFolders"/>, <see cref="AgentTools"/> and <see cref="ThemeSources"/> are sets: a folder let in always (a tool allowed, a source added)
     /// from one window while another's Settings takes back a different one stays.</summary>
-    public static IReadOnlyList<string> Sets { get; } = [nameof(AgentFolders), nameof(ThemeSources)];
+    public static IReadOnlyList<string> Sets { get; } = [nameof(AgentFolders), nameof(AgentTools), nameof(ThemeSources)];
 
     /// <summary>The settings naming a program the IDE runs (the terminal's shell, the Java language server it launches): the person's alone to change, which
     /// settings_set refuses an agent.</summary>
@@ -590,6 +595,7 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     public static string? PersonsAlone(string property, string name) =>
         property == nameof(McpServer) ? Refusals.McpServerIsThePersons
         : property == nameof(AgentFolders) ? Refusals.AgentFoldersAreThePersons
+        : property == nameof(AgentTools) ? Refusals.AgentToolsAreThePersons
         : property == nameof(CheckForUpdates) ? Refusals.UpdateChecksAreThePersons
         : NamingPrograms.Contains(property) ? Refusals.SettingNamesProgram(name)
         : null;
@@ -711,6 +717,7 @@ public sealed record AppSettings : IStateDocument<AppSettings>
             EmacsShortcuts = Readable(EmacsShortcuts),
             SoftWrapFiles = SoftWrapFiles ?? defaults.SoftWrapFiles,
             AgentFolders = [.. (AgentFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(Passenger.Core.PathNames.Comparer)],
+            AgentTools = Mcp.AllowedAgentTool.Readable(AgentTools),
             Look = Named(Look),
             ColourScheme = Named(ColourScheme),
             ThemeSources = [.. (ThemeSources ?? []).Where(s => s is not null && ThemeSource.Of(s, out _) is { Kind: ThemeSourceKind.Folder or ThemeSourceKind.GitHub or ThemeSourceKind.Web } source
