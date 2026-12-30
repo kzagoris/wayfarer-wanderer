@@ -71,28 +71,25 @@ public sealed partial class EditorWindow
         WorkedOn(source, opened);
     }
 
-    private void SaveSource()
-    {
-        if (SourcePath is not { } path) return;
-        SaveDocument(documents[path]);
-    }
-
     /// <summary>For a test: the deferred landing a save observes, in place of <see cref="FileText.Landed(string)"/>,
     /// which only lands a save later on Windows (a file another program holds), never on Linux where a test runs.</summary>
     internal Func<string, Task<Exception?>?>? LandingOverride { get; set; }
 
-    private void SaveDocument(OpenDocument source)
+    private void SaveDocument(OpenDocument source, DiskLook? over = null)
     {
         if (!source.HoldsText) return;
-        WriteDocument(source);
+        WriteDocument(source, over);
         if (LanguageClassBridge.Compiles(source.Path)) RefreshLanguageClasses(forceCompile: true, saved: true);
     }
 
     /// <summary>Writes a document's text over its file through the one path explicit Save and autosave share,
     /// final line break first, marking it saved and telling its language server: a refused write keeps its cue
-    /// here and throws. The caller refreshes Kotlin classes where its own saves do.</summary>
-    private void WriteDocument(OpenDocument source)
+    /// here and throws. One something else changed on disk is not written over (<see cref="ChangedOnDiskException"/>), but for
+    /// what the person was shown there and answered to overwrite (<paramref name="over"/>). The caller refreshes Kotlin
+    /// classes where its own saves do.</summary>
+    private void WriteDocument(OpenDocument source, DiskLook? over = null)
     {
+        LookBeforeWriting(source, over);
         ApplyFinalLineBreak(source);
         var (document, _) = source;
         if (source.Landing.IsCompleted)
@@ -119,6 +116,23 @@ public sealed partial class EditorWindow
         if (landing is not null)
         {
             source.Landing = ObserveLandingAsync(source, source.Landing, landing, (document.LastSave, source.File));
+        }
+    }
+
+    /// <summary>The look every save of an open file takes right before it writes: refused where something else changed the file
+    /// since (<see cref="ChangedOnDiskException"/>), unless it is still as <paramref name="over"/> has it; the encoding or the
+    /// breaks alone changed there are taken as the file's.</summary>
+    private void LookBeforeWriting(OpenDocument source, DiskLook? over = null)
+    {
+        DiskLook look = source.LookAtDisk();
+        if (look.IsOutside && over?.IsAs(look) != true)
+        {
+            throw new ChangedOnDiskException(source.Name, look);
+        }
+        source.TakeStorage(look);
+        if (look is { State: DiskState.Breaks, Text: { } disk })
+        {
+            TakeBreaks(source, disk);
         }
     }
 
@@ -579,8 +593,8 @@ public sealed partial class EditorWindow
         OpenDocument? one = diffed ?? inlineDiff?.File ?? ShownFile;
         if (!SettingsKept.Value.ReformatOnSave)
         {
-            if (!all) { if (one is not null) SaveDocument(one); }
-            else if (SaveAllModified() is { } refused) StatusText = refused;
+            if (all) await SaveAllAskingAsync();
+            else if (one is not null) await SaveAskingAsync(one);
             ReleaseHeldDiagnosticsOnSave(all);
             return;
         }
@@ -588,6 +602,7 @@ public sealed partial class EditorWindow
         OpenDocument[] files = all ? [.. documents.Values.Where(d => d.IsModified)]
             : one is not null ? [one] : [];
         List<string> results = [];
+        List<OpenDocument> outside = [];
         foreach (OpenDocument file in files)
         {
             if (FindOpenDocument(file.Path) != file.Text) continue;
@@ -599,14 +614,20 @@ public sealed partial class EditorWindow
             }
             else if (all) continue;
 
+            if (WhyNotSavedThere(file) is null && file.LookAtDisk().IsOutside)
+            {
+                outside.Add(file);
+                continue;
+            }
             if (TrySaveDocument(file) is { } refused)
             {
                 results.Insert(0, $"{file.Name} could not be saved: {refused}");
                 break;
             }
         }
-        ReleaseHeldDiagnosticsOnSave(all);
         if (results.Count > 0) StatusText = string.Join(" · ", results);
+        await AskAboutOutsideAsync(outside);
+        ReleaseHeldDiagnosticsOnSave(all);
     }
 
     /// <summary>The step filters and whether a condition's error stops follow a Settings change to a live

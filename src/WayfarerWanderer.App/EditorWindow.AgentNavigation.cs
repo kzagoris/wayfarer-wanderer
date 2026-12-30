@@ -423,6 +423,10 @@ public sealed partial class EditorWindow
             {
                 throw new InvalidOperationException($"'{label}' was not applied: {doc.Name} ({refusal})");
             }
+            if (doc.LookAtDisk() is { IsOutside: true } disk)
+            {
+                throw new InvalidOperationException($"'{label}' was not applied: {Shell.Workspace.DiskLook.Said([(doc.Name, disk.State)])}");
+            }
             if (verifySentSnapshots && sentSources.TryGetValue(canonical, out (int Version, TextSnapshot Text) sent)
                 && !ReferenceEquals(doc.Text.Snapshot, sent.Text))
             {

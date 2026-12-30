@@ -189,9 +189,10 @@ public sealed partial class EditorWindow
     private string? SaveOpenDirect(OpenDocument doc)
     {
         UiThread.Check();
-        string text = doc.Text.Snapshot.ToString();
         try
         {
+            LookBeforeWriting(doc);
+            string text = doc.Text.Snapshot.ToString();
             (FileText written, _) = FileText.SaveOver(doc.Path, doc.File, text);
             doc.Text.MarkSaved();
             doc.OnSaved(written);

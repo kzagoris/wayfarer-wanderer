@@ -313,7 +313,7 @@ public sealed partial class EditorWindow
 
     /// <summary>Save All before a leave: the reason a file could not be saved, else null. Nothing is written where another
     /// program changed one of them on disk: the person saves that one over it themselves, or leaves it unsaved. Each is
-    /// looked at again right before its own write, as one may change while the others are written.</summary>
+    /// looked at again right before its own write (<see cref="LookBeforeWriting"/>), as one may change while the others are written.</summary>
     private string? SaveAllToLeave()
     {
         if (documents.Values.FirstOrDefault(d => d.IsModified && keptBehind.ContainsKey(d)) is { } kept)
@@ -321,7 +321,7 @@ public sealed partial class EditorWindow
             return $"{kept.Name} could not be saved: {WhyNotSavedThere(kept)}";
         }
         List<string> changed = [.. documents.Values.Where(d => d.IsModified && ChangedOnDisk(d)).Select(d => d.Name)];
-        return changed.Count == 0 ? SaveAllModified(refuse: d => ChangedOnDisk(d) ? WouldOverwrite([d.Name]) : null) : WouldOverwrite(changed);
+        return changed.Count == 0 ? SaveAllModified() : WouldOverwrite(changed);
     }
 
     private static string WouldOverwrite(List<string> changed) =>

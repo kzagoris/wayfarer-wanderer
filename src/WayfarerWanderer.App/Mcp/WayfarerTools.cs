@@ -303,6 +303,8 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         {
             throw new InvalidOperationException($"{name} is read-only, so nothing changed");
         }
+        // One the person has not changed is edited as the disk has it now, rather than as it was when it was opened.
+        document.Reload();
         TextSnapshot text = document.Text.Snapshot;
         string eol = document.Text.LineEnding;
         string needle = LineEndings.In(oldText, eol);

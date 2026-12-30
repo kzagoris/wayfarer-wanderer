@@ -112,18 +112,25 @@ public sealed partial class EditorWindow
             return;
         }
         string? failed = null;
+        List<(OpenDocument Document, DiskState State)> outside = [];
         bool savedKotlin = false;
         ProjectSession? session = Session;
         foreach (OpenDocument document in documents.Values.Where(d => d.IsModified).ToList())
         {
             if (!Autosaves || closing || AutosaveHeld || Session != session
-                || !CanAutosave(document, session) || !documents.Values.Contains(document))
+                || !MayAutosave(document, session) || !documents.Values.Contains(document))
             {
                 continue;
             }
             try
             {
                 WriteDocument(document);
+                saidOutside.Remove(document);
+            }
+            catch (ChangedOnDiskException changed)
+            {
+                outside.Add((document, changed.Look.State));
+                continue;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -139,11 +146,20 @@ public sealed partial class EditorWindow
         {
             RefreshLanguageClasses(forceCompile: true, saved: true);
         }
+        // Said once of each file, not at every idle second.
+        List<(string Name, DiskState State)> unsaid = [.. outside.Where(o => saidOutside.Add(o.Document)).Select(o => (o.Document.Name, o.State))];
         if (failed is not null)
         {
             StatusText = failed;
         }
+        else if (unsaid.Count > 0)
+        {
+            StatusText = $"{DiskLook.Said(unsaid)}, so autosave left {(unsaid.Count == 1 ? "it" : "them")} unsaved: Save asks what to do";
+        }
     }
+
+    /// <summary>The files autosave has said it left unsaved as something else changed them on disk.</summary>
+    private readonly HashSet<OpenDocument> saidOutside = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The idle save whose wait has elapsed: the timer's tick, called by a test in its place.</summary>
     internal void OnIdleSaveElapsed()
@@ -159,45 +175,23 @@ public sealed partial class EditorWindow
     /// not trusted (by canonical path, so a folder opened through a symbolic link and a file reached by its
     /// real path are still in it), and not changed on disk by another program since it was last saved here.
     /// <paramref name="session"/> is the session the document belongs to, captured as the autosave began.</summary>
-    private bool CanAutosave(OpenDocument document, ProjectSession? session)
-    {
-        if (keptBehind.ContainsKey(document) || document.IsReadOnly || FileText.IsReadOnly(document.Path) || !File.Exists(document.Path))
-        {
-            return false;
-        }
-        if (session is { IsTrusted: false }
-            && PathNames.IsUnder(PathNames.Canonical(document.Path), PathNames.Canonical(session.Root)))
-        {
-            return false;
-        }
-        return !ChangedOnDisk(document);
-    }
+    private bool CanAutosave(OpenDocument document, ProjectSession? session) =>
+        MayAutosave(document, session) && !ChangedOnDisk(document);
+
+    /// <summary>The same but for the last, which the write itself looks at.</summary>
+    private bool MayAutosave(OpenDocument document, ProjectSession? session) =>
+        !keptBehind.ContainsKey(document) && !document.IsReadOnly && !FileText.IsReadOnly(document.Path)
+        && !(session is { IsTrusted: false } && PathNames.IsUnder(PathNames.Canonical(document.Path), PathNames.Canonical(session.Root)));
 
     /// <summary>Whether something other than this window changed the file's text on disk since it was last
-    /// loaded or saved; the same text there (a different encoding, say) is taken as how it is stored now. A
+    /// loaded or saved, or took it away; the same text there (a different encoding, say) is taken as how it is stored now. A
     /// file that cannot be read as text (binary, or a read that fails) counts as changed: an autosave never
     /// replaces what it could not read against the saved text.</summary>
     internal static bool ChangedOnDisk(OpenDocument document)
     {
-        FileText? disk;
-        try
-        {
-            disk = File.Exists(document.Path) ? FileText.Load(document.Path, document.Encoding) : null;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return true;
-        }
-        if (disk is null)
-        {
-            return true;
-        }
-        if (disk.Text != document.Text.Saved.ToString())
-        {
-            return true;
-        }
-        document.File = disk;
-        return false;
+        DiskLook look = document.LookAtDisk();
+        document.TakeStorage(look);
+        return look.IsOutside;
     }
 
     /// <summary>What a save (autosave too) does to a file's end first, as its .editorconfig or Ensure a final
@@ -215,10 +209,23 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        EditAsSaving(document, final, convertTo: null);
+    }
+
+    /// <summary>The breaks the disk's copy of the same text has now (a checkout, a formatter) taken as the document's, as one undo
+    /// step: a save of what was typed since leaves them as that made them.</summary>
+    private void TakeBreaks(OpenDocument document, FileText disk)
+    {
+        document.Text.LineEnding = TextDocument.DetectLineEnding(disk.Text);
+        EditAsSaving(document, final: null, convertTo: document.Text.LineEnding);
+    }
+
+    private void EditAsSaving(OpenDocument document, bool? final, string? convertTo)
+    {
         bool shown = EditorShowing(document.Text) is not null;
         var view = EditorTabs.ViewOf(document);
         SelectionSet carets = CaretsIn(document);
-        if (TextEditing.Saving(document.Text.Snapshot.ToString(), carets, trimTrailing: false, final, convertTo: null,
+        if (TextEditing.Saving(document.Text.Snapshot.ToString(), carets, trimTrailing: false, final, convertTo,
                 document.Text.LineEnding) is not { } plan)
         {
             return;

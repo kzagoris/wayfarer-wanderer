@@ -1488,9 +1488,9 @@ public sealed partial class EditorWindow
         string full = Path.GetFullPath(source);
         foreach (string open in documents.Keys.Where(p => PathNames.Within(p, full) && documents[p].Document.IsModified).ToList())
         {
-            if (SourcePath == open)
+            if (SourcePath == open && TrySaveDocument(documents[open]) is { } unsaved)
             {
-                SaveSource();
+                return unsaved;
             }
         }
         try

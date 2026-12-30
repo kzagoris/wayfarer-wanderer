@@ -445,7 +445,8 @@ public sealed partial class EditorWindow
         {
             if (PathNames.Same(path, document.Path))
             {
-                SaveDocument(document);
+                // The panel asked before it named a file that is there.
+                SaveDocument(document, document.LookAtDisk());
                 return;
             }
             if (documents.TryGetValue(path, out OpenDocument? there) && there.IsModified)

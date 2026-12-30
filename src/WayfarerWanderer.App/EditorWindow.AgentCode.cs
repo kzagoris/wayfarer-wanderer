@@ -530,6 +530,7 @@ public sealed partial class EditorWindow
         }
         try
         {
+            LookBeforeWriting(source);
             string text = source.Text.Snapshot.ToString();
             (FileText written, Words? convertedWords) = FileText.SaveOver(source.Path, source.File, text);
             string? converted = convertedWords?.Shown;
@@ -568,6 +569,7 @@ public sealed partial class EditorWindow
         {
             try
             {
+                LookBeforeWriting(open);
                 string text = open.Text.Snapshot.ToString();
                 (FileText written, _) = FileText.SaveOver(open.Path, open.File, text);
                 open.Text.MarkSaved();
@@ -885,6 +887,10 @@ public sealed partial class EditorWindow
             if (texts[canonical] is var was && !ReferenceEquals(open.Text.Snapshot, was) && open.Text.Snapshot.ToString() != was.ToString())
             {
                 throw new InvalidOperationException($"Rename was not applied: {open.Name} changed meanwhile. Rename again");
+            }
+            if (open.LookAtDisk() is { IsOutside: true } disk)
+            {
+                throw new InvalidOperationException($"Rename was not applied: {DiskLook.Said([(open.Name, disk.State)])}");
             }
             planned.Add((open, [.. edits.OrderBy(e => e.Start)]));
         }

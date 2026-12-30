@@ -466,19 +466,16 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Every open file with changes written before Git, Build, Test, Run or Debug acts on the disk: the reason it
-    /// could not be, else null. <paramref name="refuse"/> gives why a file is not to be written, asked right before its
-    /// write.</summary>
-    private string? SaveAllModified(Func<OpenDocument, string?>? refuse = null)
+    /// could not be, else null. One something else changed on disk is left unsaved, and said once the others are written;
+    /// <paramref name="outside"/>, given, has them instead.</summary>
+    private string? SaveAllModified(List<OpenDocument>? outside = null)
     {
+        List<(string Name, DiskState State)> changed = [];
         TakeTyped();
         bool savedKotlin = false;
         // One left behind by a folder gone is none a build or Git here would read; its banner says that it is not saved.
         foreach ((string path, OpenDocument open) in documents.Where(d => d.Value.IsModified && !keptBehind.ContainsKey(d.Value)).ToList())
         {
-            if (refuse?.Invoke(open) is { } refused)
-            {
-                return refused;
-            }
             try
             {
                 WriteDocument(open);
@@ -486,6 +483,11 @@ public sealed partial class EditorWindow
                 {
                     savedKotlin = true;
                 }
+            }
+            catch (ChangedOnDiskException refused)
+            {
+                outside?.Add(open);
+                changed.Add((open.Name, refused.Look.State));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -496,8 +498,11 @@ public sealed partial class EditorWindow
         {
             RefreshLanguageClasses(forceCompile: true, saved: true);
         }
-        return null;
+        return changed.Count > 0 && outside is null ? LeftAsChanged(changed) : null;
     }
+
+    private static string LeftAsChanged(IReadOnlyList<(string Name, DiskState State)> changed) =>
+        $"{DiskLook.Said(changed)} and {(changed.Count == 1 ? "was" : "were")} left unsaved: Save asks what to do{(changed.Count == 1 ? string.Empty : " with each")}";
 
     private Task<string?> SaveAllFirstAsync(Working? work, CancellationToken cancel) =>
         Task.FromResult(SaveAllModified());

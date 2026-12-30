@@ -228,9 +228,10 @@ public sealed partial class EditorWindow
     public void ConvertLineSeparators(OpenDocument document, LineSeparator to)
     {
         LineSeparator from = document.Separator;
-        if (document.IsModified && SourcePath is { } shown && PathNames.Same(shown, document.Path))
+        if (document.IsModified && SourcePath is { } shown && PathNames.Same(shown, document.Path) && TrySaveDocument(document) is { } unsaved)
         {
-            SaveSource();
+            StatusText = $"{document.Name}'s line separators are still {from}: {unsaved}";
+            return;
         }
         try
         {

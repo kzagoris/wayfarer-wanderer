@@ -260,7 +260,7 @@ public sealed partial class OpenDocument
 
     /// <summary>Local History's revert: the file put back to a version's bytes, its text over the lines that differ and its
     /// encoding, as one undoable step that writes the file (its undo and redo write it too). False, with nothing changed,
-    /// for bytes that are no text.</summary>
+    /// for bytes that are no text. It writes over whatever the file holds, which Local History keeps too.</summary>
     public bool Revert(byte[] bytes, SelectionSet carets)
     {
         if (FileText.FromBytes(bytes, null, () => EditorConfig.For(Path).Charset) is not { IsBinary: false } read)
@@ -268,7 +268,7 @@ public sealed partial class OpenDocument
             return false;
         }
         LineSeparator separator = read.Text.Contains('\n', StringComparison.Ordinal) ? SeparatorOf(read) : Separator;
-        Change(LineDiff.Edits(Text.Snapshot.ToString(), read.Text), carets, Current with { Encoding = read.Encoding, Bom = read.HasBom, Separator = separator }, write: true);
+        Change(LineDiff.Edits(Text.Snapshot.ToString(), read.Text), carets, Current with { Encoding = read.Encoding, Bom = read.HasBom, Separator = separator }, write: true, overOthers: true);
         return true;
     }
 
@@ -293,12 +293,17 @@ public sealed partial class OpenDocument
 
     /// <summary>One undoable step that changes how the file is stored, and its text with it: undone or redone, the file goes
     /// back to how it was or on again, written when the step wrote it, else marked saved as far as the file, read in the
-    /// encoding taken, is the text.</summary>
-    private void Change(IReadOnlyList<TextEdit> edits, SelectionSet carets, Stored after, bool write)
+    /// encoding taken, is the text. A file something else changed since it was read here is not written over
+    /// (<see cref="ChangedOnDiskException"/>) unless <paramref name="overOthers"/>.</summary>
+    private void Change(IReadOnlyList<TextEdit> edits, SelectionSet carets, Stored after, bool write, bool overOthers = false)
     {
         if (ReadOnlyWhy is { } readOnly)
         {
             throw new IOException(readOnly);
+        }
+        if (write && !overOthers && LookAtDisk() is { IsOutside: true } outside)
+        {
+            throw new ChangedOnDiskException(Name, outside);
         }
         Stored before = Current;
         TextEdit[] sorted = [.. edits.OrderBy(e => e.Start)];
@@ -323,10 +328,17 @@ public sealed partial class OpenDocument
     /// <summary>The file as an undo or redo leaves it: stored so, written when the step wrote it.</summary>
     private void Settle(Stored stored, bool write)
     {
+        // Looked at in the encoding the file has, before it is taken back.
+        DiskLook? outside = write && LookAtDisk() is { IsOutside: true } look ? look : null;
         Restore(stored);
         if (!write)
         {
             MarkSavedIfOnDisk();
+            return;
+        }
+        if (outside is not null)
+        {
+            WriteFailed?.Invoke(this, new ChangedOnDiskException(Name, outside).Message);
             return;
         }
         try
