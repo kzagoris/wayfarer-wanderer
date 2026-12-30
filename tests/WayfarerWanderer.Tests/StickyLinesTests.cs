@@ -244,6 +244,9 @@ public sealed class StickyLinesTests
             (BlockReading.Brackets, $"class Shop {{\n    void first() {{\n{lines}    }}\n    /* a note\nat the left {{\n    */\n    void sell(int a,\n              int b) {{\n{lines}    }}\n}}\n", [0, 306]),
             (BlockReading.Brackets, $"class Shop\n{{\n    void sell()\n    {{\n{lines}    }}\n}}\n", [0, 2]),
             (BlockReading.Brackets, $"void one() {{\n{lines}}}\nvoid two() {{\n{lines}}}\n", [302]),
+            // A selector begins with the sign a directive does, and an opening line stands left of what it holds but right of its heading.
+            (BlockReading.Brackets, $"#app {{\n    .list {{\n{lines}    }}\n}}\n", [0, 1]),
+            (BlockReading.Brackets, $"class Shop {{\n    void sell(int a,\n      int b) {{\n{lines}    }}\n}}\n", [0, 1]),
             (BlockReading.Elements, $"<html>\n  <body>\n    <!-- a\nnote -->\n    <div>\n{lines.Replace("work();", "<br/>", StringComparison.Ordinal)}    </div>\n  </body>\n</html>\n", [0, 1, 4]),
         ];
         foreach ((BlockReading reading, string source, int[] expected) in rows)

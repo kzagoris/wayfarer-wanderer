@@ -110,11 +110,19 @@ public sealed partial class CodeEditor
     {
         bool shows = MapShows(bar.Right);
         codeMap.IsVisible = shows;
+        if (!shows)
+        {
+            // Hidden, it follows no edit: a text it drew from is not kept for it.
+            mapDrawn = default;
+        }
         codeMap.Arrange(shows ? new Rect(bar.X - codeMapWidth, bar.Y, codeMapWidth, bar.Height) : default);
     }
 
     /// <summary>What the map last drew from; it is drawn again, once the frame is done, only when one of these moved.</summary>
     private (TextSnapshot? Text, object? Rows, double Scroll, int Marks, int Caret, long Version, Rect Bounds, double Scaling) mapDrawn;
+
+    /// <summary>Whether the map keeps hold of a text it drew from, for tests.</summary>
+    internal bool CodeMapHolds(TextSnapshot text) => ReferenceEquals(mapDrawn.Text, text);
 
     private void RefreshMap()
     {

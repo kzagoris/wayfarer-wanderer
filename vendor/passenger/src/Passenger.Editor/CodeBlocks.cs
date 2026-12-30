@@ -394,7 +394,7 @@ public sealed class CodeBlocks
         {
             LineSpan span = text.GetLine(line);
             ReadOnlySpan<char> code = CodeOf(text, span, tab, buffer, out int width);
-            if (NoCode(code) || code[0] == '#' || code.StartsWith("//") || code.Contains("\"\"\"", StringComparison.Ordinal) || matcher?.BeginsInString(text, line) == true)
+            if (NoCode(code) || (code[0] == '#' && !(braces && code.TrimEnd().EndsWith("{"))) || code.StartsWith("//") || code.Contains("\"\"\"", StringComparison.Ordinal) || matcher?.BeginsInString(text, line) == true)
             {
                 continue;
             }
@@ -410,9 +410,9 @@ public sealed class CodeBlocks
                     continue;
                 }
             }
-            if (braces && width >= limit && code.TrimEnd()[^1] is '{' or '[')
+            if (braces && code.TrimEnd()[^1] is '{' or '[')
             {
-                // An opening line indented as deep as what it holds, or deeper, may end a heading that began further out.
+                // An opening line may end a heading that began further out: the block stands where that begins.
                 width = Math.Min(width, HeadingWidth(text, line, width, tab));
             }
             bool listed = code.StartsWith("- ");

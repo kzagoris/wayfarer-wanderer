@@ -137,6 +137,25 @@ public sealed class CodeMapTests
         window.Close();
     }
 
+    /// <summary>Hidden for want of room it follows no edit, so it keeps no text it drew from either.</summary>
+    [AvaloniaFact]
+    public void HiddenOrGivenAnotherDocumentItKeepsNoTextOfTheLast()
+    {
+        (Window window, CodeEditor editor) = WithMap(Long(200));
+        TextSnapshot first = editor.Document.Snapshot;
+        Assert.True(editor.CodeMapHolds(first));
+        window.Width = 300;
+        StickyLinesTests.Settle(window);
+        Assert.False(editor.CodeMapShown);
+        Assert.False(editor.CodeMapHolds(first));
+        window.Width = 900;
+        StickyLinesTests.Settle(window);
+        Assert.True(editor.CodeMapHolds(first));
+        editor.Document = new TextDocument("class A {\n}\n");
+        Assert.False(editor.CodeMapHolds(first));
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void AKeyPaintsItsLineAloneAndAMinifiedFileCostsTheMapsWidth()
     {

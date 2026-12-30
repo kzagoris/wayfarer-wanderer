@@ -131,7 +131,8 @@ public sealed partial class EditorWindow
         CaretsMoved += FollowParameterInfo;
         AddHandler(KeyDownEvent, (_, args) =>
         {
-            if (ParameterInfoShown is not { } card)
+            // An Escape already taken ended a drag (HeldDrag): the card stays for the next.
+            if (ParameterInfoShown is not { } card || (args.Handled && args.Key == Key.Escape))
             {
                 return;
             }

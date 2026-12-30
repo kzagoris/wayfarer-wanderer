@@ -459,6 +459,49 @@ public sealed class RefactoringAndParameterInfoTests
         });
     }
 
+    /// <summary>With the card or the completion list open, Escape while the code map's edge is dragged puts the map back and leaves it; the next closes it.</summary>
+    [AvaloniaFact]
+    public async Task EscapeEndsADragBeforeItClosesACardOrAList()
+    {
+        await WithParameterInfoAsync(stringLabels: true, async window =>
+        {
+            Passenger.Editor.CodeEditor editor = window.Editor;
+            editor.ShowCodeMap = true;
+            StickyLinesTests.Settle(window);
+            double width = editor.CodeMapWidth;
+            Point edge = editor.TranslatePoint(new Point(editor.CodeMapArea.X + 1, editor.CodeMapArea.Center.Y), window)!.Value;
+            editor.Focus();
+            editor.Select(new TextRange(CallSource.IndexOf("add(1", StringComparison.Ordinal) + 4, 0));
+            window.MouseDown(edge, MouseButton.Left);
+            window.MouseMove(edge - new Vector(30, 0), RawInputModifiers.LeftMouseButton);
+            Assert.Equal(width + 30, editor.CodeMapWidth);
+            await window.ShowParameterInfoAsync();
+            await SettledCard(window);
+            Assert.Equal((width + 30, true), (editor.CodeMapWidth, Passenger.Editor.HeldDrag.IsUnderWay(editor)));
+
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.Equal(width, editor.CodeMapWidth);
+            Assert.NotNull(window.ParameterInfoShown);
+            window.MouseUp(edge - new Vector(30, 0), MouseButton.Left);
+            Assert.Equal(width, editor.CodeMapWidth);
+
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.Null(window.ParameterInfoShown);
+
+            // The completion list likewise.
+            window.MouseDown(edge, MouseButton.Left);
+            window.MouseMove(edge - new Vector(30, 0), RawInputModifiers.LeftMouseButton);
+            window.Completion.Show([new CompletionChoice(default, "add", "int", "add", "0", 2, 0)], new Point(200, 200), 20);
+            Assert.True(window.Completion.IsOpen);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.Equal(width, editor.CodeMapWidth);
+            Assert.True(window.Completion.IsOpen);
+            window.MouseUp(edge - new Vector(30, 0), MouseButton.Left);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.False(window.Completion.IsOpen);
+        });
+    }
+
     [AvaloniaFact]
     public async Task ParameterInfoShowsTheActiveParameterInBoldForRangeLabels()
     {

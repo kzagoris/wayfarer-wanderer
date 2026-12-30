@@ -229,7 +229,7 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
         return count;
     }
 
-    [GeneratedRegex(@"^\s*(?:@[\w.:]+(?:\([^)]*\))?\s+|(?:public|private|protected|internal|override|open|final|abstract|suspend|inline|noinline|tailrec|operator|infix|external|actual|expect)\s+)*(?:fun\b(?!\s*interface\b)|constructor\b|init\s*(?:\{|$)|get\s*\(\s*\)|set\s*\(\s*\w+\s*\))", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^\s*(?:@[\w.:]+(?:\([^)]*\))?\s+|(?:public|private|protected|internal|override|open|final|abstract|suspend|inline|noinline|tailrec|operator|infix|external|actual|expect)\s+)*(?:fun\b(?!\s*interface\b)|constructor\b|init\s*(?:\{|$)|get\s*\(\s*\)|set\s*\(\s*\w+\s*\))")]
     private static partial Regex KotlinMember();
 
     private static bool InScope(StateStack? state, Func<string, bool> matches)

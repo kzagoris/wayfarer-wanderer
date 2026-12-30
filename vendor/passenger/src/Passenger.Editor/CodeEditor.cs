@@ -566,6 +566,7 @@ public sealed partial class CodeEditor : Control
         document.Changed += OnDocumentChanged;
         lineShape++;
         codeMap.Forget();
+        mapDrawn = default;
         // A template's places, a composition, a GoTo waiting for layout and the folds are offsets in the text left behind.
         EndSnippet();
         CancelChoices();
