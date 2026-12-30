@@ -25,6 +25,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Git in a folder not trusted (`c5af3f4e4`, `a9a976f79`, v0.5.11, a security release, 2026-12-30)** — Git runs there only by settings that can be answered for whole, and a repository's own file pointers (`GitPointers`) are read as text first. Rebases, Continue, Skip, worktrees added or removed and an abort that restores changes set aside wait for trust. Limits in [`docs/todo.md`](todo.md).
 - **A clone asks for trust (`1d06aa04e`, v0.5.11, 2026-12-30)** — as any folder does. Wayfarer's own beside it: a worktree the person declined is no longer trusted along with its repository.
 - **An agent's SQLite and DuckDB reads (`49530c75e`, v0.5.12, a security release, 2026-12-30)** — the library itself finds one statement that only reads before any of it runs.
+- **MySQL and MariaDB driver (`258e21d0b`, from `1.0.0`, 2026-12-30)** — MySqlConnector 3.1.0, a security release over 3.0.0. Upstream's `MySqlCertificatesTests` and its stand-in server were not ported.
+- **DB Deck's shared connections and saved logins (`c3f139807`, `949dfafcf`, `798badb28`, `6f27fa91e`, `697df6069`, from `1.0.0`, 2026-12-30)** — connections the person chooses are shared in `.wayfarer/databases.json`, which never holds a secret, a key file, host keys or a cloud sign-in. A login goes only to the server it was saved for, or one the person agrees to. Wayfarer's own: only options on a list are read from or written to the file, and a shared connection goes nowhere before the first agreement.
+- **Work kept (Wayfarer's own, 2026-12-30)** — a save asks before it replaces a file changed on disk, an unfinished merge is asked about, and kept files that do not read are set aside as `.bad` (`KeptFiles`).
+- **Cubicle's bottom windows in one place (`4a7f8882d`), a menu's whole shadow (`d93755c40`) and Korean typed on a Mac in the terminal (`be74c1d89`, with `MacFirstLetter` and `ViewInputMethod` of `e617d21e1`) (2026-12-30)** — the Korean fix has not been tried on a Mac.
 - **Sticky headers (`ff4561ad1`, `1fcc5089e`, `4eb6ea6cb`, `19e87bfb0`, from `1.0.0`, 2026-12-30)** — on at first, three lines. `CodeBlocks` has additions of Wayfarer's own (`HeadingWidth`, a wider `FindAbove`) for a sync to keep. With parts of `a89b8e995` and `e3848c3c3`.
 - **Code map (`730d9e454` to `18bdfc501`, from `1.0.0`, 2026-12-30)** — off at first.
 - **Run before, Run after and shell command configurations (`4bdb44154`, `f8c9fd472`, `b448f9f24`, `bec405d57`, from `1.0.0`, 2026-12-30)** — fitted to Wayfarer's own runs, Gradle tasks and main classes, refused in an untrusted folder. Left out: steps shared in the project, and steps of tests and of copies.
@@ -173,13 +177,7 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 ### Optional ports reviewed through `873631443`
 - Vim scrolling (`db97ca4fc`) still needs window wiring.
 
-### Queued from `873631443..d346150f2`
-Suggested for the next sync, not yet approved. Compare each diff with Wayfarer’s copy first.
-
-| Change | Commits |
-|---|---|
-| Cubicle’s bottom tool windows share one place | `4a7f8882d` |
-
+### Vendored, waiting for its window wiring
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 
 ### Left from `d346150f2..32c967849` (2026-12-23)
@@ -188,16 +186,18 @@ Needs a product decision:
 - **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.
 - **Agents in several worktrees over one connection** (`d0f3e6ce7`, `92c0fbf23`) — about 2,100 added lines; starts a headless Wayfarer for each worktree.
 
-Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`).
-
 ### Left on the unreleased `1.0.0` (2026-12-30)
 
 Its database, editor, Git and run features picked on 2026-12-29 are ported (Section 1). The rest of the branch was filtered by path and title alone.
 
+DB Deck changes met while porting its shared connections, not yet compared with Wayfarer's copy:
+
 | Change | Commits |
 |---|---|
-| The first syllable of Korean typed on a Mac joins its letters in the terminal | `be74c1d89` |
-| A menu's shadow clipped (beside the popups under Hyprland) | `d93755c40` |
+| A connection found in the folder's files can be renamed | `5bfefa67a` |
+| What a console says of its runs names the database it chose | `fa6f09c41` |
+| Stop ends programs, tests and builds, and leaves an import or export under way | `e11ca3519` |
+| What is left of a manual commit's transactions after the part ported (Section 1) | `2c2801b19` |
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
