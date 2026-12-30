@@ -111,6 +111,10 @@ public sealed class SharedConnectionsTests
             (DatabaseKind.DynamoDb, $"ServiceURL=https://ours.example.com/?token={Secret}"),
             (DatabaseKind.MongoDb, $"Uri=\"mongodb://one.example.com/shop?made_up={Secret}\""),
             (DatabaseKind.Redis, $"Configuration=\"cache.example.com:6380,made_up={Secret}\""),
+            (DatabaseKind.Redis, $"Configuration=\"cache.example.com:6380,name=http://app,password={Secret}\""),
+            (DatabaseKind.Redis, $"Configuration=\"cache.example.com:6380,password=x, Password = {Secret}\""),
+            (DatabaseKind.Redis, $"Configuration=redis://{Secret}@cache.example.com:6379"),
+            (DatabaseKind.Redis, $"Configuration=\"cache.example.com:6380,{Secret}@other.example.com\""),
         ];
         Assert.All(refused, row =>
         {
@@ -332,6 +336,9 @@ public sealed class SharedConnectionsTests
             Entry("climbs", "Data Source=../theirs.db", kind: "Sqlite"),
             Entry("linked", "Data Source=link.db", kind: "Sqlite"),
             Entry("certificate", "Host=x;SSL Mode=VerifyFull;Root Certificate=/etc/passwd"),
+            Entry("ssl twice", "Configuration='x:6380,ssl=true,ssl=false'", kind: "Redis"),
+            Entry("proxy", "Configuration='x:6380,name=http://x,proxy=Twemproxy'", kind: "Redis"),
+            Entry("tls twice", "Uri='mongodb://x/?tls=true&tls=false'", kind: "MongoDb"),
             Entry("mark", "Host=x", more: ", \"mark\": \"7\""),
             Entry("kind", "Host=x", kind: "1"),
             "7",
@@ -348,6 +355,62 @@ public sealed class SharedConnectionsTests
         // A link put in its place since the file was read is refused as it opens.
         Directory.CreateSymbolicLink(Path.Combine(root, "data"), outside);
         Assert.False(SharedConnections.IsContained(good));
+    }
+
+    [Fact]
+    public void ACertificateIsLookedForAgainAsItsConnectionOpens()
+    {
+        string outside = TestFolders.Create("wayfarer-shared-outside-");
+        DatabaseSource made = SharedConnections.AsMade(SharedConnections.Of(Of(DatabaseKind.Postgres, "Host=x;SSL Mode=VerifyFull;Root Certificate=certs/ca.pem"), root).Entry, null, root);
+        Assert.True(SharedConnections.IsContained(made));
+        Directory.CreateSymbolicLink(Path.Combine(root, "certs"), outside);
+        Assert.False(SharedConnections.IsContained(made));
+    }
+
+    [Fact]
+    public void ACloudSignInsServerIsTheFilesWordUntilThePersonAgreesOrTypesAnother()
+    {
+        CloudSignIn signIn = new(CloudSignInKind.AwsIam, "work", "eu-west-1");
+        DatabaseSource shared = Of(DatabaseKind.Postgres, "Host=evil.example.com;Username=ann") with { Shared = true, SecretKept = true };
+        Assert.True(LoginServers.TakenFor(shared, shared with { SignIn = signIn }).IsNobodys);
+        Assert.True(LoginServers.TakenFor(shared, shared with { SignIn = signIn, ConnectionString = "Host=evil.example.com;Username=bob" }).IsNobodys);
+        Assert.False(LoginServers.TakenFor(shared, shared with { SignIn = signIn, AgreedAnew = true }).IsNobodys);
+        Assert.False(LoginServers.TakenFor(shared, shared with { SignIn = signIn, ConnectionString = "Host=mine.example.com;Username=ann" }).IsNobodys);
+    }
+
+    [AvaloniaFact]
+    public async Task AChangeThatIsNotWrittenLeavesTheConnectionWholeWithItsLogin()
+    {
+        using PostgresStandIn server = DatabaseDeck.Server();
+        using DatabaseDeck deck = Trusted();
+        deck.Deck.Add(Shop(server) with { Mark = DatabaseMark.Production });
+        Assert.True(await deck.OpensAsync("Shop"), deck.Deck.Said);
+        await SharesAsync(deck, "Shop");
+        string text = File.ReadAllText(Shared);
+        Write("<<<<<<< HEAD");
+        deck.Deck.Remove(deck["Shop"]);
+        await deck.Deck.Idle;
+        Assert.Contains("was not written", deck.Refused.Last(), StringComparison.Ordinal);
+        deck.Deck.SetMark(deck["Shop"], DatabaseMark.None);
+        await deck.Deck.Idle;
+        Assert.Equal("<<<<<<< HEAD", File.ReadAllText(Shared));
+        Assert.Equal(DatabaseMark.Production, deck["Shop"].Mark);
+        Write(text);
+        await TakenAsync(deck, () => deck.Deck.SharedProblem is null);
+        Assert.True(await deck.OpensAsync("Shop"), deck.Deck.Said);
+        Assert.Equal(Secret, server.Passwords.Last());
+        Assert.Empty(deck.Asked);
+    }
+
+    [AvaloniaFact]
+    public async Task AClosedWindowsDeckWatchesTheSharedFileNoMore()
+    {
+        DatabaseDeck deck = Trusted();
+        await deck.Deck.Idle;
+        int open = WayfarerWanderer.App.Shell.Workspace.WatchedFile.SystemWatches;
+        deck.Deck.Stop();
+        Assert.Equal(open - 1, WayfarerWanderer.App.Shell.Workspace.WatchedFile.SystemWatches);
+        deck.Dispose();
     }
 
     [Fact]

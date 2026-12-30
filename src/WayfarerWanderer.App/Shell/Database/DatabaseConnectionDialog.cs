@@ -339,7 +339,8 @@ public sealed class DatabaseConnectionDialog : IdeWindow
         // Where a kept login goes is the person's to change here; one the file had sent elsewhere before is asked about first.
         async Task<DatabaseSource?> GoesAsync(DatabaseSource source)
         {
-            if (initial is null || source.SignIn is not null || !LoginServers.Reads(initial))
+            // A cloud sign-in's server is asked of as it ends, but a tunnel is opened, its own login sent, before that.
+            if (initial is null || source.SignIn is not null && source.Tunnel is null && !source.Shared || !LoginServers.Reads(initial))
             {
                 return source;
             }

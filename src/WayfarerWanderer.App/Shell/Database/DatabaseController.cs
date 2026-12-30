@@ -66,7 +66,23 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     private readonly HashSet<Guid> databasesLoading = [];
 
     /// <summary>Connections currently running an export or import, held as they were while that runs.</summary>
-    private readonly HashSet<Guid> used = [];
+    private readonly List<Guid> used = [];
+
+    /// <summary>Holds a connection as it is while work runs on it, until let go of.</summary>
+    private Using Uses(Guid connection)
+    {
+        used.Add(connection);
+        return new Using(this, connection);
+    }
+
+    private sealed class Using(DatabaseController controller, Guid connection) : IDisposable
+    {
+        public void Dispose()
+        {
+            controller.used.Remove(connection);
+            controller.TakeHeldBack();
+        }
+    }
 
     /// <summary>The found connections whose files say otherwise of them now, or no more, held as they were while something
     /// works on them, so a transaction goes on where it began.</summary>
@@ -359,6 +375,8 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     {
         UiThread.Check();
         lifetime.Cancel();
+        sharedWatch?.Dispose();
+        sharedWatch = null;
         HeldConnections.LetGo(this, Sources.Select(s => s.Id), every: true);
         foreach (SqlConsole console in consoles.Values)
         {
@@ -974,8 +992,8 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         using Working working = started;
         using IDisposable signingIn = AllowEntra(working);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(working.Stopping, lifetime.Token);
+        using Using uses = Uses(source.Connection.Id);
         await HoldAsync(source.Connection);
-        used.Add(source.Connection.Id);
         string file = Path.GetFileName(choice.Path);
         bool ended = false;
         (long At, Func<RowExport, Task> Hold)? hold = null;
@@ -1025,10 +1043,6 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             said = $"{file} was not written: {Failure(error, source.Connection)}";
             IdeErrors.Write($"Database export failed: {said}");
         }
-        finally
-        {
-            used.Remove(source.Connection.Id);
-        }
         ended = true;
         working.Tell(done, said);
         say(said);
@@ -1056,8 +1070,8 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         using Working working = started;
         using IDisposable signingIn = AllowEntra(working);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(working.Stopping, lifetime.Token);
+        using Using uses = Uses(source.Id);
         await HoldAsync(source);
-        used.Add(source.Id);
         bool ended = false;
         string said;
         bool done = false;
@@ -1090,10 +1104,6 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         {
             said = $"{file} was not imported: {Failure(error, source)}";
             IdeErrors.Write($"Database import failed: {said}");
-        }
-        finally
-        {
-            used.Remove(source.Id);
         }
         ended = true;
         connected.Add(source.Id);
@@ -1168,27 +1178,27 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     public void SetMark(DatabaseSource source, DatabaseMark mark)
     {
         UiThread.Check();
-        int at = made.FindIndex(s => s.Id == source.Id);
-        if (at >= 0)
+        DatabaseSource? own = made.FirstOrDefault(s => s.Id == source.Id);
+        if (own is not null && WhyNotWritten(own, own with { Mark = mark }) is { } why)
         {
-            if (WhyNotWritten(made[at], made[at] with { Mark = mark }) is { } why)
+            Refuse(why);
+            return;
+        }
+        IdeErrors.Observe(WrittenAsync(own ?? source, own is null ? source : own with { Mark = mark }, () =>
+        {
+            int at = made.FindIndex(s => s.Id == source.Id);
+            if (at >= 0)
             {
-                Refuse(why);
-                return;
-            }
-            made[at] = made[at] with { Mark = mark };
-            if (made[at].Shared)
-            {
+                made[at] = made[at] with { Mark = mark };
                 SeeMark(made[at], mark);
-                WriteShared(source.Id, made[at]);
             }
-        }
-        else
-        {
-            found = [.. found.Select(s => s.Id == source.Id ? s with { Mark = mark } : s)];
-        }
-        Keep();
-        Changed?.Invoke(this, EventArgs.Empty);
+            else
+            {
+                found = [.. found.Select(s => s.Id == source.Id ? s with { Mark = mark } : s)];
+            }
+            Keep();
+            Changed?.Invoke(this, EventArgs.Empty);
+        }));
     }
 
     /// <summary>The consoles holding a transaction open.</summary>
@@ -1310,7 +1320,10 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
 
     /// <summary>Puts <paramref name="replacement"/> in a connection's place; a found one keeps what its files say and takes
     /// only its mark, SSL and tunnel, kept for the folder.</summary>
-    public void Replace(DatabaseSource original, DatabaseSource replacement)
+    public void Replace(DatabaseSource original, DatabaseSource replacement) => IdeErrors.Observe(ReplaceAsync(original, replacement));
+
+    /// <summary><see cref="Replace"/>, done with once a shared one's change is written; false where it was refused, said.</summary>
+    public async Task<bool> ReplaceAsync(DatabaseSource original, DatabaseSource replacement)
     {
         UiThread.Check();
         if (original.Found is not null)
@@ -1329,13 +1342,18 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             ChooseServer(original, given, typed: false, replacement.AgreedAnew);
             TellWhereSecretsLast(given, overLasting);
             Changed?.Invoke(this, EventArgs.Empty);
-            return;
+            return true;
         }
         if (WhyNotWritten(original, replacement with { Id = original.Id }) is { } why)
         {
             Refuse(why);
-            return;
+            return false;
         }
+        return await WrittenAsync(original, replacement with { Id = original.Id }, () => Replaced(original, replacement));
+    }
+
+    private void Replaced(DatabaseSource original, DatabaseSource replacement)
+    {
         (DatabaseSource changed, bool lasting) = Kept(replacement with { Id = original.Id, FoundWhere = null, Shared = original.Shared }, keepsOld: original.SecretKept);
         int at = made.FindIndex(s => s.Id == original.Id);
         if (at >= 0)
@@ -1356,7 +1374,6 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         if (changed.Shared)
         {
             SeeMark(changed, changed.Mark);
-            WriteShared(changed.Id, changed);
         }
         Keep();
         ChooseServer(original, changed, GivesSecret(replacement), replacement.AgreedAnew);
@@ -1373,9 +1390,13 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             Refuse(why);
             return;
         }
+        IdeErrors.Observe(WrittenAsync(source, null, () => Removed(source)));
+    }
+
+    private void Removed(DatabaseSource source)
+    {
         if (source.Shared)
         {
-            WriteShared(source.Id, null);
             SetState(State with { SharedOwn = new(State.SharedOwn.Where(s => s.Key != source.Id.ToString())) });
         }
         made.RemoveAll(s => s.Id == source.Id);

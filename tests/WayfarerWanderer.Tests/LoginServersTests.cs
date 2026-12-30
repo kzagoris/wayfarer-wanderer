@@ -51,6 +51,8 @@ public sealed class LoginServersTests
             (DatabaseKind.Redis, Redis, Redis + ";Database=2", true),
             (DatabaseKind.Redis, Redis, Redis.Replace("6380,", "6380,evil.example.com:6380,", StringComparison.Ordinal), false),
             (DatabaseKind.Redis, Redis, Redis.Replace("ssl=true", "ssl=false", StringComparison.Ordinal), false),
+            (DatabaseKind.Redis, Redis, Redis.Replace("ssl=true", "ssl=true,ssl=false", StringComparison.Ordinal), false),
+            (DatabaseKind.Redis, Redis, Redis.Replace("user=ann", "user=ann,user=mallory", StringComparison.Ordinal), false),
             (DatabaseKind.Cassandra, "Contact Points=\"one,two\";Username=ann", "Contact Points=\"one,evil\";Username=ann", false),
             (DatabaseKind.ClickHouse, "Host=db;Username=ann;Protocol=https", "Host=db;Username=ann;Protocol=http", false),
             (DatabaseKind.ClickHouse, "Host=db;Username=ann", "Host=db;Server=evil;Username=ann", false),

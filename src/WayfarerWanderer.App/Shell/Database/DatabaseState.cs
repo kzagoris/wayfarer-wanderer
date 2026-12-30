@@ -219,12 +219,12 @@ public sealed record KeptConnection(Guid Id, string Name, DatabaseKind Kind, str
     /// as written there), or StackExchange.Redis's configuration's password= part; null where it holds none.</summary>
     private static (string Without, string Password)? PasswordIn(string key, string value)
     {
-        if (key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && !value.Contains("://", StringComparison.Ordinal))
+        if (IsConfiguration(key, value))
         {
             string[] options = value.Split(',');
-            int at = Array.FindIndex(options, o => o.Trim().StartsWith("password=", StringComparison.OrdinalIgnoreCase));
-            return at < 0 || options[at].Trim().Length == "password=".Length ? null
-                : (string.Join(',', options.Where((_, i) => i != at)), options[at].Trim()["password=".Length..]);
+            // Of several its driver takes the last.
+            return options.LastOrDefault(IsPassword) is not { } last || last[(last.IndexOf('=') + 1)..].Trim() is not { Length: > 0 } password ? null
+                : (string.Join(',', options.Where(o => !IsPassword(o))), password);
         }
         if (UserInfo(value) is not { } user)
         {
@@ -237,13 +237,22 @@ public sealed record KeptConnection(Guid Id, string Name, DatabaseKind Kind, str
     /// <summary>A part's value with a kept password put back inside it, where it has a user and no password of its own.</summary>
     private static string WithPassword(string key, string value, string password)
     {
-        if (key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && !value.Contains("://", StringComparison.Ordinal))
+        if (IsConfiguration(key, value))
         {
-            return value.Split(',').Any(o => o.Trim().StartsWith("password=", StringComparison.OrdinalIgnoreCase)) ? value : $"{value},password={password}";
+            return value.Split(',').Any(IsPassword) ? value : $"{value},password={password}";
         }
         return UserInfo(value) is { } user && value.IndexOf(':', user.Start, user.End - user.Start) < 0
             ? value[..user.End] + ":" + password + value[user.End..] : value;
     }
+
+    /// <summary>Whether a part's value is StackExchange.Redis's configuration: no URL, though an option of it may hold one.</summary>
+    private static bool IsConfiguration(string key, string value)
+    {
+        int scheme = value.IndexOf("://", StringComparison.Ordinal);
+        return key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && (scheme < 0 || value.AsSpan(0, scheme).ContainsAnyExcept(SchemeCharacters));
+    }
+
+    private static bool IsPassword(string option) => option.IndexOf('=') is var at and > 0 && option.AsSpan(0, at).Trim().Equals("password", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Where a URL's user (and its password) stand, from after its scheme's // to its @; null where it names none.</summary>
     private static (int Start, int End)? UserInfo(string value)
@@ -262,7 +271,7 @@ public sealed record KeptConnection(Guid Id, string Name, DatabaseKind Kind, str
     /// <summary>Whether a part's value is one a password is kept from inside of: StackExchange.Redis's configuration, a URL
     /// naming a user.</summary>
     private static bool HoldsPassword(string key, string value) =>
-        key.Equals("Configuration", StringComparison.OrdinalIgnoreCase) && !value.Contains("://", StringComparison.Ordinal) || UserInfo(value) is not null;
+        IsConfiguration(key, value) || UserInfo(value) is not null;
 
     private static readonly SearchValues<char> SchemeCharacters =
         SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.");

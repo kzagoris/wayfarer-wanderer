@@ -149,7 +149,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
         : schema is not null && !schema.Columns.Any(c => c.Primary) ? Refusals.NoPrimaryKey(Table.ToString()) : null;
 
     /// <summary>Whether its connection is to stay as it is: changes wait to be written, or something runs on it.</summary>
-    public bool HoldsConnection => !edits.IsEmpty || operation is not null;
+    public bool HoldsConnection => !NoEdits || operation is not null;
 
     private string? Busy => operation is not null || !Valid ? Refusals.DatabaseBusy : null;
 
@@ -771,7 +771,18 @@ public sealed class DatabaseTableTab : IDatabaseTab
                 e.Handled = true;
             }
         }
-        cells.WritingChanged += (_, _) => PaintEditButtons();
+        cells.WritingChanged += (_, _) =>
+        {
+            PaintEditButtons();
+            // Once what was typed is a change of the table's or given up.
+            UiThread.Post(() =>
+            {
+                if (!HoldsConnection)
+                {
+                    owner.TakeHeldBack();
+                }
+            });
+        };
         cells.CellWritten += (_, write) => Write(write);
         cells.RowsDeleted += (_, write) => Delete([.. write.Rows]);
         cells.WriteRefused += (_, why) => Say(WhyNotEdited ?? why ?? Refusals.CellNotWritten);

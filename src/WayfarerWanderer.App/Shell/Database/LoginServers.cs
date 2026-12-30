@@ -178,10 +178,13 @@ internal static class LoginServers
         Dictionary<string, string> options = new(StringComparer.Ordinal);
         bool typed = engine.Builder(string.Empty).GetType() != typeof(DbConnectionStringBuilder);
         // The option that differs as another database of the server is opened says that alone.
-        Dictionary<string, string> elsewhere = engine.OptionsOf(engine.InDatabase(connection, "1")).DistinctBy(o => o.Key).ToDictionary(o => o.Key, o => o.Value, StringComparer.Ordinal);
+        // Each of an option written twice counts, as the driver may take either.
+        ILookup<string, string> elsewhere = engine.OptionsOf(engine.InDatabase(connection, "1")).ToLookup(o => o.Key, o => o.Value, StringComparer.Ordinal);
+        Dictionary<string, int> met = new(StringComparer.Ordinal);
         foreach ((string key, string value) in engine.OptionsOf(engine.InDatabase(connection, "0")))
         {
-            if (elsewhere.GetValueOrDefault(key) != value)
+            int at = met[key] = met.GetValueOrDefault(key, -1) + 1;
+            if (elsewhere[key].ElementAtOrDefault(at) != value)
             {
                 continue;
             }
@@ -195,7 +198,8 @@ internal static class LoginServers
                 || Addressing.Contains(name) && (typed || value.Split(',').All(address => server.Contains(address.Trim(), StringComparison.OrdinalIgnoreCase)))
                 || ssl is not null && (Encrypting.Contains(name) || value == ssl.Authority)))
             {
-                options[key] = ContainerSecrets.Secret(key) ? LoginServer.Unsaid + FileNames.Hash(value, 16) : value;
+                string kept = ContainerSecrets.Secret(key) ? LoginServer.Unsaid + FileNames.Hash(value, 16) : value;
+                options[key] = options.TryGetValue(key, out string? other) && other != kept ? $"{other}, {kept}" : kept;
             }
         }
         // Each of the string's own secrets by its name alone: one a file adds counts, whatever it holds.
@@ -375,7 +379,9 @@ internal static class LoginServers
     public static LoginServer TakenFor(DatabaseSource? original, DatabaseSource given)
     {
         bool agreed = original?.SignIn is { } had && given.SignIn is { } now && CloudOf(had) == CloudOf(now) && ChosenFor(original)?.SameServer(Of(given)) == true;
-        return given.Found is null || IsClouds(given) || agreed ? Of(given) : LoginServer.Nobodys;
+        // A shared one's server is its file's word until the person agreed to it, or typed another.
+        bool persons = given.Found is null && (!given.Shared || given.AgreedAnew || original is null || Belongs(original) || !Of(original).SameServer(Of(given)));
+        return persons || IsClouds(given) || agreed ? Of(given) : LoginServer.Nobodys;
     }
 
     /// <summary>Whether every server a connection names is its sign-in's cloud's own (<see cref="CloudHosts"/>).</summary>

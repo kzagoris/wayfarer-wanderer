@@ -338,6 +338,8 @@ public static class Refusals
 
     public static string ConnectionInUse(string connection) => $"{connection} is in use: finish or stop what runs on it first";
 
+    public static string SharedWriting(string connection) => $"{connection} is being written to the project's shared connections: try again in a moment";
+
     /// <summary>Why an AI agent can't answer that a shared connection is no longer marked read-only or production.</summary>
     public const string MarkByThePerson = "Only the person marks a connection again or closes that notice, never an agent";
 

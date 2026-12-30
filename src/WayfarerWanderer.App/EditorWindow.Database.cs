@@ -898,7 +898,10 @@ public sealed partial class EditorWindow
         }
         else
         {
-            database!.Replace(original, source);
+            if (!await database!.ReplaceAsync(original, source) || Session != current)
+            {
+                return;
+            }
             DatabaseExplorer.Forget(original);
         }
         ToolDock.Show(ToolWindowIds.Database);

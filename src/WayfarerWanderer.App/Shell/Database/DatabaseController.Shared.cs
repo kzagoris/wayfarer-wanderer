@@ -24,8 +24,8 @@ public sealed partial class DatabaseController
     private SharedRead shared = new([], []);
     private Task sharing = Task.CompletedTask;
 
-    /// <summary>How many changes of the person's are still to be written, over which nothing read before them is taken.</summary>
-    private int writes;
+    /// <summary>The connections whose change is being written to the file, which take no other until that ends.</summary>
+    private readonly HashSet<Guid> writing = [];
 
     /// <summary>What is wrong in the shared file, for the explorer to say: it does not read, or entries of it were left out.
     /// Null for nothing, and once the person closed it.</summary>
@@ -49,7 +49,7 @@ public sealed partial class DatabaseController
         sharedWaits.Clear();
         shared = new SharedRead([], []);
         sharedProblem = sharedProblemClosed = null;
-        writes = 0;
+        writing.Clear();
         if (next is null)
         {
             return;
@@ -84,14 +84,14 @@ public sealed partial class DatabaseController
     /// <summary>Reads the shared file and takes it in, nothing of it opened.</summary>
     private void ReadShared()
     {
-        if (session is not { } reading)
+        if (session is not { } reading || lifetime.IsCancellationRequested)
         {
             return;
         }
         Next(async () =>
         {
             SharedRead read = await BackgroundWork.Run(() => SharedConnections.Read(reading.Root));
-            if (session != reading || writes > 0)
+            if (session != reading || lifetime.IsCancellationRequested)
             {
                 return;
             }
@@ -221,7 +221,10 @@ public sealed partial class DatabaseController
             {
                 if (session is { } open)
                 {
-                    parts[source.Id.ToString()] = SharedConnections.Of(source, open.Root).Own;
+                    SharedOwn own = SharedConnections.Of(source, open.Root).Own;
+                    // Of another kind of database for now, as on another branch: the options of the one before wait for it.
+                    parts[source.Id.ToString()] = own.Options.Length == 0 && parts.GetValueOrDefault(source.Id.ToString()) is { Options.Length: > 0 } before && before.Kind != own.Kind
+                        ? own with { Kind = before.Kind, Options = before.Options } : own;
                 }
             }
             catch (Exception unfit) when (unfit is FormatException or ArgumentException or IOException)
@@ -237,6 +240,7 @@ public sealed partial class DatabaseController
     public string? WhyNotShare(DatabaseSource source) => session is not { } open ? Refusals.NoFolder
         : !open.IsTrusted ? Refusals.Untrusted
         : source.Found is not null ? Refusals.SharesFound
+        : writing.Contains(source.Id) ? Refusals.SharedWriting(source.Named)
         : Works(source) || sharedWaits.Contains(source.Id) ? Refusals.ConnectionInUse(source.Named) : null;
 
     /// <summary>What sharing a connection writes, as text, and the names of what of it stays the person's own; the refusal where
@@ -301,7 +305,19 @@ public sealed partial class DatabaseController
             SharedConnection? was = share ? null : sharedAs.GetValueOrDefault(source.Id);
             // Asked before it moves: whether its login goes where it belongs now, which it then goes on to.
             bool belonged = LoginServers.Belongs(source);
-            string? why = await BackgroundWork.Run(() => SharedConnections.Change(open.Root, source.Id, was, next));
+            string? why;
+            writing.Add(source.Id);
+            try
+            {
+                why = await BackgroundWork.Run(() => SharedConnections.Change(open.Root, source.Id, was, next));
+            }
+            finally
+            {
+                if (session == open)
+                {
+                    writing.Remove(source.Id);
+                }
+            }
             if (session != open)
             {
                 return;
@@ -351,6 +367,10 @@ public sealed partial class DatabaseController
     /// <summary>Why the person's change of a shared connection can't be written to the project's file; null where it can.</summary>
     private string? WhyNotWritten(DatabaseSource original, DatabaseSource? changed)
     {
+        if (writing.Contains(original.Id))
+        {
+            return Refusals.SharedWriting(original.Named);
+        }
         if (!original.Shared)
         {
             return null;
@@ -379,45 +399,64 @@ public sealed partial class DatabaseController
         }
     }
 
-    /// <summary>Writes the person's change of a shared connection to the project's file, null taking it out; one that is not
-    /// written is said, and the connection stands as the file has it.</summary>
-    private void WriteShared(Guid id, DatabaseSource? changed)
+    /// <summary>Writes the person's change of a shared connection to the project's file, null taking it out, and only then has
+    /// it so here (<paramref name="done"/>); one that is not written is said, and the connection stands as it was, whole. A
+    /// connection of the person's own, or a change of what they alone have of one, is done at once.</summary>
+    private Task<bool> WrittenAsync(DatabaseSource original, DatabaseSource? changed, Action done)
     {
-        if (session is not { } open)
+        SharedConnection? was = sharedAs.GetValueOrDefault(original.Id);
+        SharedConnection? next = original.Shared && changed is not null && session is not null ? SharedConnections.Of(changed, session.Root).Entry : null;
+        if (!original.Shared || was == next || session is not { } open)
         {
-            return;
+            done();
+            return Task.FromResult(true);
         }
-        SharedConnection? was = sharedAs.GetValueOrDefault(id);
-        SharedConnection? next = changed is null ? null : SharedConnections.Of(changed, open.Root).Entry;
-        if (was == next)
+        writing.Add(original.Id);
+        return WriteAsync();
+
+        async Task<bool> WriteAsync()
         {
-            return;
-        }
-        if (next is null)
-        {
-            sharedAs.Remove(id);
-        }
-        else
-        {
-            sharedAs[id] = next;
-        }
-        shared = shared with { Connections = [.. shared.Connections.Select(c => c.Id == id ? next : c).OfType<SharedConnection>()] };
-        writes++;
-        Next(async () =>
-        {
-            string? why = await BackgroundWork.Run(() => SharedConnections.Change(open.Root, id, was, next));
-            if (session != open)
+            bool written = false;
+            await Next(async () =>
             {
-                return;
-            }
-            writes--;
-            if (why is not null)
-            {
-                Refuse(why);
-            }
-            // What others changed meanwhile, and the file as it stands where this was not written.
-            ReadShared();
-        });
+                string? why;
+                try
+                {
+                    why = session == open ? await BackgroundWork.Run(() => SharedConnections.Change(open.Root, original.Id, was, next)) : null;
+                }
+                finally
+                {
+                    if (session == open)
+                    {
+                        writing.Remove(original.Id);
+                    }
+                }
+                if (session != open)
+                {
+                    return;
+                }
+                if (why is not null)
+                {
+                    Refuse(why);
+                    ReadShared();
+                    return;
+                }
+                if (next is null)
+                {
+                    sharedAs.Remove(original.Id);
+                }
+                else
+                {
+                    sharedAs[original.Id] = next;
+                }
+                shared = shared with { Connections = [.. shared.Connections.Select(c => c.Id == original.Id ? next : c).OfType<SharedConnection>()] };
+                done();
+                written = true;
+                // What others changed beside it meanwhile.
+                ReadShared();
+            });
+            return written;
+        }
     }
 
     /// <summary>The mark the person last saw on a connection that the project's shared file no longer gives it; none where it has

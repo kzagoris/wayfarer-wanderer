@@ -232,13 +232,17 @@ internal static class SharedConnections
         {
             throw new FormatException($"{key} holds what no address or name has");
         }
-        if (name == "configuration" && !value.Contains("://", StringComparison.Ordinal))
+        if (name == "configuration")
         {
-            foreach (string option in value.Split(',').Where(o => o.Contains('=')).Select(o => o[..o.IndexOf('=')].Trim()))
+            // Its driver takes no URL, and of an option written twice the last.
+            HashSet<string> once = [];
+            foreach (string option in value.Split(','))
             {
-                if (!InConfiguration.Contains(LoginServers.Name(option)))
+                int equals = option.IndexOf('=');
+                string named = equals < 0 ? string.Empty : option[..equals].Trim();
+                if (equals < 0 ? option.Contains('@') || option.Contains("://", StringComparison.Ordinal) : !InConfiguration.Contains(LoginServers.Name(named)) || !once.Add(LoginServers.Name(named)))
                 {
-                    throw new FormatException($"{option} in its configuration can't be shared");
+                    throw new FormatException(equals < 0 ? "a server in its configuration can't be shared" : $"{named} in its configuration can't be shared");
                 }
             }
             return;
@@ -254,10 +258,12 @@ internal static class SharedConnections
             return;
         }
         string rest = value[(scheme + 3)..];
+        // A MongoDB URI's user alone is no secret; of another's (Redis's) it is the password.
+        bool isMongo = name == "uri" && value[..scheme].ToLowerInvariant() is "mongodb" or "mongodb+srv";
         int query = rest.IndexOf('?');
         int end = rest.IndexOfAny(['/', '?', '#']) is var stop and >= 0 ? stop : rest.Length;
         // After its authority an @ may be a password's, its / not encoded.
-        if (rest.LastIndexOf('@') is var at and >= 0 && (at > end || rest[..at].Contains(':') || name is not ("uri" or "configuration")))
+        if (rest.LastIndexOf('@') is var at and >= 0 && (at > end || rest[..at].Contains(':') || !isMongo))
         {
             throw new FormatException($"{key} holds a login, which can't be shared");
         }
@@ -265,10 +271,11 @@ internal static class SharedConnections
         {
             throw new FormatException($"{key} holds options that can't be shared");
         }
+        HashSet<string> given = [];
         foreach (string option in query < 0 ? [] : rest[(query + 1)..].Split('&', ';'))
         {
             string named = Uri.UnescapeDataString(option.Split('=', 2)[0]);
-            if (named.Length > 0 && !InUri.Contains(LoginServers.Name(named)))
+            if (named.Length > 0 && (!InUri.Contains(LoginServers.Name(named)) || !given.Add(LoginServers.Name(named))))
             {
                 throw new FormatException($"{named} in its URI can't be shared");
             }
@@ -305,11 +312,16 @@ internal static class SharedConnections
         return engine.Builder(paths.ConnectionString).ConnectionString;
     }
 
-    /// <summary>Whether a shared connection's database file, if it is one, still lies in its project folder, its links followed:
+    /// <summary>Whether a shared connection's database file and certificate, where it has them, still lie in its project folder, their links followed:
     /// asked as it opens, as a link may have been put in its place since the file was read.</summary>
-    public static bool IsContained(DatabaseSource source) =>
-        source.FileOpened is not { } file ? !source.Engine.IsFile || source.Engine.FileOf(source.ConnectionString) is "" or ":memory:"
-            : PathNames.IsUnder(PathNames.Canonical(file), PathNames.Canonical(source.Folder));
+    public static bool IsContained(DatabaseSource source)
+    {
+        string top = PathNames.Canonical(source.Folder);
+        string? authority = source.Engine.SslOffered ? source.Engine.SslOf(source.ConnectionString).Authority : null;
+        return (string.IsNullOrEmpty(authority) || PathNames.IsUnder(PathNames.Canonical(Path.GetFullPath(authority, top)), top))
+            && (source.FileOpened is { } file ? PathNames.IsUnder(PathNames.Canonical(file), top)
+                : !source.Engine.IsFile || source.Engine.FileOf(source.ConnectionString) is "" or ":memory:");
+    }
 
     /// <summary>A connection as its shared entry and the person's own part of it make it here.</summary>
     public static DatabaseSource AsMade(SharedConnection entry, SharedOwn? own, string root)
@@ -421,7 +433,6 @@ internal static class SharedConnections
         {
             try
             {
-                Directory.CreateDirectory(Path.Combine(root, Folder));
                 string place = Place(root);
                 byte[]? before = File.Exists(place) ? Bytes(place) : null;
                 JsonObject document = before is null ? new JsonObject { ["version"] = Version, ["connections"] = new JsonArray() } : Document(before);
@@ -459,7 +470,9 @@ internal static class SharedConnections
                     File.Delete(place);
                     return null;
                 }
-                string text = document.ToJsonString(Written).ReplaceLineEndings(before is not null && before.AsSpan().IndexOf("\r\n"u8) >= 0 ? "\r\n" : "\n") + "\n";
+                string ending = before is not null && before.AsSpan().IndexOf("\r\n"u8) >= 0 ? "\r\n" : "\n";
+                string text = document.ToJsonString(Written).ReplaceLineEndings(ending) + ending;
+                Directory.CreateDirectory(Path.GetDirectoryName(place)!);
                 AtomicFile.Write(place, Encoding.UTF8.GetBytes(text));
                 return null;
             }
