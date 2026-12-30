@@ -141,10 +141,16 @@ public sealed partial class EditorWindow
     /// <summary>The Rerun that waits for the program to shut down, which Stop gives up; null while none does.</summary>
     private object? rerunWaits;
 
+    /// <summary>Whether a Rerun waits for steps after to end, and what it is of: null for a Gradle task.</summary>
+    private (bool IsWaiting, ProgramRun? Of) rerunSteps;
+
     /// <summary>Stop: a program is asked to end, and ended at the next press; anything else is ended at once.</summary>
     private async Task StopNowAsync(ProjectSession session)
     {
-        if (session.StopTarget is { IsBeside: true } copy) copy.RestartWaits = null;
+        ProgramRun? target = session.StopTarget;
+        if (target is { IsBeside: true }) target.RestartWaits = null;
+        // Stop of a step gives up the Rerun of what it is around.
+        if (target is not null && ProjectSession.RootOf(target) is { IsBeside: true } root) root.RestartWaits = null;
         else rerunWaits = null;
         await session.StopAsync();
         SayShuttingDown(session, ProgramStop.Stopping);
@@ -176,7 +182,9 @@ public sealed partial class EditorWindow
     internal async Task RerunAsync()
     {
         if (Session is not { } session) return;
-        if (session.CurrentRun is { IsBeside: true } copy)
+        // Rerun of a step is of what it runs before or after.
+        ProgramRun? root = ProjectSession.RootOf(session.CurrentRun);
+        if (root is { IsBeside: true } copy)
         {
             await RerunCopyAsync(session, copy);
             return;
@@ -189,15 +197,36 @@ public sealed partial class EditorWindow
         }
         if (rerunWaits is not null)
         {
-            await session.StopMainAsync(ProgramStop.Restarting);
+            if (rerunSteps.IsWaiting) await session.EndStepsAfterAsync(rerunSteps.Of);
+            else await session.StopMainAsync(ProgramStop.Restarting);
             return;
         }
         // What runs of a build that is linked no more goes on: it is not stopped for a start that is refused.
         (JvmLaunchConfiguration? its, GradleRunConfiguration? task) = (lastOfBuild, lastTask);
+        // A shell command chosen since is not what the program's own tab runs again.
+        if (its is null && task is null && SelectedShellRun() is not null) its = root?.Configuration;
         if (WhyNotRerun(its, task) is { } gone)
         {
             SayWhyNotLaunched(gone);
             return;
+        }
+        // A Gradle task's steps are around no tab.
+        ProgramRun? started = task is not null || its is null && SelectedGradleRun() is not null ? null : root ?? session.MainRun;
+        session.LeaveStepsOut(started);
+        if (session.HasStepsAfter(started))
+        {
+            object mine = rerunWaits = new();
+            rerunSteps = (true, started);
+            try
+            {
+                await session.EndStepsAfterAsync(started);
+                if (Session != session || rerunWaits != mine || closing || closed) return;
+            }
+            finally
+            {
+                rerunSteps = default;
+                if (rerunWaits == mine) rerunWaits = null;
+            }
         }
         if (session.MainStop is { } stop)
         {

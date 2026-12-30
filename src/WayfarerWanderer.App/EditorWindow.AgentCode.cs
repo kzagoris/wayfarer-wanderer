@@ -187,7 +187,7 @@ public sealed partial class EditorWindow
     /// <summary>The run configurations Run chooses from, as the toolbar's menu has them, the one Run starts now marked
     /// chosen (<see cref="RunConfigurationsOf"/>).</summary>
     internal IReadOnlyList<string> AgentRunConfigurations() => Session is { } session
-        ? session.Linked.HasLinks ? LinkedRunConfigurations(session) : RunConfigurationsOf(session.Snapshot, HasGradleRuns(session) ? session.GradleRuns.Read() : null, WhyNotChosenRun() is null ? CurrentLaunch() : null)
+        ? [.. AgentShellRuns(), .. session.Linked.HasLinks ? LinkedRunConfigurations(session) : RunConfigurationsOf(session.Snapshot, HasGradleRuns(session) ? session.GradleRuns.Read() : null, SelectedShellRun() is null && WhyNotChosenRun() is null ? CurrentLaunch() : null)]
         : [];
 
     /// <summary>The run configurations of a folder: on Gradle, the saved configurations by name with their task first, then

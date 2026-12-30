@@ -22,6 +22,10 @@ internal sealed record GradleRunConfiguration(Guid Id, string Name, string Task,
     [JsonPropertyName("owner")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal JsonElement? KeptOwner { get; init; }
+
+    /// <summary>What a later Wayfarer keeps with it, written back as it was read.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; init; }
 }
 
 /// <summary>Named Gradle launches and the toolbar selection in this workspace's local state. Those of linked builds have a file of their own beside the

@@ -214,7 +214,9 @@ public sealed partial class EditorWindow
 
     private string? WhyNotProfileCurrent() =>
         WhyNotProfile()
+        ?? WhyNotOfShell("runs no JVM of its own to profile: choose a main class, or use Attach Profiler")
         ?? WhyNotChosenRun()?.TrimEnd('.')
+        ?? WhyNotSteps()
         ?? (SelectedGradleRun() is not null ? "A Gradle task configuration runs its own programs: choose a main class, or use Attach Profiler"
             : Session is { IsTrusted: true, Linked.HasLinks: true } && WhyNotCurrentFile() is { } refused ? refused.TrimEnd('.')
             : Session!.Linked.Builds.Count == 0 ? Session.WhyNoBuild

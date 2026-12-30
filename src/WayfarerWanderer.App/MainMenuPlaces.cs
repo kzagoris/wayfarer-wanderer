@@ -232,6 +232,8 @@ public static class MainMenuPlaces
         [AppActions.ChooseRunConfiguration] = [new("Run", 0, 15)],
         [AppActions.ChooseDebugConfiguration] = [new("Run", 0, 16)],
         [AppActions.EditConfigurations] = [new("Run", 0, 17)],
+        [AppActions.NewShellRun] = [new("Run", 0, 18)],
+        [AppActions.EditRunSteps] = [new("Run", 0, 19)],
         [EditorActions.Continue] = [new("Run", 1, 0)],
         [EditorActions.Pause] = [new("Run", 1, 1)],
         [EditorActions.StepOver] = [new("Run", 1, 2)],
@@ -269,6 +271,7 @@ public static class MainMenuPlaces
         [EditorActions.StopTests] = [new("Tests", 1, 0)],
 
         [AppActions.NewTerminalSession] = [new("Tools", 0, 0)],
+        [AppActions.RenameTerminalTab] = [new("Tools", 0, 1)],
         [AppActions.ShowProfiler] = [new("Tools", 1, 0)],
         [AppActions.ShowContainers] = [new("Tools", 2, 0)],
         [AppActions.ComposeUp] = [new("Tools", 2, 1)],

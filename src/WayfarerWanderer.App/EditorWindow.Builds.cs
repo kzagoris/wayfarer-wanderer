@@ -147,7 +147,7 @@ public sealed partial class EditorWindow
     /// <summary>Whose the selected run configuration is, as things stand.</summary>
     private (bool IsKnown, JvmOwnerKey? Owner) SelectedOwner(ProjectSession of)
     {
-        if (Session != of || WhyNotChosenRun() is not null) return default;
+        if (Session != of || WhyNotChosenRun() is not null || SelectedShellRun() is not null) return default;
         WorkSelection? selection = SelectedGradleRun() is { } task ? WorkSelection.OfTask(task.Owner, task.OwnerProblem, task.Task) : CurrentLaunch() is { } launch ? WorkSelection.Of(launch) : null;
         return selection is not null && of.Linked.Selected(selection).Build is { } build ? (true, build.IsLink ? build.Owner : null) : default;
     }

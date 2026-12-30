@@ -310,8 +310,7 @@ linked, and a folder without links keeps what it did; the runs of linked builds 
 ## JDK tables and `project.json`: a file that does not read is written over (2026-12-26)
 
 `jdks.json`, `project-jdks.json` and `.wayfarer/project.json` count as empty where they do not read. The next change (a JDK added or chosen, Maven profiles set) then writes over the file without a word, and what
-it held is lost. `project.json` of a newer `schema` is read as schema 2 and written back as that; the `schema` of the other two is not looked at. A field of a launch configuration that Wayfarer does not
-know is lost when the configuration is saved. Found by reading, not by a test; releases up to 0.6.3 do the same. **To do:** set such a file aside and say so, as `StateDocument` does.
+it held is lost. `project.json` of a newer `schema` is read as schema 2 and written back as that; the `schema` of the other two is not looked at. Found by reading, not by a test; releases up to 0.6.3 do the same. **To do:** set such a file aside and say so, as `StateDocument` does.
 
 ## A module kept from the last import may be missing after a restart (2026-12-26)
 
@@ -806,6 +805,21 @@ most; Stop All ends them all. The workspace's one operation is still the ordinar
 - **An ordinary Run, a build, tests, profiling and attaching to a program are refused while any program runs**, a copy
   included, for the same reason, or as they need the main debugger.
 - **The profiler and the inspectors look at one program**, the one selected in the Run or Debug window.
+
+## Shell command runs, Run before and after, terminal tab names: what the port left out (2026-12-30)
+
+- **They are one person's.** Shell commands and steps live in the state folder's `run-configurations.json`, never in `.wayfarer/launches`, so a project cannot
+  add a command to what Run starts. Nothing shares them with a team or moves them to another computer.
+- **A main class's steps are kept by its build's folder, module and class.** A module or class with a new name has none, and a step that names the old one
+  says that it is gone. Shell and Gradle configurations are known by an id, so a new name changes nothing for them.
+- **Run Another Copy and Debug Another Copy run no steps**, nor do tests. A copy is a second look at a program whose steps have run.
+- **A Gradle step writes to the Build window** and has no tab. After a program it needs the workspace's one operation: with a build under way it does not
+  start, and the status bar says so.
+- **A main class with a build task of its own (`bootRun`) cannot be a step**, as it cannot be a copy: it is refused as the step starts, not in the dialog.
+- **A step waits for its program's end**, so a server that runs on cannot be one before another. Upstream has no "ready" test either.
+- **No shell command in an external terminal**, and none is debugged or profiled.
+- **A terminal tab closes without asking** what runs in it; upstream asks and names the program. Alt+click on a tab's × (closing the others) is not ported.
+- **bash, PowerShell and cmd say no command line**, so a tab has the program's name alone ("npm"), where zsh and fish give "npm run dev".
 
 ## Saving and closing: unsaved changes still discarded or overwritten without asking (2026-12-12)
 

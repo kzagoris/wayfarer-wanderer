@@ -73,7 +73,8 @@ public sealed partial class EditorWindow
         WorkspaceSnapshot snapshot = of.Snapshot;
         return WhyNotCurrentFile() is { } alike ? alike.TrimEnd('.')
             : !ComposeHotReload.UsesCompose(module) ? $"{module.Name} does not use Compose"
-            : JvmTarget.ForLaunch(snapshot, launch with { BuildTask = string.Empty }) is ({ } target, _) ? ComposeHotReload.WhyNot(target, launch.MainClass) : null;
+            : JvmTarget.ForLaunch(snapshot, launch with { BuildTask = string.Empty }) is ({ } target, _) && ComposeHotReload.WhyNot(target, launch.MainClass) is { } why ? why
+            : session.WhyNotSteps(session.TargetOf(launch));
     }
 
     private void RunWithHotReload()

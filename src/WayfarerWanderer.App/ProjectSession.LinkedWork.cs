@@ -45,6 +45,8 @@ public sealed partial class ProjectSession
     {
         if (of.Owner is null || !isQuestion && !ReferenceEquals(operation, running) && !copies.Any(copy => copy.Operation == running)) return;
         atWork.TryAdd(running, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        // A Gradle task that a start runs before its program has the start's operation, and was of a build of its own.
+        if (linkedWork.TryRemove(running, out LinkedWork? step)) step.LetGo();
         LinkedWork work = new(this, of, running);
         linkedWork[running] = work;
         work.Look();

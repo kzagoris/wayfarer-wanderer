@@ -514,6 +514,10 @@ public static class AppActions
     public const string Rerun = "app.rerun";
     public const string EditConfigurations = "app.editConfigurations";
 
+    public const string NewShellRun = "app.run.newShellCommand";
+
+    public const string EditRunSteps = "app.run.beforeAndAfter";
+
     // Where the chosen configuration's app runs (a device, an emulator or a simulator), the widget beside the configuration's.
     public const string ChooseRunTarget = "app.chooseRunTarget";
 
@@ -818,6 +822,7 @@ public static class AppActions
     // The terminal: a shell per tab in the open folder, and its New Session: no key of Rider's outside its terminal.
     public const string ShowTerminal = "app.showTerminal";
     public const string NewTerminalSession = "app.terminal.newSession";
+    public const string RenameTerminalTab = "app.terminal.renameTab";
 
     // The tool windows' frame, and a tree's Expand All and Collapse All in its header: no keys of Rider's there.
     public const string MaximizeToolWindow = "app.window.maximize";

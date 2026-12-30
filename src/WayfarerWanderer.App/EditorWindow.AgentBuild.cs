@@ -25,6 +25,10 @@ public sealed partial class EditorWindow
         UiThread.Check();
         await ShellReady.Landed.WaitAsync(cancel);
         ProjectSession session = Session ?? throw new InvalidOperationException(Refusals.NoFolder);
+        if (AgentShellRun(configuration) is { } shell)
+        {
+            throw new InvalidOperationException($"'{shell.Name}' runs a shell command, which run alone starts: name a main class configuration instead");
+        }
         if (session.Linked.Builds.Count == 0)
         {
             throw NotImported(session);
@@ -243,7 +247,7 @@ public sealed partial class EditorWindow
     private IReadOnlyList<string> LinkedRunConfigurations(ProjectSession session)
     {
         GradleRunConfigurations.Contents? runs = HasGradleRuns(session) ? session.GradleRuns.Read() : null;
-        JvmLaunchConfiguration? current = WhyNotChosenRun() is null ? CurrentLaunch() : null;
+        JvmLaunchConfiguration? current = SelectedShellRun() is null && WhyNotChosenRun() is null ? CurrentLaunch() : null;
         return RunConfigurationsOf(runs, run => GradleRunListed(session, runs!, run), LinkedMains(session).Select(one =>
             (one.Said, current is not null && SelectionOwners.Same(current.Owner, one.Of.Owner) && current.Module == one.Module.Id && current.MainClass == one.Main.ClassName)));
     }
@@ -376,7 +380,7 @@ public sealed partial class EditorWindow
         ToolDock.ShowBehind(ToolWindowIds.Build);
         lastLaunch = LaunchMode.Run;
         RemembersTask(session, configuration);
-        Task<ProcessResult> running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…", owner: configuration.Owner, ownerProblem: configuration.OwnerProblem);
+        Task<ProcessResult> running = session.RunGradleAsync(configuration);
         UpdateToolbar();
         _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
         return running;
@@ -417,7 +421,7 @@ public sealed partial class EditorWindow
     internal async Task<string?> StopForAgentAsync(CancellationToken cancel, string? program = null)
     {
         UiThread.Check();
-        if (Session is not { } session || (!session.IsRunning && !session.IsImporting))
+        if (Session is not { } session || (!session.HasRunning && !session.IsImporting))
         {
             return null;
         }

@@ -715,10 +715,69 @@ public static partial class DotnetProcesses
         return front <= 0 ? null : front != own && InGroup(front).Any(id => RemoteShells.Runs(ArgumentsOf(id)));
     }
 
+    /// <summary>What a terminal's shell runs in front of itself: the first of the group in front of it, on Windows each program it started. Off the UI
+    /// thread, as <see cref="ShellInFront"/> is.</summary>
+    internal static unsafe IReadOnlyList<int> InTerminalOf(int shell)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return StartedUnderWindows(shell);
+        }
+        int front = 0;
+        int own = 0;
+        if (OperatingSystem.IsMacOS())
+        {
+            byte* info = stackalloc byte[BsdInfoSize];
+            if (ProcPidInfo(shell, ProcPidTbsdInfo, 0, info, BsdInfoSize) == BsdInfoSize)
+            {
+                front = (int)*(uint*)(info + BsdTerminalGroupOffset);
+                own = (int)*(uint*)(info + BsdGroupOffset);
+            }
+        }
+        else if (ProcStat.Of(shell) is { } stat)
+        {
+            front = stat.TerminalGroup;
+            own = stat.Group;
+        }
+        // The group is named for the program that began it, which may have ended before the rest of its pipe.
+        return front > 0 && front != own && InGroup(front) is { Count: > 0 } group ? [group.Contains(front) ? front : group.Max()] : [];
+    }
+
+    /// <summary>The programs a Windows process started that still run, from one listing of the system's, each its own only where it began no earlier, as Windows
+    /// gives a gone parent's id to a later process; none where the process is gone.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static List<int> StartedUnderWindows(int parent)
+    {
+        List<int> found = [];
+        using SafeProcessHandle top = Kernel32.OpenProcess(Kernel32.ProcessQueryLimitedInformation, false, (uint)parent);
+        if (top.IsInvalid || Kernel32.BeganAt(top) is not { } began)
+        {
+            return found;
+        }
+        foreach ((int child, int of) in Kernel32.Processes())
+        {
+            if (of != parent || child == parent)
+            {
+                continue;
+            }
+            using SafeProcessHandle opened = Kernel32.OpenProcess(Kernel32.ProcessQueryLimitedInformation, false, (uint)child);
+            if (!opened.IsInvalid && Kernel32.BeganUnder(opened, parent, began) is not null)
+            {
+                found.Add(child);
+            }
+        }
+        return found;
+    }
+
     /// <summary>A process's arguments as it started, its program first: KERN_PROCARGS2's on macOS, /proc's on Linux; none
     /// where they cannot be read (gone, another user's).</summary>
-    private static IReadOnlyList<string> ArgumentsOf(int id)
+    internal static IReadOnlyList<string> ArgumentsOf(int id)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            using SafeProcessHandle opened = Kernel32.OpenProcess(Kernel32.ProcessQueryLimitedInformation, false, (uint)id);
+            return opened.IsInvalid || Kernel32.ExecutableOf(opened) is not { } program ? [] : [program, .. DotnetProcess.Words(WindowsCommandLine(opened) ?? string.Empty).Skip(1)];
+        }
         if (OperatingSystem.IsMacOS())
         {
             return MacStarted(id).Arguments;

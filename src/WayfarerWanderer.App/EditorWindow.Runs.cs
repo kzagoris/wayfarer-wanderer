@@ -85,6 +85,7 @@ public sealed partial class EditorWindow
             ShowSelectedStop(session);
         };
         session.RunRemoved += RemovePage;
+        FollowSteps(session);
     }
 
     /// <summary>The tabs as the programs stand, and the pages of the ones chosen.</summary>
@@ -172,7 +173,7 @@ public sealed partial class EditorWindow
             WhyNot = () => WhyNotAnotherCopy(debug: true),
             Words = ["Debug Multiple Instances", "Second Debug Session"],
         });
-        bool Runs() => TrashWork is not null || Session is { IsRunning: true } or { IsImporting: true };
+        bool Runs() => TrashWork is not null || Session is { HasRunning: true } or { IsImporting: true };
         Actions.Add(new EditorAction(AppActions.StopAll, "Stop All", Runs, () =>
         {
             TrashWork?.Cancel();
@@ -190,6 +191,7 @@ public sealed partial class EditorWindow
     internal string? WhyNotAnotherCopy(bool debug)
     {
         if (Session is not { } session) return Refusals.NoFolder;
+        if (WhyNotOfShell("runs once at a time: Current File may have copies") is { } once) return once;
         if (SelectedGradleRun() is not null) return "A Gradle task configuration runs once at a time: choose Current File";
         if ((WhyNotRunOfBuild() ?? WhyNotChosenRun() ?? WhyNotCurrentFile()) is { } refused) return refused;
         if (CurrentLaunch() is not { } launch) return "No main class was found in this workspace";
@@ -260,14 +262,33 @@ public sealed partial class EditorWindow
     private string? WhyNotRerunCurrent()
     {
         if (Session is not { } session) return Refusals.NoFolder;
-        ProgramRun current = session.CurrentRun;
-        if (session.ActiveRuns.FirstOrDefault(run => run != current && !run.HasStarted) is { } starting && (current.IsBeside || starting.IsBeside))
+        ProgramRun current = ProjectSession.RootOf(session.CurrentRun) ?? session.MainRun;
+        if (current.IsShell) return WhyNotRerunShell(session, current);
+        if (session.ActiveRuns.FirstOrDefault(run => run != current && run is { HasStarted: false, IsShell: false } && ProjectSession.RootOf(run) != current) is { } starting && (current.IsBeside || starting.IsBeside))
         {
             return $"'{starting.Name}' is still starting: wait until it runs";
         }
         return current is { IsBeside: true, Configuration: { } copied } ? session.IsCommandRunning ? "A build or run is under way" : WhyNotRerun(copied, null)
             : lastLaunch is null ? "Nothing was run yet"
             : WhyNotRerun() ?? (current is { IsBeside: false, Configuration: { } first } ? session.WhyNotCompiledFor(first, current) : null);
+    }
+
+    /// <summary>Asks a copy to end, for it to be started again; false where that was given up meanwhile.</summary>
+    private async Task<bool> EndForRerunAsync(ProjectSession session, ProgramRun run)
+    {
+        if (!run.IsActive) return true;
+        object mine = run.RestartWaits = new();
+        try
+        {
+            await session.StopRunAsync(run, ProgramStop.Restarting);
+            SayShuttingDown(session, ProgramStop.Restarting);
+            await run.Work;
+            return run.RestartWaits == mine && Session == session && !closing && !closed;
+        }
+        finally
+        {
+            if (run.RestartWaits == mine) run.RestartWaits = null;
+        }
     }
 
     /// <summary>Rerun of a copy: it alone is asked to end, and started again in its own tab. Pressed again while it shuts down, it is ended and started
@@ -279,27 +300,32 @@ public sealed partial class EditorWindow
             await session.StopRunAsync(run);
             return;
         }
+        if (run.IsShell)
+        {
+            if (WhyNotRerunShell(session, run) is { } refusedShell)
+            {
+                StatusText = refusedShell;
+                return;
+            }
+            session.LeaveStepsOut(run);
+            if (!await EndForRerunAsync(session, run)) return;
+            ShellRunConfiguration shell = ShellNow(session, run);
+            if ((session.WhyNotShell(shell) ?? SaveAllModified()) is { } not)
+            {
+                StatusText = not;
+                return;
+            }
+            ToolDock.ShowBehind(ToolWindowIds.Run);
+            await session.RestartShellAsync(run, shell);
+            return;
+        }
         if (run.Configuration is not { } its) return;
         if (WhyNotRerun(its, null) is { } gone)
         {
             SayWhyNotLaunched(gone);
             return;
         }
-        if (run.IsActive)
-        {
-            object mine = run.RestartWaits = new();
-            try
-            {
-                await session.StopRunAsync(run, ProgramStop.Restarting);
-                SayShuttingDown(session, ProgramStop.Restarting);
-                await run.Work;
-                if (run.RestartWaits != mine || Session != session || closing || closed) return;
-            }
-            finally
-            {
-                if (run.RestartWaits == mine) run.RestartWaits = null;
-            }
-        }
+        if (!await EndForRerunAsync(session, run)) return;
         JvmLaunchConfiguration again = ModelOf(session, its) is { } model ? session.SavedLaunch(model, its) ?? its : its;
         if ((!LaunchJdkReady(session, again, out string? refused) ? refused ?? "The JDK of the run configuration is missing" : SaveAllModified() ?? session.WhyNotBeside(again, run.IsDebug) ?? session.WhyNotCompiledFor(again, run)) is { } why)
         {

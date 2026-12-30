@@ -206,6 +206,7 @@ public sealed partial class ProjectSession
         try
         {
             using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(running.Token, start.StartupCancel);
+            if (start.Configuration is { } stepped && !run.IsBeside) await RunBeforeAsync(TargetOf(stepped), run, running, startup.Token);
             SelectedBuild of = start.Of ?? await BuildForWorkAsync(start.Configuration is { } asked ? WorkSelection.Of(asked) : WorkSelection.OfBuild(start.Owner), running, startup.Token);
             WorkspaceSnapshot snapshot = of.Snapshot;
             active.SourcesOfOthers = SourcesBeside(of);
@@ -300,6 +301,13 @@ public sealed partial class ProjectSession
         catch (OperationCanceledException) when (running.IsCancellationRequested)
         {
             status = start.Finished;
+        }
+        catch (StepFailedException kept)
+        {
+            status = kept.Message;
+            run.Error = kept.Message;
+            window.Console.Say(kept.Message);
+            StepSaid?.Invoke(kept.Message, false);
         }
         catch (Exception error)
         {
