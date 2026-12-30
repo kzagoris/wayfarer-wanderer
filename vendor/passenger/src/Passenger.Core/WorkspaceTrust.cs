@@ -96,7 +96,7 @@ public static partial class WorkspaceTrust
     public static string FolderToTrust(string folder) => RepositoryOf(folder) ?? folder;
 
     /// <summary>Whether trusting a folder trusts it alone, no Git repository above it holding it (<see cref="FolderToTrust"/>):
-    /// what Passenger made for the person (a new solution, a clone) is trusted as it is made only where it does, as only
+    /// what Passenger made for the person (a new solution) is trusted as it is made only where it does, as only
     /// the person trusts a repository it is in. A canonical path, there or not yet.</summary>
     public static bool TrustsAlone(string folder) => PathNames.Same(FolderToTrust(folder), folder);
 

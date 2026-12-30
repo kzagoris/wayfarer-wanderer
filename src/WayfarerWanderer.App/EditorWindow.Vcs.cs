@@ -604,7 +604,7 @@ public sealed partial class EditorWindow
             Actions.Registry.Add(new IdeAction(id, title, "Git", _ => ObserveGit(AbortUnderWayAsync()))
             {
                 WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository
-                    : Vcs.Merge.Operation != abortOperation ? $"{abortTitle}: nothing is under way to abort" : null,
+                    : Vcs.Merge.Operation != abortOperation ? $"{abortTitle}: nothing is under way to abort" : Vcs.WhyNotAbort,
             });
         }
         // The Commit window's message history: the messages committed here, the one chosen taken into the message.

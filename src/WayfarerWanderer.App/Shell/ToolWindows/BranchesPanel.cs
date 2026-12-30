@@ -4,6 +4,7 @@
 // the stamp: tags, remotes and push (Phase 3), and the move to Words; its New Branch fix is for a window-wide action
 // Wayfarer has not. Taken from 914d39e52: the Worktrees group, its menu (Open, Open in New Window, Remove Worktree…), a
 // branch's New Worktree from…, and the worktree a branch is checked out in, said beside it and refused its Delete.
+// Taken from c5af3f4e4 (0.5.11): a rebase and Remove Worktree wait for the trust of the folder.
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
@@ -303,7 +304,7 @@ public sealed class BranchesPanel : DockPanel
         Add($"New Worktree from {it}…", () => NewWorktreeRequested?.Invoke(this, branch), vcs.WhyNotNewWorktree);
         if (branch.Kind == RefKind.Local && !isCurrent)
         {
-            Add(current is null ? "Checkout and Rebase onto Current" : $"Checkout and Rebase onto {here}", () => IdeErrors.Observe(vcs.CheckoutAndRebaseAsync(branch)), detached);
+            Add(current is null ? "Checkout and Rebase onto Current" : $"Checkout and Rebase onto {here}", () => IdeErrors.Observe(vcs.CheckoutAndRebaseAsync(branch)), detached ?? vcs.WhyNotUntrusted);
         }
         Separate();
         if (!isCurrent)
@@ -314,7 +315,7 @@ public sealed class BranchesPanel : DockPanel
         Separate();
         if (!isCurrent && branch.Kind != RefKind.Tag)
         {
-            Add(current is null ? "Rebase Current onto Selected" : $"Rebase {here} onto {it}", () => IdeErrors.Observe(vcs.RebaseOntoAsync(branch)), detached);
+            Add(current is null ? "Rebase Current onto Selected" : $"Rebase {here} onto {it}", () => IdeErrors.Observe(vcs.RebaseOntoAsync(branch)), detached ?? vcs.WhyNotUntrusted);
         }
         if (!isCurrent)
         {
@@ -376,6 +377,7 @@ public sealed class BranchesPanel : DockPanel
         _ when Going(worktree, vcs) is { } going => going,
         { IsMain: true } => $"{worktree.Name} is the repository's main worktree, which holds the repository itself",
         { Locked: { } reason } => reason.Length > 0 ? $"{worktree.Name} is locked: {reason}" : $"{worktree.Name} is locked",
+        _ when vcs.WhyNotUntrusted is { } untrusted => untrusted,
         _ when vcs.Shows(worktree) => $"This window shows {worktree.Name}: open another to remove it",
         _ => elsewhere?.Invoke(worktree),
     };

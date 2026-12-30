@@ -257,6 +257,11 @@ public sealed class WorktreeWindowsTests
             window.TrustAsRepository(side, repository);
             Assert.False(WorkspaceTrust.Trusts(side));
             WorkspaceTrust.Trust(root);
+            // A no to the worktree itself stands, whatever its repository is.
+            WorkspaceTrust.Decline(side);
+            window.TrustAsRepository(side, repository);
+            Assert.False(WorkspaceTrust.Trusts(side));
+            WorkspaceTrust.Forget(side);
             window.TrustAsRepository(side, repository);
             Assert.True(WorkspaceTrust.Trusts(side));
         }

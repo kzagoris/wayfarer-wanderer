@@ -285,6 +285,8 @@ public sealed class VcsLeftoversTests : IDisposable
         Git("checkout", "-q", "feature");
         Git("rebase", "main");
 
+        // A rebase runs in a trusted folder alone.
+        WorkspaceTrust.Trust(root);
         EditorWindow window = await OpenAsync();
         try
         {
@@ -299,6 +301,7 @@ public sealed class VcsLeftoversTests : IDisposable
         finally
         {
             window.Close();
+            WorkspaceTrust.TakeBack(root);
         }
         Dispatcher.UIThread.RunJobs();
     }

@@ -295,10 +295,11 @@ public sealed partial class EditorWindow
     /// <summary>The one rule a worktree opened as a worktree (Open Worktree…, the branches panel, New Worktree…, a launch's
     /// <c>--worktree</c>) is trusted by: as its repository is, the folder git keeps it in (<paramref name="repository"/>, its
     /// common folder, which trusting the main worktree trusts), never as the worktree it was opened from happens to be; only
-    /// where trusting it trusts it alone (beside the repository, in no other).</summary>
+    /// where trusting it trusts it alone (beside the repository, in no other), and never one the person said not to trust
+    /// (<see cref="WorkspaceTrust.TrustsWorktree"/>).</summary>
     internal void TrustAsRepository(string worktree, string? repository)
     {
-        if (repository is not null && WorkspaceTrust.Trusts(repository) && !WorkspaceTrust.Trusts(worktree) && WorkspaceTrust.TrustsAlone(worktree))
+        if (repository is not null && !WorkspaceTrust.Trusts(worktree) && WorkspaceTrust.TrustsWorktree(worktree, repository))
         {
             TrustAndKeep(worktree);
         }

@@ -475,9 +475,8 @@ public sealed partial class EditorWindow
         return kept;
     }
 
-    /// <summary>Clone Repository: the dialog over this window, and the clone opened once it is made. A clone made outside any
-    /// Git repository is trusted as it opens, never asked of, as Passenger trusts one; inside another, only the person
-    /// trusts it.</summary>
+    /// <summary>Clone Repository: the dialog over this window, and the clone opened once it is made, as any folder is: its trust
+    /// is asked for, as to clone says where the code goes, not that it may run.</summary>
     public CloneDialog ShowCloneRepository()
     {
         CloneDialog dialog = new(NewProjectAction.DefaultFolder(Session?.Root));
@@ -485,11 +484,6 @@ public sealed partial class EditorWindow
         {
             if (dialog.Cloned is { } cloned)
             {
-                string canonical = PathNames.Canonical(cloned);
-                if (WorkspaceTrust.TrustsAlone(canonical))
-                {
-                    TrustAndKeep(canonical);
-                }
                 UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(cloned));
             }
         };

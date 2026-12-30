@@ -211,7 +211,7 @@ Kotlin, FXML and other files that they leave for you. What they do is one undo s
 
 ### Safe opening with Workspace Trust
 
-When you open an unfamiliar repository, Wayfarer asks whether to **Trust Project** (or trust all projects in its parent
+When you open or clone an unfamiliar repository, Wayfarer asks whether to **Trust Project** (or trust all projects in its parent
 folder), **Preview in Safe Mode**, or **Cancel**. In Safe Mode you can browse and edit files right away while build
 scripts, Maven or Gradle wrappers, language-server imports, and launches stay paused. Clicking **Trust Project** (or
 confirming when you trigger Build, Run, Debug, or Tests) starts the import and keeps any unsaved edits intact, even if
