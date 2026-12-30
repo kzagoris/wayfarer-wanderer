@@ -48,6 +48,10 @@ internal sealed class ToolPane : DockPanel
     private readonly FittingTabs tabRow;
     private readonly Dictionary<ToolWindow, Border> tabs = [];
 
+    /// <summary>The band of the frame under the tabs, parting them from the window below, while no room between the panels
+    /// does.</summary>
+    private readonly Border band = new() { Classes = { StyleClasses.ToolFootBand }, [DockProperty] = Dock.Bottom };
+
     /// <summary>At the tabs' end, shown while some have no room: a menu of them.</summary>
     private readonly Button hiddenTabs;
 
@@ -196,12 +200,10 @@ internal sealed class ToolPane : DockPanel
             Classes = { StyleClasses.TabStrip, StyleClasses.ToolTabStrip },
             [DockProperty] = Dock.Bottom,
             IsVisible = false,
-            Child = tabRow,
+            Child = new Panel { Children = { Panels.Line(VerticalAlignment.Top), tabRow } },
         };
         tabStrip.Styles.Add(TurnedOver(tabStrip));
-        // A band of the frame under the tabs parts them from the window below.
-        Border band = new() { Classes = { StyleClasses.ToolFootBand }, [DockProperty] = Dock.Bottom };
-        band.Bind(IsVisibleProperty, tabStrip.GetObservable(IsVisibleProperty));
+        tabStrip.SizeChanged += (_, _) => FollowEdge();
         Children.Add(band);
         Children.Add(tabStrip);
         Children.Add(new Panel { Children = { body, new ThemeBackdrop(BackgroundPlaces.ToolWindows) } });
@@ -259,7 +261,11 @@ internal sealed class ToolPane : DockPanel
     public bool Closes
     {
         get => close.IsVisible;
-        set => close.IsVisible = value;
+        set
+        {
+            close.IsVisible = value;
+            headerRow.KeepsStartWhole = value && AutoHides;
+        }
     }
 
     /// <summary>Whether it stands over the editors beside its edge (<see cref="DockHost.Peek"/>): its header then offers
@@ -285,6 +291,7 @@ internal sealed class ToolPane : DockPanel
             {
                 hide.Content = value ? pinGlyph : hideGlyph;
                 ActionTips.Set(hide, AppActions.HideToolWindow, value ? "Auto Hide" : "Hide");
+                headerRow.KeepsStartWhole = value && Closes;
             }
         }
     }
@@ -341,6 +348,7 @@ internal sealed class ToolPane : DockPanel
         expandAll.IsVisible = window?.ExpandAll is not null;
         collapseAll.IsVisible = window?.CollapseAll is not null;
         IsVisible = window is not null;
+        FollowEdge();
     }
 
     /// <summary>Which of its tabs stood whole as its foot was last laid out, so they stay where they stand as the person
@@ -362,9 +370,32 @@ internal sealed class ToolPane : DockPanel
         foreach ((ToolWindow window, Border tab) in tabs)
         {
             tab.Classes.Set(StyleClasses.Active, window == Window);
+        FollowEdge();
         }
         // The open window's tab stays in the strip, however many crowd it.
         tabRow.Kept = Window is { } open && tabs.TryGetValue(open, out Border? shownTab) ? shownTab : null;
+    }
+
+    /// <summary>The line round the window's header and page (<see cref="Panels"/>), which the dock lays over its place: open
+    /// below while tabs hang there, whose strip draws it along their top.</summary>
+    internal Border Edge { get; } = Panels.Edge();
+
+    private void FollowEdge()
+    {
+        bool tabbed = tabStrip.IsVisible;
+        band.IsVisible = tabbed && Panels.GetGap(this) == 0;
+        Edge.IsVisible = Window is not null;
+        Edge.BorderThickness = tabbed ? Hairlines.OpenBelow : Hairlines.Round;
+        Edge.Margin = new Thickness(0, 0, 0, tabbed ? Math.Max(0, tabStrip.Bounds.Height - Hairlines.Width) : 0);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == Panels.GapProperty)
+        {
+            FollowEdge();
+        }
     }
 
     /// <summary>The theme's tab turned over for a place's foot: the room and the corners it keeps at its top taken to its

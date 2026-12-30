@@ -14,6 +14,9 @@ namespace WayfarerWanderer.App.Shell;
 public static class ThemeResources
 {
     private const string Prefix = "Passenger.";
+
+    /// <summary>A token's key among the resources.</summary>
+    public static string KeyOf(string token) => Prefix + token;
     private static IReadOnlyDictionary<string, ThemeTokenKind>? kinds;
 
     /// <summary>Every token the default theme gives and those a theme may give beside them (<see cref="ThemeFiles.Optional"/>),

@@ -175,7 +175,8 @@ public static partial class ThemeFiles
     private static readonly string[] CodePrefixes = ["Editor.", "Syntax.", "SyntaxStyle.", "Diff."];
 
     /// <summary>Tokens a theme may give that Passenger's own theme leaves out, each drawn as Passenger draws it without: the
-    /// fourth to sixth rainbow brace colours, so depths cycle through as many as a theme gives, and how a parameter is set.</summary>
+    /// fourth to sixth rainbow brace colours, so depths cycle through as many as a theme gives, how a parameter is set, and how the
+    /// panels stand apart, a tool window's header and the status bar's colours, these taken from the theme's others (<see cref="Follows"/>).</summary>
     public static readonly IReadOnlyDictionary<string, ThemeTokenKind> Optional = new Dictionary<string, ThemeTokenKind>(StringComparer.Ordinal)
     {
         ["Syntax.Brace4"] = ThemeTokenKind.Colour,
@@ -185,7 +186,42 @@ public static partial class ThemeFiles
         [Passenger.Editor.CodeEditor.ActiveIndentGuideToken] = ThemeTokenKind.Colour,
         [Passenger.Editor.CodeEditor.RulerToken] = ThemeTokenKind.Colour,
         ["SyntaxStyle.Parameter"] = ThemeTokenKind.TextStyle,
+        ["TabEdge"] = ThemeTokenKind.Thickness,
+        ["PanelGap"] = ThemeTokenKind.Number,
+        ["StatusBarFaint"] = ThemeTokenKind.Number,
+        ["PanelEdge"] = ThemeTokenKind.Colour,
+        ["ToolHeader"] = ThemeTokenKind.Colour,
+        ["ToolHeaderActive"] = ThemeTokenKind.Colour,
+        ["StatusBar"] = ThemeTokenKind.Colour,
+        ["StatusBar.Text"] = ThemeTokenKind.Colour,
+        ["StatusBar.TextHover"] = ThemeTokenKind.Colour,
+        ["StatusBar.Icon"] = ThemeTokenKind.Colour,
+        ["StatusBar.Hover"] = ThemeTokenKind.Colour,
+        ["StatusBar.Working"] = ThemeTokenKind.Colour,
+        ["StatusBar.Focus"] = ThemeTokenKind.Colour,
+        ["StatusBar.Asking"] = ThemeTokenKind.Colour,
+        ["StatusBar.AskingHover"] = ThemeTokenKind.Colour,
+        ["StatusBar.AskingText"] = ThemeTokenKind.Colour,
+        ["StatusBar.Paused"] = ThemeTokenKind.Colour,
+        ["StatusBar.PausedText"] = ThemeTokenKind.Colour,
+        ["StatusBar.PausedTextHover"] = ThemeTokenKind.Colour,
+        ["StatusBar.PausedIcon"] = ThemeTokenKind.Colour,
+        ["StatusBar.PausedWorking"] = ThemeTokenKind.Colour,
+        ["StatusBar.PausedFocus"] = ThemeTokenKind.Colour,
     };
+
+    /// <summary>The colours that take another's where a theme gives them none, each with that one, as the theme and what is laid
+    /// over it (the colour-blind safe palette) give it: the header of the tool window with the keys, what is chosen; the status
+    /// bar's, the frame's ground and what stands on it; and that bar's while a debugged program is paused, the bar's own. In
+    /// order, as one follows another of them.</summary>
+    public static readonly IReadOnlyList<(string Token, string From)> Follows =
+    [
+        ("ToolHeaderActive", "Selected"), ("StatusBar", "Frame"), ("StatusBar.Text", "TextMuted"), ("StatusBar.TextHover", "Text"),
+        ("StatusBar.Icon", "TextMuted"), ("StatusBar.Hover", "Hover"), ("StatusBar.Working", "Accent"), ("StatusBar.Focus", "Focus"),
+        ("StatusBar.Asking", "Accent"), ("StatusBar.AskingHover", "AccentHover"), ("StatusBar.AskingText", "AccentText"),
+        ("StatusBar.Paused", "StatusBar"), ("StatusBar.PausedText", "StatusBar.Text"), ("StatusBar.PausedTextHover", "StatusBar.TextHover"),
+        ("StatusBar.PausedIcon", "StatusBar.Icon"), ("StatusBar.PausedWorking", "StatusBar.Working"), ("StatusBar.PausedFocus", "StatusBar.Focus"),
+    ];
 
     /// <summary>Kinds of code drawn in the code's plain words unless a file colours them: one a file leaves out takes the
     /// file's <c>Editor.Text</c> where it gives that, so a file written before they were tokens draws them as it did.</summary>

@@ -116,7 +116,7 @@ themes:
     summary: Spacious layout in Deep Teal and slate.
   - id: cubicle
     name: Cubicle
-    summary: Compact chrome and tighter spacing for dense workspaces.
+    summary: Compact spacing, with each panel boxed in a cool blue frame.
   - id: high-contrast
     name: High Contrast
     summary: WCAG AAA contrast for text, borders, and focus states.

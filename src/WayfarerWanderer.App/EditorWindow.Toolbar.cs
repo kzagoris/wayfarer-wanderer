@@ -239,6 +239,7 @@ public sealed partial class EditorWindow
     /// Run and Debug take, and each action button greyed while its action cannot run.</summary>
     public void UpdateToolbar()
     {
+        statusBarFrame?.Classes.Set(StyleClasses.Paused, Session?.IsPaused == true);
         string? root = Session?.Root;
         string name = root is null ? NoProject : System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root));
         if (projectName.Text != name)

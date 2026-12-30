@@ -10,7 +10,9 @@ using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using KeymapPreset = Passenger.Editor.KeymapPreset;
+using Passenger;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Debugging;
 using WayfarerWanderer.App.Mcp;
@@ -176,6 +178,8 @@ public sealed class DebugSteppingUiTests
             ProjectSession session = await OpenPausedAsync(window, module, breakpointLine: 7, cancel);
             var model = window.Breakpoints.Model;
             Assert.Equal(8, session.LastPause!.Frames[0].Line);
+            Border bar = window.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains(StyleClasses.StatusBar));
+            await Until(() => bar.Classes.Contains(StyleClasses.Paused), "the status bar to say so");
 
             // A line with no code at or after it (the class's closing brace): refused, still paused where it was,
             // the temporary point gone.
@@ -228,6 +232,7 @@ public sealed class DebugSteppingUiTests
             await Until(() => session.IsPaused && session.LastPause!.Frames[0].Method == "helper", "the restored breakpoint");
             Assert.True(window.Actions.TryExecute(EditorActions.Continue));
             await Until(() => !session.IsRunning, "the program to end again");
+            await Until(() => !bar.Classes.Contains(StyleClasses.Paused), "the status bar to go back");
         }
         finally
         {

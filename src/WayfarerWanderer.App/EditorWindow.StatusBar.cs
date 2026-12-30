@@ -48,7 +48,7 @@ public sealed partial class EditorWindow
         Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false, Margin = new Thickness(-6, 0),
     };
     private readonly TextBlock noticesText = new() { Classes = { StyleClasses.Status }, VerticalAlignment = VerticalAlignment.Center };
-    private readonly PathIcon agentIcon = new() { Width = 12, Height = 12, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private readonly PathIcon agentIcon = new() { Classes = { StyleClasses.Status }, Width = 12, Height = 12, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock agentText = new() { Classes = { StyleClasses.Status }, VerticalAlignment = VerticalAlignment.Center };
 
     /// <summary>The status bar's mark for connected agents, running agent work, or a waiting consent question.</summary>
@@ -69,7 +69,7 @@ public sealed partial class EditorWindow
     private readonly Button readOnlyButton = new()
     {
         Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false, Margin = new Thickness(-6, 0),
-        Content = new PathIcon { Width = 13, Height = 13 },
+        Content = new PathIcon { Classes = { StyleClasses.Status }, Width = 13, Height = 13 },
     };
 
     /// <summary>What the caret's words say: a move that changes none of it words nothing again.</summary>

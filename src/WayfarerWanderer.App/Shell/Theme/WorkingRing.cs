@@ -52,15 +52,6 @@ public sealed class WorkingRing : Control
         }
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-        if (!IsSet(BrushProperty))
-        {
-            this.Bind(BrushProperty, this.GetResourceObservable(TokenKeys.Accent));
-        }
-    }
-
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);

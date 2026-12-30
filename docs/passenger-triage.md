@@ -28,6 +28,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **MySQL and MariaDB driver (`258e21d0b`, from `1.0.0`, 2026-12-30)** — MySqlConnector 3.1.0, a security release over 3.0.0. Upstream's `MySqlCertificatesTests` and its stand-in server were not ported.
 - **DB Deck's shared connections and saved logins (`c3f139807`, `949dfafcf`, `798badb28`, `6f27fa91e`, `697df6069`, from `1.0.0`, 2026-12-30)** — connections the person chooses are shared in `.wayfarer/databases.json`, which never holds a secret, a key file, host keys or a cloud sign-in. A login goes only to the server it was saved for, or one the person agrees to. Wayfarer's own: only options on a list are read from or written to the file, and a shared connection goes nowhere before the first agreement.
 - **Work kept (Wayfarer's own, 2026-12-30)** — a save asks before it replaces a file changed on disk, an unfinished merge is asked about, and kept files that do not read are set aside as `.bad` (`KeptFiles`).
+- **Cubicle's blue frame (`5f63a6a32`, and the header's part of `6b3c361ff`, 2026-12-30)** — each panel a box of its own in the frame (`Panels`, `PanelGap`). Wayfarer's own: gaps of 4 rather than 6, a quiet status bar that turns orange only while the debugger is paused, and colours of their own for what stands on the paused bar. The bottom still opens on Build. The source stamps stay, as commits between them and these are not all ported.
 - **Cubicle's bottom windows in one place (`4a7f8882d`), a menu's whole shadow (`d93755c40`) and Korean typed on a Mac in the terminal (`be74c1d89`, with `MacFirstLetter` and `ViewInputMethod` of `e617d21e1`) (2026-12-30)** — the Korean fix has not been tried on a Mac.
 - **Sticky headers (`ff4561ad1`, `1fcc5089e`, `4eb6ea6cb`, `19e87bfb0`, from `1.0.0`, 2026-12-30)** — on at first, three lines. `CodeBlocks` has additions of Wayfarer's own (`HeadingWidth`, a wider `FindAbove`) for a sync to keep. With parts of `a89b8e995` and `e3848c3c3`.
 - **Code map (`730d9e454` to `18bdfc501`, from `1.0.0`, 2026-12-30)** — off at first.
@@ -129,6 +130,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Set Next Statement** — HotSpot/JDI cannot move execution pointer within a frame; Drop Frame is the JVM equivalent.
 - **C#, Godot, and Bindings tabs in Problems; project-level Problems grouping** — .NET solution concepts; Wayfarer groups Problems by file.
 - **Passenger's `.NET` template lists (`TemplateWords`)** — Wayfarer's New Project / New Item own JVM templates directly.
+- **Cubicle's toolbar row and a menu bar a theme chooses (`a9e331969`, `52b903715`, `d8c47440d`)** — the menus have what the row holds, the row takes height from a compact theme, and Wayfarer's menu bar is on at first in every theme.
 - **Empty-console caret line (`CodeEditor.MarksCaretLine`)** — Wayfarer's Build window is a list and Run/Debug consoles are terminals.
 - **MCP tools tied to excluded .NET/unported features:** `app_binding_errors`, `app_details`, `debug_set_next_statement`, `clones`, `dependencies`, `telemetry`, `godot_editor`, `nuget_*`.
 
@@ -185,7 +187,6 @@ Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`
 ### Left from `d346150f2..32c967849` (2026-12-23)
 
 Needs a product decision:
-- **Cubicle’s redesign** (`6b3c361ff`, `d8c47440d`, `5f63a6a32`, `a9e331969`, `52b903715`) — a blue frame, a menu bar and a toolbar row of its own.
 - **Agents in several worktrees over one connection** (`d0f3e6ce7`, `92c0fbf23`) — about 2,100 added lines; starts a headless Wayfarer for each worktree.
 
 ### Left on the unreleased `1.0.0` (2026-12-30)

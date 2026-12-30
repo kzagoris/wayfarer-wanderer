@@ -77,6 +77,9 @@ public sealed class EditorTabs
         [DockPanel.DockProperty] = Dock.Right,
     };
 
+    /// <summary>The line of the page's edge the tabs across the top stand on, past the strip's inset.</summary>
+    private readonly Border tabLine = Panels.Line(VerticalAlignment.Bottom);
+
     private EditorTab? active;
     private EditorTabsPlace tabsPlace;
     private bool isCurrent = true;
@@ -132,10 +135,19 @@ public sealed class EditorTabs
             {
                 Children =
                 {
+                    tabLine,
                     new DockPanel { Children = { Tools, hiddenTabs, stripView } },
                     new ThemeBackdrop(BackgroundPlaces.Frame),
                 },
             },
+        };
+        tabBar.SizeChanged += (_, _) => FollowEdge();
+        tabBar.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Panels.GapProperty || e.Property == Visual.IsVisibleProperty || e.Property == Decorator.PaddingProperty)
+            {
+                FollowEdge();
+            }
         };
     }
 
@@ -229,10 +241,31 @@ public sealed class EditorTabs
             {
                 tabBar.Styles.Add(SideShadows(value));
             }
+            FollowEdge();
             // Every tab made again for the new direction.
             ReusedRows.Use(strip, Tab);
             RevealActive();
         }
+    }
+
+    /// <summary>The line round the group's page (<see cref="Panels"/>), which its holder lays over it: under its tabs across the
+    /// top, whose strip draws it along their foot, beside those down a side, or all round while it has no tab.</summary>
+    internal Border Edge { get; } = Panels.Edge();
+
+    private void FollowEdge()
+    {
+        bool across = tabsPlace == EditorTabsPlace.Top;
+        bool stands = tabBar.IsVisible;
+        tabBar.Classes.Set(StyleClasses.Apart, Panels.GetGap(tabBar) > 0);
+        tabLine.IsVisible = across;
+        tabLine.Margin = new Thickness(-tabBar.Padding.Left, 0, -tabBar.Padding.Right, 0);
+        Edge.BorderThickness = across && stands ? Hairlines.OpenAbove : Hairlines.Round;
+        Edge.Margin = !stands ? default : tabsPlace switch
+        {
+            EditorTabsPlace.Left => new Thickness(tabBar.Bounds.Width, 0, 0, 0),
+            EditorTabsPlace.Right => new Thickness(0, 0, tabBar.Bounds.Width, 0),
+            _ => new Thickness(0, Math.Max(0, tabBar.Bounds.Height - Hairlines.Width), 0, 0),
+        };
     }
 
     /// <summary>Caps side tabs to a third of the editor's width, matching Passenger's EditorGroup.</summary>

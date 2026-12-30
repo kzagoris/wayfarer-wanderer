@@ -274,6 +274,9 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
   `HttpClientWindowTests.AnAgentSendsNothing` ("Import of shop failed" shown in place of what it waits for) each failed once and passed in the rerun. `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning`
   (attach: connection refused), `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `KotlinCutoverTests` (older model, agent's rename) and the standalone SIGTERM
   check in `McpPhase5Tests` failed again there, and passed in the rerun.
+- In the full run after Cubicle's framed panels (2026-12-30, Linux), `DatabaseWindowTests.NothingRunsWhileTheCommitDropDownSaysOtherwise` ("Sequence contains no matching element") failed for the first
+  time. `LinkedBuildTests.ACancelOfOneBuildStopsNoOther` (not waiting), `SelfUpdateTests.RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain`, the standalone SIGTERM check in
+  `McpPhase5Tests` (exit code 143) and both `CompletionDocumentationTests` named above failed again. All passed in the unchanged rerun.
 - In the full run after Run Tests with Coverage was merged (2026-12-30, Windows), `LinkedBuildTests.WithNoLinkACancelledImportHoldsNothingUp` (not closed) got "Gradle build daemon disappeared unexpectedly"
   and `CompletionDocumentationTests.AnAnswerForTheTextBeforeALetterWasTypedIsNotShown` waited 75 s for the card in vain. Both passed in the unchanged rerun.
 - In the full run after the agent permissions were put on that (2026-12-30, Windows), `ProfilerLiveUiTests.TheGuttersProfileIsRecordedRerunAndStoppedFromTheWindow` got no recording from the program it

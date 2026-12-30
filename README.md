@@ -521,7 +521,7 @@ Optional sound cues announce what the caret lands on, and UI states never rely o
 | Theme | Dark | Light |
 |---|---|---|
 | **Wayfarer**<br>Spacious layout in deep blues | ![Wayfarer dark preview](site/static/img/wayfarer-dark.webp) | ![Wayfarer light preview](site/static/img/wayfarer-light.webp) |
-| **Cubicle**<br>Compact layout for dense workspaces | ![Cubicle dark preview](site/static/img/cubicle-dark.webp) | ![Cubicle light preview](site/static/img/cubicle-light.webp) |
+| **Cubicle**<br>Compact layout, each panel boxed in a cool blue frame | ![Cubicle dark preview](site/static/img/cubicle-dark.webp) | ![Cubicle light preview](site/static/img/cubicle-light.webp) |
 | **High Contrast**<br>WCAG AAA contrast for text and borders | ![High Contrast dark preview](site/static/img/high-contrast-dark.webp) | ![High Contrast light preview](site/static/img/high-contrast-light.webp) |
 | **Tokyo Night**<br>Blue and violet accents | ![Tokyo Night dark preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-dark.webp) | ![Tokyo Night light preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-light.webp) |
 | **Dracula**<br>Dracula Classic and Alucard | ![Dracula dark preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-dark.webp) | ![Dracula light preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-light.webp) |

@@ -25,9 +25,8 @@ public sealed class GitBranchWidget : Button
         IsVisible = false;
         // As wide as its words, giving way to this least as the bar narrows.
         ShrinkingRow.SetLeast(this, 96);
-        PathIcon branch = new() { Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+        PathIcon branch = new() { Classes = { StyleClasses.Status }, Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
         branch.Bind(PathIcon.DataProperty, branch.GetResourceObservable(IconKeys.Branch));
-        branch.Bind(PathIcon.ForegroundProperty, branch.GetResourceObservable(TokenKeys.TextMuted));
         DockPanel.SetDock(branch, Dock.Left);
         Content = new DockPanel { HorizontalSpacing = Gaps.Tight, Children = { branch, words } };
     }

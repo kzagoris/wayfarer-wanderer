@@ -459,11 +459,23 @@ public static partial class ThemeFiles
         public const string File = "file";
     }
 
+    /// <summary>Whether a file gives a token, for both variants or either.</summary>
+    public static bool Gives(ThemeFile file, string token) => file.Both.ContainsKey(token) || file.Dark.ContainsKey(token) || file.Light.ContainsKey(token);
+
+    /// <summary>A theme's tokens without those that follow another.</summary>
+    private static Dictionary<string, TokenValue> Unfollowed(IReadOnlyDictionary<string, TokenValue> tokens) =>
+        tokens.Where(t => !Follows.Any(f => f.Token == t.Key)).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
+
     /// <summary>A theme laid over another, as over its VS Code base: the one under giving every token the one over leaves
     /// out, the one over its name, words, tokens, fonts, pictures, languages and layout; a token the one over gives one
-    /// variant alone keeps the one under's value for the other.</summary>
+    /// variant alone keeps the one under's value for the other. One that gives a frame of its own and none of the colours
+    /// that follow others (<see cref="Follows"/>) has those in its own colours too.</summary>
     public static ThemeFile Over(ThemeFile under, ThemeFile over)
     {
+        if (Gives(over, "Frame") && !Follows.Any(f => Gives(over, f.Token)))
+        {
+            under = under with { Both = Unfollowed(under.Both), Dark = Unfollowed(under.Dark), Light = Unfollowed(under.Light) };
+        }
         Dictionary<string, TokenValue> both = new(under.Both, StringComparer.Ordinal);
         Dictionary<string, TokenValue> dark = new(under.Dark, StringComparer.Ordinal);
         Dictionary<string, TokenValue> light = new(under.Light, StringComparer.Ordinal);
