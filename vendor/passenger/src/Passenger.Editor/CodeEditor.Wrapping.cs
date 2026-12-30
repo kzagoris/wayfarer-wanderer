@@ -155,7 +155,7 @@ public sealed partial class CodeEditor
         }
         FoldLines folds = Folding;
         int rows = 0;
-        for (int at = folds.RowOf(line); at >= 0 && rows <= ViewRows / 2; at--)
+        for (int at = folds.RowOf(line) - 1; at >= 0 && rows <= ViewRows / 2; at--)
         {
             rows += 1 + (WrapOf(folds.LineOfRow(at))?.Breaks ?? 0);
         }

@@ -48,7 +48,7 @@ public static class SettingMembers
         return now.Deserialize<AppSettings>(StateFile.Options) ?? new AppSettings();
     }
 
-    /// <summary>A fresh Passenger's settings, as settings.json keeps them.</summary>
+    /// <summary>A fresh Wayfarer's settings, as settings.json keeps them.</summary>
     private static JsonObject Fresh => fresh ??= Node(new AppSettings());
 
     private static JsonObject? fresh;

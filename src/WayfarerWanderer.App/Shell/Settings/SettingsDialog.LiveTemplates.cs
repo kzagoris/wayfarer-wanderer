@@ -431,7 +431,15 @@ public sealed partial class SettingsDialog
                     change(s =>
                     {
                         Dictionary<string, bool> map = new(s.PostfixTemplates);
-                        map[key] = on;
+                        // On is what shipped, so it is kept as nothing.
+                        if (on)
+                        {
+                            map.Remove(key);
+                        }
+                        else
+                        {
+                            map[key] = false;
+                        }
                         return s with { PostfixTemplates = map };
                     });
                 }
