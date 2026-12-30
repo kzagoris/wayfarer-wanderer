@@ -158,6 +158,10 @@ public sealed class DatabaseExplorer : DockPanel
         Children.Add(side);
         Children.Add(top);
         Children.Add(signingIn);
+        sharedProblem.Link("Close", controller.CloseSharedProblem);
+        Children.Add(sharedProblem);
+        markGone = new MarkNotice(controller, "DatabaseMarkGone");
+        Children.Add(markGone.Banner);
         Children.Add(new Panel { Children = { list, empty } });
         empty.ActionRequested += (_, action) => Request(action);
         list.ItemsSource = rows;
@@ -186,6 +190,17 @@ public sealed class DatabaseExplorer : DockPanel
         ListFilter.Over(search, list);
         controller.Changed += (_, _) => Show();
         Show();
+    }
+
+    /// <summary>What is wrong in the project's shared connections, and a mark they took off.</summary>
+    private readonly Banner sharedProblem = NamedProblem();
+    private readonly MarkNotice markGone;
+
+    private static Banner NamedProblem()
+    {
+        Banner banner = Banner.Wrapping();
+        banner.Name = "DatabaseSharedProblem";
+        return banner;
     }
 
     /// <summary>An action asked of the window by a button, a menu or the keys.</summary>
@@ -548,6 +563,7 @@ public sealed class DatabaseExplorer : DockPanel
             items.Add(ListMenus.OnKey(item(AppActions.DatabaseConnectionEdit), ListKeys.EditKey));
             items.Add(item(AppActions.DatabaseConnectionRename));
             items.Add(ListMenus.OnKey(item(AppActions.DatabaseConnectionRemove), ListKeys.RemoveKey));
+            items.Add(item(node.Source.Shared ? AppActions.DatabaseConnectionUnshare : AppActions.DatabaseConnectionShare));
         }
         if (node.Kind is not (DatabaseNodeKind.Note or DatabaseNodeKind.Group))
         {
@@ -558,6 +574,8 @@ public sealed class DatabaseExplorer : DockPanel
 
     private void Show()
     {
+        sharedProblem.Say(controller.SharedProblem);
+        markGone.Show(controller.FirstMarkGone);
         List<DatabaseNode> wanted = [.. controller.Sources.Select(s => roots.FirstOrDefault(r => r.Source with { Mark = s.Mark, Apart = s.Apart } == s)
             ?? new DatabaseNode(DatabaseNodeKind.Connection, s.Name, 0, s) { Said = s.IsFolderFiles ? s.Named : null, Database = s.Database })];
         foreach ((DatabaseNode root, DatabaseSource source) in wanted.Zip(controller.Sources))
@@ -584,6 +602,7 @@ public sealed class DatabaseExplorer : DockPanel
     private static string DetailOf(DatabaseSource source)
     {
         string where = (source.Apart ?? source.FoundWhere) is { } told ? DatabaseText.Apart(told, source.Engine.Title) : source.Engine.Title;
+        where = source.Shared ? $"{where} · shared" : where;
         return source.SignIn is not null ? $"{where} · {LoginServers.Of(source).Shown}"
             : source.Tunnel is { } tunnel ? $"{where} · through {tunnel.Host}" : where;
     }

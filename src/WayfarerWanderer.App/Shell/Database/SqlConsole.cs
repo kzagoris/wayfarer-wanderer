@@ -185,6 +185,7 @@ public sealed class SqlConsoleView : DockPanel
     private readonly Button commit;
     private readonly Button rollback;
     private readonly Banner marked = new() { Name = "ConsoleMark" };
+    private readonly MarkNotice markGone;
     private readonly ToolTabs.Strip<int> tabs = new() { Name = "ConsoleTabs" };
     private readonly TextBox filter = SearchBox.Of("Filter rows", "Filter rows");
     private readonly Button export;
@@ -213,8 +214,10 @@ public sealed class SqlConsoleView : DockPanel
     public const int PlanTab = -2;
 
     /// <param name="ran">What ran on a console's connection, newest first.</param>
-    public SqlConsoleView(Func<IReadOnlyList<DatabaseSource>> sources, Func<SqlConsole, IReadOnlyList<SqlRan>> ran, Action<string> request)
+    /// <param name="markGone">Says that the shared connections took the mark off the console's connection.</param>
+    public SqlConsoleView(Func<IReadOnlyList<DatabaseSource>> sources, Func<SqlConsole, IReadOnlyList<SqlRan>> ran, Action<string> request, MarkNotice markGone)
     {
+        this.markGone = markGone;
         this.sources = sources;
         this.ran = ran;
         ReusedRows.Use(history, HistoryRow);
@@ -318,7 +321,7 @@ public sealed class SqlConsoleView : DockPanel
         results = new PaneSplit(grid, null, "3*,1,2*");
         grid.CaretMoved += (_, _) => FollowDocument();
         grid.TableChanged += (_, _) => FollowDocument();
-        Children.Add(TablePage.Of(new Panel { Children = { results, outputPlace, historyPlace, plan } }, bar, marked, strip));
+        Children.Add(TablePage.Of(new Panel { Children = { results, outputPlace, historyPlace, plan } }, bar, marked, markGone.Banner, strip));
     }
 
     /// <summary>The result set shown sorted as its header asks, off the window's thread as a table file's is; dropped where
@@ -560,6 +563,7 @@ public sealed class SqlConsoleView : DockPanel
             ToolButtons.Grey(commit, ended, ActionTips.Of(commit));
             ToolButtons.Grey(rollback, ended, ActionTips.Of(rollback));
             transaction.IsVisible = shown?.InTransaction == true;
+            markGone.Show(source);
             marked.Say(source?.Mark switch
             {
                 DatabaseMark.Production => $"{source.Named} is marked production: a statement that changes data or schema asks before it runs",

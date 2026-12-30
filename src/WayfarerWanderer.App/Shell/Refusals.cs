@@ -322,6 +322,25 @@ public static class Refusals
     /// <summary>Why an AI agent's input cannot answer whether a connection's cloud sign-in goes to the server it names.</summary>
     public const string SignInServerByThePerson = "Only the person chooses which server a sign-in goes to, never an agent";
 
+    /// <summary>A connection the project folder shares that the person has not agreed to yet; "yourself" is the person, as an agent is told this too.</summary>
+    public static string SharedNotOpened(string connection, string server) => $"The project shares {connection}, which connects to {server}: open it in DB Deck yourself first";
+
+    public static string SharedFileOutside(string connection) => $"{connection}'s file is not in the project folder, so it isn't opened";
+
+    /// <summary>Why a connection can't be written to the project folder's shared file.</summary>
+    public static string NotShared(string connection, string why) => $"{connection} can't be shared: {why}";
+
+    public const string SharesFound = "The project's own files name this connection already";
+
+    public const string NotSharedYet = "This connection isn't shared";
+
+    public const string SharedAlready = "This connection is shared already";
+
+    public static string ConnectionInUse(string connection) => $"{connection} is in use: finish or stop what runs on it first";
+
+    /// <summary>Why an AI agent can't answer that a shared connection is no longer marked read-only or production.</summary>
+    public const string MarkByThePerson = "Only the person marks a connection again or closes that notice, never an agent";
+
     /// <summary>A connection refused, its server the same but its user, encryption or another setting changed since its login was
     /// saved; "yourself" is the person, as an agent is told this too.</summary>
     public static string LoginChanged(string connection) => $"How {connection} signs in was changed, so its sign-in wasn't sent: confirm the change in DB Deck yourself";

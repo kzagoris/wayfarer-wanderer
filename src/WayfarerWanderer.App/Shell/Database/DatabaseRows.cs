@@ -46,6 +46,10 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     /// <summary>The name it was found by in the folder's files.</summary>
     internal string NameFound => NameThere ?? Name;
 
+    /// <summary>Whether it is made by hand and shared in the project folder's own file (<see cref="SharedConnections"/>), which
+    /// others write too.</summary>
+    public bool Shared { get; init; }
+
     /// <summary>Its connection string as the files it was found in gave it, with those files; null for one made by hand or a
     /// database file of the folder. One an agent's call wrote there anew an agent connects only once the person has
     /// (<see cref="Mcp.AgentReach.WroteAnew"/>).</summary>

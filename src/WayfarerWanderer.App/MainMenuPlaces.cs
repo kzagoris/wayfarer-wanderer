@@ -322,6 +322,8 @@ public static class MainMenuPlaces
         [AppActions.DatabaseConnectionEdit] = [new("Tools/Database", 0, 6)],
         [AppActions.DatabaseConnectionRename] = [new("Tools/Database", 0, 7)],
         [AppActions.DatabaseConnectionRemove] = [new("Tools/Database", 0, 8)],
+        [AppActions.DatabaseConnectionShare] = [new("Tools/Database", 0, 9)],
+        [AppActions.DatabaseConnectionUnshare] = [new("Tools/Database", 0, 10)],
         [AppActions.DatabaseRun] = [new("Tools/Database", 1, 0)],
         [AppActions.DatabaseRunStop] = [new("Tools/Database", 1, 1)],
         [AppActions.DatabaseCommit] = [new("Tools/Database", 1, 2)],

@@ -382,6 +382,8 @@ Oracle and Derby are not supported yet.
   **Explain Plan**.
 - Show an object's DDL, draw a schema as a diagram, compare two schemas, and import or export CSV and JSON.
 - Mark a connection read-only, or production so that changes ask first.
+- Share a connection with your team in the project's `.wayfarer/databases.json`. Passwords, keys and cloud sign-ins are never
+  written there, and a connection a teammate shared asks before it first connects.
 
 Nothing connects until you open a connection, and one the project's files name waits until you trust the project.
 

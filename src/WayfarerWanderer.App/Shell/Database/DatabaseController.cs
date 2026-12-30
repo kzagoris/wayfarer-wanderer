@@ -13,7 +13,7 @@ namespace WayfarerWanderer.App.Shell.Database;
 /// <summary>A window's database connections, those found in the open folder and those made by hand (kept for the folder,
 /// their secrets in the system's credential store), and the reads the explorer asks of them, one at a time, each holding
 /// a <see cref="Working"/>. Nothing connects until the person asks: finding connections reads only the folder's files.</summary>
-public sealed class DatabaseController(ActionWork work, Action<string> say, Action<string> refuse)
+public sealed partial class DatabaseController(ActionWork work, Action<string> say, Action<string> refuse)
 {
     /// <summary>The service the system's credential store keeps each connection's secret parts under, by its id.</summary>
     public const string CredentialService = "Wayfarer database connection";
@@ -106,6 +106,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     public void TakeHeldBack()
     {
         UiThread.Check();
+        TakeSharedWaiting();
         if (heldBack.Any(id => Find(id) is not { } held || !Holds(held)))
         {
             heldBack.Clear();
@@ -190,6 +191,11 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     {
         UiThread.Check();
         Hold(source);
+        if (source.Shared && !WorkspaceTrust.Trusts(source.Folder))
+        {
+            // Nothing is agreed to in a folder not trusted yet, which opening it then says.
+            return false;
+        }
         TakeServers();
         if (LoginServers.Belongs(source))
         {
@@ -252,7 +258,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     /// agent's flow never takes. Null where nothing says, as of one found with nothing of the person's laid over it.</summary>
     private LoginServer? OwnServer(DatabaseSource source)
     {
-        if (kept is null || source is { Found: not null, Over.Length: 0, Tunnel: null, SignIn: null } || !LoginServers.Reads(source))
+        if (kept is null || source.Shared || source is { Found: not null, Over.Length: 0, Tunnel: null, SignIn: null } || !LoginServers.Reads(source))
         {
             return null;
         }
@@ -392,6 +398,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
         waiting.Clear();
         unkept = new DatabaseState();
         made.Clear();
+        FollowShared(next);
         found = [];
         asked.Clear();
         connected.Clear();
@@ -424,7 +431,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
         {
             return;
         }
-        made.Clear();
+        made.RemoveAll(m => !m.Shared);
         made.AddRange(state.Value.Connections.Select(connection => new DatabaseSource(connection.Name, connection.Kind, folder)
         {
             Id = connection.Id,
@@ -452,6 +459,8 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
         {
             LoginServers.Keep(account, server);
         }
+        // Those read before the person's own part of them was known are made with it now.
+        ReadShared();
         Judge();
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -1102,8 +1111,10 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     {
         SetState((State with
         {
-            Connections = [.. made.Select(source => new KeptConnection(source.Id, source.Name, source.Kind, source.ConnectionString, source.Mark, source.Tunnel, source.SignIn))],
-            Consoles = consoles.Values.Where(c => c.Connection is { } id && made.Any(m => m.Id == id)).ToDictionary(c => c.Path, c => c.Connection!.Value),
+            Connections = [.. made.Where(m => !m.Shared).Select(source => new KeptConnection(source.Id, source.Name, source.Kind, source.ConnectionString, source.Mark, source.Tunnel, source.SignIn))],
+            SharedOwn = OwnParts(),
+            // One of a shared connection that is gone with a branch is its console again as it comes back.
+            Consoles = consoles.Values.Where(c => c.Connection is { } id && (made.Any(m => m.Id == id) || State.SharedOwn.ContainsKey(id.ToString()))).ToDictionary(c => c.Path, c => c.Connection!.Value),
             ManualCommit = [.. consoles.Values.Where(c => c.Manual).Select(c => c.Path)],
             ConsoleDatabases = consoles.Values.Where(c => c.Database is { Length: > 0 }).ToDictionary(c => c.Path, c => c.Database!),
             FoundMarks = MarksOf(found),
@@ -1160,7 +1171,17 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
         int at = made.FindIndex(s => s.Id == source.Id);
         if (at >= 0)
         {
+            if (WhyNotWritten(made[at], made[at] with { Mark = mark }) is { } why)
+            {
+                Refuse(why);
+                return;
+            }
             made[at] = made[at] with { Mark = mark };
+            if (made[at].Shared)
+            {
+                SeeMark(made[at], mark);
+                WriteShared(source.Id, made[at]);
+            }
         }
         else
         {
@@ -1310,7 +1331,12 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
             Changed?.Invoke(this, EventArgs.Empty);
             return;
         }
-        (DatabaseSource changed, bool lasting) = Kept(replacement with { Id = original.Id, FoundWhere = null }, keepsOld: original.SecretKept);
+        if (WhyNotWritten(original, replacement with { Id = original.Id }) is { } why)
+        {
+            Refuse(why);
+            return;
+        }
+        (DatabaseSource changed, bool lasting) = Kept(replacement with { Id = original.Id, FoundWhere = null, Shared = original.Shared }, keepsOld: original.SecretKept);
         int at = made.FindIndex(s => s.Id == original.Id);
         if (at >= 0)
         {
@@ -1327,6 +1353,11 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
             ForgetOf(original.Id);
             LetGoOf([original.Id]);
         }
+        if (changed.Shared)
+        {
+            SeeMark(changed, changed.Mark);
+            WriteShared(changed.Id, changed);
+        }
         Keep();
         ChooseServer(original, changed, GivesSecret(replacement), replacement.AgreedAnew);
         TellWhereSecretsLast(changed, lasting);
@@ -1337,6 +1368,16 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     public void Remove(DatabaseSource source)
     {
         UiThread.Check();
+        if (WhyNotWritten(source, null) is { } why)
+        {
+            Refuse(why);
+            return;
+        }
+        if (source.Shared)
+        {
+            WriteShared(source.Id, null);
+            SetState(State with { SharedOwn = new(State.SharedOwn.Where(s => s.Key != source.Id.ToString())) });
+        }
         made.RemoveAll(s => s.Id == source.Id);
         found = [.. found.Where(s => s.Id != source.Id)];
         asked.RemoveAll(s => s.Id == source.Id);
@@ -1407,6 +1448,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
         ConnectionString = DatabaseKinds.LaidOver(source.Kind, source.SecretKept ? WithStored(source.Kind, source.ConnectionString, source.Account) : source.ConnectionString,
             source.Over.Length > 0 ? WithStored(source.Kind, source.Over, source.OverAccount) : string.Empty),
         SecretKept = false,
+        Shared = false,
         Over = string.Empty,
         FoundWhere = source.SignIn is null ? source.FoundWhere : null,
         TunnelSecret = source.Tunnel is null ? null : source.TunnelSecret ?? SystemCredentials.Read(CredentialService, source.TunnelAccount),
@@ -1672,13 +1714,21 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
     }
 
     /// <summary>Ends once the operation under way has, and a quiet finding of the connections (<see cref="Follow"/>), at once with none.</summary>
-    public Task Idle => (under is { IsCompleted: false } pending ? pending : null, following.IsCompleted && judging.IsCompleted ? null : Task.WhenAll(following, judging)) switch
+    public Task Idle => (under is { IsCompleted: false } pending ? pending : null, following.IsCompleted && judging.IsCompleted && sharing.IsCompleted ? null : QuietAsync()) switch
     {
         (null, null) => Task.CompletedTask,
         ({ } operation, null) => operation,
         (null, { } quietly) => quietly,
         ({ } operation, { } quietly) => Task.WhenAll(operation, quietly),
     };
+
+    private async Task QuietAsync()
+    {
+        while (!following.IsCompleted || !judging.IsCompleted || !sharing.IsCompleted)
+        {
+            await Task.WhenAll(following, judging, sharing);
+        }
+    }
 
     /// <summary>Reads what the explorer shows under a connection, a database or a table, opening the connection as the person
     /// asked; null where it failed or was stopped, said in <see cref="Said"/>.</summary>
@@ -1790,6 +1840,7 @@ public sealed class DatabaseController(ActionWork work, Action<string> say, Acti
             running = null;
             say(Said);
             Changed?.Invoke(this, EventArgs.Empty);
+            TakeHeldBack();
         }
     }
 }

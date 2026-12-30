@@ -1,5 +1,5 @@
 // From Passenger 798badb28 src/Passenger.App/Database/LoginServers.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; a connection the project folder shares goes nowhere before the person agreed once.
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Globalization;
@@ -51,6 +51,9 @@ public sealed record LoginServer(string Server, string Through)
 
     /// <summary>Whether two reach one server through one tunnel.</summary>
     public bool SameServer(LoginServer other) => Server == other.Server && Through == other.Through;
+
+    /// <summary>What it uses beside its server, each named and said as <see cref="Changes"/> says it.</summary>
+    public IEnumerable<(string Label, string Now)> Uses => (Nobodys with { Kind = Kind }).Changes(this).Select(c => (c.Label, c.Now));
 
     private bool HoldsSsl(LoginServer now) => Ssl is null ? now.Ssl is null : now.Ssl >= Ssl;
 
@@ -117,7 +120,7 @@ public sealed record LoginServer(string Server, string Through)
 public sealed record LoginElsewhere(DatabaseSource Source, LoginServer Now, LoginServer? Was, bool FirstOfItsOwn)
 {
     /// <summary>Why the connection is not opened, for the person and an agent.</summary>
-    public string Why => Was is not { } was ? Refusals.SignInForNoServer(Source.Named, Now.Shown)
+    public string Why => Was is not { } was ? Source.Shared ? Refusals.SharedNotOpened(Source.Named, Now.Shown) : Refusals.SignInForNoServer(Source.Named, Now.Shown)
         : was.SameServer(Now) ? Refusals.LoginChanged(Source.Named) : Refusals.SignInForAnotherServer(Source.Named, Now.Shown, was.Shown);
 }
 
@@ -217,7 +220,13 @@ internal static class LoginServers
     /// tunnel alone, unless it signs in to a cloud.</summary>
     public static LoginServer RecordOf(DatabaseSource source) => Of(source.Found is null || source.SignIn is not null ? source : source with { ConnectionString = string.Empty });
 
-    private static string Name(string key) => string.Concat(key.Where(c => c is not (' ' or '_' or '-'))).ToLowerInvariant();
+    /// <summary>Whether an option, as <see cref="Name"/> writes it, only says where a login goes, as which user and how it is
+    /// encrypted, or nothing of either.</summary>
+    internal static bool SaysWhere(string name) => Harmless.Contains(name) || Addressing.Contains(name) || Users.Contains(name) || Encrypting.Contains(name);
+
+    internal static bool IsUser(string name) => Users.Contains(name);
+
+    internal static string Name(string key) => string.Concat(key.Where(c => c is not (' ' or '_' or '-'))).ToLowerInvariant();
 
     private static string ServerOf(DatabaseEngine engine, string connection)
     {
@@ -273,6 +282,11 @@ internal static class LoginServers
         {
             return true;
         }
+        if (source.Shared)
+        {
+            // Others write its file: it goes nowhere before the person agreed to it, but for a file of the project's own.
+            return source.Engine.IsFile || ChosenFor(source)?.Holds(Of(source)) == true;
+        }
         if (source.SignIn is null && (source.Found is null ? !source.SecretKept : source.Over.Length == 0 && source.Tunnel is null || Of(Bare(source)).Holds(Of(source))))
         {
             return true;
@@ -290,6 +304,10 @@ internal static class LoginServers
         if (Belongs(source))
         {
             return null;
+        }
+        if (source.Shared)
+        {
+            return new LoginElsewhere(source, Of(source), ChosenFor(source), FirstOfItsOwn: false);
         }
         bool kept = source.SignIn is not null || IsKept(source);
         if (!kept && !Lends(source.Kind, DatabaseKinds.LaidOver(source.Kind, source.ConnectionString, source.Over), source.Tunnel))
@@ -384,6 +402,14 @@ internal static class LoginServers
     /// or sent: asked of the very connection about to open, whatever its file says by now.</summary>
     public static void Check(DatabaseSource source)
     {
+        if (source.Shared && !WorkspaceTrust.Trusts(source.Folder))
+        {
+            throw new RefusedException(Refusals.Untrusted);
+        }
+        if (source.Shared && !SharedConnections.IsContained(source))
+        {
+            throw new RefusedException(Refusals.SharedFileOutside(source.Named));
+        }
         if (Elsewhere(source) is { } elsewhere)
         {
             throw new RefusedException(elsewhere.Why);

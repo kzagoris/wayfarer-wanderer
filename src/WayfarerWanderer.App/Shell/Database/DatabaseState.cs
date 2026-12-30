@@ -56,6 +56,9 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
     /// <see cref="DatabaseSource.SettingsAccount"/>: read until where its login belongs is kept (<see cref="LoginServersState"/>).</summary>
     public Dictionary<string, LoginServer> SignInServers { get; init; } = [];
 
+    /// <summary>What the person alone has of each connection the project folder shares, by its id.</summary>
+    public Dictionary<string, SharedOwn> SharedOwn { get; init; } = [];
+
     /// <summary>Where the person left a diagram's boxes, by its connection, database and schema (<see cref="DatabaseController.DiagramKey"/>) and table.</summary>
     public Dictionary<string, Dictionary<string, DiagramSpot>> Diagrams { get; init; } = [];
 
@@ -110,6 +113,8 @@ public sealed record DatabaseState : IStateDocument<DatabaseState>
             }))
             .Where(f => f.Value.Over.Length > 0 || f.Value.Tunnel is not null || f.Value.SignIn is not null || f.Value.Name is not null).Take(500).ToDictionary(),
         SignInServers = (SignInServers ?? []).Where(s => s.Key.Length > 0 && s.Value is { Server: not null, Through: not null }).Take(500).ToDictionary(),
+        SharedOwn = (SharedOwn ?? []).Where(s => s.Key.Length > 0 && s.Value is { Options: not null, HostKeys: not null } && Enum.IsDefined(s.Value.Kind))
+            .Select(s => CloudSignIns.Usable(s.Value.SignIn) ? s : KeyValuePair.Create(s.Key, s.Value with { SignIn = null })).TakeLast(500).ToDictionary(),
         Diagrams = (Diagrams ?? []).Where(d => d.Key.Length > 0 && d.Value is not null).Take(200)
             .ToDictionary(d => d.Key, d => d.Value.Where(s => s.Key.Length > 0 && s.Value is { X: var x, Y: var y } && double.IsFinite(x) && double.IsFinite(y)).Take(1000).ToDictionary()),
         Parameters = (Parameters ?? []).Where(p => p.Key.Length > 0 && p.Value is not null).Take(500)
@@ -128,12 +133,16 @@ public sealed record LoginServersState : IStateDocument<LoginServersState>
 
     public Dictionary<string, LoginServer> Servers { get; init; } = [];
 
+    /// <summary>The mark the person last saw on each connection a project folder shares, by the same accounts.</summary>
+    public Dictionary<string, DatabaseMark> Marks { get; init; } = [];
+
     public static IReadOnlyList<Action<JsonObject>> Upgrades { get; } = [StateStore.Unversioned];
 
     public LoginServersState Clamped() => this with
     {
         Servers = (Servers ?? []).Where(s => s.Key.Length > 0 && s.Value is { Server: not null, Through: not null, User: not null, Authority: not null, TunnelUser: not null, TunnelKey: not null, Options: not null })
             .TakeLast(Most).ToDictionary(StringComparer.Ordinal),
+        Marks = (Marks ?? []).Where(m => m.Key.Length > 0 && Enum.IsDefined(m.Value)).TakeLast(Most).ToDictionary(StringComparer.Ordinal),
     };
 }
 
