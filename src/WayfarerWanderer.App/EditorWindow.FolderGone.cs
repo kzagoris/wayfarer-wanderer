@@ -67,6 +67,9 @@ public sealed partial class EditorWindow
     /// <summary>The look at the folder under way, given up as the window takes another session or closes.</summary>
     private CancellationTokenSource? goneLook;
 
+    /// <summary>Whether a look was asked for while one was under way, which may have read the folder before it went.</summary>
+    private bool lookAgain;
+
     /// <summary>Whether the look found the folder gone, so what is heard of it is passed over until the next says whether it
     /// is back.</summary>
     private bool folderGoes;
@@ -162,6 +165,8 @@ public sealed partial class EditorWindow
             watch = new FileSystemWatcher(holder, Path.GetFileName(root)) { NotifyFilter = NotifyFilters.DirectoryName };
             watch.Deleted += (_, _) => Look();
             watch.Renamed += (_, _) => Look();
+            // More happened at once than the system keeps: the folder's going may be in what was lost.
+            watch.Error += (_, _) => Look();
             watch.EnableRaisingEvents = true;
             folderWatch = watch;
         }
@@ -224,10 +229,15 @@ public sealed partial class EditorWindow
     /// <summary>Whether a working tree is one linked to its repository's main one, which may be removed with its folder.</summary>
     private static bool IsLinked(Git tree) => !PathNames.Same(tree.GitDir, tree.CommonDir);
 
-    /// <summary>Looks whether the open folder is still there, one look at a time.</summary>
+    /// <summary>Looks whether the open folder is still there, one look at a time: asked for during one, it is done after it.</summary>
     private void LookAtFolder()
     {
-        if (Session is { } open && goneLook is null && !closing && !closed)
+        if (goneLook is not null)
+        {
+            lookAgain = true;
+            return;
+        }
+        if (Session is { } open && !closing && !closed)
         {
             IdeErrors.Observe(LookTwiceAsync(open));
         }
@@ -236,6 +246,7 @@ public sealed partial class EditorWindow
     private async Task LookTwiceAsync(ProjectSession open)
     {
         using CancellationTokenSource look = goneLook = new();
+        lookAgain = false;
         GoneFolder folder = new(open.Root, lastTree ?? Vcs.Repository);
         (string Path, string Said)? read;
         bool went = false;
@@ -272,9 +283,16 @@ public sealed partial class EditorWindow
         {
             await LeaveGoneAsync(open, folder, gone);
         }
-        else if (went || stayedOn == open)
+        else
         {
-            FolderBack(open);
+            if (went || stayedOn == open)
+            {
+                FolderBack(open);
+            }
+            if (lookAgain)
+            {
+                LookAtFolder();
+            }
         }
 
         (string Path, string Said)? Look() => folder.IsRemoved ? folder.Read() : null;

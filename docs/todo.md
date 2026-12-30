@@ -232,55 +232,23 @@ the next option's colon, for a variable of its own; Surefire then says `unbalanc
 to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no quoting on any of the ways there. Until then
 `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays` skips its Maven case on Windows.
 
-## Tests that failed once under load: what is still open (2026-12-28)
+## Tests that failed once under load: what is still open (2026-12-30)
 
-These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their causes are still open.
+Each failed in a long run and passed in the unchanged rerun. On 2026-12-30 those whose cause was found were mended, in the product or in the test. The causes of the ones below are still open; the
+first three lines passed three runs beside 14 busy loops on four cores.
 
-- `KotlinCutoverTests` (older model actions, another route), `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands` and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` saw an unexpected publication or cancellation state.
-- `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` disagreed with the observed order of events. `ProjectHostTests.ACrashMidRequestFailsItWithTheHostsLastWords` missed the host's last output.
-- `CompletionDocumentationTests.AnotherSuggestionThatReadsAlikeHasItsOwnCard` failed once in a five-part run of 65 classes (waited 75 s for the first's card), and passed when its class was run again.
-- `LinkedListTests.AnEntryThatChangedIsAnotherLink`, `LinkedWindowTests.NoClosedFileOfAnUnavailableBuildIsAskedAbout` and the standalone SIGTERM check in `McpPhase5Tests` each failed once.
-- `SelfUpdateTests.RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain` (0 where it expects 1) and `LinkedBuildsStateTests.ALinkThatDoesNotReadAndOneWhoseFolderIsGoneAreThere`
-  (the link taken away was still listed) each failed once in a 34-minute affected run, and passed when their classes were run again.
-- `KotlinVariantImportTests.TheConfigurationCacheAndParallelProjectsChangeNothing` (`kotlin-multiplatform`) found the root project with "task :rootPackageJson: its configuration failed
-  (TaskCreationException)" in a 43-minute affected run and in one of two reruns with two other classes; alone, and on `main`, it passed. `SelfUpdateTests`' rate limit test above failed again in that long run, and
-  `GitCompletenessTests.GetFromBranchTakesTheBranchsVersionOnceAgreed` missed the file it had sent to the Trash; both passed when run again.
-- `KotlinCutoverTests.ProblemsThatWaitAreDroppedWithWhatTheyAreOf` (held, nothing) waits in vain for the problems it held. It failed in two worktrees that day, and once more in a rerun of eight classes.
-- `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone` (Maven, evaluating) saw the build write twice after its end, `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays`
-  (`maven-layouts`) could not confirm the process as the JVM it started, and `ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName` had its tip placed another way.
-- In the full run after four features were merged, these failed once and passed in the unchanged rerun: `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (`VMDisconnectedException` from setBreakpoints),
-  `LightBulbTests.NothingWaitsOrAsksOnceTheWindowHasClosed` and `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice` (one after the other, with the light bulb's
-  background work left over), and `ProjectHostTests.OneHostNamesItselfAnswersInPartsSurvivesAnErrorAndACancelAndOutlastsSilence` (the host silent for its 1 s limit). `LinkedBuildTests.NothingComesOfAnImportWhoseLinkOrFolderIsGone`
-  (Maven, evaluating), `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and the standalone SIGTERM check in `McpPhase5Tests` failed again there.
-- In the full run after the four ports of 2026-12-29 were merged, `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (attach: connection refused), `KotlinCutoverTests` (older model, agent's action; queued,
-  nothing) and `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` failed again, and passed in the unchanged rerun. `SshTunnelTests.OneWhoStopsWaitingLeavesTheOtherItsTunnel` failed there and in the next
-  one, and is mended: a cancel that the socket tells as its own error is a cancel.
-- In the full run after the second group of ports of 2026-12-30, `LinkedBuildTests.ACancelOfOneBuildStopsNoOther` (not waiting; the build wrote once after it was to have stopped),
-  `CompletionDocumentationTests.TheCardFollowsTheChoiceBesideTheListAndGoesWithIt` (the card passed was still open) and `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (`VMDisconnectedException` from
-  setBreakpoints, again) each failed once and passed in the unchanged rerun.
-- In the full run after that was merged with coverage and the agent permissions (2026-12-30, Linux), `FolderGoneTests.AFolderDeletedOrMovedIsLeftForTheWelcomeScreenThatSaysSo` (moved) waited 75 s for the window to
-  leave the folder, cause open, and `McpConsentTests.MissedSettingsNotificationStillRevokesAccessOnAgentCallAndWindowActivation` counted two agents for one: it connects the second without waiting for the one shut
-  out to be gone. `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and `CompletionDocumentationTests.AnotherSuggestionThatReadsAlikeHasItsOwnCard` failed again. All passed in the unchanged rerun.
-- In the full run after the kept work and DB Deck's shared connections were merged (2026-12-30, Linux, with another project's emulator and builds running), `LinkedWorkspaceTests.NothingOfALinkComesAfterItsEnd`
-  (trust, at the merge) looked once for the untrusted state after the watchers were gone and did not have it yet, and `RepeatedWorkTests.WhatAChangeCosts` (files of both, with a link) counted one step three
-  times where two are allowed. `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (attach: connection refused),
-  `LinkedBuildsStateTests.ALinkThatDoesNotReadAndOneWhoseFolderIsGoneAreThere`, `CompletionDocumentationTests.TheCardFollowsTheChoiceBesideTheListAndGoesWithIt` and the standalone SIGTERM check in
-  `McpPhase5Tests` failed again. All passed in the unchanged rerun.
-- In the full run after the save and DB Deck stop changes (2026-12-30, Linux), `AccessibilityBusTests.OrcaIsToldOnceAndHowSoonWhatAWindowTellsAPerson` (nothing was heard),
-  `CsvViewerTests.SortFilterSearchCopyAndTruncationBannerWorkWithoutModifyingFile` (75 s for a cleared filter) and `ProjectTrustTests.TrustIsTakenBackWithinALockThatTheLinksLogWaitsFor` (not evaluating) failed.
-  `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `LinkedListTests.AnEntryThatChangedIsAnotherLink`,
-  `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and the standalone SIGTERM check in `McpPhase5Tests` failed again. All passed in the unchanged rerun.
-- In the affected runs of the line counts, gone branches and Mermaid work (2026-12-30), `ConcurrentRunsTests.ACopyRunsBesideTheFirstWithAConsoleInputAndStopOfItsOwn` (the process asked for was not running) and
-  `HttpClientWindowTests.AnAgentSendsNothing` ("Import of shop failed" shown in place of what it waits for) each failed once and passed in the rerun. `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning`
-  (attach: connection refused), `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `KotlinCutoverTests` (older model, agent's rename) and the standalone SIGTERM
-  check in `McpPhase5Tests` failed again there, and passed in the rerun.
-- In the full run after Cubicle's framed panels (2026-12-30, Linux), `DatabaseWindowTests.NothingRunsWhileTheCommitDropDownSaysOtherwise` ("Sequence contains no matching element") failed for the first
-  time. `LinkedBuildTests.ACancelOfOneBuildStopsNoOther` (not waiting), `SelfUpdateTests.RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain`, the standalone SIGTERM check in
-  `McpPhase5Tests` (exit code 143) and both `CompletionDocumentationTests` named above failed again. All passed in the unchanged rerun.
-- In the full run after Run Tests with Coverage was merged (2026-12-30, Windows), `LinkedBuildTests.WithNoLinkACancelledImportHoldsNothingUp` (not closed) got "Gradle build daemon disappeared unexpectedly"
-  and `CompletionDocumentationTests.AnAnswerForTheTextBeforeALetterWasTypedIsNotShown` waited 75 s for the card in vain. Both passed in the unchanged rerun.
-- In the full run after the agent permissions were put on that (2026-12-30, Windows), `ProfilerLiveUiTests.TheGuttersProfileIsRecordedRerunAndStoppedFromTheWindow` got no recording from the program it
-  profiled again and stopped at once (`second.Ended` was null). It passed in the unchanged rerun.
+- `KotlinCutoverTests`: `ByAnOlderModelNothingIsChanged` (agent's action, agent's rename) and `ProblemsThatWaitAreDroppedWithWhatTheyAreOf` (nothing changed; queued, held), which waits in vain for its problems.
+- `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands`, `ProjectTrustTests.TrustIsTakenBackWithinALockThatTheLinksLogWaitsFor` (not evaluating) and `ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName`.
+- `RepeatedWorkTests.WhatAChangeCosts` (files of both, with a link) counted one step three times where two are allowed: perhaps its ten files were written too far apart for one pause.
+- `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays` (`maven-layouts`) could not confirm the process as the JVM it started.
+- `KotlinVariantImportTests.TheConfigurationCacheAndParallelProjectsChangeNothing` (`kotlin-multiplatform`): "task :rootPackageJson: its configuration failed (TaskCreationException)".
+- On Windows, `LinkedBuildTests.WithNoLinkACancelledImportHoldsNothingUp` ("Gradle build daemon disappeared unexpectedly") and
+  `ProfilerLiveUiTests.TheGuttersProfileIsRecordedRerunAndStoppedFromTheWindow` (no recording of the second program).
+- `KotlinImportTests.ABuildWithoutKotlinLoadsNothingOfIt` stood still for over ten minutes in a full run, which ended that part of the run and left the tests after it unrun. It got no further than its
+  IntelliJ or Maven folder. An import there now has a limit, and says what the build tool said last: look at that if it fails.
+
+Two were mended by what the code shows alone, without having been seen to fail again: `FolderGoneTests.AFolderDeletedOrMovedIsLeftForTheWelcomeScreenThatSaysSo` (a look asked for during another
+was dropped, and so was the system's word that it lost some changes) and `LinkedListTests.AnEntryThatChangedIsAnotherLink` (a list read before an unlink brought the link back).
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 

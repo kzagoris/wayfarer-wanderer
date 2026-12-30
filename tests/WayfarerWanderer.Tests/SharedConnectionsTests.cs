@@ -485,6 +485,20 @@ public sealed class SharedConnectionsTests
         Assert.Empty(deck.Asked);
     }
 
+    /// <summary>A file gone again before its watch heard that a connection was shared is not taken for one that never moved.</summary>
+    [AvaloniaFact]
+    public async Task ASharedFileGoneBeforeItsWatchHeardOfItIsSeenToGo()
+    {
+        using PostgresStandIn server = DatabaseDeck.Server();
+        using DatabaseDeck deck = Trusted();
+        deck.Deck.Add(Shop(server));
+        await deck.Deck.Idle;
+        using IDisposable deaf = deck.Deck.SharedWatch!.Deaf();
+        await SharesAsync(deck, "Shop");
+        File.Delete(Shared);
+        await TakenAsync(deck, () => deck.Deck.Sources.Count == 0);
+    }
+
     [AvaloniaFact]
     public async Task OnlyThePersonSharesAndOnlyInATrustedFolder()
     {

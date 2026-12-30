@@ -12,7 +12,8 @@ public sealed class ProjectHostTests
     private static readonly ProjectHostOptions Testing = new()
     {
         PingInterval = TimeSpan.FromMilliseconds(200),
-        MissedPings = 3,
+        // A host's collection or a full machine is a silence too.
+        MissedPings = 3 * (int)Math.Ceiling(TestRun.TimeScale),
         Environment = new Dictionary<string, string> { ["WAYFARER_HOST_TEST"] = "1" },
     };
 

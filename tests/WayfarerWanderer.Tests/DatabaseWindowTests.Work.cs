@@ -163,6 +163,8 @@ public sealed partial class DatabaseWindowTests
         try
         {
             SqlConsole console = await ConsoleAsync(window, await OpenedAsync(window));
+            // The console's bar is shown after its file.
+            await Wait.UntilAsync(() => window.GetVisualDescendants().OfType<ComboBox>().Any(c => c.Name == "ConsoleCommit" && c.IsEffectivelyVisible), "the console's bar");
             ComboBox commits = Named<ComboBox>(window, "ConsoleCommit");
             commits.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();

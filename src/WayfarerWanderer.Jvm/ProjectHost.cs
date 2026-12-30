@@ -84,6 +84,9 @@ public sealed class JvmProjectHost : IAsyncDisposable
     private long lastHeard;
     private volatile bool gone;
     private string? crashed;
+
+    /// <summary>Done once all the host printed as errors is read.</summary>
+    private Task errorsRead = Task.CompletedTask;
     private string? endedBecause;
     private volatile bool trustEnded;
     /// <summary>Whether it is asked nothing more, and ends once it has answered (<see cref="StopAsync"/>).</summary>
@@ -213,8 +216,8 @@ public sealed class JvmProjectHost : IAsyncDisposable
             throw;
         }
         JvmProjectHost host = new(process, options, ready, jvm);
+        host.errorsRead = Task.Run(() => host.ReadErrorsAsync(new BoundedLineReader(ChildProcesses.Errors(process))));
         _ = Task.Run(() => host.ReadAsync(output));
-        _ = Task.Run(() => host.ReadErrorsAsync(new BoundedLineReader(ChildProcesses.Errors(process))));
         _ = Task.Run(() => host.WatchAsync(host.watching.Token));
         host.memory = HelperWatchdog.Watch(process, "JVM project host", over =>
         {
@@ -408,6 +411,11 @@ public sealed class JvmProjectHost : IAsyncDisposable
             // Its output closed with it.
         }
         await WaitForExitAsync().ConfigureAwait(false);
+        if (endedBecause is null)
+        {
+            // Its last words come apart from its answers. What it started may hold them open, so not for long.
+            await errorsRead.WaitAsync(LastWords).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
         Fail(EndedReason(), hostEnded: true);
     }
 
@@ -610,6 +618,9 @@ public sealed class JvmProjectHost : IAsyncDisposable
         }
         return said is null ? $"The JVM project host ended ({how})." : $"The JVM project host ended ({how}): {said}";
     }
+
+    /// <summary>How long the last words of a host that ended by itself are waited for.</summary>
+    private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(2);
 
     private async Task WaitForExitAsync()
     {

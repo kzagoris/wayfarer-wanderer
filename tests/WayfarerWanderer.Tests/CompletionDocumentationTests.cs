@@ -158,6 +158,18 @@ public sealed class CompletionDocumentationTests
         Dispatcher.UIThread.RunJobs();
     }
 
+    /// <summary>The server answers every ask from <paramref name="from"/> on with these words until a card shows: a list that lists itself anew asks
+    /// once more, and what was asked before is then waited for by nobody.</summary>
+    private static Task ShowsAsync(EditorWindow window, InMemoryLanguageTransport transport, int from, string words, string what)
+    {
+        int next = from;
+        return Wait.UntilAsync(() =>
+        {
+            while (next < Resolved(transport).Length) Answer(transport, next++, words);
+            return window.CompletionCard is { IsOpen: true } && Said(window).Length > 0;
+        }, what);
+    }
+
     private static Task CancelledAsync(InMemoryLanguageTransport transport, int index)
     {
         int id = Requests(transport, "completionItem/resolve")[index].GetProperty("id").GetInt32();
@@ -176,8 +188,18 @@ public sealed class CompletionDocumentationTests
         Assert.True(at.X >= list.Right && Math.Abs(at.Y - list.Y) < 1, $"{at} beside {list}");
 
         // Arrows pressed through the list ask only of the one they rest at, and the card passed is gone at once.
-        Press(window, Key.Down, PhysicalKey.ArrowDown);
-        Assert.False(card.IsOpen);
+        TimeSpan rest = EditorWindow.CompletionDocumentationDelay;
+        try
+        {
+            // The one passed is never rested at, however long a busy machine takes over the key.
+            EditorWindow.CompletionDocumentationDelay = TimeSpan.FromHours(1);
+            Press(window, Key.Down, PhysicalKey.ArrowDown);
+            Assert.False(card.IsOpen);
+        }
+        finally
+        {
+            EditorWindow.CompletionDocumentationDelay = rest;
+        }
         Press(window, Key.Down, PhysicalKey.ArrowDown);
         await Wait.UntilAsync(() => Said(window).Contains("About grin", StringComparison.Ordinal), "the last card");
         // The first may be asked of again where the list lists itself anew; the one passed never is.
@@ -199,49 +221,47 @@ public sealed class CompletionDocumentationTests
     [AvaloniaFact]
     public Task ALateAnswerForAnEarlierChoiceIsNotShown() => InWindowAsync(null, async (window, transport) =>
     {
-        await Wait.UntilAsync(() => Resolved(transport).Length == 1, "the first to be asked");
+        await Wait.UntilAsync(() => Resolved(transport).Length > 0, "the first to be asked");
+        int before = Resolved(transport).Length;
         Press(window, Key.Down, PhysicalKey.ArrowDown);
-        await CancelledAsync(transport, 0);
-        await Wait.UntilAsync(() => Resolved(transport).Length == 2, "the second to be asked");
-        Answer(transport, 0, "About greet");
+        await CancelledAsync(transport, before - 1);
+        await Wait.UntilAsync(() => Resolved(transport).Length > before, "the second to be asked");
+        Answer(transport, before - 1, "About greet");
         Assert.Equal(string.Empty, Said(window));
-        Answer(transport, 1, "About grow");
-        await Wait.UntilAsync(() => Said(window).Length > 0, "the second's card");
+        await ShowsAsync(window, transport, before, "About grow", "the second's card");
         Assert.Contains("About grow", Said(window), StringComparison.Ordinal);
     });
 
     [AvaloniaFact]
     public Task AnAnswerForTheTextBeforeALetterWasTypedIsNotShown() => InWindowAsync(null, async (window, transport) =>
     {
-        await Wait.UntilAsync(() => Resolved(transport).Length == 1, "the first to be asked");
+        await Wait.UntilAsync(() => Resolved(transport).Length > 0, "the first to be asked");
+        int before = Resolved(transport).Length;
         window.KeyTextInput("e");
         Assert.Equal("greet", CompletionModel.Bare(window.Completion.Selected!.Label));
-        await CancelledAsync(transport, 0);
-        await Wait.UntilAsync(() => Resolved(transport).Length == 2, "it to be asked again");
-        Answer(transport, 0, "Of the text before");
+        await CancelledAsync(transport, before - 1);
+        await Wait.UntilAsync(() => Resolved(transport).Length > before, "it to be asked again");
+        Answer(transport, before - 1, "Of the text before");
         Assert.Equal(string.Empty, Said(window));
-        Answer(transport, 1, "Of the text now");
-        await Wait.UntilAsync(() => Said(window).Length > 0, "the card");
+        await ShowsAsync(window, transport, before, "Of the text now", "the card");
+        int asked = Resolved(transport).Length;
         Assert.Contains("Of the text now", Said(window), StringComparison.Ordinal);
 
         // Once shown, the same suggestion's card stays as its word grows, and nothing more is asked.
         window.KeyTextInput("e");
         Assert.True(window.CompletionCard!.IsOpen);
-        Assert.Equal(2, Resolved(transport).Length);
+        Assert.Equal(asked, Resolved(transport).Length);
     });
 
     /// <summary>Two rows that read alike are two suggestions: the first's card goes at once, and the second's has its own links.</summary>
     [AvaloniaFact]
     public Task AnotherSuggestionThatReadsAlikeHasItsOwnCard() => InWindowAsync(null, async (window, transport) =>
     {
-        await Wait.UntilAsync(() => Resolved(transport).Length == 1, "the first to be asked");
-        Answer(transport, 0, "See [it](https://example.com/one)");
-        await Wait.UntilAsync(() => Said(window).Length > 0, "the first's card");
+        await ShowsAsync(window, transport, 0, "See [it](https://example.com/one)", "the first's card");
+        int asked = Resolved(transport).Length;
         Press(window, Key.Down, PhysicalKey.ArrowDown);
         Assert.False(window.CompletionCard!.IsOpen);
-        await Wait.UntilAsync(() => Resolved(transport).Length == 2, "the second to be asked");
-        Answer(transport, 1, "See [it](https://example.com/two)");
-        await Wait.UntilAsync(() => Said(window).Length > 0, "the second's card");
+        await ShowsAsync(window, transport, asked, "See [it](https://example.com/two)", "the second's card");
         QuickDocParagraph words = Assert.IsType<QuickDocParagraph>(Assert.Single(window.CompletionCard!.Document!.Body));
         Assert.Equal("https://example.com/two", Assert.Single(words.Inlines.OfType<QuickDocLink>()).Target);
     }, names: ["greet", "greet", "grin"]);

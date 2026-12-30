@@ -138,7 +138,7 @@ public sealed class AccessibilityBusTests
 
     /// <summary>What leaves for the bus as Wayfarer tells a person something: Avalonia's bridge over a wire of the test's.</summary>
     [AvaloniaFact]
-    public void OrcaIsToldOnceAndHowSoonWhatAWindowTellsAPerson()
+    public async Task OrcaIsToldOnceAndHowSoonWhatAWindowTellsAPerson()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "The accessibility bus is Linux's");
         Small window = new() { Width = 400, Height = 300, Content = new DockPanel() };
@@ -153,8 +153,11 @@ public sealed class AccessibilityBusTests
             announcer.FlushNow();
             announcer.Tell("the build failed", Urgency.Assertive);
             announcer.FlushNow();
-            Dispatcher.UIThread.RunJobs();
-            Assert.Equal([("3 files changed", 1), ("the build failed", 2)], wire.Announced);
+            announcer.Tell("the end", Urgency.Polite);
+            announcer.FlushNow();
+            // The bridge sends from a thread of its own, one after another: with the last on the wire all before it are.
+            await Wait.UntilAsync(() => wire.Announced.Contains(("the end", 1)), "the last to be on the wire");
+            Assert.Equal([("3 files changed", 1), ("the build failed", 2), ("the end", 1)], wire.Announced);
             Assert.Contains(wire.Members, member => member == "PropertyChange");
         }
         window.Close();

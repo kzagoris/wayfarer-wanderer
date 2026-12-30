@@ -14,6 +14,9 @@ public sealed partial class DatabaseController
 {
     private WatchedFile? sharedWatch;
 
+    /// <summary>For tests: the watch of the shared file.</summary>
+    internal WatchedFile? SharedWatch => sharedWatch;
+
     /// <summary>The file's entry each shared connection listed was made from, which a change of the person's is written over.</summary>
     private readonly Dictionary<Guid, SharedConnection> sharedAs = [];
 
@@ -309,7 +312,7 @@ public sealed partial class DatabaseController
             writing.Add(source.Id);
             try
             {
-                why = await BackgroundWork.Run(() => SharedConnections.Change(open.Root, source.Id, was, next));
+                why = await ChangeSharedAsync(open, source.Id, was, next);
             }
             finally
             {
@@ -360,8 +363,22 @@ public sealed partial class DatabaseController
             Judge();
             Tell(share ? $"{kept.Named} is shared in {SharedConnections.Said}. Commit the file for your team to get it" : $"{kept.Named} is no longer shared: {SharedConnections.Said} was changed, and the connection is yours alone");
             done = true;
+            // What others changed beside it meanwhile.
+            ReadShared();
         });
         return done;
+    }
+
+    /// <summary>Writes a change to the shared file: why it was not written, null where it was. The file is then taken for seen, and is to be read
+    /// after this: one put back before its watch heard of the change would look as if it had never moved.</summary>
+    private async Task<string?> ChangeSharedAsync(ProjectSession open, Guid id, SharedConnection? was, SharedConnection? next)
+    {
+        (string? why, FileStamp? stamp) = await BackgroundWork.Run(() => (SharedConnections.Change(open.Root, id, was, next), FileStamp.Of(SharedConnections.FileOf(open.Root))));
+        if (why is null && session == open)
+        {
+            sharedWatch?.Saw(stamp);
+        }
+        return why;
     }
 
     /// <summary>Why the person's change of a shared connection can't be written to the project's file; null where it can.</summary>
@@ -422,7 +439,7 @@ public sealed partial class DatabaseController
                 string? why;
                 try
                 {
-                    why = session == open ? await BackgroundWork.Run(() => SharedConnections.Change(open.Root, original.Id, was, next)) : null;
+                    why = session == open ? await ChangeSharedAsync(open, original.Id, was, next) : null;
                 }
                 finally
                 {

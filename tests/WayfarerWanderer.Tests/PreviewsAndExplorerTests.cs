@@ -235,7 +235,8 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         }
     }
 
-    [Fact]
+    // A window test, as each of this class is: what clears the windows' shared state after it is to run beside no other window test.
+    [AvaloniaFact]
     public void AnHtmlPageIsReadForItsTextAndStructureAndAThemesIconForItsShapes()
     {
         IReadOnlyList<Markdown.Block> blocks = Markdown.HtmlPage("<html><head><script>alert('<b>x</b>')</script></head><body><nav><a href=\"a.html\">Home</a></nav>"
@@ -692,7 +693,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         }
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task AReleasesNotesAreReadFromTheFeed()
     {
         using HttpListener server = new();

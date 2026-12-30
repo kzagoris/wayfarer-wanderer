@@ -161,6 +161,7 @@ public sealed partial class ProjectSession
         ProcessResult process = new(-1, [], TimeSpan.Zero);
         bool cancelled = false;
         ProfiledTests? profiled = null;
+        CancellationTokenRegistration before = default;
         JvmCoverage? coverage = null;
         Task<ProcessResult>? buildTask = null;
         try
@@ -203,7 +204,7 @@ public sealed partial class ProjectSession
             // A profiled run's build is ended by its recording's end, so the recording is written while its JVM runs. Until its process
             // starts there is none to write: Stop ends the build itself, and no recording is told of.
             TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            CancellationTokenRegistration before = profiled is null ? default : running.Token.Register(profiled.Build.Cancel);
+            before = profiled is null ? default : running.Token.Register(profiled.Build.Cancel);
             buildTask = build.RunAsync(
                 snapshot,
                 request,
@@ -308,6 +309,8 @@ public sealed partial class ProjectSession
             {
                 if (buildTask is null or { IsCompleted: true })
                 {
+                    // Stop may be heard at this very moment: it has ended the build, or never will, before what it ends it by is gone.
+                    await before.DisposeAsync();
                     profiled?.Build.Dispose();
                     coverage?.Delete();
                 }

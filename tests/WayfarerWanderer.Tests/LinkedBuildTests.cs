@@ -709,7 +709,7 @@ public sealed class LinkedBuildTests : IAsyncLifetime
             else await imports.CancelAsync("Stop was pressed");
             Assert.Null(await first.WaitAsync(Long, Cancel));
             TimeSpan ended = clock.Elapsed;
-            Assert.InRange(ended, TimeSpan.Zero, TimeSpan.FromSeconds(4));
+            Assert.InRange(ended, TimeSpan.Zero, TimeSpan.FromSeconds(4) * TestRun.TimeScale);
             Assert.Equal(["started 1", close ? "Cancelled 1 the folder was closed" : "Cancelled 1 Stop was pressed"], events);
             Assert.Equal(close, host.HasExited);
             if (!close)
@@ -967,11 +967,19 @@ public sealed class LinkedBuildTests : IAsyncLifetime
     /// stopped as the script heeds no cancel, is gone already: as long as it is there, so may the script be.</summary>
     private static async Task StopsAsync(Holding held)
     {
-        if (held.Daemon is { } daemon) Assert.False(IsRunning(daemon), $"the build's daemon {daemon} still ran after the build was to have stopped");
-        int beats = held.Beats;
+        // Killed, its last process takes a busy system a moment more to go. A build left to run writes for two minutes, so it is still told from one that ends.
+        if (held.Daemon is { } daemon) await Wait.UntilAsync(() => !IsRunning(daemon), $"the build's daemon {daemon} to be gone", limit: TimeSpan.FromSeconds(10));
+        System.Diagnostics.Stopwatch since = System.Diagnostics.Stopwatch.StartNew();
+        int beats = held.Beats, late = 0;
         Assert.True(beats > 2);
-        await Wait.ForAsync(TimeSpan.FromSeconds(2.5), "whether a script goes on is seen by what it writes", Cancel);
-        Assert.True(beats == held.Beats, $"the build wrote {held.Beats - beats} times after it was to have stopped");
+        while (true)
+        {
+            await Wait.ForAsync(TimeSpan.FromSeconds(2.5), "whether a script goes on is seen by what it writes", Cancel);
+            int now = held.Beats;
+            if (now == beats) return;
+            (late, beats) = (late + now - beats, now);
+            Assert.True(since.Elapsed < TimeSpan.FromSeconds(10), $"the build wrote {late} times after it was to have stopped");
+        }
     }
 
     /// <summary>Two real builds as they were read: the core chosen of either is built by its own wrapper and launched by the product's launcher on the JDK and class path its model gives. A

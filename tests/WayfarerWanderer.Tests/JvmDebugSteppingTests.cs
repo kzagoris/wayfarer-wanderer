@@ -182,9 +182,9 @@ public sealed class JvmDebugSteppingTests
         package com.example.console;
         public class App {
             public static void main(String[] args) throws Exception {
-                int ticks = 0;
+                int ticks = 0; java.nio.file.Path end = java.nio.file.Path.of(args[1]);
                 System.out.println("ready");
-                while (ticks < 200) {
+                while (!java.nio.file.Files.exists(end) && ticks < 12000) {
                     Thread.sleep(50);
                     ticks++;
                 }
@@ -542,7 +542,7 @@ public sealed class JvmDebugSteppingTests
     public async Task SmartStepIntoSkipsSwitchAndWideBytecode()
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        limit.CancelAfter(TimeSpan.FromSeconds(120));
+        limit.CancelAfter(TimeSpan.FromSeconds(120) * TestRun.TimeScale);
         CancellationToken cancel = limit.Token;
         var lines = new List<string>
         {
@@ -600,7 +600,7 @@ public sealed class JvmDebugSteppingTests
     public async Task DetachLeavesTheAttachedJvmRunning()
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        limit.CancelAfter(TimeSpan.FromSeconds(120));
+        limit.CancelAfter(TimeSpan.FromSeconds(120) * TestRun.TimeScale);
         CancellationToken cancel = limit.Token;
         await using var module = await JvmConsoleDebugTests.Module.CreateAsync(cancel, DetachProgram);
         string folder = TestFolders.Create("wayfarer detach ");
@@ -611,7 +611,7 @@ public sealed class JvmDebugSteppingTests
             Directory.CreateDirectory(classes);
             await RunToolAsync("javac", ["-g", "-d", classes, module.Source], cancel);
             int port = FreePort();
-            string marker = Path.Combine(folder, "done.txt");
+            string marker = Path.Combine(folder, "done.txt"), end = Path.Combine(folder, "end.txt");
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var errors = new StringBuilder();
             target = new Process
@@ -621,7 +621,7 @@ public sealed class JvmDebugSteppingTests
                     ArgumentList =
                     {
                         $"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:{port}",
-                        "-cp", classes, "com.example.console.App", marker,
+                        "-cp", classes, "com.example.console.App", marker, end,
                     },
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -654,6 +654,9 @@ public sealed class JvmDebugSteppingTests
             await debug.DetachAsync();
             Assert.True(debug.HasEnded);
 
+            // It goes on until it is told to end, however long the attach took.
+            Assert.False(target.HasExited, errors.ToString());
+            await File.WriteAllTextAsync(end, "", cancel);
             await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromSeconds(45) * TestRun.TimeScale, cancel);
             Assert.Equal(0, target.ExitCode);
             Assert.True(File.Exists(marker), errors.ToString());
@@ -691,7 +694,7 @@ public sealed class JvmDebugSteppingTests
     private static async Task<JvmDebugPause> NextAsync(Channel<JvmDebugPause> stops, CancellationToken cancel)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        timeout.CancelAfter(TimeSpan.FromSeconds(60) * TestRun.TimeScale);
         return await stops.Reader.ReadAsync(timeout.Token);
     }
 }

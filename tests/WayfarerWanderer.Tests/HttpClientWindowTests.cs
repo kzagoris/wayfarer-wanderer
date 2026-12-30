@@ -355,6 +355,8 @@ public sealed class HttpClientWindowTests : IDisposable
             var tree = await agent.CallToolAsync("app_tree", new Dictionary<string, object?> { ["app"] = "ide" }, cancellationToken: Cancel);
             Assert.NotEqual(true, tree.IsError);
             Button send = window.HttpClientWindow.GetVisualDescendants().OfType<Button>().First(b => b.Name == AppActions.TestEndpoint);
+            // The failed import's banner moves it as it is laid out.
+            Settle(window);
             Point at = send.TranslatePoint(new Point(send.Bounds.Width / 2, send.Bounds.Height / 2), window)!.Value;
             var clicked = await agent.CallToolAsync("app_click", new Dictionary<string, object?> { ["app"] = "ide", ["x"] = at.X, ["y"] = at.Y }, cancellationToken: Cancel);
             Assert.NotEqual(true, clicked.IsError);

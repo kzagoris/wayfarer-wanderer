@@ -131,7 +131,7 @@ public class McpPhase5Tests
             string trailing = await proc.StandardOutput.ReadToEndAsync(Cancel);
             Assert.Equal(string.Empty, trailing.Trim());
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
-            limit.CancelAfter(TimeSpan.FromSeconds(15));
+            limit.CancelAfter(TimeSpan.FromSeconds(15) * TestRun.TimeScale);
             await proc.WaitForExitAsync(limit.Token);
             Assert.Equal(0, proc.ExitCode);
         }
@@ -159,7 +159,7 @@ public class McpPhase5Tests
             Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync(Cancel);
             Task<string> stderrTask = proc.StandardError.ReadToEndAsync(Cancel);
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
-            limit.CancelAfter(TimeSpan.FromSeconds(15));
+            limit.CancelAfter(TimeSpan.FromSeconds(15) * TestRun.TimeScale);
             await proc.WaitForExitAsync(limit.Token);
             string stdout = await stdoutTask;
             string stderr = await stderrTask;
@@ -684,7 +684,7 @@ public class McpPhase5Tests
         {
         }
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
-        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        limit.CancelAfter(TimeSpan.FromSeconds(20) * TestRun.TimeScale);
         try
         {
             await proc.WaitForExitAsync(limit.Token);

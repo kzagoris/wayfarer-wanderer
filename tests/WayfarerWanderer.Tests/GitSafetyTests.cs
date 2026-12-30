@@ -16,6 +16,7 @@ namespace WayfarerWanderer.Tests;
 /// <summary>Git's questions that say what goes, and the way back: Undo of a Rollback (files, index, modes, new files out of
 /// the Trash), Abort Merge naming what it loses and taking where a solved file was edited since, Amend's warning of a
 /// commit already pushed, and a push refused as the remote is ahead offering the update.</summary>
+[Collection(TrashCollection.Name)]
 public sealed class GitSafetyTests : IDisposable
 {
     private readonly string root = PathNames.Canonical(TestFolders.Create("wayfarer-git-safety-"));

@@ -623,7 +623,9 @@ public sealed partial class LinkedWorkspaceTests : IAsyncLifetime
         await UntilAsync(() => Watchers == 0);
         Assert.Null(Slice(imports, In("a"))?.Snapshot);
         Assert.DoesNotContain(changes, view => view.Slices.Any(slice => slice.Place != LinkedWorkspace.OwnPlace && slice.Snapshot is not null));
-        Assert.Equal(end == "trust", Slice(imports, In("a"))?.Health.State == SliceState.Untrusted);
+        // Said after its watcher is let go of.
+        if (end == "trust") await UntilAsync(() => Slice(imports, In("a"))?.Health.State == SliceState.Untrusted);
+        else Assert.NotEqual(SliceState.Untrusted, Slice(imports, In("a"))?.Health.State);
         // Its folder is closed, and what was being written with it.
         SliceState? shown = Slice(imports, In("a"))?.Health.State;
         await imports.DisposeAsync().AsTask().WaitAsync(Soon, Cancel);

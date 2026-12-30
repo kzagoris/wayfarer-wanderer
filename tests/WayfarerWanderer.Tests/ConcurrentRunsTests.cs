@@ -104,7 +104,7 @@ public sealed partial class ConcurrentRunsTests
             ProgramRun third = await CopyAsync(window, AppActions.RunAnotherCopy);
             Assert.Equal(["App", "App #2"], window.RunTool.Pages.Names);
             Assert.NotSame(copy, third);
-            await StartedAsync(window, third);
+            Process one = await StartedAsync(window, third, again);
             window.ConsoleOf(third).WriteInput("end\r");
             await Until(window, () => !third.IsActive, "the third to end");
             Assert.Equal((3, RunState.Failed, "ended with exit code 3"), (third.ExitCode, third.State, third.Said));
@@ -115,7 +115,7 @@ public sealed partial class ConcurrentRunsTests
 
             // The first run again beside a copy is not compiled under it.
             ProgramRun beside = await CopyAsync(window, AppActions.RunAnotherCopy);
-            Process other = await StartedAsync(window, beside);
+            Process other = await StartedAsync(window, beside, one);
             session.Select(session.MainRun);
             built = window.BuildTool.Output.Count;
             Assert.True(window.Actions.TryExecute(EditorActions.Rerun));

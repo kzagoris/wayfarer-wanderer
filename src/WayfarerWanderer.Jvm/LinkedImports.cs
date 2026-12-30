@@ -686,11 +686,15 @@ public sealed class LinkedImports : IAsyncDisposable
                 return null;
             }
             Removed?.Invoke();
-            lock (gate)
+            // Not while the list is taken in as it was read before: whoever took it would find this link in it, and none of its own, and have it anew.
+            lock (reading)
             {
-                if (links.Contains(gone))
+                lock (gate)
                 {
-                    LetGo(gone);
+                    if (links.Contains(gone))
+                    {
+                        LetGo(gone);
+                    }
                 }
             }
             Settle();
@@ -707,6 +711,9 @@ public sealed class LinkedImports : IAsyncDisposable
 
     /// <summary>For tests: run once a link is out of the list, and before its session is let go of.</summary>
     internal Action? Removed { get; set; }
+
+    /// <summary>For tests: run once the list was read, and before what it says is taken.</summary>
+    internal Action? ListRead { get; set; }
 
     /// <summary>For tests: the list, as this window reads and changes it.</summary>
     internal LinkedBuildRegistry? Registry => registry;
@@ -1104,6 +1111,7 @@ public sealed class LinkedImports : IAsyncDisposable
         lock (reading)
         {
             KeptLinks kept = registry!.Read();
+            ListRead?.Invoke();
             HashSet<string> now = [.. kept.Links.Where(one => one.Build is null).Select(one => $"The linked build {one.Name} {one.Problem}.")];
             if (kept.Problem is { } problem)
             {

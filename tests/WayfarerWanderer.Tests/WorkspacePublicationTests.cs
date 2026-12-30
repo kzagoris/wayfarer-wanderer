@@ -190,6 +190,8 @@ public sealed partial class WorkspacePublicationTests : IDisposable
         {
             await writing.Task.WaitAsync(Cancel);
             Assert.Equal(["older"], session.State.Current?.Tasks ?? []);
+            // The write runs on a thread of its own, and may come to its place before the import that began it has told its end.
+            await Wait.UntilAsync(() => told.Contains("1 Succeeded"));
             Assert.False(session.IsImporting);
             await ImportAsync(session, asked => Answer(asked, "newer"));
             Assert.Equal("newer", Kept());

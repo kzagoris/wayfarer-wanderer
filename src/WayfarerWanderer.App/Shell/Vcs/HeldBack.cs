@@ -241,7 +241,9 @@ internal sealed class HeldBack
         {
             return;
         }
-        foreach (string path in paths)
+        // One whose hold changed while it was read is read again: the reading may be of what the file was before.
+        Queue<string> left = new(paths);
+        while (left.TryDequeue(out string? path))
         {
             string relative = repository.Relative(path);
             if (Of(repository.Root, relative) is not { Changes: null } file)
@@ -264,12 +266,23 @@ internal sealed class HeldBack
                 continue;
             }
             IReadOnlyList<string> made = await BackgroundWork.Run(() => ChangesOf(diff, diff.Hunks));
-            if (made.Count > 0 && Of(repository.Root, relative) is { Changes: null } still)
+            if (ChangesRead is { } read)
             {
-                Set(repository.Root, still with { Made = Known(made), MadeFrom = stamp });
+                await read();
+            }
+            if (!ReferenceEquals(Of(repository.Root, relative), file))
+            {
+                left.Enqueue(path);
+            }
+            else if (made.Count > 0)
+            {
+                Set(repository.Root, file with { Made = Known(made), MadeFrom = stamp });
             }
         }
     }
+
+    /// <summary>For tests: run once the changes of a file were read, and before they are kept.</summary>
+    internal Func<Task>? ChangesRead { get; set; }
 
     /// <summary>What is held back of a changed file as it stands, null where nothing is: the file whole (in a merge's commit,
     /// one held in part too), or the changes of it still held. A hold whose file changed again after its change went holds

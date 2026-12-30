@@ -55,9 +55,13 @@ public sealed class LightBulbTests
             await ReleasePictures.CaptureAsync("quick-fixes", window, mark);
 
             // Away and back to the very caret: asked again would ask again, and it does not.
-            Place(window, 2, 4);
-            Assert.Null(window.LightBulbStanding);
-            Place(window, 1, 4);
+            // Held, as the caret would otherwise have rested on the line between on a busy machine.
+            using (window.HoldLightBulbRest())
+            {
+                Place(window, 2, 4);
+                Assert.Null(window.LightBulbStanding);
+                Place(window, 1, 4);
+            }
             await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: true, Line: 1 });
             Assert.Equal(1, requests);
 
@@ -757,6 +761,8 @@ public sealed class LightBulbTests
         Place(window, 1, 4);
         await Wait.UntilAsync(() => asked.Count == 1);
         Assert.False(window.LightBulbWaits);
+        // Held, so that the window closes within the caret's rest however slow the machine.
+        using IDisposable resting = window.HoldLightBulbRest();
         Place(window, 1, 14);
         Assert.True(window.LightBulbWaits);
 

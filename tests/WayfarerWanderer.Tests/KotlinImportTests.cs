@@ -514,11 +514,14 @@ public sealed class KotlinImportTests
         async Task LoadsAsync(int pid, string there, params string[] kotlins)
         {
             string home = JdkEnvironment.Current.All().First(jdk => jdk.Feature >= 21).Home;
+            using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            limit.CancelAfter(TimeSpan.FromMinutes(1) * TestRun.TimeScale);
             using Process asked = Process.Start(new ProcessStartInfo(Path.Combine(home, "bin", OperatingSystem.IsWindows() ? "jcmd.exe" : "jcmd"), [$"{pid}", "VM.class_hierarchy"]) { RedirectStandardOutput = true })!;
+            using CancellationTokenRegistration given = limit.Token.Register(() => asked.Kill());
             HashSet<string> loaded = [];
-            while (await asked.StandardOutput.ReadLineAsync(cancel) is { } line)
+            while (await asked.StandardOutput.ReadLineAsync(limit.Token) is { } line)
                 if (line.IndexOf("wayfarer.", StringComparison.Ordinal) is >= 0 and var at) loaded.Add(line[at..].Split('/', ' ')[0]);
-            await asked.WaitForExitAsync(cancel);
+            await asked.WaitForExitAsync(limit.Token);
             Assert.Equal(0, asked.ExitCode);
             Assert.Contains(there, loaded);
             Assert.Equal(kotlins, loaded.Where(name => name.Contains("Kotlin", StringComparison.Ordinal) || name.Contains("AndroidVariants", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
@@ -550,13 +553,24 @@ public sealed class KotlinImportTests
         ConcurrentQueue<string> said = [], evaluated = [];
         void Log(int process, string line) => said.Enqueue(line);
         JvmProjectHost.ErrorLine += Log;
+        // A build tool that waits for something for good fails its own test, and does not end the run ten minutes later.
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromMinutes(3) * TestRun.TimeScale);
         try
         {
             ProjectHostImporter importer = new();
             importer.Printed += output => said.Enqueue(output.Line);
             importer.Stepped += step => said.Enqueue(step.Text);
             importer.Progress += progress => evaluated.Enqueue(progress.LastModule ?? "");
-            WorkspaceCandidate candidate = await importer.EvaluateAsync(root, 1, TestContext.Current.CancellationToken);
+            WorkspaceCandidate candidate;
+            try
+            {
+                candidate = await importer.EvaluateAsync(root, 1, limit.Token);
+            }
+            catch (OperationCanceledException) when (limit.IsCancellationRequested && !TestContext.Current.CancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"The import of {root} did not end. It said last: {string.Join(" | ", said.TakeLast(10))}");
+            }
             string cache = Path.Combine(state, WorkspaceModelCache.FileName);
             WorkspaceModelCache.Write(cache, candidate.Payload!);
             check(new(candidate.Snapshot, WorkspaceModelCache.Read(cache, root, system => importer.SettingsOf(root, system))!, File.ReadAllText(cache), [.. said], [.. evaluated]));

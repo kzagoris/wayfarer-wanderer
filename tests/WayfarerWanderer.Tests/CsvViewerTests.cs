@@ -353,12 +353,16 @@ public sealed class CsvViewerTests : IDisposable
 
             // Filter rows to "north": narrows view while keeping sort order
             viewer.FilterBox.Text = "north";
+            // The box tells of its text by a message of its own, which left waiting would filter again after the filter is cleared below.
+            Dispatcher.UIThread.RunJobs();
             viewer.File.SetFilterNow("north");
             await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 2 }, "row filter to complete");
             Assert.Equal(["Gizmo", "Widget"], [viewer.View.Table!.Cell(0, 0), viewer.View.Table.Cell(1, 0)]);
             Assert.False(doc.IsModified);
 
             // Clear filter restores all 3 rows still sorted
+            viewer.FilterBox.Text = string.Empty;
+            Dispatcher.UIThread.RunJobs();
             viewer.File.SetFilterNow(string.Empty);
             await Wait.UntilAsync(() => viewer.View.Table is { RowCount: 3 }, "clearing filter to restore all rows");
 

@@ -800,6 +800,9 @@ public class McpConsentTests
                 Assert.False(window.LetsAgentsIn);
             }
 
+            // The agent shut out is gone a moment after its call was refused.
+            await McpWindowTests.Pumped(() => window.Agents == 0);
+
             // Now test Always revocation caught on window activation when watcher misses the write.
             windowSettings.Update(s => s with { AgentFolders = [folder] });
             windowSettings.Flush();

@@ -115,6 +115,9 @@ public sealed partial class EditorWindow
     /// <summary>Whether a rest before the bulb is asked for, or shown unlit, is under way; for tests.</summary>
     internal bool LightBulbWaits => bulbRest?.IsWaiting == true || bulbLonger?.IsWaiting == true;
 
+    /// <summary>The caret's rest held open until let go, for a test of what stands before the bulb is asked for.</summary>
+    internal IDisposable HoldLightBulbRest() => bulbRest!.HoldOpen();
+
     /// <summary>Settings' light bulb taken in: where it changed, the bulb goes and is asked for again as it now
     /// stands.</summary>
     private void FollowLightBulb(AppSettings next)

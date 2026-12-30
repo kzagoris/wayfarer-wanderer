@@ -262,6 +262,10 @@ public static class McpHost
         AgentConnection connection = new(done.Token, attached: false);
         Exception? serverFault = null;
 
+        // Taken before the server answers, as its client may ask for the end from then on. It may come while the window opens, which
+        // then closes within a limit of its own: both fit, so it ends with 0.
+        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => ended.TrySetResult(), CloseLimit + SystemEnd.Limit);
+
         IdeErrors.Observe(BackgroundWork.Unheld(async () =>
         {
             try
@@ -284,9 +288,6 @@ public static class McpHost
             }
         }));
 
-        // It may come while the window opens, which then closes within a limit of its own: both fit, so it ends with 0.
-        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => ended.TrySetResult(), CloseLimit + SystemEnd.Limit);
-
         EditorWindow? window = null;
         try
         {
@@ -296,6 +297,13 @@ public static class McpHost
             UiThread.Own();
             BackgroundWork.Install(work => Dispatcher.UIThread.Post(work));
 
+            if (SystemEnd.Asked)
+            {
+                // No window is opened to be closed at once: on a busy machine that alone outlasts the time there is to end.
+                ready.TrySetCanceled();
+                IdeLog.Flush();
+                return 0;
+            }
             EditorWindow.StartsLanguageServersOnOpen = startServers;
             window = new(null)
             {

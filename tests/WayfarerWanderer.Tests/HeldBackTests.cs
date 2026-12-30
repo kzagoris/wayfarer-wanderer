@@ -149,6 +149,32 @@ public sealed class HeldBackTests : IDisposable
         await RefreshedAsync(window, commit, "Changes: Notes.txt~ Other.txt+");
     });
 
+    /// <summary>What a file held back makes, read before it was written again and told only after, does not take the place of what it makes now.</summary>
+    [AvaloniaFact]
+    public Task AnOlderReadingOfAFileHeldBackIsNotKeptOverANewer() => InWindowAsync(async (window, commit) =>
+    {
+        Row(commit, "Other.txt").IsChosen = false;
+        HeldBack kept = window.Session!.HeldBack;
+        string path = PathOf(window, "Other.txt");
+        await Wait.UntilAsync(() => kept.Of(Root(window), "Other.txt")?.Made is not null);
+        TaskCompletionSource read = new(), let = new();
+        kept.ChangesRead = () =>
+        {
+            kept.ChangesRead = null;
+            read.SetResult();
+            return let.Task;
+        };
+        Write("Other.txt", "between\n");
+        Task older = kept.ReadChangesAsync(window.Vcs, [path]);
+        await read.Task;
+        Write("Other.txt", "newest\n");
+        await kept.ReadChangesAsync(window.Vcs, [path]);
+        List<string> newest = kept.Of(Root(window), "Other.txt")!.Made!;
+        let.SetResult();
+        await older;
+        Assert.Equal(newest, kept.Of(Root(window), "Other.txt")!.Made);
+    });
+
     /// <summary>A git add made outside of a file whole, one in part and one unticked moves no file and turns no box; the rows
     /// are tagged; and the commit takes the staged part and the ticked files, the index left holding the one unticked.</summary>
     [AvaloniaFact]

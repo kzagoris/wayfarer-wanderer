@@ -382,10 +382,14 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         Assert.StartsWith("The linked build ", unread.Reason, StringComparison.Ordinal);
         // What an agent is told is of the builds alone, as before.
         Assert.Equal([root, In("a")], imports.Standings.Select(one => one.Root), PathNames.Comparer);
-        int raised = 0;
-        imports.LinksChanged += () => Interlocked.Increment(ref raised);
+        // Looked at as it is told of: a change of before the unlinking may be told of late.
+        int without = 0;
+        imports.LinksChanged += () =>
+        {
+            if (imports.Statuses.All(one => one.Condition != BuildCondition.Unread)) Interlocked.Increment(ref without);
+        };
         Assert.Null(await imports.UnlinkAsync(unread, Cancel));
-        await Wait.UntilAsync(() => Volatile.Read(ref raised) > 0);
+        await Wait.UntilAsync(() => Volatile.Read(ref without) > 0, "the unlinking to be told of");
         Assert.Equal([root, In("a")], imports.Statuses.Select(one => one.Root), PathNames.Comparer);
 
         Directory.Delete(In("a"), recursive: true);
@@ -394,6 +398,39 @@ public sealed class LinkedBuildsStateTests : IAsyncLifetime
         Assert.Equal("There is no folder a.", Status(imports, In("a")).Reason);
         Assert.Null(await imports.UnlinkAsync(Status(imports, In("a")), Cancel));
         Assert.Equal(["own"], imports.Statuses.Select(one => one.Id));
+    }
+
+    /// <summary>The list is read for an import, the link is taken out of it, and only then is what was read taken: the link does not come back by that.</summary>
+    [Fact]
+    public async Task ALinkUnlinkedWhileTheListIsTakenInStaysGone()
+    {
+        LinkedImports imports = await OpenedAsync("a");
+        using ManualResetEventSlim read = new(), removed = new();
+        int times = 0;
+        imports.ListRead = () =>
+        {
+            if (Interlocked.Increment(ref times) > 1) return;
+            read.Set();
+            Assert.True(removed.Wait(Soon));
+            // As long as the unlinking would take to have let the link go by now.
+            SpinWait.SpinUntil(() => imports.Statuses.Count == 1, TimeSpan.FromMilliseconds(300));
+        };
+        imports.Removed = removed.Set;
+        ConcurrentQueue<string> added = [];
+        string had = Status(imports, In("a")).Id;
+        imports.Dispatching = () =>
+        {
+            foreach (BuildStatus one in imports.Statuses.Where(one => one.Id != "own" && one.Id != had)) added.Enqueue(one.Id);
+        };
+        Task<WorkspaceSnapshot?> import = Task.Run(() => imports.ImportAsync(Cancel), Cancel);
+        await Wait.UntilAsync(() => read.IsSet, "the list to be read");
+        Assert.Null(await imports.UnlinkAsync(Status(imports, In("a")), Cancel).WaitAsync(Soon, Cancel));
+        // What was read is taken by now. A later import reads the list again, and would let go of a link that had come back.
+        Asked own = await NextAsync(root);
+        Assert.Equal(["own"], imports.Statuses.Select(one => one.Id));
+        Assert.Empty(added);
+        own.Answer(LinkedWorkspaceTests.Answer(own));
+        await import.WaitAsync(Soon, Cancel);
     }
 
     [Fact]

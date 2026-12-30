@@ -143,6 +143,8 @@ public sealed partial class LinkedWindowTests : IDisposable
         // A folder with no build is without its servers from the first link on, which the window hears in a turn of its own: until then what a test puts in goes with them.
         if (!hadNoBuild && Session.WhyNoBuild is not null) await Wait.UntilAsync(() => isTold, "the window to have let go of the folder's own servers");
         opened.SnapshotChanged -= Told;
+        // The rows of the builds follow in a turn of their own as well.
+        await Wait.UntilAsync(() => links.All(link => Window.LinkedBuilds!.Builds.Any(item => PathNames.Same(item.Row.Root, In(link)))), "the rows of the links");
     }
 
     /// <summary>Run on the window's thread as a link was made, before its import is waited for.</summary>
