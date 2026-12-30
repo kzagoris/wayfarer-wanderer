@@ -450,8 +450,15 @@ public sealed class UnsavedOnLeavingTests : IDisposable
         Assert.NotNull(window.Session);
         Assert.Contains("Other.txt changed on disk", window.StatusText, StringComparison.Ordinal);
 
-        // Save All itself, asked for directly, writes it as ever.
+        // Save All itself, asked for directly, asks about it, and writes over it as told.
+        int asked = 0;
+        window.ChangedOnDiskPromptRunner = _ =>
+        {
+            asked++;
+            return Task.FromResult(ChangedOnDiskChoice.Overwrite);
+        };
         Assert.Null(window.Actions.Registry.Run(AppActions.SaveAll));
+        Assert.Equal(1, asked);
         Assert.Equal(Typed + "other\n", File.ReadAllText(other));
     }
 
