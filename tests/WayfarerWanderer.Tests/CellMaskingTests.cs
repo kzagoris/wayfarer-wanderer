@@ -39,15 +39,15 @@ public sealed class CellMaskingTests
         }
 
         // What is masked isn't found by its text, which would tell that it is there.
-        Assert.Equal(0, set.Holding(known).RowCount);
-        Assert.Equal(0, set.Holding("winter-apples").RowCount);
-        Assert.Equal(["Elm"], set.Holding("ELM").Rows.Select(r => r[0]));
+        Assert.Equal(0, set.Holding(known, TestContext.Current.CancellationToken).RowCount);
+        Assert.Equal(0, set.Holding("winter-apples", TestContext.Current.CancellationToken).RowCount);
+        Assert.Equal(["Elm"], set.Holding("ELM", TestContext.Current.CancellationToken).Rows.Select(r => r[0]));
         Assert.Empty(TableSearch.Find(set, new SearchQuery(known), TestContext.Current.CancellationToken).Matches);
 
         // Each pass begins with the secrets as they are then.
-        Assert.Equal(1, set.Holding(later).RowCount);
+        Assert.Equal(1, set.Holding(later, TestContext.Current.CancellationToken).RowCount);
         ContainerSecrets.Mark(later);
-        Assert.Equal(0, set.Holding(later).RowCount);
+        Assert.Equal(0, set.Holding(later, TestContext.Current.CancellationToken).RowCount);
         Assert.Equal(ContainerSecrets.Masked, set.Cells()(2, 0));
     }
 }

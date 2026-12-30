@@ -639,4 +639,12 @@ public static class Refusals
     /// the run was asked.</summary>
     public static string ConnectionMoved(string connection) =>
         $"Nothing ran: {connection} changed since this was asked. Check it, then run again";
+
+    /// <summary>A run asked while its console's drop-down named another database than it runs in.</summary>
+    public static string DatabaseShownOtherwise(string held) =>
+        $"Nothing ran: the console runs in the database {ContainerSecrets.InSaid(held)}, and its drop-down said otherwise. It shows {ContainerSecrets.InSaid(held)} now";
+
+    /// <summary>A definition of another database than the connection opens, where no statement can go there.</summary>
+    public static string DefinitionInAnotherDatabase(string database) =>
+        $"The definition is in the database {ContainerSecrets.InSaid(database)}, which this connection does not open. Choose a connection to that database";
 }

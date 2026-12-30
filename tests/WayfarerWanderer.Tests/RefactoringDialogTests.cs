@@ -489,7 +489,7 @@ public sealed class RefactoringDialogTests
             Assert.Equal(["B.kt:1", "K.kt:1"], Found(new([.. ChangedNames.OfMember("getName")], [])));
             Assert.Equal(["J.java:1", "app.properties:1"], Found(new([], ["a.Thing.Part"])));
             Assert.Equal(["module-info.java:1", "x.Y:1"], Found(new([], []) { Package = "a.b" }));
-            Assert.Equal(["B.kt:1", "K.kt:3"], Found(new([.. ChangedNames.OfMember("getName")], []), new(PathNames.Comparer) { [Path.Combine(root, "src/main/kotlin/K.kt")] = "\n\nit.name\n" }));
+            Assert.Equal(["B.kt:1", "K.kt:3"], Found(new([.. ChangedNames.OfMember("getName")], []), new(PathNames.Comparer) { [Path.Combine(root, "src", "main", "kotlin", "K.kt")] = "\n\nit.name\n" }));
         }
         finally
         {

@@ -135,7 +135,7 @@ public sealed partial class Git
         List<Counting> left = [];
         foreach (FileVersions file in files)
         {
-            Counting counting = new(file) { BeforeAt = file.Before is FileVersions.Index ? IndexNow() : await CommitAsync(file.Before) };
+            Counting counting = new(file) { BeforeAt = await CommitAsync(file.Before) };
             if (file.After is FileVersions.Index)
             {
                 counting.AfterAt = IndexNow();
@@ -159,7 +159,7 @@ public sealed partial class Git
                 counting.IsLong = disk.Now.Length > LongestCounted;
                 counting.AfterAt = disk.Rested;
             }
-            if (!known.TryGetValue(file, out LinesCounted? last) || !Equals(last.BeforeAt, counting.BeforeAt) || !counting.IsAfterAsIn(last))
+            if (!known.TryGetValue(file, out LinesCounted? last) || last.BeforeAt != counting.BeforeAt || !counting.IsAfterAsIn(last))
             {
                 left.Add(counting);
             }
@@ -191,18 +191,15 @@ public sealed partial class Git
     /// counted, those that are links, and those git could not say of, left uncounted.</summary>
     private async Task<List<Counting>> WithBlobsAsync(List<Counting> files, ConcurrentDictionary<FileVersions, LinesCounted> known)
     {
-        Dictionary<Counting, (string Mode, string Blob)?> was = await HeldAtAsync(files.Where(f => f.BeforeAt is string), f => (string)f.BeforeAt!, f => f.Of.From);
+        Dictionary<Counting, (string Mode, string Blob)?> was = await HeldAtAsync(files.Where(f => f.BeforeAt is not null), f => f.BeforeAt!, f => f.Of.From);
         Dictionary<Counting, (string Mode, string Blob)?> now = await HeldAtAsync(files.Where(f => f.AfterAt is string { Length: > 0 }), f => (string)f.AfterAt!, f => f.Of.Path);
-        (Counting File, bool Before)[] staged =
-        [
-            .. files.Where(f => f.Of.Before is FileVersions.Index).Select(f => (f, true)), .. files.Where(f => f.Of.After is FileVersions.Index).Select(f => (f, false)),
-        ];
+        Counting[] staged = [.. files.Where(f => f.Of.After is FileVersions.Index)];
         if (staged.Length > 0)
         {
-            IReadOnlyList<(string, string)?> entries = await IndexEntriesAsync([.. staged.Select(s => s.Before ? s.File.Of.From : s.File.Of.Path)]);
+            IReadOnlyList<(string, string)?> entries = await IndexEntriesAsync([.. staged.Select(f => f.Of.Path)]);
             for (int at = 0; at < staged.Length; at++)
             {
-                (staged[at].Before ? was : now)[staged[at].File] = entries[at] ?? NotHeld;
+                now[staged[at]] = entries[at] ?? NotHeld;
             }
         }
         List<Counting> found = [];
@@ -287,7 +284,7 @@ public sealed partial class Git
     {
         public FileVersions Of => of;
 
-        public object? BeforeAt { get; init; }
+        public string? BeforeAt { get; init; }
 
         public object? AfterAt { get; set; }
 

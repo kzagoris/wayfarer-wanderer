@@ -2246,17 +2246,6 @@ public sealed partial class Git
         return log.Succeeded ? log.Output.TrimEnd() : await UnbornAsync() ? null : throw NotRead(log);
     }
 
-    // Wayfarer's own: upstream dropped it with its Staged and Unstaged groups (501166c35), which Wayfarer keeps.
-    /// <summary>Commits what the index holds, as git commit with no files named does (amending the last commit when asked),
-    /// signed and signed off as <paramref name="signing"/> says, a key's passphrase asked of <paramref name="asker"/>.</summary>
-    public async Task<GitResult> CommitIndexAsync(string message, bool amend, CommitSigning? signing = null, GitAsker? asker = null)
-    {
-        signing ??= CommitSigning.AsConfigured;
-        using CommitFile file = CommitFile.Message(message);
-        return await RunAsync(Root, [.. signing.Before, "commit", "-F", file.Path, .. amend ? new[] { "--amend" } : [], .. signing.After],
-            environment: signing.Environment, asker: asker);
-    }
-
     /// <summary>Commits these files' changes and nothing else the index holds, with a message, amending the last commit when
     /// asked (with no files, its message alone), signed as <paramref name="signing"/> says, a passphrase asked of <paramref name="asker"/>:
     /// each as the disk has it, those of <paramref name="asStaged"/> as the index holds them, those of <paramref name="partial"/>

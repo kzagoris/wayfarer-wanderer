@@ -1,8 +1,10 @@
 // From Passenger 32c967849 src/Passenger.App/Database/SqlConsole.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words; connections of one name told apart.
+// literals in place of Words; connections of one name told apart. A console's own database is from e874e81e3, its rows
+// searched off the window's thread from 9159b9d19.
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using WayfarerWanderer.App.Shell.Tables;
@@ -26,7 +28,12 @@ public sealed class SqlConsole(string path)
     /// <summary>The connection it runs against, by id.</summary>
     public Guid? Connection { get; internal set; }
 
-    /// <summary>The connection the results shown were read on: the console may run on another since.</summary>
+    /// <summary>The database of its connection's server it runs in, where it chose one (<see cref="DatabaseEngine.PicksDatabase"/>);
+    /// null for the one its connection opens.</summary>
+    public string? Database { get; internal set; }
+
+    /// <summary>The connection the results shown were read on, in the database chosen then: the console may run on another since.
+    /// Where a USE took one of them elsewhere, its <see cref="SqlResult.Within"/> says so.</summary>
     public DatabaseSource? RanOn { get; internal set; }
 
     /// <summary>What the last run's statements came to, in turn.</summary>
@@ -122,6 +129,9 @@ public sealed class SqlConsole(string path)
         : result.Sets.Count > 0 ? result.Sets.Select(s => s.More ? $"first {Numbers.Said(RowLimit)} rows" : Plural.Of(s.RowCount, "row")).Aggregate(DatabaseText.Beside)
         : result.Affected >= 0 ? $"{Plural.Of(result.Affected, "row")} changed" : "done";
 
+    /// <summary>Where a statement ran, said after what it came to, where that is another database than its connection's.</summary>
+    internal static string In(string? database) => database is null ? string.Empty : $" · in {ContainerSecrets.InSaid(database)}";
+
     /// <summary>What a run's results say in a line: each statement's rows or changes, or the failure that ended it.</summary>
     public static string Summary(IReadOnlyList<SqlResult> results, TimeSpan took) => results switch
     {
@@ -156,6 +166,12 @@ public sealed class SqlConsoleView : DockPanel
         Name = "ConsoleConnection",
         [Avalonia.Automation.AutomationProperties.NameProperty] = "Connection",
         [ToolTip.TipProperty] = "The database this file's SQL runs against",
+    };
+    private readonly ToolDropDown databases = new("Default database")
+    {
+        Name = "ConsoleDatabase",
+        [Avalonia.Automation.AutomationProperties.NameProperty] = "Database",
+        [ToolTip.TipProperty] = DatabaseTip,
     };
     private readonly ToolDropDown commits = new()
     {
@@ -228,6 +244,25 @@ public sealed class SqlConsoleView : DockPanel
                 ConnectionChosen?.Invoke(this, (shown, chosen));
             }
         };
+        ReusedRows.Use(databases, () =>
+        {
+            TextBlock text = new();
+            return text.Showing<DatabaseChoice>(row => text.Text = row.Label);
+        });
+        databases.SelectionChanged += (_, _) =>
+        {
+            if (!showing && shown is not null && databases.SelectedItem is DatabaseChoice chosen)
+            {
+                DatabaseChosen?.Invoke(this, (shown, chosen.Name));
+            }
+        };
+        databases.DropDownOpened += (_, _) =>
+        {
+            if (shown is not null && connections.SelectedItem is DatabaseSource source)
+            {
+                DatabasesWanted?.Invoke(this, source);
+            }
+        };
         commits.SelectionChanged += (_, _) =>
         {
             if (!showing && shown is not null && commits.SelectedIndex >= 0)
@@ -249,6 +284,7 @@ public sealed class SqlConsoleView : DockPanel
                 ToolButtons.Of(AppActions.DatabaseExplain, IconKeys.DatabasePlan, "Explain Plan", request),
                 ToolButtons.Of(AppActions.DatabaseHistory, IconKeys.History, "Query History", request),
                 connections,
+                databases,
                 commits,
                 commit,
                 rollback,
@@ -258,7 +294,22 @@ public sealed class SqlConsoleView : DockPanel
         outputPlace = new Panel { Children = { new ScrollViewer { Content = output }, noOutput } };
         tabs.Chosen += (_, _) => ShowTab();
         filter.Name = "ConsoleFilter";
-        TypedText.Hear(filter, ShowTab);
+        narrowing = new Debounce(FilteredTable.Pause, SearchAsync);
+        TypedText.Hear(filter, Typed);
+        // Enter searches at once, Escape shows every row, as over a CSV file's.
+        filter.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && SetShown is not null)
+            {
+                IdeErrors.Observe(SearchAsync());
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && !string.IsNullOrEmpty(filter.Text))
+            {
+                filter.Text = string.Empty;
+                e.Handled = true;
+            }
+        };
         grid.SortRequested += (_, wanted) => IdeErrors.Observe(SortAsync(wanted));
         export = ToolButtons.Of(AppActions.DatabaseExport, IconKeys.Export, "Export Data…", request);
         export.Name = "ConsoleExport";
@@ -377,7 +428,7 @@ public sealed class SqlConsoleView : DockPanel
         return line.Showing<SqlRan>(row =>
         {
             statement.Text = SqlConsole.Line(row.Statement);
-            outcome.SetValue(TextBlock.TextProperty, $"{Moments.Words(row.At).Shown} · {ContainerSecrets.InSaid(row.Outcome)}");
+            outcome.SetValue(TextBlock.TextProperty, $"{Moments.Words(row.At).Shown} · {ContainerSecrets.InSaid(row.Outcome)}{SqlConsole.In(row.Within)}");
         });
     }
 
@@ -386,6 +437,42 @@ public sealed class SqlConsoleView : DockPanel
 
     /// <summary>A commit chosen for the console shown: true for manual.</summary>
     public event EventHandler<(SqlConsole Console, bool Manual)>? CommitChosen;
+
+    /// <summary>A database of the connection's server chosen for the console shown, null for the one the connection opens.</summary>
+    public event EventHandler<(SqlConsole Console, string? Database)>? DatabaseChosen;
+
+    /// <summary>The person opened the database drop-down of the connection shown: its server's databases are wanted.</summary>
+    public event EventHandler<DatabaseSource>? DatabasesWanted;
+
+    /// <summary>The databases of a connection's server a console may choose from, as the controller has read them.</summary>
+    public Func<DatabaseSource, IReadOnlyList<string>> DatabasesOf { get; init; } = _ => [];
+
+    private const string DatabaseTip = "The database of the connection's server this file's SQL runs in, and whose tables and columns completion offers";
+
+    /// <summary>A row of the database drop-down: a database by its name, or the one the connection opens (null).</summary>
+    private sealed record DatabaseChoice(string? Name, string Label)
+    {
+        /// <summary>Its words, which typing over the drop-down finds it by.</summary>
+        public override string ToString() => Label;
+    }
+
+    /// <summary>The rows of the database drop-down: first the one the connection opens, named where its string names one, then
+    /// the server's databases as last read, the one the console chose among them even where the server no longer lists it.</summary>
+    private List<DatabaseChoice> DatabaseChoices(DatabaseSource source, string? chosen)
+    {
+        string? own = source.Database is { Length: > 0 } opened ? opened : null;
+        List<string> names = [.. DatabasesOf(source)];
+        if (chosen is { Length: > 0 } && !names.Contains(chosen))
+        {
+            names.Insert(0, chosen);
+        }
+        return [new DatabaseChoice(null, own is null ? "Default database" : $"{ContainerSecrets.InSaid(own)} (default)"),
+            .. names.Where(name => name != own).Select(name => new DatabaseChoice(name, ContainerSecrets.InSaid(name)))];
+    }
+
+    /// <summary>Whether its database drop-down says the database the console shown runs in, as it must.</summary>
+    public bool SaysDatabase => !databases.IsVisible || connections.SelectedItem is not DatabaseSource source
+        || ((databases.SelectedItem as DatabaseChoice)?.Name ?? source.Database) == (shown?.Database is { Length: > 0 } chosen ? chosen : source.Database);
 
     /// <summary>Shows the console again as its connections changed (one renamed or marked).</summary>
     public void Refresh() => Follow(keepTab: true);
@@ -451,6 +538,20 @@ public sealed class SqlConsoleView : DockPanel
             connections.SelectedItem = source;
             // Two names may be cut alike in the closed box, so its tip begins with the whole.
             connections.SetValue(ToolTip.TipProperty, source is null ? "The database this file's SQL runs against" : $"{source.Choice}\nThe database this file's SQL runs against");
+            databases.IsVisible = source?.Engine.PicksDatabase == true;
+            if (source is not null && databases.IsVisible)
+            {
+                List<DatabaseChoice> choices = DatabaseChoices(source, shown?.Database);
+                // Given again only as it changed, so a list open while the window follows something else stays open.
+                if (databases.ItemsSource is not List<DatabaseChoice> held || !held.SequenceEqual(choices))
+                {
+                    databases.ItemsSource = held = choices;
+                }
+                string? wanted = shown?.Database is { Length: > 0 } picked && picked != source.Database ? picked : null;
+                databases.SelectedItem = held.FirstOrDefault(c => c.Name == wanted) ?? held[0];
+                // Two long names may be cut alike in the closed box, so its tip begins with the whole.
+                databases.SetValue(ToolTip.TipProperty, wanted is null ? DatabaseTip : $"{ContainerSecrets.InSaid(wanted)}\n{DatabaseTip}");
+            }
             bool manual = shown?.Manual == true;
             commits.SelectedIndex = manual ? 1 : 0;
             commit.IsVisible = manual;
@@ -500,7 +601,6 @@ public sealed class SqlConsoleView : DockPanel
 
     private void ShowTab()
     {
-        IReadOnlyList<DatabaseRows> sets = [.. (shown?.Results ?? []).SelectMany(r => r.Sets)];
         int chosen = tabs.Choice;
         results.IsVisible = chosen > 0;
         outputPlace.IsVisible = chosen == OutputTab;
@@ -511,7 +611,7 @@ public sealed class SqlConsoleView : DockPanel
         filter.SetValue(TextBox.PlaceholderTextProperty, chosen == HistoryTab ? "Filter history" : "Filter rows");
         if (chosen == HistoryTab)
         {
-            string sought = filter.Text?.Trim() ?? string.Empty;
+            string sought = Sought;
             IReadOnlyList<SqlRan> all = shown is null ? [] : ran(shown);
             SqlRan[] listed = [.. all.Where(r => sought.Length == 0 || r.Statement.Contains(sought, StringComparison.OrdinalIgnoreCase))];
             if (!history.Items.OfType<SqlRan>().SequenceEqual(listed))
@@ -521,13 +621,114 @@ public sealed class SqlConsoleView : DockPanel
             noHistory.Text = all.Count == 0 ? "Nothing has run on this connection yet" : "No statement run here holds these words";
             noHistory.IsVisible = listed.Length == 0;
         }
-        DatabaseRows? set = chosen > 0 && chosen <= sets.Count ? sets[chosen - 1] : null;
+        DatabaseRows? set = SetShown;
         grid.SetValue(Avalonia.Automation.AutomationProperties.NameProperty, set is null ? null : $"Result {Numbers.Said(chosen)}");
         results.Second = set is { Documents.Length: > 0 } ? document : null;
-        Table? table = set is not null && filter.Text?.Trim() is { Length: > 0 } words ? set.Holding(words) : set;
-        if (!ReferenceEquals(grid.Table?.Unsorted, table) && !(table is DatabaseRows a && grid.Table?.Unsorted is DatabaseRows b && a.Same(b)))
+        ShowRows(set);
+    }
+
+    /// <summary>The words typed over the rows, or the history.</summary>
+    private string Sought => filter.Text?.Trim() ?? string.Empty;
+
+    /// <summary>The result set whose tab is chosen, whole; null on another tab.</summary>
+    private DatabaseRows? SetShown => tabs.Choice > 0 ? (shown?.Results ?? []).SelectMany(r => r.Sets).ElementAtOrDefault(tabs.Choice - 1) : null;
+
+    /// <summary>The rows are searched once typing pauses, or at once on Enter.</summary>
+    private readonly Debounce narrowing;
+
+    /// <summary>The search under way; let go by any key, another set or none shown, and the next one.</summary>
+    private CancellationTokenSource? searching;
+
+    /// <summary>What the next search waits for before it lands, for a test of one coming late (<see cref="HoldSearch"/>).</summary>
+    private Task? searchHeld;
+
+    /// <summary>Holds the next search's rows back until <paramref name="until"/> ends, for a test.</summary>
+    internal void HoldSearch(Task until) => searchHeld = until;
+
+    /// <summary>The pause after a key over the rows held open, for a test of what doesn't wait for it.</summary>
+    internal IDisposable HoldTyping() => narrowing.HoldOpen();
+
+    /// <summary>Whether a search of the rows waits or is under way, for a test.</summary>
+    internal bool Searches => narrowing.IsWaiting || searching is not null;
+
+    private void LetGoOfSearch()
+    {
+        narrowing.Stop();
+        searching?.Cancel();
+        searching = null;
+    }
+
+    private void Typed()
+    {
+        if (SetShown is null || Sought.Length == 0)
         {
-            grid.Table = table;
+            LetGoOfSearch();
+            ShowTab();
+            return;
+        }
+        searching?.Cancel();
+        searching = null;
+        narrowing.Restart();
+    }
+
+    /// <summary>A result set shown: one not shown yet whole, then searched at once for what is typed; one shown already left
+    /// as it is where a search of it is to come.</summary>
+    private void ShowRows(DatabaseRows? set)
+    {
+        if (!ReferenceEquals((grid.Table?.Unsorted as DatabaseRows)?.NarrowedFrom, set))
+        {
+            LetGoOfSearch();
+            grid.Table = set;
+        }
+        if (set is null || (grid.Table?.Unsorted as DatabaseRows)?.Holds == Sought)
+        {
+            return;
+        }
+        if (Sought.Length == 0)
+        {
+            LetGoOfSearch();
+            grid.Table = set;
+        }
+        else if (!narrowing.IsWaiting && searching is null)
+        {
+            IdeErrors.Observe(SearchAsync());
+        }
+    }
+
+    /// <summary>The rows shown narrowed to those that hold the words typed, searched off the window's thread; dropped where the
+    /// words, the set or its tab have changed by then.</summary>
+    private async Task SearchAsync()
+    {
+        LetGoOfSearch();
+        if (SetShown is not { } set || Sought is not { Length: > 0 } words || grid.Table?.Unsorted is DatabaseRows now && ReferenceEquals(now.NarrowedFrom, set) && now.Holds == words)
+        {
+            return;
+        }
+        CancellationTokenSource mine = searching = new CancellationTokenSource();
+        Task? held = searchHeld;
+        searchHeld = null;
+        try
+        {
+            DatabaseRows found = await BackgroundWork.Run(() => set.Holding(words, mine.Token), mine.Token);
+            if (held is not null)
+            {
+                await held;
+            }
+            if (!mine.IsCancellationRequested)
+            {
+                grid.Table = found;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Let go: what let it go shows its own.
+        }
+        finally
+        {
+            if (searching == mine)
+            {
+                searching = null;
+            }
         }
     }
 
@@ -547,9 +748,9 @@ public sealed class SqlConsoleView : DockPanel
             string statement = ContainerSecrets.InSaid(result.Statement);
             if (result.Error is not null)
             {
-                return $"{statement}\n-- {SqlConsole.Outcome(result)}";
+                return $"{statement}\n-- {SqlConsole.Outcome(result)}{SqlConsole.In(result.Within)}";
             }
-            string ran = $"{statement}\n-- {SqlConsole.Outcome(result)} in {Durations.Said(result.Took)}";
+            string ran = $"{statement}\n-- {SqlConsole.Outcome(result)} in {Durations.Said(result.Took)}{SqlConsole.In(result.Within)}";
             return rollsBack ? DatabaseText.OutputRollsBack(ran) : ran;
         }
     }

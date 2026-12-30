@@ -58,6 +58,8 @@ Sticky lines and the code map (2026-12-30) have these limits:
 - **A rename Git cannot see.** A file moved with plain `mv` outside Wayfarer, and not staged, is a new untracked file to
   Git, so Show History, Show History for Selection and Compare with Revision are greyed for it ("not tracked by Git").
   A move made in Wayfarer, or with `git mv`, is followed.
+- **A held-back file moved and moved back.** Its hold follows it to the new name, but Git lists a file moved back as
+  changed in place, so the hold stays under the other name and the file comes back ticked in the Commit window.
 - **A staged rename with `status.renames=false`.** Wayfarer's status follows the person's `status.renames`, so with it
   off a file moved with `git mv` and not committed reads as one deleted and one added: Show History, Show History for
   Selection and Compare with Revision are greyed for it as not committed yet. Turning renames on for that read alone would
@@ -246,6 +248,9 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
   (attach: connection refused), `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `KotlinCutoverTests` (older model, agent's rename) and the standalone SIGTERM
   check in `McpPhase5Tests` failed again there, and passed in the rerun.
 
+`CodeMapTests.AClosedFoldAndAWrappedLineAreOneRowEach` failed once in an `affected` run on 2026-12-30 ("A click on line 340 left the
+view's middle on 326") and passed in the unchanged rerun of its class. Its cause is open.
+
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:
 
 - `EditorHostTests.PasteShortcutUsesWindowClipboard`: `The calling thread cannot access this object because a different thread owns it`, from `HeadlessUnitTestSession.EnsureIsolatedApplication`
@@ -393,6 +398,16 @@ DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
 - **An SSH server that asks more than a password** (a one-time code) can't be signed in to: nothing is sent and the message says what it asked.
 - **The explorer opens one connection at a time.** While one is slow to answer (a silent SSH server takes 30 seconds), opening another is refused until it ends or Stop is pressed. Consoles and tables already open keep working.
 - **A table's Edit menu:** Copy, Undo and Redo work by their keys in a table; the Edit menu's items still act on the editor.
+- **A console's database** can be chosen on PostgreSQL, MySQL and SQL Server. Redshift, Netezza, ClickHouse and Snowflake show
+  no drop-down: a console there runs in the database its connection opens, or where a `USE` takes it.
+- **A `USE` with automatic commits** holds for the statements run with it only, as each run opens a connection of its own. The
+  results, history and output say which database each statement ran in.
+- **A table's SQL condition** is one expression that only reads. A comment at its end is refused, and a function that may
+  write (PostgreSQL's `nextval`, `NEXT VALUE FOR`) is too. It is not kept once the tab closes.
+- **Go to Declaration in SQL** follows tables, views and routines, not columns, aliases or a routine's own variables. A name
+  in another database opens where the engine has a `USE`; on PostgreSQL and SQLite it is refused, saying why. A definition
+  opened again as a plain file (Reopen Closed Tab) is no longer tied to its connection.
+- **The console's database** is tested against a stand-in server (`PostgresStandIn`), not MySQL or SQL Server.
 
 ## Containers window: what the port left out (2026-12-24)
 
@@ -514,6 +529,8 @@ JDT's own processors in Wayfarer's extension (`src/WayfarerWanderer.Jvm/Jdtls/Re
 
 ## Line counts and branches gone from the remote: their limits (2026-12-30)
 
+- **The Commit window counts what a commit takes**: a file staged in part as Git's index holds it, one held back in part by
+  the changes that go in, and a group by the files ticked in it, so Held Back has no total of its own.
 - **What is not counted.** A binary file, a link, one over 16 MB, one that `.gitattributes` gives no diff or stores through
   a filter (LFS), a submodule and a folder. One asking compares at most 512 million characters, and starts a git of its own
   for at most 100 files stored in another encoding or with `$Id$`; the files past either say nothing.

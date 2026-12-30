@@ -74,8 +74,8 @@ public sealed record OpenText(TextSnapshot Text, Encoding Encoding);
 /// file it was read from.</summary>
 public sealed record LinesCounted(LinesChanged? Lines)
 {
-    /// <summary>The commit the earlier version is of (null for none) or the index as it stood, and its blob there (empty for none).</summary>
-    internal object? BeforeAt { get; init; }
+    /// <summary>The commit the earlier version is of (null for none), and its blob there (empty for none).</summary>
+    internal string? BeforeAt { get; init; }
 
     internal string BeforeBlob { get; init; } = string.Empty;
 

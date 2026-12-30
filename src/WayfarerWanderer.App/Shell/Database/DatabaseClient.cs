@@ -1,5 +1,6 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseClient.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; a value a driver cannot read failing its statement, and MySQL's zero dates read.
+// The SQL condition is from 7c6e244b1, ObjectsAsync and OwnSchemaAsync over an open connection from 4d318cec2.
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
@@ -21,6 +22,8 @@ public sealed record DatabaseFilter(string Column, string Value, string Operator
 /// <summary>A table filter's comparisons, as its <see cref="DatabaseFilter.Operator"/> names them.</summary>
 public static class DatabaseFilters
 {
+    /// <summary>A condition written in the database's own SQL, whole in <see cref="DatabaseFilter.Value"/>, its column empty.</summary>
+    public const string Sql = "SQL condition";
     public const string Contains = "Contains";
     public const string EqualTo = "Equals";
     public const string IsNull = "Is NULL";
@@ -244,12 +247,14 @@ internal static partial class DatabaseClient
         {
             return await store.Page(source, schema, checked((int)offset), cancel, filter, sort);
         }
-        await using DbConnection connection = await OpenAsync(source, cancel);
         (string sql, List<(string Name, object? Value)> parameters) = Selecting(source, schema, filter, sort);
+        await using DbConnection connection = await OpenAsync(source, cancel);
+        // Only the paging clause has parameters when the condition is SQL: a quoted '@take' in it is the person's text.
+        int parametersFrom = parameters.Count == 0 ? sql.Length : 0;
         parameters.Add(("@offset", offset));
         parameters.Add(("@take", pageSize + 1));
         sql += source.Sql.Paging;
-        DatabaseRows rows = await ReadAsync(connection, sql, parameters, cancel, pageSize);
+        DatabaseRows rows = await ReadAsync(connection, sql, parameters, cancel, pageSize, parametersFrom: parametersFrom);
         return new DatabaseRows(rows.Columns, rows.Rows, rows.More)
         {
             Schema = schema,
@@ -305,7 +310,15 @@ internal static partial class DatabaseClient
         DatabaseKind kind = source.Kind;
         List<(string Name, object? Value)> parameters = [];
         string where = string.Empty;
-        if (filter is not null)
+        if (filter is { Operator: DatabaseFilters.Sql })
+        {
+            if (!SqlText.ReadCondition(filter.Value, kind))
+            {
+                throw new RefusedException("Enter a single read-only SQL condition without WHERE.");
+            }
+            where = $" WHERE ({InFolder(source, filter.Value)})";
+        }
+        else if (filter is not null)
         {
             if (!schema.Columns.Any(c => c.Name == filter.Column)) { throw new RefusedException("Choose a column of this table"); }
             string column = Quote(kind, filter.Column);
@@ -351,6 +364,13 @@ internal static partial class DatabaseClient
             return await store.Objects(source, cancel);
         }
         await using DbConnection connection = await OpenAsync(source, cancel);
+        return await ObjectsAsync(connection, source, cancel);
+    }
+
+    /// <summary>What <see cref="ObjectsAsync(DatabaseSource, CancellationToken)"/> lists, over a connection open already.</summary>
+    internal static async Task<IReadOnlyList<(string Schema, IReadOnlyList<DatabaseObject> Objects)>> ObjectsAsync(
+        DbConnection connection, DatabaseSource source, CancellationToken cancel)
+    {
         List<DatabaseObject> objects = [];
         List<string> schemas = [];
         (string? Schemas, string Tables, string? Routines) sql = source.Sql.ObjectQueries;
@@ -386,6 +406,13 @@ internal static partial class DatabaseClient
         return [.. schemas.Union(listed.Select(o => o.Schema)).Select(schema => (schema, (IReadOnlyList<DatabaseObject>)[.. listed.Where(o => o.Schema == schema)]))];
     }
 
+    /// <summary>The schema a name with no schema is read in, as the session reads it: the first of PostgreSQL's search path
+    /// that is there; empty where the database has none, null where the session has none.</summary>
+    internal static async Task<string?> OwnSchemaAsync(DbConnection connection, DatabaseSource source, CancellationToken cancel) =>
+        source.Sql.OwnSchemaQuery is not { Length: > 0 } query ? string.Empty
+            : (await ReadAsync(connection, query, [], cancel, limit: 1)).Rows is [[{ } value, ..], ..] && value is not DBNull
+                ? Convert.ToString(value, CultureInfo.InvariantCulture) : null;
+
     /// <summary>The tables and views of the connection's database with their columns, for completion, each partition known
     /// as one (<see cref="DatabasePartitions"/>).</summary>
     internal static async Task<SqlCatalog> CatalogAsync(DatabaseSource source, CancellationToken cancel)
@@ -397,9 +424,7 @@ internal static partial class DatabaseClient
         await using DbConnection connection = await OpenAsync(source, cancel);
         (string, object?)[] named = source.Sql.CatalogParameters(source);
         DatabaseRows rows = await ReadAsync(connection, source.Sql.CatalogQuery, named, cancel, limit: 50000);
-        // The schema a name with no schema is read in, as the session reads it: the first of PostgreSQL's search path that is there.
-        string? own = source.Sql.OwnSchemaQuery is { Length: > 0 } asked ? (await ReadAsync(connection, asked, [], cancel, limit: 1)).Rows is [[{ } value, ..], ..] && value is not DBNull ? Text(value) : null
-            : string.Empty;
+        string? own = await OwnSchemaAsync(connection, source, cancel);
         string? databaseDefaultSchema = await source.Sql.DatabaseSchemaAsync(connection, named, cancel);
         DatabasePartitions partitions = await DatabasePartitions.ReadAsync(connection, source.Kind, cancel);
         HashSet<(string, string)> listed = [.. rows.Rows.Select(r => (Text(r[0]), Text(r[1])))];
@@ -434,6 +459,9 @@ internal static partial class DatabaseClient
     internal static async Task<bool> RunOnAsync(DatabaseSource source, DbConnection connection, DbTransaction? transaction, IReadOnlyList<string> runs, int limit,
         Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values = null, bool alone = false, SqlSession? held = null)
     {
+        string? stood = source.Engine.PicksDatabase ? connection.Database : null;
+        Action<SqlResult> heard = told;
+        told = result => heard(result with { Within = stood is not null && connection.Database is { Length: > 0 } now && now != stood ? now : source.Chosen });
         // A read-only connection's text was read as reading in MySQL's usual mode, which its session must then be in.
         if (source is { Engine: SqlEngine { HasSqlModes: true }, Mark: DatabaseMark.ReadOnly } && runs.FirstOrDefault(run => !SqlText.ReadSurely(run, source.Kind)) is { } unsure
             && await InOtherModeAsync(connection, cancel))
@@ -775,7 +803,7 @@ internal static partial class DatabaseClient
     /// <summary>A statement's rows, at most <paramref name="limit"/>, its server given <paramref name="seconds"/> to answer
     /// (0 for as long as it takes, until <paramref name="cancel"/>).</summary>
     internal static async Task<DatabaseRows> ReadAsync(DbConnection connection, string sql, IReadOnlyList<(string Name, object? Value)> parameters, CancellationToken cancel, int limit = 10000,
-        int seconds = 30)
+        int seconds = 30, int parametersFrom = 0)
     {
         await using DbCommand command = connection.CreateCommand();
         command.CommandText = sql;
@@ -785,15 +813,16 @@ internal static partial class DatabaseClient
         {
             Add(command, name, value);
         }
-        Place(command);
+        Place(command, parametersFrom);
         using CancellationTokenRegistration interrupt = Interrupt(connection, cancel);
         await using DbDataReader reader = await command.ExecuteReaderAsync(cancel);
         return await RowsAsync(reader, limit, cancel);
     }
 
     /// <summary>A command's @name parameters as its driver binds them: DuckDB's $name, ClickHouse's {name:Type} of the value's
-    /// type, Snowflake's ? in the order they stand; the others' as written.</summary>
-    internal static void Place(DbCommand command)
+    /// type, Snowflake's ? in the order they stand; the others' as written. Only the part from <paramref name="parametersFrom"/>
+    /// on is SQL in which Wayfarer put parameters.</summary>
+    internal static void Place(DbCommand command, int parametersFrom = 0)
     {
         if (command.Connection is not (DuckDB.NET.Data.DuckDBConnection or ClickHouse.Driver.ADO.ClickHouseConnection or Snowflake.Data.Client.SnowflakeDbConnection)
             || command.Parameters.Count == 0)
@@ -819,7 +848,7 @@ internal static partial class DatabaseClient
             (string written, string bound) = Placed(command.Connection, name, placed.Count);
             placed.Add((bound, value));
             return written;
-        });
+        }, count: -1, startat: parametersFrom);
         foreach ((string name, object? value) in placed.DistinctBy(p => p.Name))
         {
             DbParameter parameter = command.CreateParameter();

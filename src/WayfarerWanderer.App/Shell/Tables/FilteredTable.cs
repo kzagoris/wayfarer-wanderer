@@ -1,10 +1,16 @@
 namespace WayfarerWanderer.App.Shell.Tables;
 
 /// <summary>A table's rows narrowed to those holding a case-insensitive query in any cell, keeping each row's original
-/// row number and file row index. Computed off the UI thread; the underlying file is never modified.</summary>
+/// row number and file row index. Computed off the UI thread; the underlying file is never modified. A query result is
+/// narrowed the same way (<see cref="Holding"/>, <see cref="Pause"/>), its rows in a set of its own.</summary>
 public sealed class FilteredTable(Table source, int[] rows, string query) : Table
 {
+    /// <summary>How long typing in a row filter pauses before the rows are searched.</summary>
+    public static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(150);
+
     public string Query => query;
+
+    public override Table NarrowedFrom => source;
 
     /// <summary>Returns <paramref name="source"/> unchanged when <paramref name="query"/> is blank, else a view over the
     /// rows any of whose cells contain <paramref name="query"/> (case-insensitive).</summary>
@@ -15,26 +21,30 @@ public sealed class FilteredTable(Table source, int[] rows, string query) : Tabl
             return source;
         }
         string needle = query.Trim();
+        return new FilteredTable(source, Holding(source, needle, cancel), needle);
+    }
+
+    /// <summary>The rows any of whose cells, as shown, hold <paramref name="words"/>, case aside; read off the UI thread, and
+    /// given up between two rows once <paramref name="cancel"/> is.</summary>
+    public static int[] Holding(Table source, string words, CancellationToken cancel)
+    {
         int rowCount = source.RowCount;
         int columnCount = source.ColumnCount;
         Func<int, int, string> cells = source.Cells();
         List<int> kept = [];
         for (int row = 0; row < rowCount; row++)
         {
-            if ((row & 63) == 0)
-            {
-                cancel.ThrowIfCancellationRequested();
-            }
+            cancel.ThrowIfCancellationRequested();
             for (int column = 0; column < columnCount; column++)
             {
-                if (cells(row, column).Contains(needle, StringComparison.OrdinalIgnoreCase))
+                if (cells(row, column).Contains(words, StringComparison.OrdinalIgnoreCase))
                 {
                     kept.Add(row);
                     break;
                 }
             }
         }
-        return new FilteredTable(source, [.. kept], needle);
+        return [.. kept];
     }
 
     public override int RowCount => rows.Length;

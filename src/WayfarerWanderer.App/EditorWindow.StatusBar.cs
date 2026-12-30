@@ -6,6 +6,7 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Database;
 using WayfarerWanderer.App.Shell.Workspace;
 using A = WayfarerWanderer.App.Shell.AppActions;
 using LanguageOf = WayfarerWanderer.App.Shell.Languages.Language;
@@ -204,7 +205,7 @@ public sealed partial class EditorWindow
     /// <summary>A file read from disk: the bar follows how it is stored, and it opens read-only when its file is.</summary>
     private void FileOpened(OpenDocument document)
     {
-        document.Text.IsReadOnly = !document.HoldsText || FileText.IsReadOnly(document.Path) || IsContainerCopy(document.Path);
+        document.Text.IsReadOnly = !document.HoldsText || FileText.IsReadOnly(document.Path) || IsContainerCopy(document.Path) || DatabaseDdl.IsCopy(document.Path);
         document.StorageChanged += (_, _) => FollowInGroups(document);
         document.WriteFailed += (_, why) => StatusText = why;
         // An .editorconfig saved here: every open file reads what it says again.

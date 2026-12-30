@@ -6,6 +6,7 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Database;
 using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.Workspace;
@@ -92,6 +93,29 @@ public sealed partial class EditorWindow
             return;
         }
         TextSnapshot asked = text.Snapshot;
+        if (ShownFile is { } sql && SqlSource(sql) is { } source)
+        {
+            // A console's or definition's table, view or routine: its definition, as its database gives it.
+            SqlChecks.ObjectName? named = await SqlObjectAtAsync(asked, offset, source, semanticLifetime.Token);
+            if (ShownFile != sql || !Shows(editor, text) || !ReferenceEquals(text.Snapshot, asked) || Editor.Selections.Primary.Caret != offset
+                || SqlSource(sql)?.OpensAs(source) != true)
+            {
+                return;
+            }
+            if (named is not null)
+            {
+                await ShowSqlDefinitionAsync(sql, source, named, asked);
+            }
+            else if (Editor.LinkOn(offset) is { } address)
+            {
+                FollowLink(address.Target);
+            }
+            else
+            {
+                StatusText = "No table, view or routine is named at the caret";
+            }
+            return;
+        }
         if (AssistFor(path) is { } assist && await assist.DeclaredAsync(path, asked, offset, semanticLifetime.Token) is { } files)
         {
             // Dropped where the person moved on meanwhile: another file, an edit, or the caret moved.
@@ -152,6 +176,9 @@ public sealed partial class EditorWindow
         StatusText = $"{glob} matches {Plural.Of(files.Count, "file")}{partial}";
     }
 
+    /// <summary>The longest SQL text read as the pointer moves over it with Ctrl held; the key follows a name in any.</summary>
+    private const int LongestSqlPointedAt = 500_000;
+
     /// <summary>What Ctrl+click reaches at an offset: an address there, else the name there where a running server declares
     /// it; null for neither. Starts no server.</summary>
     private async Task<TextRange?> ReachAsync(int offset, CancellationToken cancel)
@@ -167,6 +194,11 @@ public sealed partial class EditorWindow
         if (SourcePath is { } form && IsForm(form))
         {
             return FormReferenceAt(form, Editor.Document.Snapshot.ToString(), offset) is { Target: not null } bound ? bound.Range : null;
+        }
+        if (ShownFile is { } sql && SqlSource(sql) is { } source)
+        {
+            // Read from the text alone: pointing at a name never connects. A dump's text is not read again at each move.
+            return Editor.Document.Snapshot.Length <= LongestSqlPointedAt && Editor.TokenAt(offset) is { } word && await SqlObjectAtAsync(Editor.Document.Snapshot, offset, source, cancel) is not null ? word : null;
         }
         if (SourcePath is not { } path || Editor.TokenAt(offset) is not { } token)
         {

@@ -1,5 +1,4 @@
-// From Passenger 9f80cef5a src/Passenger.App/Vcs/ChangedLines.cs, MIT (notices/Passenger/LICENSE): a file's change git's index does
-// not hold told of as it is typed in (Typed), for the Commit window's Unstaged group.
+// From Passenger 9f80cef5a src/Passenger.App/Vcs/ChangedLines.cs, MIT (notices/Passenger/LICENSE).
 using System.Collections.Concurrent;
 using Passenger.Core;
 using Passenger.Text;
@@ -22,23 +21,20 @@ public sealed class ChangedLines(VcsController vcs)
     /// <summary>The changed files of the working tree as last asked for, by their paths.</summary>
     private Dictionary<string, FileVersions> working = new(PathNames.Comparer);
 
-    /// <summary>The files asked for against the version git's index holds, by their paths.</summary>
-    private readonly Dictionary<string, FileVersions> unstaged = new(PathNames.Comparer);
     private Git? of;
     private bool counting;
 
     /// <summary>How many askings have been counted, a measure of what a change costs.</summary>
     public int Passes { get; private set; }
 
+    /// <summary>Whether an asking is being counted, or waits to be.</summary>
+    public bool IsCounting => counting;
+
     /// <summary>What a file's lines were last counted as; null while they never were.</summary>
     public LinesCounted? Of(FileVersions file) => of == vcs.Repository ? known.GetValueOrDefault(file) : null;
 
     /// <summary>A file of the working tree counted again as its open text was edited.</summary>
     public event EventHandler<FileVersions>? Edited;
-
-    /// <summary>The open text of a file listed against the index's version was edited: its lines are for who shows them to
-    /// ask for again (<see cref="Want"/>), as the change bars compare with the last commit alone.</summary>
-    public event EventHandler<FileVersions>? Typed;
 
     /// <summary>Lets go of what a list closed or hidden asked for and is not counted yet.</summary>
     public void Forget(object asker) => wanted.Remove(asker);
@@ -77,7 +73,6 @@ public sealed class ChangedLines(VcsController vcs)
                 {
                     known = [];
                     working = new(PathNames.Comparer);
-                    unstaged.Clear();
                     of = repository;
                 }
                 ConcurrentDictionary<FileVersions, LinesCounted> into = known;
@@ -87,13 +82,6 @@ public sealed class ChangedLines(VcsController vcs)
                 if (asked.Files.Any(IsWorking))
                 {
                     working = await BackgroundWork.Run(() => WorkingOf(asked.Files));
-                }
-                foreach (FileVersions file in asked.Files)
-                {
-                    if (file is { Before: FileVersions.Index, After: FileVersions.WorkingTree })
-                    {
-                        unstaged[file.Path] = file;
-                    }
                 }
                 try
                 {
@@ -138,10 +126,6 @@ public sealed class ChangedLines(VcsController vcs)
     /// number is this comparison's where a list asked for the file and it has lines at all.</summary>
     public void Edit(string path, TextSnapshot text, FileDiff? diff)
     {
-        if (unstaged.TryGetValue(path, out FileVersions beside) && Of(beside) is { Lines: not null } counted && !counted.IsOf(text))
-        {
-            Typed?.Invoke(this, beside);
-        }
         if (!working.TryGetValue(path, out FileVersions file) || Of(file) is not { Lines: { } before } last || last.IsOf(text) || diff is null && !last.IsNew)
         {
             return;

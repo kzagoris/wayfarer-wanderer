@@ -1,9 +1,11 @@
 // From Passenger 32c967849 src/Passenger.App/Database/DatabaseTableTab.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; a page's number taken by Enter, and the changes waiting said under the grid.
+// The SQL condition is from 7c6e244b1, the filter's shrinking row from b58f34012.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using WayfarerWanderer.App.Shell.Tables;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.App.Shell.Workspace;
@@ -47,8 +49,11 @@ public sealed class DatabaseTableTab : IDatabaseTab
     private CellGrid? grid;
     private bool disposed;
 
-    /// <summary>The bar's filter as the person set it: its column, its comparison and its value; null before the tab is made.</summary>
-    private Func<DatabaseFilter?>? filterSet;
+    /// <summary>Reads the first page with the filter as typed, keeping the applied one until the read succeeds.</summary>
+    private Func<Task>? applyFilter;
+
+    /// <summary>What a read or write stopped says it came to.</summary>
+    private const string Canceled = "Table operation canceled.";
 
     /// <summary>Empties the bar's filter's value.</summary>
     private Action? filterCleared;
@@ -193,7 +198,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
 
     public string? WhyNotStop => operation is null ? Refusals.DatabaseNotReading : null;
 
-    public string? WhyNotFilter => WhyNotRead ?? (filterSet is null ? Refusals.DatabaseBusy : null);
+    public string? WhyNotFilter => WhyNotRead ?? (applyFilter is null ? Refusals.DatabaseBusy : null);
 
     /// <summary>The page shown read again, as filtered and sorted.</summary>
     public void ReadAgain() => IdeErrors.Observe(ReadAgainAsync());
@@ -256,9 +261,9 @@ public sealed class DatabaseTableTab : IDatabaseTab
     /// <summary>The first page read again through the bar's filter, none where it asks for rows holding nothing.</summary>
     public void ApplyFilter()
     {
-        if (filterSet?.Invoke() is { } set)
+        if (WhyNotRead is null && applyFilter is { } apply)
         {
-            IdeErrors.Observe(LoadAsync(0, set is { Operator: DatabaseFilters.Contains, Value.Length: 0 } ? null : set));
+            IdeErrors.Observe(apply());
         }
     }
 
@@ -282,7 +287,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
         return Read(offset, next, size, refresh);
     }
 
-    private Task Read(long offset, DatabaseFilter? next, int size, bool refresh) => RunAsync(AppActions.DatabaseOpenTable, $"Reading {Table.ToString()}", async cancel =>
+    private Task<bool> Read(long offset, DatabaseFilter? next, int size, bool refresh) => RunAsync(AppActions.DatabaseOpenTable, $"Reading {Table.ToString()}", async cancel =>
     {
         DatabaseSource source = Now;
         DatabaseSchema read = schema ?? await BackgroundWork.Run(() => DatabaseClient.SchemaAsync(source, Table, cancel), cancel);
@@ -322,6 +327,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
     private string? FilterSaid => filter switch
     {
         null => null,
+        { Operator: DatabaseFilters.Sql } => ContainerSecrets.InSaid(filter.Value),
         { Operator: DatabaseFilters.IsNull } => $"{filter.Column} is NULL",
         { Operator: DatabaseFilters.IsNotNull } => $"{filter.Column} is not NULL",
         { Operator: DatabaseFilters.EqualTo } => $"{filter.Column} is '{ContainerSecrets.InSaid(filter.Value)}'",
@@ -644,12 +650,13 @@ public sealed class DatabaseTableTab : IDatabaseTab
         }
     }
 
-    private async Task RunAsync(string action, string stage, Func<CancellationToken, Task> run)
+    /// <summary>Runs a read or a write of the table, one at a time; false where one runs already, it failed or was stopped.</summary>
+    private async Task<bool> RunAsync(string action, string stage, Func<CancellationToken, Task> run)
     {
         UiThread.Check();
         if (!Valid || operation is not null || work.Begin(action, stage) is not { } started)
         {
-            return;
+            return false;
         }
         using Working working = started;
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, working.Stopping);
@@ -660,15 +667,16 @@ public sealed class DatabaseTableTab : IDatabaseTab
             await owner.HoldAsync(Now);
             await run(stop.Token);
             working.Tell(true, said);
+            return true;
         }
         catch (OperationCanceledException)
         {
-            said = "Table operation canceled.";
+            said = Canceled;
             working.Tell(false, said);
         }
         catch (System.Data.Common.DbException) when (stop.IsCancellationRequested)
         {
-            said = "Table operation canceled.";
+            said = Canceled;
             working.Tell(false, said);
         }
         catch (Exception error) when (error is System.Data.Common.DbException or InvalidOperationException or ArgumentException or FormatException
@@ -683,6 +691,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
             operation = null;
             Follow();
         }
+        return false;
     }
 
     /// <summary>The tab's view: its rows' grid, filter, toolbar and summary, each button made and named on lines of its own,
@@ -704,7 +713,21 @@ public sealed class DatabaseTableTab : IDatabaseTab
         comparison.SelectedItem = comparisons.FirstOrDefault(c => Equals(c.Tag, filter?.Operator)) ?? comparisons[0];
         TextBox value = SearchBox.Of("Filter value", "Value to filter by");
         value.Name = "DatabaseFilterValue";
-        value.Text = filter?.Value ?? string.Empty;
+        bool withSql = filter?.Operator == DatabaseFilters.Sql;
+        value.Text = withSql ? string.Empty : filter?.Value ?? string.Empty;
+        ToolDropDown mode = new()
+        {
+            Name = "DatabaseFilterMode", ItemsSource = DropDown.Choices(["Simple", "SQL"]),
+            [Avalonia.Automation.AutomationProperties.NameProperty] = "Filter mode", [ToolTip.TipProperty] = "Filter mode",
+            SelectedIndex = withSql ? 1 : 0,
+        };
+        TableFilterFields inputs = new(columns, comparison, value, connection.Kind, () => schema?.Columns ?? []);
+        TextBox sql = inputs.Sql;
+        sql.Text = withSql ? filter!.Value : string.Empty;
+        TextBlock filterError = new WrappingWords
+        {
+            Name = "DatabaseFilterError", IsVisible = false, Classes = { StyleClasses.Error }, Margin = new Thickness(Gaps.Normal, Gaps.Tight),
+        };
         TextBlock summary = MutedText.Summary();
         summary.Name = "DatabaseTabSummary";
         Banner marked = new() { Name = "DatabaseTabMark" };
@@ -733,17 +756,16 @@ public sealed class DatabaseTableTab : IDatabaseTab
         submit.Name = "DatabaseSubmit";
         revert.Name = "DatabaseRevert";
         export.Name = "DatabaseExport";
-        filterSet = () => columns.SelectedItem is string column && comparison.SelectedItem is ComboBoxItem { Tag: string op }
-            ? new DatabaseFilter(column, value.Text ?? string.Empty, op) : null;
-        filterCleared = () => value.Text = string.Empty;
-        value.KeyDown += (_, e) =>
+        value.KeyDown += ApplyOnEnter;
+        sql.KeyDown += ApplyOnEnter;
+        void ApplyOnEnter(object? sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
             {
                 request(AppActions.DatabaseTableFilter);
                 e.Handled = true;
             }
-        };
+        }
         cells.WritingChanged += (_, _) => PaintEditButtons();
         cells.CellWritten += (_, write) => Write(write);
         cells.RowsDeleted += (_, write) => Delete([.. write.Rows]);
@@ -762,21 +784,29 @@ public sealed class DatabaseTableTab : IDatabaseTab
         more.Name = "DatabaseTableMore";
         Action? paintPages = null;
         Action filterFromMenu;
-        // The filter's fields move together, so a column chooser never stands alone, into More's popup once the bar lets them go.
-        columns[ShrinkingRow.LeastProperty] = 64;
-        value[ShrinkingRow.LeastProperty] = SearchBox.InBar.Least;
-        ShrinkingRow.SetKeepsWidth(comparison, true);
-        ShrinkingRow chosen = new() { Spacing = Gaps.Tight, Children = { columns, comparison, value } };
-        ShrinkingRow fields = new() { Spacing = Gaps.Tight, Children = { chosen } };
-        AddTools(fields, apply, clear);
+        // The filter's fields move together, so a column chooser never stands alone, into a popup once the bar lets them go.
+        ShrinkingRow.SetKeepsWidth(mode, true);
+        ShrinkingRow chosen = new() { Spacing = Gaps.Tight, Children = { inputs } };
+        if (SqlPages)
+        {
+            chosen.Children.Insert(0, mode);
+        }
+        ShrinkingRow.SetKeepsWidth(apply, true);
+        ShrinkingRow.SetKeepsWidth(clear, true);
+        ShrinkingRow fields = new() { Spacing = Gaps.Tight, Children = { chosen, apply, clear } };
         Panel slot = new() { Name = "DatabaseFilterPlace", Children = { fields } };
         ShrinkingRow.SetHandsBack(slot, true);
+        // In the fields' place where they have no room, pressed while a filter is in force.
+        ToggleButton filterButton = ToolButtons.Toggle(IconKeys.Filter, "Apply Table Data Filter…");
+        filterButton.Name = "DatabaseFilterButton";
+        ShrinkingRow.SetStandsInFor(filterButton, slot);
+        ShrinkingRow.SetKeepsWidth(filterButton, true);
         Control rowsRule = ToolBars.Rule();
         Control filterRule = ToolBars.Rule();
         ShrinkingRow.SetGoesWith(rowsRule, add);
         ShrinkingRow.SetGoesWith(filterRule, slot);
         ShrinkingRow.SetKeepsWidth(cancel, true);
-        // The bar gives way from its end back: pager's ends, page size, count, filter, rows' tools, Submit and Revert, Read Again.
+        // The bar gives way from its end back: pager's ends, page size, count, filter's fields, rows' tools, Submit and Revert, Read Again.
         ShrinkingRow bar = new() { Name = "DatabaseTableBar", Margin = new Thickness(Gaps.Normal, Gaps.Hair), Spacing = Gaps.Small, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
         Control[] steps = SqlPages ? Array.Empty<Control>() : new Control[] { previous, next };
         Control[] pager = SqlPages ? Paging(previous, next, out paintPages) : Array.Empty<Control>();
@@ -784,18 +814,84 @@ public sealed class DatabaseTableTab : IDatabaseTab
         {
             ShrinkingRow.SetGoesWhole(part, true);
         }
-        foreach (Control part in (Control[])[refresh, .. steps, cancel, submit, revert, rowsRule, add, delete, export, filterRule, slot, more, .. pager])
+        foreach (Control part in (Control[])[refresh, .. steps, cancel, submit, revert, rowsRule, add, delete, export, filterRule, slot, filterButton, more, .. pager])
         {
             bar.Children.Add(part);
         }
-        Border frame = new() { Classes = { StyleClasses.Popup }, Padding = PopupFrame.Inset, Width = PopupFrame.Medium };
+        Border frame = new() { Classes = { StyleClasses.Popup }, Padding = PopupFrame.Inset, Width = SqlPages ? PopupFrame.Wide : PopupFrame.Medium };
         PopupFrame.HoldKeys(frame);
-        Popup filterPopup = new() { Child = frame, PlacementTarget = more, Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = true };
+        Popup filterPopup = new() { Child = frame, PlacementTarget = filterButton, Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = true };
         Button applyAsked = PopupFrame.Action("Apply", _ => request(AppActions.DatabaseTableFilter));
         Button clearAsked = PopupFrame.Action("Clear", _ => request(AppActions.DatabaseTableClearFilter));
         ShrinkingRow asked = new() { Spacing = Gaps.Tight, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, Children = { applyAsked, clearAsked } };
         ShrinkingRow inPopup = new() { Spacing = Gaps.Tight, Children = { asked } };
-        frame.Child = inPopup;
+        TextBlock popupError = new WrappingWords { Name = "DatabaseFilterPopupError", IsVisible = false, Classes = { StyleClasses.Error } };
+        frame.Child = new StackPanel { Spacing = Gaps.Small, Children = { inPopup, popupError } };
+        IInputElement? keyedBefore = null;
+        applyFilter = async () =>
+        {
+            DatabaseFilter? next;
+            if (withSql)
+            {
+                string text = (sql.Text ?? string.Empty).Trim();
+                next = text.Length == 0 ? null : new DatabaseFilter(string.Empty, text, DatabaseFilters.Sql);
+            }
+            else if (columns.SelectedItem is string column && comparison.SelectedItem is ComboBoxItem { Tag: string op })
+            {
+                string text = value.Text ?? string.Empty;
+                next = op == DatabaseFilters.Contains && text.Length == 0 ? null : new DatabaseFilter(column, text, op);
+            }
+            else
+            {
+                return;
+            }
+            HideError();
+            if (WhyNotRead is { } waits)
+            {
+                Refused(waits);
+                return;
+            }
+            if (await Read(0, next, pageSize, refresh: true))
+            {
+                // The person goes on in the rows, unless they went elsewhere as the rows were read: the popup's greyed field hands the keys back by itself.
+                bool went = TopLevel.GetTopLevel(cells)?.FocusManager?.GetFocusedElement() is Visual keyed and not TopLevel
+                    && keyed != keyedBefore && !bar.IsVisualAncestorOf(keyed) && !frame.IsVisualAncestorOf(keyed);
+                filterPopup.IsOpen = false;
+                if (!went)
+                {
+                    cells.Focus();
+                }
+            }
+            else if (Said != Canceled)
+            {
+                Refused(Said);
+                (withSql ? sql : value).Focus();
+            }
+
+            void Refused(string why)
+            {
+                TextBlock error = filterPopup.IsOpen ? popupError : filterError;
+                error.Text = why;
+                error.IsVisible = true;
+            }
+        };
+        filterCleared = () =>
+        {
+            HideError();
+            value.Text = sql.Text = string.Empty;
+            filterPopup.IsOpen = false;
+        };
+        void HideError() => filterError.IsVisible = popupError.IsVisible = false;
+        TypedText.Hear(sql, HideError);
+        TypedText.Hear(value, HideError);
+        inputs.ShowSql(withSql);
+        mode.SelectionChanged += (_, _) =>
+        {
+            HideError();
+            withSql = mode.SelectedIndex == 1;
+            inputs.ShowSql(withSql);
+            (withSql ? sql : value).Focus();
+        };
         frame.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -806,33 +902,55 @@ public sealed class DatabaseTableTab : IDatabaseTab
         };
         filterPopup.Opened += (_, _) =>
         {
-            // The value takes what the popup's width leaves beside the rest, each measured whole as the popup styles it.
+            // Both modes get the room left beside the popup's actions.
             inPopup.Measure(Size.Infinity);
             double room = frame.Width - frame.Padding.Left - frame.Padding.Right - frame.BorderThickness.Left - frame.BorderThickness.Right;
-            value.Width = Math.Max(ShrinkingRow.GetLeast(value), value.DesiredSize.Width + room - inPopup.DesiredSize.Width);
+            inputs.Width = Math.Max(ShrinkingRow.GetLeast(inputs), inputs.DesiredSize.Width + room - inPopup.DesiredSize.Width);
             Avalonia.Threading.Dispatcher.UIThread.Post(() => KeysRule.GiveAsItOpens(frame), Avalonia.Threading.DispatcherPriority.Loaded);
         };
         filterPopup.Closed += (_, _) =>
         {
             inPopup.Children.Remove(chosen);
             fields.Children.Insert(0, chosen);
-            value.Width = double.NaN;
+            fields.IsVisible = true;
+            inputs.Width = double.NaN;
             slot.Width = double.NaN;
+            ShrinkingRow.SetKeepsWidth(slot, false);
         };
         filterFromMenu = () =>
         {
-            if (!ShrinkingRow.HasGone(slot))
+            if (ShrinkingRow.HasGone(slot))
+            {
+                OpenFilter();
+            }
+            else
             {
                 request(AppActions.DatabaseTableFilter);
+            }
+        };
+        filterButton.Click += (_, _) =>
+        {
+            // A click toggles the button itself; what it shows is whether a filter is in force.
+            filterButton.IsChecked = filter is not null;
+            OpenFilter();
+        };
+        void OpenFilter()
+        {
+            if (filterPopup.IsOpen)
+            {
                 return;
             }
-            // The same fields, so what was chosen stays; the slot keeps its room meanwhile, so the bar stands as it was.
+            keyedBefore = TopLevel.GetTopLevel(cells)?.FocusManager?.GetFocusedElement();
+            // The same fields, so what was chosen stays; the slot, last measured in no room, keeps wanting its whole, so the button stays.
+            slot.Measure(Size.Infinity);
             slot.Width = slot.DesiredSize.Width;
+            ShrinkingRow.SetKeepsWidth(slot, true);
+            fields.IsVisible = false;
             fields.Children.Remove(chosen);
             inPopup.Children.Insert(0, chosen);
             filterPopup.IsOpen = true;
-            value.Focus();
-        };
+            (withSql ? sql : value).Focus();
+        }
         more.Click += (_, _) => MoreMenu().ShowAt(more);
         // Before its first page, what the tab's work came to in the grid's place: that it reads, or why it could not.
         GridPlace place = new(cells) { Name = "DatabaseTabPlace" };
@@ -852,7 +970,7 @@ public sealed class DatabaseTableTab : IDatabaseTab
         FilterChip chip = new("Clear Table Data Filter") { Name = "DatabaseTabFilter", Margin = new Thickness(0, 0, Gaps.Small, 0), [DockPanel.DockProperty] = Dock.Left };
         chip.Cleared += (_, _) => request(AppActions.DatabaseTableClearFilter);
         DockPanel said = new() { Margin = summary.Margin, LastChildFill = false, Children = { chip } };
-        DockPanel page = TablePage.Of(body, TablePage.Bar(bar), header, marked, said);
+        DockPanel page = TablePage.Of(body, TablePage.Bar(bar), filterError, header, marked, said);
         DockPanel.SetDock(summary, Dock.Bottom);
         page.Children.Insert(0, summary);
         page.Children.Insert(0, filterPopup);
@@ -865,15 +983,6 @@ public sealed class DatabaseTableTab : IDatabaseTab
         page.DetachedFromVisualTree += (_, _) => Changed -= following;
         Paint();
         return page;
-
-        static void AddTools(ShrinkingRow row, params Control[] controls)
-        {
-            foreach (Control control in controls)
-            {
-                ShrinkingRow.SetGoesWhole(control, true);
-                row.Children.Add(control);
-            }
-        }
 
         // Every part of the bar as an item, so what a narrow bar lets go of is still a click away.
         MenuFlyout MoreMenu()
@@ -925,14 +1034,14 @@ public sealed class DatabaseTableTab : IDatabaseTab
         void Paint()
         {
             bool idle = operation is null && Valid;
-            if (!idle)
+            if (!Valid)
             {
                 filterPopup.IsOpen = false;
             }
             string? chosen = columns.SelectedItem as string ?? filter?.Column;
             columns.ItemsSource = schema?.Columns.Select(c => c.Name).ToArray() ?? [];
             columns.SelectedItem = chosen is not null && schema?.Columns.Any(c => c.Name == chosen) == true ? chosen : schema?.Columns.FirstOrDefault()?.Name;
-            foreach (Control control in new Control[] { columns, comparison, value, cells })
+            foreach (Control control in new Control[] { mode, columns, comparison, value, sql, applyAsked, clearAsked, cells })
             {
                 control.IsEnabled = idle;
             }
@@ -942,6 +1051,8 @@ public sealed class DatabaseTableTab : IDatabaseTab
             ToolButtons.Grey(cancel, WhyNotStop, ActionTips.Of(cancel));
             ToolButtons.Grey(apply, WhyNotFilter, ActionTips.Of(apply));
             ToolButtons.Grey(clear, WhyNotFilter, ActionTips.Of(clear));
+            ToolButtons.Grey(filterButton, WhyNotFilter, "Apply Table Data Filter…");
+            filterButton.IsChecked = filter is not null;
             ToolButtons.Grey(add, WhyNotAddRow, ActionTips.Of(add));
             ToolButtons.Grey(delete, Busy ?? WhyNotEdited, ActionTips.Of(delete));
             PaintEditButtons();

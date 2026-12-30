@@ -129,8 +129,20 @@ public sealed partial class EditorWindow
         Vcs.AskGit = AskGitAsync;
         Vcs.Work = Actions.Registry.Work;
         Vcs.Message += (_, message) => StatusText = message;
+        // The holds of files held back whole learn their changes before a stash or a checkout takes them away.
+        Vcs.LookFirst = async paths =>
+        {
+            if (Session is { } session)
+            {
+                Task read = session.HeldBack.ReadChangesAsync(Vcs, paths);
+                IdeErrors.Observe(read);
+                await read.Ended();
+            }
+        };
         Vcs.Changed += (_, _) =>
         {
+            // Before the Commit window lists the files, which it does by what is held back.
+            Session?.HeldBack.Follow(Vcs);
             OnVcsChanged();
             FollowTree();
         };
@@ -173,7 +185,7 @@ public sealed partial class EditorWindow
     /// <summary>The Commit window's view, as it is first shown or asked for.</summary>
     private CommitView MakeCommit()
     {
-        CommitView view = commitView = new CommitView(Vcs);
+        CommitView view = commitView = new CommitView(Vcs, () => Session?.HeldBack);
         view.OpenRequested += (_, path) => OpenFromExplorer(path);
         view.ActionRequested += (_, action) => Actions.TryExecute(action);
         view.DiffRequested += (_, path) => ObserveGit(ShowDiffAsync(path));

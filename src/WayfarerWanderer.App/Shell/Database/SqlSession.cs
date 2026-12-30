@@ -60,6 +60,15 @@ public sealed class SqlSession(DatabaseSource source, DbConnection connection) :
 
     private const string Savepoint = "wayfarer_open";
 
+    /// <summary>The database the connection stood in as it was opened.</summary>
+    private readonly string opened = connection.Database;
+
+    /// <summary>The database its next statement runs in, which a USE may have changed since it was opened.</summary>
+    internal string Standing => connection.Database;
+
+    /// <summary>Whether it stands in another database of its server than it was opened in, where a console says which.</summary>
+    internal bool Moved => Source.Engine.PicksDatabase && Standing != opened;
+
     /// <summary>Whether the connection itself is out of the transaction begun on it: it was lost, SQLite rolls one back by itself
     /// (an INSERT OR ROLLBACK, a trigger's RAISE), and SQL Server's driver lets go of one a batch ended.</summary>
     private bool Lost => transaction is { } open && (Broken || open.Connection is null
@@ -203,23 +212,26 @@ public sealed class SqlSession(DatabaseSource source, DbConnection connection) :
         Failed = false;
     }
 
-    /// <summary>Runs statements each in the transaction open then (<see cref="HeldAsync"/>).</summary>
-    internal async Task<bool> RunAsync(IReadOnlyList<string> runs, int limit, Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values = null)
+    /// <summary>Runs statements each in the transaction open then (<see cref="HeldAsync"/>), each saying it ran in the
+    /// database <paramref name="asked"/>'s console chooses now, which a USE may have changed since the session opened.</summary>
+    internal async Task<bool> RunAsync(IReadOnlyList<string> runs, int limit, Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values = null,
+        DatabaseSource? asked = null)
     {
+        DatabaseSource source = asked is null ? Source : Source with { Chosen = asked.Chosen };
         ended.Clear();
         if (ReadsOnly)
         {
             await DatabaseClient.BeginReadOnlyAsync(connection, cancel);
             try
             {
-                return await DatabaseClient.RunOnAsync(Source, connection, null, runs, limit, told, cancel, values);
+                return await DatabaseClient.RunOnAsync(source, connection, null, runs, limit, told, cancel, values);
             }
             finally
             {
                 await EndReadOnlyAsync();
             }
         }
-        return await DatabaseClient.RunOnAsync(Source, connection, null, runs, limit, result =>
+        return await DatabaseClient.RunOnAsync(source, connection, null, runs, limit, result =>
         {
             if (InTransaction && result.Error is null && SqlText.TransactionOf(result.Statement, Source.Kind) is null)
             {

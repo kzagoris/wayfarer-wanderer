@@ -228,6 +228,9 @@ public sealed class VcsController : IDisposable
     /// drive the repository is the top of (<see cref="FreedesktopTrash.InDriveTrash(string)"/>).</summary>
     public IReadOnlyList<FileChange> Changes { get; private set; } = [];
 
+    /// <summary>The top of the working tree whose status <see cref="Changes"/> are, read whole; null before one is read.</summary>
+    public string? ChangesOf { get; private set; }
+
     /// <summary>The submodules the repository declares, by their full paths, as the last status read them.</summary>
     public IReadOnlyList<string> Submodules { get; private set; } = [];
 
@@ -730,6 +733,7 @@ public sealed class VcsController : IDisposable
             Upstream = null;
             Divergence = null;
             Changes = [];
+            ChangesOf = null;
             Submodules = [];
             Conflicts = [];
             Merge = MergeState.Idle;
@@ -825,6 +829,7 @@ public sealed class VcsController : IDisposable
             Upstream = status.Upstream;
             Divergence = divergence;
             Changes = [.. status.Changes.Where(c => c.Kind is not ChangeKind.Unversioned || !FreedesktopTrash.InDriveTrash(c.Path))];
+            ChangesOf = repository.Root;
             Conflicts = status.Conflicts;
             ignored = new HashSet<string>(status.Ignored.Select(path => PathNames.Relative(path, repository.Root)).OfType<string>(), PathNames.Comparer);
             Submodules = submodules ?? [];
@@ -1147,13 +1152,14 @@ public sealed class VcsController : IDisposable
         : message.Trim().Length == 0 ? Refusals.EmptyCommitMessage
         : null;
 
-    /// <summary>Commits the chosen files (what git's index holds, <paramref name="staged"/>) with a message, signed as
-    /// <paramref name="signing"/> says (as git's config says where it is null), then pushes when asked (as <see cref="PushAsync"/>
+    /// <summary>Commits the chosen files with a message, each as the disk has it but a staged one (<see cref="GoesInAsStaged"/>),
+    /// signed as <paramref name="signing"/> says (as git's config says where it is null), then pushes when asked (as <see cref="PushAsync"/>
     /// asks): the commit's outcome with the commit made, and the push's. A commit not signed says why. Given
     /// <paramref name="movesFirst"/>, the moves of the files chosen whole are a commit of their own first, with that message
-    /// (<see cref="Git.CommitMovesAsync"/>), unless amending or finishing a merge.</summary>
+    /// (<see cref="Git.CommitMovesAsync"/>), unless amending or finishing a merge. Its work is <paramref name="begun"/> where
+    /// the caller began it (<see cref="BeginCommit"/>), ended before the push.</summary>
     public async Task<CommitResult> CommitAsync(IReadOnlyList<FileChange> chosen, string message, bool amend, bool push, bool ask = true, CommitSigning? signing = null,
-        IReadOnlyDictionary<string, PartialCommit>? partial = null, string? movesFirst = null, bool staged = false)
+        IReadOnlyDictionary<string, PartialCommit>? partial = null, string? movesFirst = null, Working? begun = null)
     {
         UiThread.Check();
         if (git is not { } repository)
@@ -1164,17 +1170,19 @@ public sealed class VcsController : IDisposable
         {
             return new CommitResult(Report(false, refused), null, null);
         }
+        Working? work = begun;
+        if (work is null && BeginCommit(chosen.Count, out work) is { } underWay)
+        {
+            return new CommitResult(underWay, null, null);
+        }
+        using Working? held = work;
+        begun?.Say(CommittingFiles(chosen.Count));
         // With nowhere to push, nothing is committed: the commit and its push go together or not at all.
         if (push && Upstream is null && Branch is { } pushedBranch && await WhyNoRemoteAsync(repository, pushedBranch) is { } nowhere)
         {
             return new CommitResult(Report(false, nowhere), null, null);
         }
         bool merging = Merge.CommitsWhole && !amend;
-        if (!Begin(Committing, $"Committing {Plural.Of(chosen.Count, "file")}…", out Working? work))
-        {
-            return new CommitResult(Report(false, UnderWay(Committing)), null, null);
-        }
-        using Working? held = work;
         CommitResult result = await OneAtATimeAsync(async () =>
         {
             if (await SavedFirstAsync(work) is { } unsaved)
@@ -1185,7 +1193,7 @@ public sealed class VcsController : IDisposable
             string[] excluded = merging ? [.. Paths(Changes.Where(c => c.Kind is not ChangeKind.Unversioned && !chosen.Contains(c)))] : [];
             (Signer signer, SigningSetup setup) = await SignerAsync(repository, signing ?? CommitSigning.AsConfigured);
             CommitSigning given = signer.Signing;
-            List<(string From, string To)> moved = movesFirst is null || amend || merging || staged ? [] : [.. Moves(chosen, partial)];
+            List<(string From, string To)> moved = movesFirst is null || amend || merging ? [] : [.. Moves(chosen, partial)];
             CommitInfo? first = null;
             if (moved.Count > 0)
             {
@@ -1199,8 +1207,8 @@ public sealed class VcsController : IDisposable
                 // The last commit has them where they went now, and their old names no more.
                 paths = [.. paths.Except(moved.Select(m => m.From), PathNames.Comparer)];
             }
-            GitResult commit = staged ? await repository.CommitIndexAsync(message, amend, given, signer.Asker)
-                : await repository.CommitAsync(paths, message, amend, merging, excluded, given, signer.Asker, partial);
+            string[] staged = [.. Paths(chosen.Where(c => GoesInAsStaged(c, partial))).Intersect(paths, PathNames.Comparer)];
+            GitResult commit = await repository.CommitAsync(paths, message, amend, merging, excluded, given, signer.Asker, partial, staged);
             if (Failed(commit, given, setup) is { } unmade)
             {
                 VcsOutcome failed = Report(false, first is null ? unmade : $"The moves were committed as {first.Short}, but not the rest: {unmade}");
@@ -1229,6 +1237,19 @@ public sealed class VcsController : IDisposable
 
         static IEnumerable<string> Paths(IEnumerable<FileChange> changes) => changes.SelectMany(c => c.From is { } from ? new[] { c.Path, from } : [c.Path]);
     }
+
+    /// <summary>Begins a commit's work, for a caller that waits for something before <see cref="CommitAsync"/> takes it: null
+    /// once begun, else, a commit under way already, the outcome told.</summary>
+    public VcsOutcome? BeginCommit(int files, out Working? work) =>
+        Begin(Committing, CommittingFiles(files), out work) ? null : Report(false, UnderWay(Committing));
+
+    private static string CommittingFiles(int files) => $"Committing {Plural.Of(files, "file")}…";
+
+    /// <summary>Whether a chosen file goes into a commit as git's index holds it, as git commit takes it: one whose index
+    /// holds some of what changed in it, its changes not chosen one by one (<paramref name="partial"/>), outside a merge's
+    /// commit, which takes files whole. The rest of a file staged in part stays a change.</summary>
+    public bool GoesInAsStaged(FileChange change, IReadOnlyDictionary<string, PartialCommit>? partial = null) =>
+        change.HoldsStaged && !Merge.CommitsWhole && partial?.ContainsKey(change.Path) != true;
 
     /// <summary>Why a commit failed in the person's words (its signing's, where it was to be signed); null once it was made.</summary>
     private static string? Failed(GitResult commit, CommitSigning given, SigningSetup setup)
@@ -2807,11 +2828,6 @@ public sealed class VcsController : IDisposable
     /// <summary>The stash of <paramref name="stash"/>'s commit where the list has it now, or null where it is gone.</summary>
     public async Task<StashInfo?> StashNowAsync(StashInfo stash) => git is { } repository ? await repository.StashNowAsync(stash) : null;
 
-    /// <summary>Whether git's index holds changes beyond moves Passenger keeps there, staged by the person or another of
-    /// git's tools: a commit then takes what the index holds, the Commit window listing those changes apart. Never while
-    /// a merge's commit, which takes files whole, is under way.</summary>
-    public bool HoldsStaged => !Merge.CommitsWhole && Changes.Any(c => c.HoldsStaged);
-
     /// <summary>Why files cannot be staged or unstaged: none chosen, one in conflict (resolved first), or a folder of no
     /// repository.</summary>
     public string? WhyNotStage(IReadOnlyList<FileChange> changes) =>
@@ -3465,17 +3481,14 @@ public sealed class VcsController : IDisposable
     /// <summary>Canceled as the folder is left.</summary>
     internal CancellationToken Leaving => lookupStop?.Token ?? CancellationToken.None;
 
-    /// <summary>The two versions a changed file's lines are counted between as the Commit window lists it: under Staged what
-    /// git's index holds against the last commit, under Unstaged the file now against the index, else the file now against
-    /// the last commit; null for a change of no lines.</summary>
-    public static FileVersions? Listed(FileChange change, bool? staged)
-    {
-        FileVersions? whole = FileVersions.Between(change, FileVersions.Head, FileVersions.WorkingTree);
-        return whole is null || staged is null || change.Kind is ChangeKind.Unversioned ? whole
-            // What the index has no file of (added, or deleted from it) git says itself.
-            : staged == true ? new FileVersions(FileVersions.Head, change.From ?? change.Path, FileVersions.Index, change.Path)
-            : new FileVersions(FileVersions.Index, change.Path, whole.Value.After, change.Path);
-    }
+    /// <summary>What a commit takes of a changed file, against the last commit's version: the file as it is now, or as git's
+    /// index holds it (<see cref="GoesInAsStaged"/>) where the two differ, staged in part or edited and not saved since;
+    /// null for a change of no lines.</summary>
+    public FileVersions? ToCommit(FileChange change) =>
+        FileVersions.Between(change, FileVersions.Head, FileVersions.WorkingTree) is not { } whole ? null
+        : !GoesInAsStaged(change) || change.Staged is not StagedState.Part && Holding(change.Path) is not { IsModified: true } ? whole
+        // What the index has no file of (added, or deleted from it) git says itself, whatever the disk has.
+        : new FileVersions(FileVersions.Head, change.From ?? change.Path, FileVersions.Index, change.Path);
 
     /// <summary>The open file that holds the text of a path, or null.</summary>
     private OpenDocument? Holding(string path) => documents.Keys.FirstOrDefault(d => d.HoldsText && PathNames.Same(d.Path, path));
@@ -3666,6 +3679,39 @@ public sealed class VcsController : IDisposable
             tracked.Last = new Compared(head, text, diff);
         }
         return await diff;
+    }
+
+    /// <summary>A changed file's text compared with the last commit's: its open text where it is open, else what the disk
+    /// holds, a side with no text (new, gone, binary) empty; a <see cref="GitUnreadException"/> where git could not say what
+    /// the last commit has or the file does not read, as what is held back or committed of the file goes by it.</summary>
+    public async Task<FileDiff> WorkingDiffAsync(string path)
+    {
+        UiThread.Check();
+        string? known = (await KnownHeadAsync(path))?.Text;
+        if (known is not null && Holding(path) is { } open && await DiffAsync(open) is { } diff)
+        {
+            return diff;
+        }
+        string head = known ?? string.Empty;
+        TextSnapshot? shown = Holding(path)?.Text.Snapshot;
+        return await BackgroundWork.Run(() => FileDiff.Compare(head, shown ?? new TextDocument(OnDisk(path)).Snapshot));
+
+        static string OnDisk(string path)
+        {
+            try
+            {
+                return File.Exists(path) ? FileText.Load(path)?.Text ?? string.Empty : string.Empty;
+            }
+            catch (Exception gone) when (gone is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return string.Empty;
+            }
+            catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+            {
+                // Never taken as empty: a hold would find none of its changes there and be let go.
+                throw new GitUnreadException(Words.Verbatim($"Could not read {Path.GetFileName(path)}: {unread.Message}"));
+            }
+        }
     }
 
     private async Task<FileDiff> CompareAsync(string head, FileDiff? earlier, TextSnapshot text)

@@ -1,5 +1,5 @@
 // From Passenger 7a4897f9 src/Passenger.App/Database/DatabaseRows.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; Chosen from e874e81e3, NarrowedFrom from 9159b9d19.
 using System.Globalization;
 using WayfarerWanderer.App.Shell.Tables;
 using Passenger.Core;
@@ -70,14 +70,24 @@ public sealed record DatabaseSource(string Name, DatabaseKind Kind, string Folde
     internal string? FileOpened => Kind.Engine.IsFile && Kind.Engine.FileOf(ConnectionString) is { Length: > 0 } file && file != ":memory:"
         && !file.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? Path.GetFullPath(file) : null;
 
+    /// <summary>The database of its server a console chose to run in (<see cref="DatabaseController.Within(string, DatabaseSource)"/>), said beside its name.</summary>
+    public string? Chosen { get; init; }
+
     /// <summary>Its name as it is said wherever it is named, its secrets masked: the folder's files' in their words, any other
-    /// its own, with what tells it apart from another of its name, so nothing said of a run names another than it runs in.</summary>
+    /// its own, with the database a console chose and what tells it apart from another of its name, so nothing said of a run
+    /// names another than it runs in.</summary>
     public string Named
     {
         get
         {
             string name = IsFolderFiles && NameThere is null ? "Folder files" : ContainerSecrets.InSaid(Name);
-            return Apart is { } apart ? $"{name} ({apart})" : name;
+            return (Chosen is null ? null : ContainerSecrets.InSaid(Chosen), Apart) switch
+            {
+                ({ } chosen, { } apart) => $"{name} ({DatabaseText.Beside(chosen, apart)})",
+                ({ } only, null) => $"{name} ({only})",
+                (null, { } apart) => $"{name} ({apart})",
+                _ => name,
+            };
         }
     }
 
@@ -276,7 +286,12 @@ public sealed class AbsentField
 
 /// <summary>What one run of a statement or batch came to: its result sets, the rows it changed, or why it failed, in each
 /// reader's language where Wayfarer refused it, else in the database's own words.</summary>
-public sealed record SqlResult(string Statement, IReadOnlyList<DatabaseRows> Sets, int Affected, string? Error, TimeSpan Took);
+public sealed record SqlResult(string Statement, IReadOnlyList<DatabaseRows> Sets, int Affected, string? Error, TimeSpan Took)
+{
+    /// <summary>The database it ran in, where its console had chosen one then or a USE had gone to one: the console may run in
+    /// another since. Null for the one its connection opens.</summary>
+    public string? Within { get; init; }
+}
 
 public sealed class DatabaseRows(string[] columns, object?[][] rows, bool more = false, int affected = -1) : Table
 {
@@ -306,18 +321,22 @@ public sealed class DatabaseRows(string[] columns, object?[][] rows, bool more =
 
     public override (int Column, bool Descending)? Sort => OrderedBy;
 
-    /// <summary>What it was filtered from, for <see cref="Same"/>.</summary>
+    /// <summary>What it was filtered from.</summary>
     private DatabaseRows? from;
-    private string? holding;
 
-    /// <summary>The rows any of whose cells hold <paramref name="words"/>, case aside, numbered as before.</summary>
-    public DatabaseRows Holding(string words)
+    public override DatabaseRows NarrowedFrom => from ?? this;
+
+    /// <summary>The words its rows were narrowed to (<see cref="Holding"/>), empty for a set shown whole.</summary>
+    public string Holds { get; private init; } = string.Empty;
+
+    /// <summary>The rows any of whose cells hold <paramref name="words"/>, case aside, numbered as before; read off the
+    /// window's thread as a CSV file's are (<see cref="FilteredTable.Holding"/>), and given up between two rows.</summary>
+    public DatabaseRows Holding(string words, CancellationToken cancel)
     {
-        Func<int, int, string> cells = Cells();
-        int[] kept = [.. Enumerable.Range(0, RowCount).Where(r => Enumerable.Range(0, ColumnCount).Any(c => cells(r, c).Contains(words, StringComparison.OrdinalIgnoreCase)))];
+        int[] kept = FilteredTable.Holding(this, words, cancel);
         return new(Columns, [.. kept.Select(r => Rows[r])], More, Affected)
         {
-            Schema = Schema, Types = Types, Into = Into, from = this, holding = words,
+            Schema = Schema, Types = Types, Into = Into, from = this, Holds = words,
             Documents = Documents.Length == RowCount ? [.. kept.Select(r => Documents[r])] : [],
         };
     }
@@ -349,9 +368,6 @@ public sealed class DatabaseRows(string[] columns, object?[][] rows, bool more =
         }
         return [.. kept];
     }
-
-    /// <summary>Whether two filters are of one set by the same words, so a grid keeps its sort and place.</summary>
-    public bool Same(DatabaseRows other) => ReferenceEquals(this, other) || from is not null && ReferenceEquals(from, other.from) && holding == other.holding;
 
     public override int RowCount => Rows.Length;
     public override int ColumnCount => Columns.Length;

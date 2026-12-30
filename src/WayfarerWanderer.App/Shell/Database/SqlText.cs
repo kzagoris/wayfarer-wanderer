@@ -1,5 +1,5 @@
 // From Passenger 32c967849 src/Passenger.App/Database/SqlText.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; ReadCondition from 7c6e244b1.
 namespace WayfarerWanderer.App.Shell.Database;
 
 /// <summary>What a statement does to its database, from least to most: reads, sets the session's own (or runs a
@@ -487,6 +487,25 @@ public static class SqlText
             end++;
         }
         return (start == 0 || sql[start - 1] is '\n' or '\r') && (end == sql.Length || sql[end] is '\n' or '\r');
+    }
+
+    /// <summary>Whether a filter stays inside the WHERE parentheses of one read. The closing token must be ours:
+    /// neither one supplied by the condition nor one hidden by a comment. EffectOf checks ReadSurely too.</summary>
+    public static bool ReadCondition(string condition, DatabaseKind kind)
+    {
+        if (!kind.Engine.SpeaksSql || string.IsNullOrWhiteSpace(condition))
+        {
+            return false;
+        }
+        string query = $"SELECT 1 WHERE ({condition})";
+        if (EffectOf(query, kind) != SqlEffect.Reads)
+        {
+            return false;
+        }
+        List<Token> tokens = Tokens(query, kind);
+        return tokens[^1] is { Quoted: false, Word: ")", Depth: 1 } last && last.Start == query.Length - 1
+            && !tokens.Any(t => !t.Quoted && (t.Word == ";" || t.Word == ")" && t.Depth == 1 && t.Start != last.Start
+                || kind.Engine.TransactSql && t.Word == "GO" && AloneOnLine(query, t)));
     }
 
     /// <summary>What a run (a statement, or SQL Server's batch) does to its database: the most any of its statements does, one of

@@ -228,6 +228,7 @@ public sealed class EditorGroup
         DatabasePlace.Content = null;
         DatabaseShown = null;
         Tables?.Hide();
+        ConsoleMade?.Show(null);
         ShowConsole(null);
         consolePlace.Content = null;
         Blame.Show(null);

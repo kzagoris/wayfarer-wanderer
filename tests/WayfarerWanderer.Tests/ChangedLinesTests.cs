@@ -16,8 +16,8 @@ using A = WayfarerWanderer.App.Shell.AppActions;
 
 namespace WayfarerWanderer.Tests;
 
-/// <summary>How many lines a change adds and removes, said beside each changed file: in the Commit window, each of Staged
-/// and Unstaged for its own side, with its groups' totals; in a diff's bar; and in a commit's, a stash's and a branch's
+/// <summary>How many lines a change adds and removes, said beside each changed file: in the Commit window, of
+/// what goes into the commit, with its groups' totals; in a diff's bar; and in a commit's, a stash's and a branch's
 /// files. A file git holds as other bytes counts as its diff does, and one git could not read says nothing rather than an
 /// old number.</summary>
 public sealed class ChangedLinesTests : IDisposable
@@ -85,47 +85,72 @@ public sealed class ChangedLinesTests : IDisposable
         });
     }
 
-    /// <summary>A file staged in part is listed twice, each row its own side's lines and each group the sum of its own; what is
-    /// typed in it and not saved moves the Unstaged side alone.</summary>
+    /// <summary>A file staged in part says what git's index holds of it, as the commit takes that alone: whatever is typed in it
+    /// since, or though the disk has it no more. One staged whole and typed in stands at what is staged until it is saved.</summary>
     [AvaloniaFact]
-    public async Task StagedAndUnstagedEachCountTheirOwnSide()
+    public async Task AFileThatGoesInAsStagedSaysWhatIsStaged()
     {
         Write("Shop.java", "one\ntwo\nthree\nfour\nfive\n");
-        Write("Other.txt", "a\n");
+        Write("Whole.txt", "a\n");
         Write("Dropped.txt", "a\nb\n");
         TestGit.Init(folder);
         Write("Shop.java", "ONE\ntwo\nthree\nfour\nfive\n");
+        Write("Whole.txt", "a\nb\n");
         Write("Added.txt", "1\n2\n");
         Write("Dropped.txt", "a\nb\nc\n");
         Git("add", "-A");
         Write("Shop.java", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
         Write("Added.txt", "1\n2\n3\n");
-        Write("Other.txt", "a\nb\nc\nd\n");
         File.Delete(Path.Combine(folder, "Dropped.txt"));
         await InWindowAsync(async window =>
         {
-            CommitView commit = await CountedAsync(window, CommitView.StagedGroup);
-            await Wait.UntilAsync(() => Group(commit, CommitView.UnstagedGroup).Lines is not null);
-            CommitRow Side(string name, bool staged) => commit.Rows.OfType<CommitRow>().Single(r => r.Change.Name == name && r.Staged == staged);
-            Assert.Equal(new LinesChanged(1, 1), Side("Shop.java", true).Lines);
-            Assert.Equal(new LinesChanged(2, 0), Side("Shop.java", false).Lines);
-            Assert.Equal(new LinesChanged(2, 0), Side("Added.txt", true).Lines);
-            Assert.Equal(new LinesChanged(1, 0), Side("Added.txt", false).Lines);
-            Assert.Equal(new LinesChanged(1, 0), Side("Dropped.txt", true).Lines);
-            Assert.Equal(new LinesChanged(0, 3), Side("Dropped.txt", false).Lines);
-            Assert.Equal(new LinesChanged(3, 0), Side("Other.txt", false).Lines);
-            Assert.Equal(new LinesChanged(4, 1), Group(commit, CommitView.StagedGroup).Lines);
-            Assert.Equal(new LinesChanged(6, 3), Group(commit, CommitView.UnstagedGroup).Lines);
+            CommitView commit = await CountedAsync(window, CommitView.ChangesGroup);
+            Assert.Equal(new LinesChanged(1, 1), Row(commit, "Shop.java").Lines);
+            Assert.Equal(new LinesChanged(1, 0), Row(commit, "Whole.txt").Lines);
+            Assert.Equal(new LinesChanged(2, 0), Row(commit, "Added.txt").Lines);
+            Assert.Equal(new LinesChanged(1, 0), Row(commit, "Dropped.txt").Lines);
+            Assert.Equal(new LinesChanged(5, 1), Group(commit, CommitView.ChangesGroup).Lines);
 
-            window.OpenSource(Path.Combine(folder, "Shop.java"));
-            window.Editor.Document.Edit([new TextEdit(0, 0, "zero\n")], SelectionSet.Single(0), SelectionSet.Single(0));
-            await Wait.UntilAsync(() => Side("Shop.java", false).Lines == new LinesChanged(3, 0), now: () => $"{Side("Shop.java", false).Lines}");
-            Assert.Equal(new LinesChanged(1, 1), Side("Shop.java", true).Lines);
-            Assert.Equal(new LinesChanged(7, 3), Group(commit, CommitView.UnstagedGroup).Lines);
-
-            Git("add", "Other.txt");
+            foreach (string name in (string[])["Shop.java", "Whole.txt"])
+            {
+                window.OpenSource(Path.Combine(folder, name));
+                window.Editor.Document.Edit([new TextEdit(0, 0, "zero\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            }
             await window.Vcs.RefreshAsync();
-            await Wait.UntilAsync(() => Side("Other.txt", true).Lines == new LinesChanged(3, 0));
+            FileVersions staged = window.Vcs.ToCommit(Row(commit, "Whole.txt").Change)!.Value;
+            Assert.Equal(FileVersions.Index, staged.After);
+            await Wait.UntilAsync(() => window.Vcs.Lines.Of(staged) is not null);
+            Assert.Equal(new LinesChanged(1, 1), Row(commit, "Shop.java").Lines);
+            Assert.Equal(new LinesChanged(1, 0), Row(commit, "Whole.txt").Lines);
+            Assert.Equal(new LinesChanged(5, 1), Group(commit, CommitView.ChangesGroup).Lines);
+        });
+    }
+
+    /// <summary>A file some of whose changes are held back says the lines of those that go in, its group with it; one held back
+    /// whole still says its own, and no group counts it.</summary>
+    [AvaloniaFact]
+    public async Task WhatIsHeldBackIsNotCountedAmongWhatGoesIn()
+    {
+        Changed();
+        Write("Shop.java", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+        await InWindowAsync(async window =>
+        {
+            CommitView commit = await CountedAsync(window, CommitView.ChangesGroup);
+            Assert.Equal(new LinesChanged(4, 4), Group(commit, CommitView.ChangesGroup).Lines);
+            FileDiff diff = await window.Vcs.WorkingDiffAsync(PathOf("Shop.java"));
+            Row(commit, "Shop.java").ChooseHunk(diff, 1, take: false);
+            Assert.Equal(new LinesChanged(1, 1), Row(commit, "Shop.java").Lines);
+            Assert.Equal(new LinesChanged(2, 4), Group(commit, CommitView.ChangesGroup).Lines);
+            await Wait.UntilAsync(() => Said(commit, Row(commit, "Shop.java"))?.Text == "+1 −1");
+
+            Row(commit, "Gone.txt").IsChosen = false;
+            await Wait.UntilAsync(() => commit.Rows.OfType<CommitGroup>().Any(g => g.Name == CommitView.HeldBackGroup));
+            Assert.Equal(new LinesChanged(2, 1), Group(commit, CommitView.ChangesGroup).Lines);
+            Assert.Null(Group(commit, CommitView.HeldBackGroup).Lines);
+            Assert.Equal("−3", Said(commit, Row(commit, "Gone.txt"))?.Text);
+
+            Row(commit, "Shop.java").IsChosen = true;
+            Assert.Equal(new LinesChanged(3, 1), Row(commit, "Shop.java").Lines);
         });
     }
 
@@ -140,7 +165,9 @@ public sealed class ChangedLinesTests : IDisposable
             window.OpenSource(Path.Combine(folder, "Shop.java"));
             DiffWindow shown = (await window.ShowDiffAsync(Path.Combine(folder, "Shop.java")))!;
             Assert.Equal(new LinesChanged(3, 1), InBar(shown.View)?.Lines);
-            await Wait.UntilAsync(() => window.Vcs.Lines.Of(VcsController.Listed(Row(commit, "Shop.java").Change, null)!.Value)?.Lines == new LinesChanged(3, 1));
+            await Wait.UntilAsync(() => window.Vcs.Lines.Of(window.Vcs.ToCommit(Row(commit, "Shop.java").Change)!.Value)?.Lines == new LinesChanged(3, 1));
+            // The window asks as it is shown and again as the status reads: both are counted first.
+            await Wait.UntilAsync(() => !window.Vcs.Lines.IsCounting);
             int passes = window.Vcs.Lines.Passes;
 
             shown.View.Right.Document.Edit([new TextEdit(0, 0, "zero\n")], SelectionSet.Single(0), SelectionSet.Single(0));

@@ -57,6 +57,9 @@ public sealed partial class CellGrid : Control, IOwnKeys
     private Table? table;
     private double[] widths = [];
 
+    /// <summary>Whether the columns were fitted to rows a filter had narrowed.</summary>
+    private bool fittedToFew;
+
     /// <summary>Each column's left edge from the first column's, and one past the last column's right.</summary>
     private double[] lefts = [0];
 
@@ -345,6 +348,9 @@ public sealed partial class CellGrid : Control, IOwnKeys
         {
             // The same rows in another order keep the columns as they were sized.
             bool resorted = value is not null && table is not null && ReferenceEquals(value.Unsorted, table.Unsorted);
+            // Fewer or more of them do too, unless the columns were fitted to a few and now all are shown.
+            bool sameColumns = resorted || value is not null && table is not null && ReferenceEquals(value.Unsorted.NarrowedFrom, table.Unsorted.NarrowedFrom)
+                && !(fittedToFew && ReferenceEquals(value.Unsorted, value.Unsorted.NarrowedFrom));
             object? kept = rowChosen && table is { RowCount: > 0 } was && caret.Row < was.RowCount ? was.StandsFor(caret.Row) : null;
             object? under = hovered >= 0 && table is not null && hovered < table.RowCount ? table.StandsFor(hovered) : null;
             int keptAt = caret.Row;
@@ -361,8 +367,9 @@ public sealed partial class CellGrid : Control, IOwnKeys
             table = value;
             texts.Clear();
             ForgetRowTexts();
-            if (!resorted)
+            if (!sameColumns)
             {
+                fittedToFew = value is not null && !ReferenceEquals(value.Unsorted, value.Unsorted.NarrowedFrom);
                 Fit();
             }
             if (Lists)
