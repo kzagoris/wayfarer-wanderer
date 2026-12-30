@@ -808,6 +808,21 @@ Left to do, roughly in order of use:
   search's choice and a dialog's refusal are told through each window's `Announcer`; tests cover what it tells, not what
   Orca, NVDA, Narrator or VoiceOver say of it.
 
+## Pasted blocks, Back, popups under Hyprland, Restore Defaults and Orca: their limits (2026-12-30)
+
+- **Pasted blocks.** One of over 5,000 lines stands as it was copied, as does YAML with a scalar that names its own indentation
+  (`|2`). A Kotlin raw string keeps all its white space unless it ends in `trimIndent()` or `trimMargin()` and holds no `$`.
+  There is no Python language, so a `.py` file is plain text and is pasted as copied. Undo takes the paste and its move back
+  in one step, where Passenger takes two. A block with no indentation is laid out only by a Java or Kotlin server already running.
+- **Back** leaves no place for a press on the code map, which moves the view and never the caret.
+- **Popups under Hyprland** are plain by its environment variable, read as Wayfarer starts. Another desktop that blurs behind
+  see-through windows keeps the shadow's frame.
+- **Restore Defaults** clears the person's shortcuts over every keymap, and takes out their own live templates; Cancel brings
+  both back. The folders agents join unasked are kept, each with its own Remove.
+- **Orca has not been heard over Wayfarer.** Tests cover what is told on the bus. What Avalonia keeps to itself is mended
+  through its internal members, so a move of Avalonia's version needs `AccessibilityBusTests` and a new look. Where in a text
+  box a letter stands is not known: the whole box is told.
+
 ## Concurrent runs: what a copy cannot do (2026-12-29)
 
 Run Another Copy and Debug Another Copy start a further copy beside the programs running (`ProjectSession.Runs.cs`), 16 at
