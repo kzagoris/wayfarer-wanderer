@@ -207,9 +207,9 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         {
             window.Close();
         }
-        // Each choice is written on its own: the last one is waited for.
+        // Each choice is written on its own, with every kind's layout: the last one is waited for by what it chose.
         await Wait.UntilAsync(() => File.Exists(Path.Combine(state, StateStore.PreviewsFile))
-            && File.ReadAllText(Path.Combine(state, StateStore.PreviewsFile)).Contains("svgLayout", StringComparison.Ordinal));
+            && File.ReadAllText(Path.Combine(state, StateStore.PreviewsFile)).Contains("\"svgLayout\": \"Editor\"", StringComparison.Ordinal));
         string kept = await File.ReadAllTextAsync(Path.Combine(state, StateStore.PreviewsFile), TestContext.Current.CancellationToken);
         Assert.Contains("\"markdownLayout\": \"Preview\"", kept, StringComparison.Ordinal);
         Assert.Contains("\"svgLayout\": \"Editor\"", kept, StringComparison.Ordinal);
