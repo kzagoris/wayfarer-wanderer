@@ -209,10 +209,15 @@ public sealed partial class ProjectSession
         string name = ProgramOf(configuration);
         return hotProgram is { } hot && (configuration.Module == hot.Target.Of.Id || configuration.Module == hot.Target.Of.Name)
                 ? $"{hot.Target.Of.Name} runs with Compose Hot Reload, which changes the classes a copy would run"
-            : !debug && configuration.BuildTask.Length > 0 ? $"'{name}' is run by the build's own task '{configuration.BuildTask}', which runs once at a time"
+            : !debug && RunsByTask(configuration, Linked.Selected(WorkSelection.Of(configuration)).Build?.Snapshot.BuildSystem) ? $"'{name}' is run by the build's own task '{configuration.BuildTask}', which runs once at a time"
             : configuration.VmOptions.Any(ListensForDebugger) ? $"'{name}' has a debug port of its own in its VM options, which only one copy can listen at"
             : null;
     }
+
+    /// <summary>Whether Run starts a configuration by the build's own task: never in an IntelliJ project, whose programs are started directly whatever
+    /// task the configuration names, as a new project's names 'classes'.</summary>
+    internal static bool RunsByTask(JvmLaunchConfiguration configuration, JvmBuildSystem? system) =>
+        configuration.BuildTask.Length > 0 && system != JvmBuildSystem.Idea;
 
     /// <summary>Whether a VM option has the JVM listen for a debugger at a port of its own choosing, which a second one could not have.</summary>
     private static bool ListensForDebugger(string option) =>

@@ -13,7 +13,8 @@ namespace WayfarerWanderer.App.Shell.Vcs;
 /// <summary>A changed file's line, as every list of changed files shows one (the Commit window's, a commit's in the Git
 /// log, the changes between a branch and the working tree, a folder's Local History): its icon, its name in its change's
 /// colour (struck through when deleted), the change's letter in that colour (<see cref="LetterOf"/>, so it reads without
-/// the colour), where a moved file came from ("← Shop.cs"), and its folder, which gives way first in a narrow list, then
+/// the colour), how many of its changes go in where only some do (<see cref="ShowPart"/>), how much of it git's index holds
+/// where its list says so (<see cref="ShowStaged"/>), where a moved file came from ("← Shop.cs"), and its folder, which gives way first in a narrow list, then
 /// where it came from, then the name, each ending in an ellipsis. Made once with its list's container and shown another
 /// file in place.</summary>
 public sealed class ChangedFileRow
@@ -25,20 +26,30 @@ public sealed class ChangedFileRow
     private readonly TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock letter = new() { Classes = { StyleClasses.Caption, StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Small, 0, 0, 0) };
     private string? letterColour;
+    private readonly TextBlock part = MutedText.Of(string.Empty);
+    private readonly Border staged = Tags.Of(null);
     private readonly TextBlock came = MutedText.Of(string.Empty);
     private readonly TextBlock folder = MutedText.Of(string.Empty);
     private string? colour;
 
+    private const string StagedTip = "Git's index holds this change, and the commit takes it as staged";
+    private const string PartlyStagedTip = "Git's index holds part of this change: the commit takes the staged part and leaves the rest as it is";
+
     public ChangedFileRow()
     {
-        foreach (TextBlock muted in (TextBlock[])[came, folder])
+        foreach (TextBlock muted in (TextBlock[])[part, came, folder])
         {
             muted.Classes.Add(StyleClasses.Caption);
             muted.Margin = new Thickness(Gaps.Normal, 0, 0, 0);
         }
         came.IsVisible = false;
+        part.IsVisible = false;
+        staged.IsVisible = false;
+        staged.Margin = new Thickness(Gaps.Small, 0, 0, 0);
         ShrinkingRow.SetKeepsWidth(letter, true);
-        Line = new ShrinkingRow { Height = ListRow.Height, Margin = new Thickness(Inset, 0, 0, 0), Children = { icon, name, letter, came, folder } };
+        ShrinkingRow.SetKeepsWidth(staged, true);
+        ShrinkingRow.SetGoesWhole(staged, true);
+        Line = new ShrinkingRow { Height = ListRow.Height, Margin = new Thickness(Inset, 0, 0, 0), Children = { icon, name, letter, part, staged, came, folder } };
     }
 
     /// <summary>The line, <see cref="Inset"/> from its list's edge (none where a box comes before it).</summary>
@@ -60,6 +71,24 @@ public sealed class ChangedFileRow
         folder.Text = where;
         came.IsVisible = false;
         ToolTip.SetTip(came, null);
+        part.IsVisible = false;
+        staged.IsVisible = false;
+    }
+
+    /// <summary>Says beside the file shown how many of its changes go into the commit; nothing where all or none do.</summary>
+    public void ShowPart(PartialCommit? going)
+    {
+        part.IsVisible = going is not null;
+        part.Text = going is null ? null : $"{Numbers.Said(going.Hunks.Count)} of {Plural.Of(going.Diff.Hunks.Count, "change")}";
+    }
+
+    /// <summary>Tags the file shown with how much of its change git's index holds, which a commit takes as staged: part of
+    /// it or all of it; no tag where it holds none.</summary>
+    public void ShowStaged(StagedState held)
+    {
+        staged.IsVisible = held is not StagedState.None;
+        Tags.WordsOf(staged).Text = held is StagedState.Part ? "partly staged" : "staged";
+        ToolTip.SetTip(staged, held is StagedState.Part ? PartlyStagedTip : StagedTip);
     }
 
     /// <summary>Shows a changed file of a repository, its folder from the repository's top (<paramref name="why"/> in its

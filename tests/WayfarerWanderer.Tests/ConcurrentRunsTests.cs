@@ -84,7 +84,7 @@ public sealed partial class ConcurrentRunsTests
             // Rerun starts the copy again in its own tab, and the first runs on.
             Assert.True(window.Actions.TryExecute(EditorActions.Rerun));
             await Until(window, () => second.HasExited && copy.HasStarted && Text(window, copy).Contains("READY", StringComparison.Ordinal), "the copy to run again");
-            Process again = await StartedAsync(window, copy);
+            Process again = await StartedAsync(window, copy, second);
             Assert.False(first.HasExited);
             Assert.Equal(["App", "App #2"], window.RunTool.Pages.Names);
 
@@ -120,7 +120,7 @@ public sealed partial class ConcurrentRunsTests
             built = window.BuildTool.Output.Count;
             Assert.True(window.Actions.TryExecute(EditorActions.Rerun));
             await Until(window, () => first.HasExited && session.MainRun.HasStarted && Text(window, session.MainRun).Contains("READY", StringComparison.Ordinal), "the first to run again");
-            first = await StartedAsync(window, session.MainRun);
+            first = await StartedAsync(window, session.MainRun, first);
             Assert.Equal(built, window.BuildTool.Output.Count);
             Assert.False(other.HasExited);
             await session.CloseCopyAsync(beside);
@@ -378,9 +378,12 @@ public sealed partial class ConcurrentRunsTests
             Assert.Contains("'App' is still starting", session.WhyNotAnotherCopy(launch, debug: false), StringComparison.Ordinal);
             await StartedAsync(window, session.MainRun);
             Assert.Null(session.WhyNotAnotherCopy(launch, debug: false));
+            // An IntelliJ project's programs are started directly, whatever task the configuration names, as a new project's does.
+            Assert.Null(session.WhyNotAnotherCopy(launch with { BuildTask = "classes" }, debug: false));
             JvmLaunchConfiguration task = launch with { BuildTask = "bootRun" };
-            Assert.Contains("'bootRun'", session.WhyNotAnotherCopy(task, debug: false), StringComparison.Ordinal);
-            Assert.Null(session.WhyNotAnotherCopy(task, debug: true));
+            Assert.False(ProjectSession.RunsByTask(task, JvmBuildSystem.Idea));
+            Assert.False(ProjectSession.RunsByTask(launch, JvmBuildSystem.Gradle));
+            Assert.All([JvmBuildSystem.Gradle, JvmBuildSystem.Maven], system => Assert.True(ProjectSession.RunsByTask(task, system)));
             JvmLaunchConfiguration listens = launch with { VmOptions = ["-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005"] };
             Assert.Contains("debug port of its own", session.WhyNotAnotherCopy(listens, debug: false), StringComparison.Ordinal);
             Assert.Throws<InvalidOperationException>(() => { _ = session.RunAnotherCopyAsync(listens); });
@@ -486,12 +489,13 @@ public sealed partial class ConcurrentRunsTests
         return session.Runs.Except(before).Single();
     }
 
-    /// <summary>The process of a program, once it says that it runs.</summary>
-    private static async Task<Process> StartedAsync(EditorWindow window, ProgramRun run)
+    /// <summary>The process of a program, once it says that it runs: another than <paramref name="before"/>, whose words its page may still show.</summary>
+    private static async Task<Process> StartedAsync(EditorWindow window, ProgramRun run, Process? before = null)
     {
-        Match said = Match.Empty;
-        await Until(window, () => run.HasStarted && (said = Ready().Match(Text(window, run))).Success, $"{run.Name} to run");
-        return Process.GetProcessById(int.Parse(said.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+        int id = 0;
+        await Until(window, () => run.HasStarted && Ready().Match(Text(window, run)) is { Success: true } said
+            && (id = int.Parse(said.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)) != before?.Id, $"{run.Name} to run");
+        return Process.GetProcessById(id);
     }
 
     /// <summary>The process is gone: killed, it takes the system a moment more than its console to say so.</summary>
@@ -507,6 +511,8 @@ public sealed partial class ConcurrentRunsTests
         window.Height = 800;
         window.AgentsUnattended = true;
         window.Show();
+        // The starter's saved configuration names the program 'Run' where the JDK is older than 25, as its class is then the one these tests run.
+        Directory.Delete(Path.Combine(module.Snapshot.Root, ".wayfarer", "launches"), recursive: true);
         await window.OpenWorkspaceAsync(module.Snapshot.Root, Cancel);
         return window;
     }

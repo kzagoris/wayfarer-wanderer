@@ -62,6 +62,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
         GitKept = new KeptFile<GitKept>(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "git-kept.json"), () => new GitKept());
         CommitMessages = new CommitMessages(GitKept);
+        // An agent's own Wayfarer keeps none of the folder's state: what the person held back is read from theirs.
+        HeldBack = new HeldBack(GitKept, cacheFile is null && EditorApplication.StandsStill
+            ? Path.Combine(ProjectState.FolderOf(StateStore.DefaultRoot, Root), "git-kept.json") : null);
         linked = new LinkedImports(Root, evaluates ?? (() => new ProjectHostImporter()), cacheFile);
         linked.Said += line => IdeLog.Write(IdeLog.Ide, line);
         WorkspaceImportSession importer = linked.Own;
@@ -322,12 +325,16 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>The command lines Run Anything ran here, the latest first.</summary>
     internal RecentCommands RecentCommands { get; }
 
-    /// <summary>What the folder keeps of its Git: the stashes checkouts left to unstash on the way back, and the messages
-    /// committed here.</summary>
+    /// <summary>What the folder keeps of its Git: the stashes checkouts left to unstash on the way back, the messages
+    /// committed here and the files held back.</summary>
     internal KeptFile<GitKept> GitKept { get; }
 
     /// <summary>The messages committed from the Commit window, each repository's newest first.</summary>
     internal CommitMessages CommitMessages { get; }
+
+    /// <summary>The files and changes unticked in the Commit window, left out of its commits and of an agent's that names no
+    /// file, followed through each status read.</summary>
+    internal HeldBack HeldBack { get; }
 
     /// <summary>The tasks of the <paramref name="owner"/>'s Gradle build, the opened folder's own where none is given.</summary>
     internal async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(CancellationToken cancellationToken, JvmOwnerKey? owner = null)
