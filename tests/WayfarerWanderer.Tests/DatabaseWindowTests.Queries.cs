@@ -45,8 +45,13 @@ public sealed partial class DatabaseWindowTests
     public async Task AConsoleRunsInTheDatabaseItChoseAndWhatItLeavesSaysWhich()
     {
         TaskCompletionSource slow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource? listing = null;
         using PostgresStandIn server = new(async (database, sql) =>
         {
+            if (listing is { } held && sql.Contains("relkind", StringComparison.Ordinal) && !sql.Contains("pg_attribute", StringComparison.Ordinal))
+            {
+                await held.Task;
+            }
             if (sql.Contains("slow", StringComparison.Ordinal))
             {
                 await slow.Task;
@@ -92,6 +97,25 @@ public sealed partial class DatabaseWindowTests
             Assert.Equal("bolts", Assert.Single((await window.Database.CatalogOf(console, source))!.Tables).Name);
             Assert.Equal("orders", Assert.Single((await window.Database.CatalogOf(source))!.Tables).Name);
             Assert.Equal(["stock", null], window.Database.HistoryOf(source).Select(r => r.Within));
+
+            // A definition asked for is dropped where the text, or the database it was asked in, has changed by the time it is found.
+            foreach (Action change in new Action[] { () => window.Editor.Document.SetText("select 1", SelectionSet.Single(1)), () => Assert.Null(window.Database.SetDatabase(console, null)) })
+            {
+                Type(window, "select * from bolts");
+                window.Editor.GoTo(new TextPosition(0, 16));
+                TaskCompletionSource found = listing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                int asked = server.Asked.Count;
+                Assert.True(window.RunFromMenu(AppActions.GoToDeclaration));
+                await Wait.UntilAsync(() => server.Asked.Skip(asked).Any(a => a.Database == "stock" && a.Sql.Contains("relkind", StringComparison.Ordinal)), "the definition to be looked for", () => window.StatusText ?? string.Empty);
+                change();
+                listing = null;
+                found.SetResult();
+                await Wait.UntilAsync(() => !window.Database.Busy, "the lookup to end");
+                Dispatcher.UIThread.RunJobs();
+                Assert.Same(console, window.Database.ConsoleOf(Shown(window)!.Path));
+                Assert.NotEqual(Refusals.NoDefinition("bolts"), window.StatusText);
+                Assert.Null(window.Database.SetDatabase(console, "stock"));
+            }
 
             // A statement under way ends where it began, and holds the console there.
             Type(window, "select slow_place;");
@@ -294,15 +318,6 @@ public sealed partial class DatabaseWindowTests
             At(1);
             Press(window, AppActions.GoToDeclaration);
             await Wait.UntilAsync(() => window.StatusText == "No table, view or routine is named at the caret", "the refusal", () => window.StatusText ?? string.Empty);
-
-            // An answer to a text changed since is dropped.
-            Type(window, "SELECT * FROM customers");
-            At(16);
-            Press(window, AppActions.GoToDeclaration);
-            Type(window, "SELECT 1");
-            await Wait.UntilAsync(() => !window.Database.Busy && window.Database.Idle.IsCompleted, "the reading to end");
-            Dispatcher.UIThread.RunJobs();
-            Assert.Same(script, window.Database.ConsoleOf(Shown(window)!.Path));
 
             void At(int offset) => window.Editor.GoTo(window.Editor.Document.Snapshot.GetPosition(offset));
 
