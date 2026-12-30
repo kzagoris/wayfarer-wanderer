@@ -10,8 +10,8 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 |---|---|
 | Vendored copy (`vendor/passenger.json`) | `32c967849db0276f3a747be89519fbb65e3e63ab` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
-| Last commit triage | `33a182be9` (2026-12-29, `main`; the four commits after `ebff048d9` are .NET or German text only) |
-| Last look at the unreleased `1.0.0` | `72381699e` (2026-12-29; its 1,187 own commits filtered by path and title, not read one by one) |
+| Last commit triage | `cafc75d1f` (2026-12-30, `main`; v0.5.11 and v0.5.12, two security releases, ported below; the rest .NET, German text or the website) |
+| Last look at the unreleased `1.0.0` | `cc00f2c5b` (2026-12-30; its own commits filtered by path and title, not read one by one; the 38 since `72381699e` by title) |
 | Last targeted review (databases) | `7a4897f90` (2026-12-27, v0.5.10 + 4 commits) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
@@ -22,6 +22,19 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Git in a folder not trusted (`c5af3f4e4`, `a9a976f79`, v0.5.11, a security release, 2026-12-30)** — Git runs there only by settings that can be answered for whole, and a repository's own file pointers (`GitPointers`) are read as text first. Rebases, Continue, Skip, worktrees added or removed and an abort that restores changes set aside wait for trust. Limits in [`docs/todo.md`](todo.md).
+- **A clone asks for trust (`1d06aa04e`, v0.5.11, 2026-12-30)** — as any folder does. Wayfarer's own beside it: a worktree the person declined is no longer trusted along with its repository.
+- **An agent's SQLite and DuckDB reads (`49530c75e`, v0.5.12, a security release, 2026-12-30)** — the library itself finds one statement that only reads before any of it runs.
+- **Sticky headers (`ff4561ad1`, `1fcc5089e`, `4eb6ea6cb`, `19e87bfb0`, from `1.0.0`, 2026-12-30)** — on at first, three lines. `CodeBlocks` has additions of Wayfarer's own (`HeadingWidth`, a wider `FindAbove`) for a sync to keep. With parts of `a89b8e995` and `e3848c3c3`.
+- **Code map (`730d9e454` to `18bdfc501`, from `1.0.0`, 2026-12-30)** — off at first.
+- **Run before, Run after and shell command configurations (`4bdb44154`, `f8c9fd472`, `b448f9f24`, `bec405d57`, from `1.0.0`, 2026-12-30)** — fitted to Wayfarer's own runs, Gradle tasks and main classes, refused in an untrusted folder. Left out: steps shared in the project, and steps of tests and of copies.
+- **Terminal tabs named for what runs in them (`a7db99f61`, `464b9ec64`, from `1.0.0`, 2026-12-30)**.
+- **Lines added and removed beside each change (`2290346ba`, from `1.0.0`, 2026-12-30)** — over the Held Back model: they show what a commit takes, so Held Back has no total.
+- **Local branches gone from the remote deleted together (`9fdc93e39`, from `1.0.0`, 2026-12-30)** — with Undo.
+- **Mermaid diagrams in the Markdown preview (`40b073372`, `601183cde`, from `1.0.0`, 2026-12-30)** — left out: `click` links and zoom.
+- **DB Deck (`e874e81e3`, `7c6e244b1`, `28b954446`, `4d318cec2`, `9159b9d19`, from `1.0.0`, 2026-12-30)** — a console chooses its database, tables filter by one SQL condition that reads, definitions and alter scripts open from SQL, and results filter off the UI thread by the CSV table's own row search.
+- **Pasted blocks (`fab15bc8f`, `0b7ef6938`, `23e14dac4`, from `1.0.0`, 2026-12-30)** — moved to the level they land on, one Undo step where upstream has two. Strings are told by the grammars.
+- **Back after a click far away (`3ef5169f2`), popups under Hyprland (`a0fa4317e`), Restore Defaults (`38af4b6eb`) and Orca (`ff3e0ea3b`, `9e7f78f92`, `21f84c061`, `4505d7f2f`), from `1.0.0`, 2026-12-30** — Orca's brings the build-only Krafs.Publicizer: an Avalonia upgrade must pass `AccessibilityBusTests`.
 - **Commit window model (`fcdc6ee3f`, `872a04ae2`, `6802a515e`, `192739eb0`, `501166c35`, `8c92fdd23`, and `ab9852973` from `1.0.0`, asked for by the user, 2026-12-30)** — one list whatever Git’s index holds, in place of Staged and Unstaged: unticked files wait under Held Back, a file going in in part stays under Changes with “1 of 2 changes”, staged files are tagged and go in as staged, and `vcs_commit` leaves out what is held back. Holds are kept as hashes in the folder’s `git-kept.json`. `CommitView` takes them in its constructor, as upstream lists the first files before it knows them.
 - **A failed Git read is never "not there" (`37e241d1f`, `fe141fbbf`, from `1.0.0`, 2026-12-29)** — `GitAnswers` tells a file or commit that is not there from one Git could not read; Unstage, commit, merge, push, rebase, update, stash and Amend refuse and say why.
 - **Typed text kept across a crash (`3d402594b`, from `1.0.0`, 2026-12-29)** — `UnsavedTexts` keeps any open file's unsaved text in owner-only drafts and offers it at the next start. It took over DB Deck's `ConsoleRecovery`.
@@ -135,6 +148,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Windows program input encoding (`667a31c16`)** — Not applicable: Wayfarer runs programs in a pseudoconsole (`TerminalSession`), never over a redirected standard input.
 - **WinForms guide's package version (`ebff048d9`)** — .NET only.
 
+### Reviewed in `33a182be9..cafc75d1f` (2026-12-30)
+- **JSON schemas and stylesheets from the web wait for trust (`a0dad6078`)** — Wayfarer downloads neither: HTML is withheld in an untrusted folder, and Markdown and SVG previews load local files alone. Apply it with the first feature that fetches one.
+- **MSBuild project files and C# programs of other folders (`28ba2d1ae`, `f2440c026`)** — .NET only.
+
 ### Large Subsystems — Declined for Routine Syncs (Require Dedicated User-Requested Plan)
 Do not bundle these into Passenger sync plans unless the user explicitly asks to build one as its own project:
 
@@ -175,35 +192,14 @@ Needs a product decision:
 
 Upstream’s unreleased `0.6.0` branch (246 commits of its own) was skimmed, not triaged. For DB Deck it holds connections shared in the folder (`6f27fa91e`, `697df6069`), saved logins sent only where they belong (`949dfafcf`) and SSH host, port and user checked before use (`c3f139807`).
 
-### Left from the database review of `32c967849..7a4897f90` (2026-12-27)
+### Left on the unreleased `1.0.0` (2026-12-30)
 
-Upstream’s unreleased branch, `0.6.0` above, is now named `1.0.0`. Its database commits left for later:
-
-| Change | Commit |
-|---|---|
-| A console chooses its database, and completion follows | `e874e81e3` |
-| Tables filtered with a SQL condition | `7c6e244b1` |
-| Object definitions and alter scripts opened from SQL | `28b954446` |
-| Filter query results off the UI thread (`1.0.0` spot check at `ac94e72c8`) | `9159b9d19` |
-
-### Found on the unreleased `1.0.0` (2026-12-29)
-
-Not in Wayfarer when checked, and not yet approved. The branch is unreleased, so look for later fixes to the same code first.
+Its database, editor, Git and run features picked on 2026-12-29 are ported (Section 1). The rest of the branch was filtered by path and title alone.
 
 | Change | Commits |
 |---|---|
-| The enclosing class and method stay at the editor's top | `ff4561ad1`, `1fcc5089e`, `4eb6ea6cb` |
-| Run before and Run after, and shell command configurations | `4bdb44154`, `f8c9fd472`, `b448f9f24` |
-| Mermaid diagrams in the Markdown preview (new package) | `40b073372`, `601183cde` |
-| Lines added and removed beside each change | `2290346ba` |
-| Delete local branches gone from the remote | `9fdc93e39` |
-| Code map beside the error stripe | `730d9e454` and what follows (#3112) |
-| A pasted block moves to the level it lands on | `fab15bc8f`, `0b7ef6938` |
-| Back after a click far from the caret | `3ef5169f2` |
-| Popups under Hyprland | `a0fa4317e` |
-| Restore Defaults on each Settings page | `38af4b6eb` |
-| Terminal tabs named for what runs in them | `a7db99f61` |
-| Orca reads the code editor on Linux | `ff3e0ea3b`, `9e7f78f92` |
+| The first syllable of Korean typed on a Mac joins its letters in the terminal | `be74c1d89` |
+| A menu's shadow clipped (beside the popups under Hyprland) | `d93755c40` |
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
