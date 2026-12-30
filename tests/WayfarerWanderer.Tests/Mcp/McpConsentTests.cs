@@ -187,7 +187,7 @@ public class McpConsentTests
             {
                 Task<CallToolResult> called = agent.CallToolAsync(tool, cancellationToken: Cancel).AsTask();
                 AgentToolDialog asked = await ToolDialogAsync(window);
-                Assert.Contains(tool, asked.Title ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                Assert.EndsWith($"wants to {ToolsInWords.Does(tool)}", asked.Title, StringComparison.Ordinal);
                 McpWindowTests.Answer(asked, AgentToolDialog.Deny);
                 CallToolResult refused = await McpWindowTests.Until(called);
                 Assert.True(refused.IsError);
@@ -203,7 +203,7 @@ public class McpConsentTests
     }
 
     [AvaloniaFact]
-    public async Task AgentToolDialogSupportsOnceSessionDenyOwnWindowsAndResetsOnFolderChange()
+    public async Task AgentToolDialogSupportsOnceUntilCloseDenyOwnWindowsAndResetsOnFolderChange()
     {
         string folder = McpWindowTests.Folder();
         string other = McpWindowTests.Folder();
@@ -221,7 +221,7 @@ public class McpConsentTests
             // 1. Allow Once permits this call alone; Enter must not answer it.
             Task<string?> first = connection.AllowAsync(window, editTool, editArgs, null, Cancel);
             AgentToolDialog dialog = await ToolDialogAsync(window);
-            Assert.Equal("Allow edit?", dialog.Title);
+            Assert.Equal("tool-agent wants to edit a file", dialog.Title);
             SaveFrame(dialog, "mcp-tool-dialog.png");
             Button[] buttons = [.. dialog.GetLogicalDescendants().OfType<Button>().Where(b => b.Content is string)];
             Assert.DoesNotContain(buttons, b => b.IsDefault);
@@ -233,10 +233,10 @@ public class McpConsentTests
             McpWindowTests.Answer(dialog, AgentToolDialog.AllowOnce);
             Assert.Null(await McpWindowTests.Until(first));
 
-            // 2. Next call asks again; Allow for This Session covers subsequent calls of edit.
+            // 2. Next call asks again; Allow until Close covers subsequent calls of edit.
             Task<string?> second = connection.AllowAsync(window, editTool, editArgs, null, Cancel);
             AgentToolDialog again = await ToolDialogAsync(window);
-            McpWindowTests.Answer(again, AgentToolDialog.AllowForSession);
+            McpWindowTests.Answer(again, AgentToolDialog.AllowUntilClose);
             Assert.Null(await McpWindowTests.Until(second));
 
             // Third call goes on unasked.
@@ -247,14 +247,17 @@ public class McpConsentTests
             Dictionary<string, JsonElement> ownArgs = new() { ["app"] = JsonSerializer.SerializeToElement("ide"), ["control"] = JsonSerializer.SerializeToElement("#Run") };
             Task<string?> clickOwn = connection.AllowAsync(window, clickTool, ownArgs, null, Cancel);
             AgentToolDialog ownDialog = await ToolDialogAsync(window);
-            Assert.Equal($"Allow {McpTools.AppClick} in {Product.Name}'s windows?", ownDialog.Title);
+            Assert.Equal("tool-agent wants to click in the app", ownDialog.Title);
+            Assert.Contains(ownDialog.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.Contains($"{Product.Name}'s own windows", StringComparison.Ordinal) == true);
+            Assert.DoesNotContain(ownDialog.GetLogicalDescendants().OfType<Button>(), b => b.Content as string == AgentToolDialog.AllowAlways);
             ownDialog.Activate();
             ownDialog.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             string? denied = await McpWindowTests.Until(clickOwn);
             Assert.NotNull(denied);
             Assert.Contains($"did not allow {McpTools.AppClick} in {Product.Name}'s own windows (app ide)", denied, StringComparison.Ordinal);
 
-            // 4. Moving to another folder resets session allowances so edit asks again.
+            // 4. Moving to another folder resets what was allowed until the window closes, so edit asks again.
+            await window.OpenWorkspaceAsync(other, Cancel);
             connection.Moved();
             Task<string?> afterMove = connection.AllowAsync(window, editTool, editArgs, null, Cancel);
             AgentToolDialog movedDialog = await ToolDialogAsync(window);
@@ -294,7 +297,7 @@ public class McpConsentTests
                 Task<CallToolResult> askingFull = agent.CallToolAsync(McpTools.RequestFullAccess, cancellationToken: Cancel).AsTask();
                 AgentToolDialog fullDialog = await ToolDialogAsync(window);
                 Assert.Equal(AgentToolDialog.AllowEveryTool, fullDialog.Title);
-                McpWindowTests.Answer(fullDialog, AgentToolDialog.AllowForSession);
+                McpWindowTests.Answer(fullDialog, AgentToolDialog.AllowOnce);
                 CallToolResult granted = await McpWindowTests.Until(askingFull);
                 Assert.NotEqual(true, granted.IsError);
                 Assert.Contains("allowed every tool", McpWindowTests.Text(granted), StringComparison.Ordinal);
@@ -335,8 +338,8 @@ public class McpConsentTests
                 SaveFrame(dialog, "mcp-full-access-dialog.png");
                 Button[] buttons = [.. dialog.GetLogicalDescendants().OfType<Button>().Where(b => b.Content is string)];
                 Assert.DoesNotContain(buttons, b => b.IsDefault);
-                Assert.Equal(AgentToolDialog.AllowForSession, buttons.Single(b => b.Classes.Contains(StyleClasses.Primary)).Content);
-                McpWindowTests.Answer(dialog, AgentToolDialog.AllowForSession);
+                Assert.Equal(AgentToolDialog.AllowOnce, buttons.Single(b => b.Classes.Contains(StyleClasses.Primary)).Content);
+                McpWindowTests.Answer(dialog, AgentToolDialog.AllowOnce);
                 (string allowedSaid, bool allowedRefused) = await McpWindowTests.Until(requesting);
                 Assert.False(allowedRefused);
                 Assert.Contains("allowed every tool", allowedSaid, StringComparison.Ordinal);
@@ -374,7 +377,7 @@ public class McpConsentTests
             Task<(string Said, bool Refused)> full = pendingConnection.AllowEveryToolAsync(window, askingTools, null, Cancel);
             await McpWindowTests.Pumped(() => window.AgentQuestions.OfType<AgentToolDialog>().Any(d => d.Title == AgentToolDialog.AllowEveryTool));
             AgentToolDialog everyDialog = window.AgentQuestions.OfType<AgentToolDialog>().Single(d => d.Title == AgentToolDialog.AllowEveryTool);
-            McpWindowTests.Answer(everyDialog, AgentToolDialog.AllowForSession);
+            McpWindowTests.Answer(everyDialog, AgentToolDialog.AllowOnce);
             Assert.False((await McpWindowTests.Until(full)).Refused);
             Assert.Null(await McpWindowTests.Until(waitingEdit));
             Assert.False(editDialog.IsVisible);
@@ -543,7 +546,15 @@ public class McpConsentTests
         Assert.Equal(Refusals.SettingNamesProgram("terminalShell"), AppSettings.PersonsAlone(nameof(AppSettings.TerminalShell), "terminalShell"));
         Assert.Equal(Refusals.SettingNamesProgram("javaLanguageServerFolder"), AppSettings.PersonsAlone(nameof(AppSettings.JavaLanguageServerFolder), "javaLanguageServerFolder"));
         Assert.Equal(Refusals.SettingNamesProgram("javaLanguageServer"), AppSettings.PersonsAlone(nameof(AppSettings.JavaLanguageServer), "javaLanguageServer"));
+        Assert.Equal(Refusals.AgentToolsAreThePersons, AppSettings.PersonsAlone(nameof(AppSettings.AgentTools), "agentTools"));
         Assert.Null(AppSettings.PersonsAlone(nameof(AppSettings.EditorFontSize), "editorFontSize"));
+
+        // AgentTools merges as a set too, and a file's entries without a whole folder or a tool are passed over.
+        AllowedAgentTool edit = new(Path.GetFullPath("/a"), McpTools.Edit);
+        AllowedAgentTool build = new(Path.GetFullPath("/a"), McpTools.Build);
+        AppSettings tools = new() { AgentTools = [edit] };
+        Assert.Equal([build], StateFile.Merged(tools with { AgentTools = [edit, build] }, tools, tools with { AgentTools = [] }).AgentTools);
+        Assert.Equal([edit], (tools with { AgentTools = [edit, edit, new("a", McpTools.Edit), new(edit.Folder, " "), null!, new(null!, null!)] }).Clamped().AgentTools);
 
         // AgentFolders merges as a set: another window adding B while this one removes A keeps B.
         AppSettings initial = new() { AgentFolders = ["/a"] };
@@ -566,11 +577,11 @@ public class McpConsentTests
             connection.Named(new Implementation { Name = "race-agent", Version = "1.0" });
             Tool editTool = new() { Name = McpTools.Edit, Title = "Edit a file" };
 
-            // Start a per-tool consent prompt on folder A, answer Allow for This Session (which closes the dialog and
+            // Start a per-tool consent prompt on folder A, answer Allow until Close (which closes the dialog and
             // queues its continuation), then immediately move to folder B before that continuation runs.
             Task<string?> asking = connection.AllowAsync(window, editTool, null, null, Cancel);
             AgentToolDialog dialog = await ToolDialogAsync(window);
-            McpWindowTests.Answer(dialog, AgentToolDialog.AllowForSession);
+            McpWindowTests.Answer(dialog, AgentToolDialog.AllowUntilClose);
             Task moving = window.OpenWorkspaceAsync(other, Cancel);
             connection.Moved();
             await moving;
@@ -652,19 +663,26 @@ public class McpConsentTests
                 if (admission.IsVisible) admission.Close();
             }
 
-            // 2. AgentToolDialog (per-tool): focused Allow Once and Allow for This Session ignore Enter; Space works.
-            AgentToolDialog perTool = new("keys-agent", McpTools.Edit, "edit a file", false, null);
+            // 2. AgentToolDialog (per-tool): focused Allow Once and Allow until Close ignore Enter; Space works.
+            AgentToolDialog perTool = new("keys-agent", "edit a file", false, [new("File", "Main.java")], always: true);
             perTool.Show(window);
             try
             {
                 Button once = perTool.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == AgentToolDialog.AllowOnce);
-                Button session = perTool.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == AgentToolDialog.AllowForSession);
+                Button always = perTool.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == AgentToolDialog.AllowAlways);
+                Button session = perTool.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == AgentToolDialog.AllowUntilClose);
                 perTool.Activate();
+
+                Assert.True(always.Focus());
+                perTool.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
+                Assert.True(perTool.IsVisible, "Enter approved focused Allow Always button on AgentToolDialog");
+                Assert.Null(perTool.Answered);
 
                 Assert.True(session.Focus());
                 perTool.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
                 await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
-                Assert.True(perTool.IsVisible, "Enter approved focused Allow for This Session button on AgentToolDialog");
+                Assert.True(perTool.IsVisible, "Enter approved focused Allow until Close button on AgentToolDialog");
                 Assert.Null(perTool.Answered);
 
                 Assert.True(once.Focus());
@@ -683,23 +701,23 @@ public class McpConsentTests
                 if (perTool.IsVisible) perTool.Close();
             }
 
-            // 3. AgentToolDialog (every-tool): focused Allow for This Session ignores Enter; Space works.
-            AgentToolDialog everyTool = new("keys-agent", AgentToolDialog.ScrollableCode("edit, build"));
+            // 3. AgentToolDialog (every-tool): focused Allow until Close ignores Enter; Space works.
+            AgentToolDialog everyTool = new("keys-agent", "Build the project; edit a file.", always: true);
             everyTool.Show(window);
             try
             {
-                Button session = everyTool.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == AgentToolDialog.AllowForSession);
+                Button session = everyTool.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == AgentToolDialog.AllowUntilClose);
                 everyTool.Activate();
                 Assert.True(session.Focus());
                 everyTool.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
                 await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
-                Assert.True(everyTool.IsVisible, "Enter approved focused Allow for This Session button on full-access AgentToolDialog");
+                Assert.True(everyTool.IsVisible, "Enter approved focused Allow until Close button on full-access AgentToolDialog");
                 Assert.Null(everyTool.Answered);
 
                 everyTool.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 everyTool.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 await McpWindowTests.Pumped(() => !everyTool.IsVisible);
-                Assert.Equal(Admission.Allowed, everyTool.Answered);
+                Assert.Equal(Admission.AllowedUntilClose, everyTool.Answered);
             }
             finally
             {
@@ -902,6 +920,215 @@ public class McpConsentTests
         NetworkStream stream = new(socket, ownsSocket: true);
         return await McpWindowTests.Until(McpClient.CreateAsync(new StreamClientTransport(stream, stream),
             new McpClientOptions { ClientInfo = new Implementation { Name = name, Version = "1.0" } }, cancellationToken: Cancel));
+    }
+
+    [AvaloniaFact]
+    public async Task AllowUntilCloseIsAnyAgentsUntilTheWindowMovesOrThePersonShutsAgentsOut()
+    {
+        string folder = McpWindowTests.Folder();
+        string other = McpWindowTests.Folder();
+        EditorWindow window = await OpenedAsync(folder);
+        try
+        {
+            using CancellationTokenSource gone = new();
+            AgentConnection first = Connection("first-agent", gone.Token);
+            AgentConnection second = Connection("second-agent", gone.Token);
+
+            await AnsweredAsync(window, first, McpTools.Edit, AgentToolDialog.AllowUntilClose);
+            await UnaskedAsync(window, second, McpTools.Edit);
+            // Another tool still asks, and nothing is kept past the window.
+            await AsksAsync(window, second, McpTools.Build);
+            Assert.Empty(window.SettingsKept.Value.AgentTools);
+
+            // The person shutting agents out takes it back.
+            window.DisconnectAgents();
+            await AsksAsync(window, second, McpTools.Edit);
+
+            await AnsweredAsync(window, first, McpTools.Edit, AgentToolDialog.AllowUntilClose);
+            await window.OpenWorkspaceAsync(other, Cancel);
+            await AsksAsync(window, second, McpTools.Edit);
+            // Nor does it come back with the folder.
+            await window.OpenWorkspaceAsync(folder, Cancel);
+            await AsksAsync(window, second, McpTools.Edit);
+        }
+        finally
+        {
+            window.Close();
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AllowAlwaysHoldsForItsFolderAloneUntilSettingsTakesItBack()
+    {
+        string folder = McpWindowTests.Folder();
+        string other = McpWindowTests.Folder();
+        EditorWindow window = await OpenedAsync(folder);
+        try
+        {
+            using CancellationTokenSource gone = new();
+            AgentConnection connection = Connection("always-agent", gone.Token);
+            await AnsweredAsync(window, connection, McpTools.Edit, AgentToolDialog.AllowAlways);
+            AllowedAgentTool kept = Assert.Single(window.SettingsKept.Value.AgentTools);
+            Assert.Equal(new AllowedAgentTool(window.Folder!, McpTools.Edit), kept);
+
+            // Shutting agents out and a new connection leave it; another folder never has it.
+            window.DisconnectAgents();
+            await UnaskedAsync(window, Connection("later-agent", gone.Token), McpTools.Edit);
+            await window.OpenWorkspaceAsync(other, Cancel);
+            await AsksAsync(window, connection, McpTools.Edit);
+            await window.OpenWorkspaceAsync(folder, Cancel);
+            await UnaskedAsync(window, connection, McpTools.Edit);
+
+            // Settings lists it in the person's words, and its × takes it back once applied.
+            SettingsDialog settings = window.ShowSettings(SettingsDialog.AgentsPage);
+            try
+            {
+                ListTable.Row row = settings.AllowedTools.Of(SettingsDialog.AllowedToolRow(kept)) ?? throw new InvalidOperationException("Tool row missing");
+                Assert.Contains(row.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "Edit a file");
+                Assert.Contains(row.View.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == kept.Folder);
+                // The agents found are listed above it, moving it, so it is brought into view after them.
+                await McpWindowTests.Pumped(() => settings.AgentsListed > 0);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                settings.AllowedTools.BringIntoView();
+                SaveFrame(settings, "mcp-allowed-tools.png");
+                row.Remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(SettingsDialog.NoAllowedTools, settings.AllowedTools.Said);
+                Assert.Single(window.SettingsKept.Value.AgentTools);
+                settings.Apply();
+                Assert.Empty(window.SettingsKept.Value.AgentTools);
+            }
+            finally
+            {
+                settings.Close();
+            }
+            await AsksAsync(window, connection, McpTools.Edit);
+        }
+        finally
+        {
+            window.Close();
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EveryToolAlwaysLeavesInputToOwnWindowsAskingAndAnswersWhatIsAllowed()
+    {
+        string folder = McpWindowTests.Folder();
+        EditorWindow window = await OpenedAsync(folder);
+        try
+        {
+            using CancellationTokenSource gone = new();
+            AgentConnection connection = Connection("every-agent", gone.Token);
+            Dictionary<string, JsonElement> own = new() { ["app"] = JsonSerializer.SerializeToElement("ide") };
+
+            // A question for the IDE's own windows is still the person's to answer after every other tool is allowed always.
+            Task<string?> clicking = connection.AllowAsync(window, new Tool { Name = McpTools.AppClick }, own, null, Cancel);
+            AgentToolDialog clickAsked = await ToolDialogAsync(window);
+            Task<(string Said, bool Refused)> full = connection.AllowEveryToolAsync(window, [McpTools.Build, McpTools.Edit], null, Cancel);
+            await McpWindowTests.Pumped(() => window.AgentQuestions.Any(d => d.Title == AgentToolDialog.AllowEveryTool));
+            McpWindowTests.Answer(window.AgentQuestions.Single(d => d.Title == AgentToolDialog.AllowEveryTool), AgentToolDialog.AllowAlways);
+            (string said, bool refused) = await McpWindowTests.Until(full);
+            Assert.False(refused);
+            Assert.Contains("own windows", said, StringComparison.Ordinal);
+            Assert.True(clickAsked.IsVisible);
+            McpWindowTests.Answer(clickAsked, AgentToolDialog.Deny);
+            Assert.NotNull(await McpWindowTests.Until(clicking));
+
+            AgentConnection later = Connection("later-agent", gone.Token);
+            await UnaskedAsync(window, later, McpTools.Edit);
+            await AsksAsync(window, later, McpTools.AppClick, own);
+            Assert.Contains("allowed already", (await McpWindowTests.Until(later.AllowEveryToolAsync(window, [McpTools.Edit], null, Cancel))).Said, StringComparison.Ordinal);
+
+            // Not even an entry written into the settings by hand allows it.
+            window.SettingsKept.Update(s => s with { AgentTools = [new(window.Folder!, $"{McpTools.AppClick} ide")] });
+            await AsksAsync(window, later, McpTools.AppClick, own);
+        }
+        finally
+        {
+            window.Close();
+            TestFolders.Delete(folder);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AllowAlwaysAnsweredAsTheWindowLeavesItsFolderKeepsNothing()
+    {
+        string folder = McpWindowTests.Folder();
+        string other = McpWindowTests.Folder();
+        EditorWindow window = await OpenedAsync(folder);
+        try
+        {
+            using CancellationTokenSource gone = new();
+            AgentConnection connection = Connection("race-agent", gone.Token);
+            Task<string?> asking = connection.AllowAsync(window, new Tool { Name = McpTools.Edit }, null, null, Cancel);
+            McpWindowTests.Answer(await ToolDialogAsync(window), AgentToolDialog.AllowAlways);
+            Task moving = window.OpenWorkspaceAsync(other, Cancel);
+            connection.Moved();
+            await moving;
+            Assert.NotNull(await McpWindowTests.Until(asking));
+            Assert.Empty(window.SettingsKept.Value.AgentTools);
+        }
+        finally
+        {
+            window.Close();
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
+        }
+    }
+
+    [Fact]
+    public void EveryAskingToolAndArgumentHasThePersonsWords()
+    {
+        foreach (Tool tool in McpHost.Tools.Select(t => t.ProtocolTool).Where(ConnectedTool.Asks))
+        {
+            Assert.True(ToolsInWords.Does(tool.Name) is not null, $"{tool.Name} has no words");
+            if (tool.InputSchema.TryGetProperty("properties", out JsonElement properties))
+            {
+                Assert.All(properties.EnumerateObject(), p => Assert.True(ToolsInWords.Argument(tool.Name, p.Name) is not null, $"{tool.Name}'s {p.Name} has no words"));
+            }
+        }
+    }
+
+    [Fact]
+    public void FileToolsNeverReachWhatKeepsThePersonsAnswers()
+    {
+        string root = Passenger.Core.PathNames.Canonical(Path.GetFullPath(StateStore.DefaultRoot));
+        Assert.False(AgentReach.Changes(Path.Combine(root, StateStore.SettingsFile), root));
+        Assert.False(AgentReach.Changes(Path.Combine(root, StateStore.TrustFile), Path.GetDirectoryName(root)));
+        Assert.True(AgentReach.Changes(Path.Combine(root, "notes.json"), root));
+    }
+
+    private static AgentConnection Connection(string name, CancellationToken gone)
+    {
+        AgentConnection connection = new(gone, attached: true);
+        connection.Named(new Implementation { Name = name, Version = "1.0" });
+        return connection;
+    }
+
+    /// <summary>A call that asks, answered so by the person, and gone on.</summary>
+    private static async Task AnsweredAsync(EditorWindow window, AgentConnection connection, string tool, string answer)
+    {
+        Task<string?> call = connection.AllowAsync(window, new Tool { Name = tool }, null, null, Cancel);
+        McpWindowTests.Answer(await ToolDialogAsync(window), answer);
+        Assert.Null(await McpWindowTests.Until(call));
+    }
+
+    private static async Task UnaskedAsync(EditorWindow window, AgentConnection connection, string tool)
+    {
+        Assert.Null(await McpWindowTests.Until(connection.AllowAsync(window, new Tool { Name = tool }, null, null, Cancel)));
+        Assert.Empty(window.AgentQuestions);
+    }
+
+    /// <summary>A call that asks, denied by the person.</summary>
+    private static async Task AsksAsync(EditorWindow window, AgentConnection connection, string tool, Dictionary<string, JsonElement>? arguments = null)
+    {
+        Task<string?> call = connection.AllowAsync(window, new Tool { Name = tool }, arguments, null, Cancel);
+        McpWindowTests.Answer(await ToolDialogAsync(window), AgentToolDialog.Deny);
+        Assert.NotNull(await McpWindowTests.Until(call));
+        await McpWindowTests.Pumped(() => window.AgentQuestions.Count == 0);
     }
 
     private static async Task<AgentToolDialog> ToolDialogAsync(EditorWindow window)

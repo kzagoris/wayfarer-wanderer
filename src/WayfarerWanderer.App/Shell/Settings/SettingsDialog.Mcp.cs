@@ -1,6 +1,7 @@
 // From Passenger 914d39e52 src/Passenger.App/Settings/SettingsDialog.Mcp.cs, MIT (notices/Passenger/LICENSE): page titled
 // Agents; the agents on this computer with Connect and Disconnect (each showing the exact diff or command first); local
 // project-file note, Codex tool_timeout_sec, and standalone --mcp note kept; English words in place of SettingsWords.
+// Commits 8259e5ec1 and 3c62e77db ported: the tools allowed always, listed for every folder.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -15,7 +16,7 @@ namespace WayfarerWanderer.App.Shell.Settings;
 /// <summary>The Agents page: the agents on this computer, each with whether it is connected and its Connect and Disconnect
 /// (<see cref="AgentConnector"/>), which show what they change (the command, or the exact diff of the file) and ask first;
 /// Offer to connect installed agents; Enable MCP Server and the folders agents join unasked (each Always for this folder the
-/// window's question kept, each taken back by its row's ×, <see cref="ListTable"/>); and how to set up each agent by hand
+/// window's question kept, each taken back by its row's ×, <see cref="ListTable"/>), and the tools allowed always likewise; and how to set up each agent by hand
 /// with this copy of Wayfarer, its update-safe path in every command and configuration, each with a Copy button.</summary>
 public sealed partial class SettingsDialog
 {
@@ -35,6 +36,34 @@ public sealed partial class SettingsDialog
 
     /// <summary>The folders agents join unasked, as the page's table shows them, each with its ×.</summary>
     public ListTable AgentFolders { get; } = new("Folder", "Remove", NoAgentFolders);
+
+    /// <summary>What the always-allowed tools table says while it holds none.</summary>
+    public const string NoAllowedTools = "None: each tool asks before it changes something";
+
+    /// <summary>The tools any agent uses unasked, each with its folder and its ×, the open folder's first.</summary>
+    public ListTable AllowedTools { get; } = new("Tool and folder", "Remove", NoAllowedTools);
+
+    /// <summary>A row's name in <see cref="AllowedTools"/>: the tool's key and its folder.</summary>
+    internal static string AllowedToolRow(AllowedAgentTool allowed) => $"{allowed.Tool}\n{allowed.Folder}";
+
+    /// <summary>Lists the tools allowed always, each by what it does in the person's words, whatever folder it is allowed in,
+    /// so one whose folder is gone can be taken back too.</summary>
+    private void ListAllowedTools(string? open)
+    {
+        Dictionary<string, (string Words, string Path)> shown = [];
+        foreach (AllowedAgentTool allowed in Working.AgentTools)
+        {
+            string does = allowed.Tool == McpTools.RequestFullAccess ? "Every tool" : ToolsInWords.Titled(allowed.Tool) ?? allowed.Tool;
+            shown[AllowedToolRow(allowed)] = (does, allowed.Folder);
+        }
+        AllowedTools.Set([], [.. Working.AgentTools.OrderBy(a => open is not null && PathNames.Same(a.Folder, open) ? 0 : 1).ThenBy(a => a.Folder, PathNames.Comparer)
+            .Select(AllowedToolRow).ToArray()], row => shown[row]);
+        AllowedTools.Changed += (_, _) =>
+        {
+            HashSet<string> listed = new(AllowedTools.Names, StringComparer.Ordinal);
+            Change(s => s with { AgentTools = [.. s.AgentTools.Where(a => listed.Contains(AllowedToolRow(a)))] });
+        };
+    }
 
     /// <summary>Each setup's Copy button, by its heading.</summary>
     public IReadOnlyDictionary<string, CopyButton> CopyButtons => copyButtons;
@@ -85,6 +114,13 @@ public sealed partial class SettingsDialog
             $"{McpWords} always for this folder allowed trusted remove take back let in",
             "Always for this folder, in the question a window asks an agent, puts its folder here: agents then join that folder's window without the question. "
             + "Remove takes it back once you choose OK or Apply, and an agent on its window is asked again at its next call.");
+
+        ListAllowedTools(setup.Folder);
+        AutomationProperties.SetName(AllowedTools, "Tools allowed always");
+        Add(AgentsPage, "Tools allowed always", new StackPanel { MaxWidth = OptionRow.EditorWidth, Children = { AllowedTools } },
+            $"{McpWords} allow always tool allowed every tool unasked permission remove take back",
+            "Allow Always, in the question an agent's tool asks, puts the tool here with its folder: any agent then uses it in that folder without asking. "
+            + "Remove takes it back once you choose OK or Apply, and the tool asks again at its next call.");
 
         Control intro = Column(new StackPanel
         {

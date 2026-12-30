@@ -120,8 +120,8 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     }
 
     [McpServerTool(Name = McpTools.RequestFullAccess, Title = "Ask for every tool", Destructive = false), Description(
-        "On a person's window, asks them once to let every tool go on without a question at each call until the agent disconnects " +
-        "or the window opens another folder, and answers whether they did; denied, a later request is refused unasked, each tool still asking.")]
+        "On a person's window, asks them once to let every tool go on without a question at each call: until the agent disconnects " +
+        "or the window opens another folder, for any agent until the window closes, or always in the folder, and answers which; denied, a later request is refused unasked, each tool still asking.")]
     public Task<string> RequestFullAccess(CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         (string said, bool refused) = connection is null
@@ -591,7 +591,8 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
 
     /// <summary>A path an agent gave to change, refused where it lies outside the open folder (<see cref="AgentReach.Changes"/>).</summary>
     private string ResolveChange(string full) => AgentReach.Changes(full, window.Folder) ? full
-        : throw new InvalidOperationException(window.Folder is { } folder
+        : throw new InvalidOperationException(AgentReach.KeepsAnswers(full) ? $"{full} keeps the person's settings and answers, which only they change"
+            : window.Folder is { } folder
             ? $"{full} is outside {folder}, the open folder, which is all an agent may change"
             : $"{Refusals.NoFolder}: open opens one");
 

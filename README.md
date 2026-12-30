@@ -488,8 +488,9 @@ the window.
   moving your caret. On Linux and macOS, an attached agent keeps its session across in-place Wayfarer updates
   (sessions pinned to an explicit PID report that the updated window must be rejoined).
 - **Consent and Workspace Trust for attached sessions:** your window asks before admitting an agent (with an
-  option to remember a folder in **Settings › MCP Server**), before any tool changes files or runs code, and
-  before opening another folder. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests,
+  option to remember a folder in **Settings › Agents**), before any tool changes files or runs code, and
+  before opening another folder. You allow a tool once, until the window closes, or always in that folder;
+  **Settings › Agents** lists what you allowed always, each to take back. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests,
   debugging, terminal commands, commands in containers, and dependency edits are refused until you trust the project. Start with
   `--no-mcp` to disable the agent socket for a window.
 - **Standalone headless IDE (`--mcp [FOLDER]`):** runs a headless Wayfarer directly on standard input and output

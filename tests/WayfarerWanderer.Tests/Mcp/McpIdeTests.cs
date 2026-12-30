@@ -327,7 +327,7 @@ public sealed class McpIdeTests
             }, cancellationToken: Cancel).AsTask();
             await McpWindowTests.Pumped(() => window.AgentQuestions.OfType<AgentToolDialog>().Any());
             AgentToolDialog clickConsent = Assert.Single(window.AgentQuestions.OfType<AgentToolDialog>());
-            Assert.Contains($"in {Product.Name}'s windows", clickConsent.Title ?? string.Empty, StringComparison.Ordinal);
+            Assert.EndsWith("wants to click in the app", clickConsent.Title, StringComparison.Ordinal);
 
             // While the consent dialog is open, a second agent trying to click it is refused by KeptFromAgents.
             window.AgentsUnattended = true;
@@ -342,7 +342,7 @@ public sealed class McpIdeTests
             }
             window.AgentsUnattended = false;
 
-            McpWindowTests.Answer(clickConsent, AgentToolDialog.AllowForSession);
+            McpWindowTests.Answer(clickConsent, AgentToolDialog.AllowUntilClose);
             CallToolResult clicked = await McpWindowTests.Until(clicking);
             Assert.NotEqual(true, clicked.IsError);
             Assert.Equal(1, clicks);
@@ -350,7 +350,7 @@ public sealed class McpIdeTests
             // Grant full access for the rest of the input checks.
             Task<CallToolResult> full = agent.CallToolAsync(McpTools.RequestFullAccess, cancellationToken: Cancel).AsTask();
             await McpWindowTests.Pumped(() => window.AgentQuestions.OfType<AgentToolDialog>().Any(d => d.Title == AgentToolDialog.AllowEveryTool));
-            McpWindowTests.Answer(window.AgentQuestions.OfType<AgentToolDialog>().Single(d => d.Title == AgentToolDialog.AllowEveryTool), AgentToolDialog.AllowForSession);
+            McpWindowTests.Answer(window.AgentQuestions.OfType<AgentToolDialog>().Single(d => d.Title == AgentToolDialog.AllowEveryTool), AgentToolDialog.AllowUntilClose);
             await McpWindowTests.Until(full);
 
             // 2. app_type, app_key and app_scroll drive regular controls.

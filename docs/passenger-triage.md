@@ -22,6 +22,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Agent tool permissions (`8259e5ec1`, `3c62e77db`, asked for by the user, 2026-12-30)** — An agent tool’s question says what the tool does, shows its arguments by name and takes Allow Once, Allow until Close, Allow Always or Deny. Until Close and Always hold for any agent in the folder. Differences: Always is kept in `settings.json` by canonical folder and tool (`AllowedAgentTool`), so taking it back reaches every window at the next call, and Settings › Agents lists every folder’s; an Always for every tool leaves input to Wayfarer’s own windows asking; shutting an agent out ends what was allowed until Close; Enter answers no Allow; and agents’ file tools never write `settings.json` or `trust.json`. Left out: `AgentAsks.PersonsAlone`, as `KeptFromAgents` already keeps agents’ input from the question and Settings.
 - **Commit window model (`fcdc6ee3f`, `872a04ae2`, `6802a515e`, `192739eb0`, `501166c35`, `8c92fdd23`, and `ab9852973` from `1.0.0`, asked for by the user, 2026-12-30)** — one list whatever Git’s index holds, in place of Staged and Unstaged: unticked files wait under Held Back, a file going in in part stays under Changes with “1 of 2 changes”, staged files are tagged and go in as staged, and `vcs_commit` leaves out what is held back. Holds are kept as hashes in the folder’s `git-kept.json`. `CommitView` takes them in its constructor, as upstream lists the first files before it knows them.
 - **A failed Git read is never "not there" (`37e241d1f`, `fe141fbbf`, from `1.0.0`, 2026-12-29)** — `GitAnswers` tells a file or commit that is not there from one Git could not read; Unstage, commit, merge, push, rebase, update, stash and Amend refuse and say why.
 - **Typed text kept across a crash (`3d402594b`, from `1.0.0`, 2026-12-29)** — `UnsavedTexts` keeps any open file's unsaved text in owner-only drafts and offers it at the next start. It took over DB Deck's `ConsoleRecovery`.
@@ -161,9 +162,6 @@ Suggested for the next sync, not yet approved. Compare each diff with Wayfarer�
 | Change | Commits |
 |---|---|
 | Cubicle’s bottom tool windows share one place | `4a7f8882d` |
-
-Needs a product decision:
-- **Agent tool permissions** (`8259e5ec1`, `3c62e77db`) — Allow Once, Allow until Close and Allow Always, with questions in plain words.
 
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 

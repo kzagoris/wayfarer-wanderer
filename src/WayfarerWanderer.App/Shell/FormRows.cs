@@ -110,6 +110,10 @@ public static class FormRows
         return form;
     }
 
+    /// <summary>What <see cref="Asked"/>'s rows say, each its label and its words, for a screen reader to read with the question.</summary>
+    public static IEnumerable<string> Said(Panel form) =>
+        form.Children.OfType<Grid>().Select(row => string.Join(": ", row.Children.OfType<TextBlock>().Select(words => words.Text))).Where(words => words.Length > 0);
+
     /// <summary>A field's note, under it in its row: muted, at the caption's size, wrapping, or for a path
     /// (<paramref name="path"/>) on one line, cut short by its folders.</summary>
     public static TextBlock Note(string? words = null, bool path = false) => new()

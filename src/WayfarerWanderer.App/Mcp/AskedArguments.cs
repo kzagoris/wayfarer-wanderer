@@ -5,7 +5,7 @@ using System.Text;
 
 namespace WayfarerWanderer.App.Mcp;
 
-/// <summary>A call's arguments as the person's question shows them, each on a line of its own: a value's line breaks, tabs,
+/// <summary>A call's arguments as the person's question shows them, each a row of its own beside its name: a value's line breaks, tabs,
 /// backslashes and the characters that move, join or hide text (controls, direction marks, zero widths, tags, variation
 /// selectors, halves of a pair alone) written as escapes, read a character as Unicode counts them, so no value reads as
 /// another argument or shows other than it is, and one longer than <see cref="Longest"/> characters cut there, saying how
@@ -18,10 +18,6 @@ public static class AskedArguments
     /// <summary>The characters shown as they are without a look at what they are: printable ASCII but the backslash.</summary>
     private static readonly SearchValues<char> Plain = SearchValues.Create(
         [.. Enumerable.Range(' ', '~' - ' ' + 1).Select(c => (char)c).Where(c => c != '\\')]);
-
-    /// <summary>The arguments, one per line, as name: value.</summary>
-    public static string Of(IReadOnlyList<(string Name, string Value)> arguments) =>
-        string.Join('\n', arguments.Select(a => $"{Escaped(a.Name)}: {Shown(a.Value)}"));
 
     /// <summary>A value on one line, escaped, its first <see cref="Longest"/> characters where it has more, saying so.</summary>
     public static string Shown(string value)
