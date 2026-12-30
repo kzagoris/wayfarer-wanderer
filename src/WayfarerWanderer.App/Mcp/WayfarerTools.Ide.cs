@@ -1132,7 +1132,8 @@ public sealed record VcsChange(string Path, string Kind, string? From)
     /// <summary>How much of the change git's index holds: part or whole; null for none.</summary>
     public string? Staged { get; init; }
 
-    /// <summary>How much of the change the Commit window holds back: part or whole; null for none.</summary>
+    /// <summary>How much of the change the Commit window holds back: part or whole; null, and not said, for none, as of a commit's changes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Held { get; init; }
 }
 
