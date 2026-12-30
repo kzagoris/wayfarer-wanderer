@@ -996,6 +996,10 @@ Java or Kotlin suggestion through `completionItem/resolve`, and one of a file's 
   checks use GitHub's API until the next release. Then confirm that a check reads the manifest without asking the API.
 - **What's New demonstrations.** Windows and Linux packages were rehearsed with simulated downloads. macOS packaging with
   a prepared manifest, and playback from GitHub's own downloads, are still to be checked. 0.6.3 stays without playback.
+- **Name WebKitGTK 4.1 in the README and on the website.** Held until the release that ships the HTML preview, as 0.7.1 has
+  none. At the end of the README's Linux downloads, and under the website's: "On Linux, WebKitGTK 4.1 is optional and only
+  used for the HTML preview, which says so where it's missing." Packages: `libwebkit2gtk-4.1-0` (Ubuntu, Debian),
+  `webkit2gtk4.1` (Fedora), `webkit2gtk-4.1` (Arch).
 
 ## Workspace model: exceptions and release blockers (2026-12-26)
 
