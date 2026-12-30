@@ -25,7 +25,7 @@ namespace WayfarerWanderer.Tests;
 /// once the folder is trusted, its explorer, a table's rows changed and submitted, a query console run, completed and
 /// marked, a transaction asked about, a schema drawn, and an agent held to reading a connection the person opened.</summary>
 [Collection(JvmTrustCollection.Name)]
-public sealed class DatabaseWindowTests : IDisposable
+public sealed partial class DatabaseWindowTests : IDisposable
 {
     private readonly string root = PathNames.Canonical(TestFolders.Create("wayfarer-db-"));
 
@@ -541,13 +541,14 @@ public sealed class DatabaseWindowTests : IDisposable
 
     private static OpenDocument? Shown(EditorWindow window) => window.EditorTabs.Active;
 
-    private async Task<EditorWindow> OpenAsync(bool trusted = true)
+    private async Task<EditorWindow> OpenAsync(bool trusted = true, string? stateRoot = null)
     {
         if (trusted)
         {
             WorkspaceTrust.Trust(root);
         }
         EditorWindow window = EditorApplication.CreateWindow(null);
+        window.KeptStateRoot = stateRoot ?? window.KeptStateRoot;
         window.Width = 1200;
         window.Height = 800;
         window.Show();

@@ -389,6 +389,16 @@ DB Deck came from Passenger `32c967849` (see [the ledger](passenger-triage.md)).
 - **An SSH server that asks more than a password** (a one-time code) can't be signed in to: nothing is sent and the message says what it asked.
 - **The explorer opens one connection at a time.** While one is slow to answer (a silent SSH server takes 30 seconds), opening another is refused until it ends or Stop is pressed. Consoles and tables already open keep working.
 - **A table's Edit menu:** Copy, Undo and Redo work by their keys in a table; the Edit menu's items still act on the editor.
+- **A console's database** can be chosen on PostgreSQL, MySQL and SQL Server. Redshift, Netezza, ClickHouse and Snowflake show
+  no drop-down: a console there runs in the database its connection opens, or where a `USE` takes it.
+- **A `USE` with automatic commits** holds for the statements run with it only, as each run opens a connection of its own. The
+  results, history and output say which database each statement ran in.
+- **A table's SQL condition** is one expression that only reads. A comment at its end is refused, and a function that may
+  write (PostgreSQL's `nextval`, `NEXT VALUE FOR`) is too. It is not kept once the tab closes.
+- **Go to Declaration in SQL** follows tables, views and routines, not columns, aliases or a routine's own variables. A name
+  in another database opens where the engine has a `USE`; on PostgreSQL and SQLite it is refused, saying why. A definition
+  opened again as a plain file (Reopen Closed Tab) is no longer tied to its connection.
+- **The console's database** is tested against a stand-in server (`PostgresStandIn`), not MySQL or SQL Server.
 
 ## Containers window: what the port left out (2026-12-24)
 
