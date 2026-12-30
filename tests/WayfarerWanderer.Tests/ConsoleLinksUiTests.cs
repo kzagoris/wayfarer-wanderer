@@ -150,7 +150,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
         {
             window.ToolDock.Show(ToolWindowIds.Terminal);
             window.UpdateLayout();
-            await Wait.UntilAsync(() => window.TerminalPanel.Active is not null);
+            await Wait.UntilAsync(() => window.TerminalPanel.Active?.Screen.AtOwnPrompt == true);
             Assert.NotNull(window.TerminalPanel.View.Links);
             Assert.NotNull(window.TerminalPanel.View.LinkTo);
             Assert.NotNull(window.TerminalPanel.Links);

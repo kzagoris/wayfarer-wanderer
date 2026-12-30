@@ -1,26 +1,62 @@
 // From Passenger 91ab762a src/Passenger.App/ToolWindows/TerminalPanel.cs, MIT (notices/Passenger/LICENSE): its shells
-// and Agent Shell, without run configurations' programs or a .NET installation's PATH.
+// and Agent Shell, without run configurations' programs or a .NET installation's PATH; its tabs' names as of 464b9ec64, kept by the folder they
+// were given in, as shells here outlive another folder's opening.
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
+using Avalonia.VisualTree;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Terminal;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Shell.Terminal;
 
-/// <summary>A tab of the Terminal window: a shell, its name (Local), and the folder its shell started in.</summary>
-public sealed class TerminalTab(TerminalSession session, string name, string? initialDirectory = null) : Observable
+/// <summary>A tab of the Terminal window: a shell, called after what runs in it, else the folder it waits in, or a command run in a tab of its own, called as
+/// it was asked for; or whatever name the person gave it, which stays.</summary>
+public sealed class TerminalTab(TerminalSession session, string name, string? initialDirectory = null, bool isShell = false) : Observable
 {
     private bool isActive;
+    private string title = name;
 
     public TerminalSession Session { get; } = session;
 
     public string Name { get; } = name;
+
+    /// <summary>What the tab shows, told apart from another's of the same (<see cref="TerminalPanel"/>).</summary>
+    public string Title
+    {
+        get => title;
+        internal set => Set(ref title, value);
+    }
+
+    /// <summary>The name the person gave it, or null.</summary>
+    public string? Given { get; internal set; }
+
+    /// <summary>The open folder its given name is kept with; null for none.</summary>
+    internal string? GivenIn { get; set; }
+
+    /// <summary>What runs in its shell now, as the tab names it, or null at a prompt.</summary>
+    internal string? Running { get; set; }
+
+    /// <summary>Whether it is a person's shell, whose given name its folder keeps.</summary>
+    public bool IsShell { get; } = isShell;
+
+    /// <summary>What it is called where the person gave it no name: a command's tab and the agents' by its own, a shell after what runs in it, else its
+    /// folder, the home folder as a shell writes it.</summary>
+    internal string Own
+    {
+        get
+        {
+            if (!IsShell || (Session.Screen.WorkingDirectory ?? InitialDirectory) is not { Length: > 0 } folder) return Name;
+            string at = Path.TrimEndingDirectorySeparator(folder);
+            return Running ?? (PathNames.Same(at, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) ? "~" : Path.GetFileName(at) is { Length: > 0 } last ? last : at);
+        }
+    }
 
     /// <summary>The folder this tab's shell started in, kept for a shell that never reports its folder (no OSC 7).</summary>
     public string? InitialDirectory { get; } = initialDirectory;
@@ -41,7 +77,8 @@ public sealed class TerminalTab(TerminalSession session, string name, string? in
 }
 
 /// <summary>The Terminal window: a shell per tab in the open folder, the first started when the window is first shown, +
-/// for another; a tab whose shell ends closes, and the window hides with its last. Shown, it takes the keys only as asked
+/// for another; a tab whose shell ends closes, and the window hides with its last. A tab the person named comes back with its
+/// folder, a new shell in it. Shown, it takes the keys only as asked
 /// (<see cref="FocusView"/>, a tab started or chosen, stepped to by Next Tab or Previous Tab), never because a layout shows
 /// it; Close Tool Window Tab closes the shell shown as its × does.</summary>
 public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
@@ -50,8 +87,11 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     // Refusals.NothingSelected's words, until Refusals is caught up with v0.4.2.
     private readonly TerminalView view = new() { NothingSelected = "No text is selected" };
     private readonly Func<string> folder;
-    private int opened;
+    private readonly Func<(string Folder, IReadOnlyList<string> Names)?> named;
     private bool firstComing;
+
+    /// <summary>The folder whose tabs the person named came back; null before any's.</summary>
+    private string? cameBackIn;
     private (TerminalTab Tab, Task<(TerminalSession Shell, string? Problem)> Ready, long Generation)? agents;
 
     /// <summary>The tab name for the agents' own shell.</summary>
@@ -65,9 +105,13 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     public TerminalSession? AgentShell => agents is { } own && tabs.Contains(own.Tab) ? own.Tab.Session : null;
 
     /// <param name="folder">Where a new shell starts: the folder the window holds, else the home folder.</param>
-    public TerminalPanel(Func<string> folder)
+    /// <param name="named">The open folder and the names the person gave shells' tabs in it, as it keeps them, the folder empty where none is open; null
+    /// while one opens and they are not read yet, until <see cref="FolderCame"/>.</param>
+    public TerminalPanel(Func<string> folder, Func<(string Folder, IReadOnlyList<string> Names)?> named)
     {
         this.folder = folder;
+        this.named = named;
+        tabs.CollectionChanged += (_, _) => Retitle();
         // The shells' tabs are in the window's header, after its title, then New Session.
         ItemsControl strip = new()
         {
@@ -81,17 +125,14 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         Bind(BackgroundProperty, this.GetResourceObservable(TokenKeys.Terminal_Background));
         AttachedToVisualTree += (_, _) =>
         {
-            if (tabs.Count == 0 && !firstComing)
+            if (!firstComing)
             {
                 // After what the window does as it shows, so a layout's Terminal starts in the folder it opens then.
                 firstComing = true;
                 UiThread.Post(() =>
                 {
                     firstComing = false;
-                    if (tabs.Count == 0)
-                    {
-                        IdeErrors.Observe(NewSessionAsync(null, focus: false));
-                    }
+                    ComeShown();
                 });
             }
         };
@@ -104,6 +145,9 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
 
     /// <summary>One of the window's actions asked for by its button.</summary>
     public event EventHandler<string>? ActionRequested;
+
+    /// <summary>The names the person gave shells' tabs changed (<see cref="GivenNames"/>).</summary>
+    public event EventHandler? NamesChanged;
 
     /// <summary>A command the shell of a person's tab ran failed, with its exit status (<see cref="TerminalSession.CommandEnded"/>).</summary>
     public event EventHandler<int>? CommandFailed;
@@ -265,16 +309,112 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
 
     /// <summary>Starts a shell in a tab of its own and shows it with the keys: in the open folder, or in another (Open In,
     /// Terminal).</summary>
-    public Task<TerminalSession> NewSessionAsync(string? at = null) => NewSessionAsync(at, focus: true);
+    public Task<TerminalSession> NewSessionAsync(string? at = null)
+    {
+        ComeBack();
+        return NewSessionAsync(at, focus: true);
+    }
 
-    /// <summary>Starts a shell in a tab of its own and shows it, with the keys only where <paramref name="focus"/> says; the
-    /// shell's marks (zsh's through a .zshenv of the IDE's) tell it each command's end.</summary>
-    private async Task<TerminalSession> NewSessionAsync(string? at, bool focus)
+    /// <summary>The names the person gave the open folder's shells' tabs, in the tabs' order: those not come back yet too.</summary>
+    public IReadOnlyList<string> GivenNames => named() is { } kept ? [.. Coming(kept), .. tabs.Where(tab => IsOf(tab, kept.Folder)).Select(tab => tab.Given!)] : [];
+
+    private static bool IsOf(TerminalTab tab, string folder) => tab is { IsShell: true, Given: not null, GivenIn: { } its } && PathNames.Same(its, folder);
+
+    /// <summary>The names whose tabs have not come back yet: none but those of no tab still here.</summary>
+    private IReadOnlyList<string> Coming((string Folder, IReadOnlyList<string> Names) kept) =>
+        cameBackIn == kept.Folder ? [] : [.. kept.Names.Where(name => !tabs.Any(tab => IsOf(tab, kept.Folder) && tab.Given == name))];
+
+    /// <summary>A folder opened and the names it keeps are read, or none came: its tabs come back, at once where the Terminal is shown.</summary>
+    public void FolderCame()
+    {
+        cameBackIn = null;
+        if (this.IsAttachedToVisualTree()) ComeShown();
+    }
+
+    /// <summary>What the Terminal shows as it comes into sight: the folder's named tabs, else a shell where it has no tab yet; none while the folder's names
+    /// are still being read, whose coming starts them (<see cref="FolderCame"/>).</summary>
+    private void ComeShown()
+    {
+        if (named() is null) return;
+        TerminalTab? shown = ActiveTab;
+        ComeBack();
+        if (tabs.Count == 0) IdeErrors.Observe(NewSessionAsync(null, focus: false));
+        else if ((shown ?? tabs[0]) is { IsActive: false } first) Show(first, focus: false);
+    }
+
+    /// <summary>Starts a shell for each tab the person named in the folder when it was last open, once.</summary>
+    private void ComeBack()
+    {
+        if (named() is not { } kept || cameBackIn == kept.Folder) return;
+        IReadOnlyList<string> coming = Coming(kept);
+        cameBackIn = kept.Folder;
+        foreach (string name in coming) IdeErrors.Observe(NewSessionAsync(null, focus: false, name));
+    }
+
+    /// <summary>Gives a tab the person's name for it, or its own back for the one it would have.</summary>
+    public void Rename(TerminalTab tab, string name)
+    {
+        tab.Given = name.Length == 0 || name == tab.Own ? null : name;
+        tab.GivenIn = tab.Given is null ? null : named()?.Folder;
+        Retitle();
+        NamesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Gives each tab its words: the person's name for it, else its own, numbered where a tab before it has the same.</summary>
+    private void Retitle()
+    {
+        Dictionary<string, int> met = new(StringComparer.Ordinal);
+        foreach (TerminalTab tab in tabs)
+        {
+            string own = tab.Given ?? tab.Own;
+            int count = met[own] = met.GetValueOrDefault(own) + 1;
+            tab.Title = count == 1 || tab.Given is not null ? own : $"{own} ({count})";
+            if (tab.IsActive) Avalonia.Automation.AutomationProperties.SetName(view, tab.Title);
+        }
+    }
+
+    /// <summary>How long a command has run before its tab is named after it, so one that ends at once changes nothing.</summary>
+    private static readonly TimeSpan NamedAfter = TimeSpan.FromMilliseconds(400);
+
+    /// <summary>Has a shell's tab named after what runs in it, once that has run a moment, and after its folder at each prompt.</summary>
+    private void FollowRuns(TerminalTab tab)
+    {
+        TerminalScreen screen = tab.Session.Screen;
+        Debounce looking = new(NamedAfter, LookAsync);
+        screen.CommandStarted += looking.Restart;
+        screen.Prompted += () =>
+        {
+            looking.Stop();
+            tab.Running = null;
+            Retitle();
+        };
+        tab.Session.Exited += (_, _) => looking.Stop();
+
+        async Task LookAsync()
+        {
+            if (screen.Command is not { Own: true, Status: null } run) return;
+            // A shell that doesn't say its line is asked of the system, by the program in front of it.
+            string? name = run.Line is { } line ? TerminalPrograms.CommandOf(line)
+                : tab.Session.ProcessId is int shell ? await BackgroundWork.Run(() => TerminalPrograms.Of(shell) is [var first, ..] ? first : null) : null;
+            if (name is not null && screen.Command == run && run.Status is null && tabs.Contains(tab))
+            {
+                tab.Running = name;
+                Retitle();
+            }
+        }
+    }
+
+    /// <summary>What a shell's tab is called where nothing says what runs in it or where.</summary>
+    private const string ShellName = "Shell";
+
+    /// <summary>Starts a shell in a tab of its own, <paramref name="given"/> the person's name for it, and shows it, with the keys only where
+    /// <paramref name="focus"/> says; the shell's marks (zsh's through a .zshenv of the IDE's) tell it each command's end.</summary>
+    private async Task<TerminalSession> NewSessionAsync(string? at, bool focus, string? given = null)
     {
         TerminalSession session = new(view.Session?.Screen.Columns ?? 120, view.Session?.Screen.Rows ?? 30);
-        string name = ++opened == 1 ? "Local" : $"Local ({opened})";
         string startFolder = at ?? folder();
-        TerminalTab tab = new(session, name, startFolder);
+        TerminalTab tab = new(session, ShellName, startFolder, isShell: true) { Given = given, GivenIn = given is null ? null : named()?.Folder };
+        FollowRuns(tab);
         tabs.Add(tab);
         Show(tab, focus);
         session.Exited += (_, _) => Close(tab);
@@ -287,7 +427,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         };
         try
         {
-            if (Shell is { } given && string.IsNullOrWhiteSpace(given.App))
+            if (Shell is { } custom && string.IsNullOrWhiteSpace(custom.App))
             {
                 throw new InvalidOperationException("the Shell path in Settings names no program to start");
             }
@@ -457,7 +597,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         StopChecking();
         view.Session = tab.Session;
         RefreshFolders();
-        Avalonia.Automation.AutomationProperties.SetName(view, tab.Name);
+        Avalonia.Automation.AutomationProperties.SetName(view, tab.Title);
         if (focus)
         {
             FocusView();
@@ -489,6 +629,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
             StopChecking();
         }
         tabs.RemoveAt(index);
+        if (tab is { IsShell: true, Given: not null }) NamesChanged?.Invoke(this, EventArgs.Empty);
         IdeErrors.Observe(tab.Session.DisposeAsync().AsTask());
         if (tabs.Count == 0)
         {
@@ -502,7 +643,25 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         }
     }
 
-    /// <summary>A shell's tab for whichever shell the strip hands it: its name and its ×, which ends the shell and closes
+    /// <summary>A tab's menu: Rename…, which shows it first, Close, Close Other Tabs, and another shell.</summary>
+    private Control[] MenuOf(TerminalTab tab) =>
+    [
+        ListMenus.Keyed("Rename…", AppActions.RenameTerminalTab, () =>
+        {
+            Show(tab);
+            ActionRequested?.Invoke(this, AppActions.RenameTerminalTab);
+        }),
+        ListMenus.Item("Close", () => Close(tab)),
+        ListMenus.Item("Close Other Tabs", () =>
+        {
+            Show(tab);
+            foreach (TerminalTab other in tabs.Where(other => other != tab).ToArray()) Close(other);
+        }, tabs.Count > 1 ? null : "There is no other tab"),
+        new Separator(),
+        ListMenus.Keyed("New Terminal Session", AppActions.NewTerminalSession, () => ActionRequested?.Invoke(this, AppActions.NewTerminalSession)),
+    ];
+
+    /// <summary>A shell's tab for whichever shell the strip hands it: its name, its menu, and its ×, which ends the shell and closes
     /// the tab.</summary>
     private Control Tab()
     {
@@ -522,9 +681,12 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
                 Show(tab);
             }
         };
+        ContextMenu menu = new();
+        menu.Opening += (_, _) => menu.ItemsSource = button.DataContext is TerminalTab tab ? MenuOf(tab) : [];
+        button.ContextMenu = menu;
         return button.Showing<TerminalTab>(tab =>
         {
-            name.Text = tab.Name;
+            name.Text = tab.Title;
             button.IsChecked = tab.IsActive;
         });
     }

@@ -35,6 +35,10 @@ public sealed partial class EditorWindow
         {
             FromTerminal = true,
         });
+        Actions.Registry.Add(new IdeAction(AppActions.RenameTerminalTab, "Rename Terminal Tab…", "Terminal", _ => RenameTerminalTab())
+        {
+            WhyNot = _ => terminal?.ActiveTab is null ? "The Terminal has no tab" : null,
+        });
         // Ahead of the terminal, which takes every key it is given: the window's actions that run from it.
         AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -51,6 +55,17 @@ public sealed partial class EditorWindow
                 IdeErrors.Observe(open.CloseAllAsync());
             }
         };
+    }
+
+    /// <summary>Asks for the name of the terminal's tab shown.</summary>
+    private void RenameTerminalTab()
+    {
+        if (terminal is not { ActiveTab: { } tab } panel) return;
+        AskName("Rename Terminal Tab", tab.Title, name =>
+        {
+            panel.Rename(tab, name.Trim());
+            return null;
+        });
     }
 
     /// <summary>A shell of its own in the open folder, its tab made before the window shows, so showing it starts no other.</summary>
@@ -72,7 +87,12 @@ public sealed partial class EditorWindow
     /// <summary>The Terminal window's view, as it is first shown or asked for, with the settings in force then.</summary>
     private TerminalPanel MakeTerminal()
     {
-        TerminalPanel panel = terminal = new TerminalPanel(() => TerminalFolder);
+        TerminalPanel panel = terminal = new TerminalPanel(() => TerminalFolder,
+            () => Session is { } session ? (session.Root, session.TerminalNames.Names) : WorkspaceOpened.IsCompleted ? (string.Empty, []) : null);
+        panel.NamesChanged += (_, _) =>
+        {
+            if (Session is { } session) session.TerminalNames.Names = panel.GivenNames;
+        };
         panel.ActionRequested += (_, action) => Actions.TryExecute(action);
         panel.CommandFailed += (_, _) => Cue(SoundCue.TerminalCommandFailed);
         panel.Emptied += (_, _) =>

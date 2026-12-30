@@ -309,6 +309,7 @@ public sealed partial class EditorWindow : Window
             finally
             {
                 opening.TrySetResult();
+                if (!closed) terminal?.FolderCame();
             }
         }
         Task openingWork = RunAsync();

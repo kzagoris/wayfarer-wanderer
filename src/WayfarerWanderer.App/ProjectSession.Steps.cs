@@ -69,6 +69,9 @@ public sealed partial class ProjectSession
     /// <summary>The most steps one start has, each with its own counted: a few that name each other's twice over are many soon.</summary>
     internal const int MostSteps = 64;
 
+    /// <summary>The names the person gave the folder's terminal tabs.</summary>
+    internal Shell.Terminal.TerminalNames TerminalNames { get; }
+
     /// <summary>The shell command configurations, and every configuration's steps.</summary>
     internal KeptRuns KeptRuns { get; }
 

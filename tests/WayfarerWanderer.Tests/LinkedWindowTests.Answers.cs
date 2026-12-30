@@ -228,7 +228,7 @@ public sealed partial class LinkedWindowTests
         // A terminal's is of the folder it is in.
         Window.ToolDock.Show(ToolWindowIds.Terminal);
         Window.UpdateLayout();
-        await Wait.UntilAsync(() => Window.TerminalPanel.Active is not null, "a terminal");
+        await Wait.UntilAsync(() => Window.TerminalPanel.Active?.Screen.AtOwnPrompt == true, "a terminal whose shell has said its folder");
         foreach (string folder in new[] { "server", "desktop", "server" })
         {
             Window.TerminalPanel.Active!.Screen.Feed($"\x1b]7;{new Uri(In(folder)).AbsoluteUri}\x07");

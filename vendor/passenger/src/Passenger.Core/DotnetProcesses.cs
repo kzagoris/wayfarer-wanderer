@@ -715,9 +715,37 @@ public static partial class DotnetProcesses
         return front <= 0 ? null : front != own && InGroup(front).Any(id => RemoteShells.Runs(ArgumentsOf(id)));
     }
 
+    /// <summary>What a terminal's shell runs in front of itself: the first of the group in front of it, on Windows each program it started. Off the UI
+    /// thread, as <see cref="ShellInFront"/> is.</summary>
+    internal static unsafe IReadOnlyList<int> InTerminalOf(int shell)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return StartedBy(shell);
+        }
+        int front = 0;
+        int own = 0;
+        if (OperatingSystem.IsMacOS())
+        {
+            byte* info = stackalloc byte[BsdInfoSize];
+            if (ProcPidInfo(shell, ProcPidTbsdInfo, 0, info, BsdInfoSize) == BsdInfoSize)
+            {
+                front = (int)*(uint*)(info + BsdTerminalGroupOffset);
+                own = (int)*(uint*)(info + BsdGroupOffset);
+            }
+        }
+        else if (ProcStat.Of(shell) is { } stat)
+        {
+            front = stat.TerminalGroup;
+            own = stat.Group;
+        }
+        // The group is named for the program that began it, which may have ended before the rest of its pipe.
+        return front > 0 && front != own && InGroup(front) is { Count: > 0 } group ? [group.Contains(front) ? front : group.Max()] : [];
+    }
+
     /// <summary>A process's arguments as it started, its program first: KERN_PROCARGS2's on macOS, /proc's on Linux; none
     /// where they cannot be read (gone, another user's).</summary>
-    private static IReadOnlyList<string> ArgumentsOf(int id)
+    internal static IReadOnlyList<string> ArgumentsOf(int id)
     {
         if (OperatingSystem.IsMacOS())
         {
