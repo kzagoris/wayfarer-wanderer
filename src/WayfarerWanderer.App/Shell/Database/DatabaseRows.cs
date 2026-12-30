@@ -1,5 +1,5 @@
 // From Passenger 7a4897f9 src/Passenger.App/Database/DatabaseRows.cs, MIT (notices/Passenger/LICENSE): English
-// literals in place of Words.
+// literals in place of Words; Chosen from e874e81e3, NarrowedFrom from 9159b9d19.
 using System.Globalization;
 using WayfarerWanderer.App.Shell.Tables;
 using Passenger.Core;
@@ -321,18 +321,22 @@ public sealed class DatabaseRows(string[] columns, object?[][] rows, bool more =
 
     public override (int Column, bool Descending)? Sort => OrderedBy;
 
-    /// <summary>What it was filtered from, for <see cref="Same"/>.</summary>
+    /// <summary>What it was filtered from.</summary>
     private DatabaseRows? from;
-    private string? holding;
 
-    /// <summary>The rows any of whose cells hold <paramref name="words"/>, case aside, numbered as before.</summary>
-    public DatabaseRows Holding(string words)
+    public override DatabaseRows NarrowedFrom => from ?? this;
+
+    /// <summary>The words its rows were narrowed to (<see cref="Holding"/>), empty for a set shown whole.</summary>
+    public string Holds { get; private init; } = string.Empty;
+
+    /// <summary>The rows any of whose cells hold <paramref name="words"/>, case aside, numbered as before; read off the
+    /// window's thread as a CSV file's are (<see cref="FilteredTable.Holding"/>), and given up between two rows.</summary>
+    public DatabaseRows Holding(string words, CancellationToken cancel)
     {
-        Func<int, int, string> cells = Cells();
-        int[] kept = [.. Enumerable.Range(0, RowCount).Where(r => Enumerable.Range(0, ColumnCount).Any(c => cells(r, c).Contains(words, StringComparison.OrdinalIgnoreCase)))];
+        int[] kept = FilteredTable.Holding(this, words, cancel);
         return new(Columns, [.. kept.Select(r => Rows[r])], More, Affected)
         {
-            Schema = Schema, Types = Types, Into = Into, from = this, holding = words,
+            Schema = Schema, Types = Types, Into = Into, from = this, Holds = words,
             Documents = Documents.Length == RowCount ? [.. kept.Select(r => Documents[r])] : [],
         };
     }
@@ -364,9 +368,6 @@ public sealed class DatabaseRows(string[] columns, object?[][] rows, bool more =
         }
         return [.. kept];
     }
-
-    /// <summary>Whether two filters are of one set by the same words, so a grid keeps its sort and place.</summary>
-    public bool Same(DatabaseRows other) => ReferenceEquals(this, other) || from is not null && ReferenceEquals(from, other.from) && holding == other.holding;
 
     public override int RowCount => Rows.Length;
     public override int ColumnCount => Columns.Length;

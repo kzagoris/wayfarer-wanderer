@@ -18,8 +18,6 @@ public sealed class TableFile : IDisposable
     /// <summary>How long typing in a CSV pauses before its table is parsed again.</summary>
     private static readonly TimeSpan TypingSettle = TimeSpan.FromMilliseconds(300);
 
-    /// <summary>How long typing in the row filter pauses before rows are filtered again.</summary>
-    private static readonly TimeSpan FilterSettle = TimeSpan.FromMilliseconds(150);
 
     private static readonly ConditionalWeakTable<OpenDocument, TableFile> Files = [];
 
@@ -55,7 +53,7 @@ public sealed class TableFile : IDisposable
         ShowsTable = document.Text.Snapshot.Length <= Bounds.MaxChars;
         // Parse while the table shows; edits made in Text view are parsed as Table is shown again.
         typing = new Debounce(TypingSettle, () => !disposed && ShowsTable && stale ? ReadAsync() : Task.CompletedTask);
-        filterDebounce = new Debounce(FilterSettle, () => !disposed && ShowsTable && viewStale ? ApplyViewAsync() : Task.CompletedTask);
+        filterDebounce = new Debounce(FilteredTable.Pause, () => !disposed && ShowsTable && viewStale ? ApplyViewAsync() : Task.CompletedTask);
         document.Text.Changed += OnTextChanged;
     }
 

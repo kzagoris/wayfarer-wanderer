@@ -356,6 +356,7 @@ public sealed partial class EditorWindow
         HideReleaseNotes(group);
         HideDatabase(group);
         HideTable(group);
+        group.ConsoleMade?.Show(null);
         group.ShowConsole(null);
         Editor.Document = new TextDocument();
         Editor.Highlighter = null;
