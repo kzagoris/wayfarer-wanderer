@@ -46,6 +46,7 @@ public partial class EditorApplication : Application
         WindowFonts.Use(this, WindowFonts.Carried);
         InterfaceScale.Use(this, 1);
         Carets.UseWidth(this, Carets.DefaultWidth);
+        BlurredPopups.Follow(this, Environment.GetEnvironmentVariable(BlurredPopups.HyprlandVariable));
         SystemWheel.LookAgain();
         if (StandsStill)
         {

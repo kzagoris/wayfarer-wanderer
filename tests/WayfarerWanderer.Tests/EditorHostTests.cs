@@ -32,6 +32,8 @@ public class TestApp
         }
         // Opening a fixture folder starts no language server; a test that wants one asks for it.
         EditorWindow.StartsLanguageServersOnOpen = false;
+        // A desktop that blurs behind popups gives them plain frames; the tests' popups are the same on every computer.
+        Environment.SetEnvironmentVariable(WayfarerWanderer.App.Shell.BlurredPopups.HyprlandVariable, null);
         // Nor does a test ask this computer's container engine; one that wants an engine gives its window a stand-in.
         WayfarerWanderer.App.Shell.Containers.ContainerEngine.Shared = new(search: false);
     }
