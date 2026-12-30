@@ -50,7 +50,8 @@ public sealed partial class SettingsDialog
         };
         folder.TextChanged += (_, _) => Change(s => s with { JavaLanguageServerFolder = string.IsNullOrWhiteSpace(folder.Text) ? null : folder.Text.Trim() });
         Add(JavaLanguageServerPage, "Folder", folder, $"{JavaServerWords} folder path unpacked custom",
-            $"Used when Use is A folder; the same as setting {JdtlsInstalls.Variable}.");
+            $"Used when Use is A folder; the same as setting {JdtlsInstalls.Variable}.",
+            restores: [nameof(AppSettings.JavaLanguageServerFolder)], again: () => folder.Text = Working.JavaLanguageServerFolder ?? string.Empty);
         SettingWhen whenFolder = new(s => s.JavaLanguageServer == JavaLanguageServerChoice.Folder, "Used when Use is A folder");
         ToolTip.SetShowOnDisabled(folder, true);
         dependents.Add(("Folder", folder, whenFolder));
