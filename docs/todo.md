@@ -258,6 +258,9 @@ These failed in parallel on 2026-12-29 and passed in the unchanged rerun. Their 
 - In the full run after the second group of ports of 2026-12-30, `LinkedBuildTests.ACancelOfOneBuildStopsNoOther` (not waiting; the build wrote once after it was to have stopped),
   `CompletionDocumentationTests.TheCardFollowsTheChoiceBesideTheListAndGoesWithIt` (the card passed was still open) and `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning` (`VMDisconnectedException` from
   setBreakpoints, again) each failed once and passed in the unchanged rerun.
+- In the full run after that was merged with coverage and the agent permissions (2026-12-30, Linux), `FolderGoneTests.AFolderDeletedOrMovedIsLeftForTheWelcomeScreenThatSaysSo` (moved) waited 75 s for the window to
+  leave the folder, cause open, and `McpConsentTests.MissedSettingsNotificationStillRevokesAccessOnAgentCallAndWindowActivation` counted two agents for one: it connects the second without waiting for the one shut
+  out to be gone. `WorkspacePublicationTests.TwoWritesThatEndBackwardsLeaveTheNewer` and `CompletionDocumentationTests.AnotherSuggestionThatReadsAlikeHasItsOwnCard` failed again. All passed in the unchanged rerun.
 - In the affected runs of the line counts, gone branches and Mermaid work (2026-12-30), `ConcurrentRunsTests.ACopyRunsBesideTheFirstWithAConsoleInputAndStopOfItsOwn` (the process asked for was not running) and
   `HttpClientWindowTests.AnAgentSendsNothing` ("Import of shop failed" shown in place of what it waits for) each failed once and passed in the rerun. `JvmDebugSteppingTests.DetachLeavesTheAttachedJvmRunning`
   (attach: connection refused), `LightBulbTests.LitForAFixOfALinesProblemUnlitForRefactoringsAloneNoneForNothingAndNothingAskedTwice`, `KotlinCutoverTests` (older model, agent's rename) and the standalone SIGTERM
