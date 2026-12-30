@@ -47,6 +47,8 @@ wheel notch scrolls and the Markdown text size are settings there too.
 - **A rename Git cannot see.** A file moved with plain `mv` outside Wayfarer, and not staged, is a new untracked file to
   Git, so Show History, Show History for Selection and Compare with Revision are greyed for it ("not tracked by Git").
   A move made in Wayfarer, or with `git mv`, is followed.
+- **A held-back file moved and moved back.** Its hold follows it to the new name, but Git lists a file moved back as
+  changed in place, so the hold stays under the other name and the file comes back ticked in the Commit window.
 - **A staged rename with `status.renames=false`.** Wayfarer's status follows the person's `status.renames`, so with it
   off a file moved with `git mv` and not committed reads as one deleted and one added: Show History, Show History for
   Selection and Compare with Revision are greyed for it as not committed yet. Turning renames on for that read alone would

@@ -11,7 +11,7 @@ namespace WayfarerWanderer.App.Shell.Vcs;
 public sealed record ReturningStash(string Repository, string Branch, string Stash);
 
 /// <summary>What a folder keeps of its Git beyond the repository: the stashes checkouts left to unstash on the way back,
-/// and the messages committed from the Commit window, each repository's newest first.</summary>
+/// the messages committed from the Commit window, each repository's newest first, and the files held back there.</summary>
 public sealed record GitKept
 {
     /// <summary>How many messages are kept for each repository.</summary>
@@ -23,9 +23,16 @@ public sealed record GitKept
     /// <summary>The longest message kept.</summary>
     public const int LongestMessage = 20_000;
 
+    /// <summary>The most files held back in a repository.</summary>
+    public const int MostHeld = 500;
+
     public List<ReturningStash> Returning { get; init; } = [];
 
     public Dictionary<string, List<string>> Messages { get; init; } = [];
+
+    /// <summary>The files unticked in the Commit window, each whole or some of its changes, by the repository's top folder:
+    /// left out of its commits until ticked again, or until their changes are gone for good (<see cref="HeldBack"/>).</summary>
+    public Dictionary<string, List<HeldFile>> Held { get; init; } = [];
 
     /// <summary>The value with whatever a hand edit or a later build left out of range brought back into it.</summary>
     public GitKept Clamped() => this with
@@ -33,7 +40,13 @@ public sealed record GitKept
         Returning = [.. (Returning ?? []).Where(r => r is { Repository.Length: > 0, Branch.Length: > 0, Stash.Length: > 0 }).TakeLast(MostRepositories)],
         Messages = (Messages ?? []).Where(m => m.Key.Length > 0 && m.Value is not null).Take(MostRepositories)
             .ToDictionary(m => m.Key, m => m.Value.Where(t => t is { Length: > 0 and <= LongestMessage }).Distinct(StringComparer.Ordinal).Take(MostMessages).ToList(), PathNames.Comparer),
+        Held = (Held ?? []).Where(h => h.Key.Length > 0 && h.Value is not null).Take(MostRepositories)
+            .ToDictionary(h => h.Key, h => h.Value.Where(f => f is { Path.Length: > 0 } && (f.Changes is null || f.Changes.Count > 0 && f.Changes.All(Hashed)))
+                .Select(f => f.Made is { } made && (made.Count is 0 or > HeldBack.MostMade || !made.All(Hashed)) ? f with { Made = null } : f)
+                .DistinctBy(f => f.Path, StringComparer.Ordinal).Take(MostHeld).ToList(), PathNames.Comparer),
     };
+
+    private static bool Hashed(string change) => change is { Length: HeldBack.ChangeLength };
 }
 
 /// <summary>The messages committed from the Commit window, kept for each repository the folder holds by its top folder,
