@@ -410,7 +410,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 of.Snapshot,
                 request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
-                running.Token,
+                held is null ? running.Token : cancellationToken,
                 of.Now,
                 runs ? () => Starts(running, BuildWindow.Append) : null);
             elapsed.Stop();

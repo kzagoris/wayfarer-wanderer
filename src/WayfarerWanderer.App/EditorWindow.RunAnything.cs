@@ -42,7 +42,7 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Whether Edit Configurations is of a Gradle task: the one chosen, or a new one in a Gradle project.</summary>
-    private bool EditsGradle() => SelectedShellRun() is null && Session is { Snapshot.BuildSystem: JvmBuildSystem.Gradle };
+    private bool EditsGradle() => SelectedShellRun() is null && (SelectedGradleRun() is not null || Session is { Snapshot.BuildSystem: JvmBuildSystem.Gradle });
 
     /// <summary>Choose and Run, or Debug: a configuration chosen runs or is debugged (Shift+Enter the other
     /// way), and Edit Configurations is offered last.</summary>

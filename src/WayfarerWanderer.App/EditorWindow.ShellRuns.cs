@@ -119,16 +119,20 @@ public sealed partial class EditorWindow
     private void FollowSteps(ProjectSession session)
     {
         session.SaveBeforeStep = () => Session == session ? SaveAllModified() : null;
+        string last = string.Empty;
         session.StepSaid += (said, isShown) =>
         {
             if (Session != session) return;
-            StatusText = said;
+            // Another's word in the status bar stays where the steps have no more to say.
+            if (said.Length > 0 || StatusText == last) StatusText = said;
+            last = said;
             if (isShown) ToolDock.ShowBehind(ToolWindowIds.Run);
         };
     }
 
     /// <summary>Why a shell command cannot be run again now; null where it can.</summary>
-    private static string? WhyNotRerunShell(ProjectSession session, ProgramRun run) => !session.IsTrusted ? Refusals.Untrusted : ShellNow(session, run).RunsNothing ? ShellCommands.NamesNothing : null;
+    private static string? WhyNotRerunShell(ProjectSession session, ProgramRun run) => !session.IsTrusted ? Refusals.Untrusted : ShellNow(session, run) is { RunsNothing: true } ? ShellCommands.NamesNothing
+        : session.WhyNotSteps(session.TargetOf(ShellNow(session, run)));
 
     /// <summary>The configuration a tab ran, as it is kept now, or as it was where it is kept no more.</summary>
     private static ShellRunConfiguration ShellNow(ProjectSession session, ProgramRun run) => session.KeptRuns.Shell(run.Shell!.Id) ?? run.Shell!;

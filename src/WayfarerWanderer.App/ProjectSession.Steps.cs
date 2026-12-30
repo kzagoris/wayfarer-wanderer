@@ -51,6 +51,9 @@ internal sealed class StepsRun(RunStep step, ProgramRun? root, CancellationToken
     /// <summary>Whether another start takes its place, or nothing of it is to run on.</summary>
     public bool IsLeftOut { get; set; }
 
+    /// <summary>Whether its last step after is being ended, as its configuration starts again: Stop is of that start then.</summary>
+    public bool IsDraining { get; set; }
+
     /// <summary>Whether none of its steps runs, or will.</summary>
     public bool IsOver { get; set; }
 
@@ -78,7 +81,7 @@ public sealed partial class ProjectSession
     /// <summary>The starts with steps that are not over, by their configurations' keys.</summary>
     private readonly Dictionary<string, StepsRun> stepped = new(StringComparer.Ordinal);
 
-    /// <summary>Tells what steps come to, for the status bar; on the UI thread. The second says whether the Run window is to come in sight.</summary>
+    /// <summary>Tells what steps come to, for the status bar, empty once what it said last holds no more; on the UI thread. The second says whether the Run window is to come in sight.</summary>
     internal event Action<string, bool>? StepSaid;
 
     /// <summary>Saves what is modified before a step starts, and says why not where it cannot; the window's.</summary>
@@ -172,7 +175,7 @@ public sealed partial class ProjectSession
     // A start's steps.
 
     /// <summary>The step that runs of a program's start, before it or after it, and has a tab; null for none.</summary>
-    private ProgramRun? StepNow(ProgramRun run) => stepped.Values.FirstOrDefault(steps => steps.Root == run)?.Current is { IsActive: true } step ? step : null;
+    private ProgramRun? StepNow(ProgramRun run) => stepped.Values.FirstOrDefault(steps => steps.Root == run && !steps.IsDraining)?.Current is { IsActive: true } step ? step : null;
 
     /// <summary>The program a step is around, the outermost; the run itself where it is no step's.</summary>
     internal static ProgramRun? RootOf(ProgramRun run) => run.StepOf is { } steps ? steps.Root : run;
@@ -182,6 +185,44 @@ public sealed partial class ProjectSession
     internal void LeaveStepsOut(ProgramRun? run)
     {
         foreach (StepsRun steps in stepped.Values.Where(steps => steps.Root == run)) steps.IsLeftOut = true;
+    }
+
+    /// <summary>Whether steps after of a program's last start still run.</summary>
+    internal bool HasStepsAfter(ProgramRun? run) => stepped.Values.Any(steps => steps.Root == run && !steps.After.IsCompleted);
+
+    /// <summary>Ends the steps after of a program's last start, where they still run, before it is started again. Asked once more meanwhile, they are ended at once.</summary>
+    /// <param name="run">The program; null for a Gradle task.</param>
+    internal async Task EndStepsAfterAsync(ProgramRun? run)
+    {
+        foreach (StepsRun steps in stepped.Values.Where(steps => steps.Root == run && !steps.After.IsCompleted).ToArray())
+        {
+            if (steps.IsDraining) await steps.Cancel.CancelAsync();
+            await DrainAsync(steps, default);
+        }
+    }
+
+    /// <summary>Asks the step after that runs to end, and waits until it has; no other runs. It is known until then, so that the folder's close ends it, and
+    /// <paramref name="cancellationToken"/> ends it at once.</summary>
+    private async Task DrainAsync(StepsRun last, CancellationToken cancellationToken)
+    {
+        last.IsLeftOut = true;
+        if (last.IsOver) return;
+        if (!last.IsDraining)
+        {
+            last.IsDraining = true;
+            if (last.Current is { IsActive: true } left) await StopRunAsync(left);
+            else await last.Cancel.CancelAsync();
+        }
+        try
+        {
+            await last.After.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!last.IsOver) await last.Cancel.CancelAsync();
+            await EndsAsync(last.After, BuildStopLimit);
+            throw;
+        }
     }
 
     /// <summary>Runs what a configuration runs before itself, within the start that has begun: returns once each has ended with exit code 0. What still runs of its last start's steps
@@ -195,13 +236,7 @@ public sealed partial class ProjectSession
     {
         if (stepped.Count == 0 && KeptRuns.Steps(target.Key).IsEmpty && copies.All(run => run.StepOf is null)) return;
         UiThread.Check();
-        if (stepped.Remove(target.Key, out StepsRun? last))
-        {
-            last.IsLeftOut = true;
-            if (last.Current is { IsActive: true } left) await StopRunAsync(left);
-            else await last.Cancel.CancelAsync();
-            await last.After.WaitAsync(cancellationToken);
-        }
+        if (stepped.GetValueOrDefault(target.Key) is { } last) await DrainAsync(last, cancellationToken);
         // The tabs of its last start's steps make room for this one's.
         foreach (ProgramRun ended in copies.Where(run => run is { IsActive: false, StepOf: { IsOver: true } its } && its.Step.Of.Key == target.Key)) Remove(ended);
         if (KeptRuns.Steps(target.Key).IsEmpty) return;
@@ -225,6 +260,7 @@ public sealed partial class ProjectSession
             }
             cancellationToken.ThrowIfCancellationRequested();
             run.Current = null;
+            StepSaid?.Invoke(string.Empty, false);
             if (root is not null) Select(root);
         }
         catch (Exception error)
@@ -268,7 +304,7 @@ public sealed partial class ProjectSession
                 if (failed.IsStopped) break;
             }
             // The status bar has said since that the next ones run.
-            if (first is not null && !run.IsLeftOut && !lifetime.IsCancellationRequested) StepSaid?.Invoke(first, false);
+            if (!run.IsLeftOut && !lifetime.IsCancellationRequested) StepSaid?.Invoke(first ?? string.Empty, false);
         }
         catch (OperationCanceledException)
         {
@@ -495,6 +531,12 @@ public sealed partial class ProjectSession
             ran = true;
             return await BuildAsync(WorkSelection.OfTask(gradle.Owner, gradle.OwnerProblem, gradle.Task), of => JvmBuild.SavedTaskRequest(FolderOf(of), gradle.Task, gradle.Arguments),
                 $"Running {gradle.Name}…", running.Token, runs: true, held: running);
+        }
+        catch (Exception refused) when (refused is not OperationCanceledException)
+        {
+            // It never came to Gradle, so nothing runs after it.
+            ran = false;
+            throw;
         }
         finally
         {

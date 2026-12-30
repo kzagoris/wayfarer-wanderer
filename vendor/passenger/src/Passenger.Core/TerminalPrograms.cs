@@ -23,7 +23,7 @@ public static class TerminalPrograms
         {
             // Another user's (sudo's) keeps its arguments to itself on macOS, never its program.
             IReadOnlyList<string> arguments = DotnetProcesses.ArgumentsOf(program) is { Count: > 0 } said ? said
-                : (OperatingSystem.IsWindows() ? Kernel32.ExecutableOf(program) : Libc.ExecutableOf(program)) is { } executable ? [executable] : [];
+                : !OperatingSystem.IsWindows() && Libc.ExecutableOf(program) is { } executable ? [executable] : [];
             if (NameOf(arguments) is not { } name || Consoles.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 continue;

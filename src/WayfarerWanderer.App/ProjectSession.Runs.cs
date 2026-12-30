@@ -321,19 +321,23 @@ public sealed partial class ProjectSession
     /// still being started is ended at once.</summary>
     internal Task StopRunAsync(ProgramRun run, string saying = ProgramStop.Stopping)
     {
-        // Of one still kept by a step before it, the step is what runs: once that has ended, it does not start.
-        if (run is { HasStarted: false } && StepNow(run) is { } step) run = step;
+        run = StoppedFor(run);
         run.Stops++;
         return run.Stop is { } stop ? stop.PressAsync(saying) : run.IsBeside ? CancelRunAsync(run) : CancelCommandAsync("Stop was pressed");
     }
+
+    /// <summary>What Stop of a program ends: of one still kept by a step before it, the step, as that is what runs, and once it has ended the program does not start.</summary>
+    private ProgramRun StoppedFor(ProgramRun run) => run is { HasStarted: false } && StepNow(run) is { } step ? step : run;
 
     /// <summary>Stop All: every program is asked to end, and what else runs is ended. Where all of them were asked before, they are ended at once.</summary>
     internal async Task StopAllAsync()
     {
         IReadOnlyList<ProgramRun> active = ActiveRuns;
         foreach (ProgramRun run in Runs) run.RestartWaits = null;
-        ProgramRun[] unasked = [.. active.Where(run => !run.IsShuttingDown)];
-        List<Task> stopping = [.. (unasked.Length > 0 ? unasked : active).Select(run => StopRunAsync(run))];
+        // A step and the start it keeps are stopped as one: asked twice, the step would be ended at once.
+        ProgramRun[] targets = [.. active.Select(StoppedFor).Distinct()];
+        ProgramRun[] unasked = [.. targets.Where(run => !run.IsShuttingDown)];
+        List<Task> stopping = [.. (unasked.Length > 0 ? unasked : targets).Select(run => StopRunAsync(run))];
         // A build, tests, or an import that no program waits for.
         if (IsCommandRunning && !MainDebug.IsActive || active.Count == 0) stopping.Add(CancelCommandAsync("Stop was pressed"));
         await Task.WhenAll(stopping);

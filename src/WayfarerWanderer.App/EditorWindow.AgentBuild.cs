@@ -247,7 +247,7 @@ public sealed partial class EditorWindow
     private IReadOnlyList<string> LinkedRunConfigurations(ProjectSession session)
     {
         GradleRunConfigurations.Contents? runs = HasGradleRuns(session) ? session.GradleRuns.Read() : null;
-        JvmLaunchConfiguration? current = WhyNotChosenRun() is null ? CurrentLaunch() : null;
+        JvmLaunchConfiguration? current = SelectedShellRun() is null && WhyNotChosenRun() is null ? CurrentLaunch() : null;
         return RunConfigurationsOf(runs, run => GradleRunListed(session, runs!, run), LinkedMains(session).Select(one =>
             (one.Said, current is not null && SelectionOwners.Same(current.Owner, one.Of.Owner) && current.Module == one.Module.Id && current.MainClass == one.Main.ClassName)));
     }

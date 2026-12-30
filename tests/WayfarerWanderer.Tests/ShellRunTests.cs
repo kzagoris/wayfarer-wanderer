@@ -256,6 +256,7 @@ public sealed class ShellRunTests : IDisposable
             Assert.True(window.Actions.TryExecute(EditorActions.Run));
             await Until(window, () => Ran.Length == 3 && !session.HasRunning, "the renamed step to run");
             Assert.Equal(["renamed", "c", "a"], Ran);
+            Assert.DoesNotContain("Running", window.StatusText ?? string.Empty, StringComparison.Ordinal);
             session.KeptRuns.Remove(b.Id);
             Assert.Equal("a cannot run: it runs b before or after it, which is no longer here", Why(window, EditorActions.Run));
         }
@@ -323,6 +324,84 @@ public sealed class ShellRunTests : IDisposable
         finally
         {
             await CloseAsync(window);
+        }
+    }
+
+    /// <summary>A command that says its process id and that of its child, notes that it was asked to end, and only then ends.</summary>
+    private static ShellRunConfiguration Polite(string name) => Typed(name, $"trap 'echo {name} asked >> ran.txt; kill $!; exit 0' INT TERM\nsleep 600 &\necho \"PIDS $$ $!.\"\nwait");
+
+    /// <summary>A command that will not end when it is asked.</summary>
+    private static ShellRunConfiguration Stubborn(string name) => Typed(name, "trap '' INT TERM\nsleep 600 &\necho \"PIDS $$ $!.\"\nwhile :; do wait; done");
+
+    [AvaloniaFact]
+    public async Task StopAllAsksAStepBeforeOnceSoItEndsAsItWill()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            Keep(window, [Noting("main"), Polite("waits")], ["waits"]);
+            Assert.True(window.Actions.TryExecute(EditorActions.Run));
+            (Process, Process) pids = await PidsAsync(window, "waits");
+            await window.StopAllNowAsync(window.Session!);
+            await Until(window, () => !window.Session!.HasRunning, "the start to be over");
+            await GoneAsync(pids);
+            Assert.Equal(["waits asked"], Ran);
+            Assert.Equal(1, Tab(window, "waits").Stops);
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task StopGivesUpARerunThatWaitsForAStepBefore()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            Keep(window, [Noting("main"), Stubborn("waits")], ["waits"]);
+            Assert.True(window.Actions.TryExecute(EditorActions.Run));
+            (Process, Process) pids = await PidsAsync(window, "waits");
+            Task again = window.RerunAsync();
+            await Until(window, () => Tab(window, "waits").IsShuttingDown, "the step to be asked");
+            Assert.True(window.Actions.TryExecute(EditorActions.Stop), Why(window, EditorActions.Stop));
+            await again;
+            await Until(window, () => !window.Session!.HasRunning, "nothing to run");
+            await GoneAsync(pids);
+            Assert.Empty(Ran);
+        }
+        finally
+        {
+            await CloseAsync(window);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStepAfterThatWillNotEndIsEndedWithTheStartThatWaitsForIt(bool closes)
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            ShellRunConfiguration main = Noting("main");
+            Keep(window, [main, Stubborn("cleans"), Noting("last")], [], ["cleans", "last"]);
+            ProjectSession session = window.Session!;
+            Assert.True(window.Actions.TryExecute(EditorActions.Run));
+            (Process, Process) pids = await PidsAsync(window, "cleans");
+            Task started = session.RestartShellAsync(Tab(window, "main"), main);
+            await Until(window, () => Tab(window, "cleans").IsShuttingDown, "the step to be asked");
+            if (closes) await CloseAsync(window);
+            else await session.StopRunAsync(Tab(window, "main"));
+            await GoneAsync(pids);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => started);
+            Assert.False(session.HasRunning);
+            Assert.Equal(["main"], Ran);
+        }
+        finally
+        {
+            if (!closes) await CloseAsync(window);
         }
     }
 
@@ -426,6 +505,7 @@ public sealed class ShellRunTests : IDisposable
             Assert.Equal(["first"], Ran);
             string told = McpWindowTests.Text(await agent.CallToolAsync(McpTools.Workspace, new Dictionary<string, object?>(), cancellationToken: Cancel));
             Assert.Contains("main (Shell: commands)", told, StringComparison.Ordinal);
+            Assert.Single(window.AgentRunConfigurations(), each => each.EndsWith("(chosen)", StringComparison.Ordinal));
             Assert.DoesNotContain("secret-word", told, StringComparison.Ordinal);
 
             Steps(window, window.Session!.KeptRuns.Shells.Single(shell => shell.Name == "main"), ["fails"], []);
@@ -476,6 +556,19 @@ public sealed class ShellRunTests : IDisposable
             window.ConsoleOf(session.MainRun).WriteInput("\r");
             await Until(window, () => !session.HasRunning && File.ReadAllLines(ran).Length == 2, "the step after");
             Assert.Equal(["before", "after"], File.ReadAllLines(ran));
+
+            // A program that is a step after, still being started, makes way for Rerun of what it is after.
+            session.KeptRuns.SaveSteps(main.Key, new() { After = [session.TargetOf(beside).Ref] });
+            Assert.True(window.Actions.TryExecute(EditorActions.Run));
+            await Until(window, () => session.MainRun.HasStarted && Said(window, session.MainRun).Contains("READY true.", StringComparison.Ordinal), "the program again");
+            window.ConsoleOf(session.MainRun).WriteInput("\r");
+            pids = await PidsAsync(window, "beside");
+            await window.RerunAsync();
+            await GoneAsync(pids);
+            await Until(window, () => session.MainRun.HasStarted && Said(window, session.MainRun).Contains("READY true.", StringComparison.Ordinal), "the program run again");
+            await session.CancelAsync();
+            await Until(window, () => !session.HasRunning && Why(window, EditorActions.Debug) is null, "Debug to be offered again");
+            session.KeptRuns.SaveSteps(main.Key, new() { Before = [session.TargetOf(before).Ref] });
 
             // Debug goes through the same steps, and one that fails keeps it too.
             session.KeptRuns.Save(before with { Commands = "exit 9" });
