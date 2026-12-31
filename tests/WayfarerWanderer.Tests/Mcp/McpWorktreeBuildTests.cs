@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using System.Text.Json;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using Passenger.Core;
+using WayfarerWanderer.App;
+using WayfarerWanderer.App.Mcp;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>A worktree built and asked about by the Wayfarer that answers about it, with a real wrapper: its Gradle and Kotlin
+/// daemons are its own, and go with it, while the person's, at work at the same time, go on.</summary>
+[Trait("Category", "JVM")]
+public sealed class McpWorktreeBuildTests : IDisposable
+{
+    private static readonly TimeSpan Long = TimeSpan.FromMinutes(5);
+    private readonly WorktreeRig rig;
+
+    public McpWorktreeBuildTests()
+    {
+        string project = WorkspaceImportTests.Copy("gradle");
+        File.AppendAllText(Path.Combine(project, ".gitignore"), ".wt/\n.gradle/\nbuild/\n.kotlin/\n");
+        // The JDK may be newer than the newest the fixture's Kotlin compiles for.
+        File.AppendAllText(Path.Combine(project, "gradle.properties"), "\nkotlin.jvm.target.validation.mode=ignore\n");
+        rig = new(project);
+        rig.Commit();
+    }
+
+    public void Dispose() => rig.Dispose();
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task ItsDaemonsAreItsOwnAndGoWithItWhileThePersonsGoOn()
+    {
+        // The person's build, its daemons listed apart too, so the test ends those alone.
+        string persons = Path.Combine(rig.Aside, "persons daemons");
+        // No server for the open folder, which would have its classes compiled for it.
+        Process agents = rig.StartWith(new() { [McpNames.LanguageServerVariable] = "off" }, LaunchArguments.McpFlag, rig.Main);
+        try
+        {
+            await using McpClient client = await WorktreeRig.ClientAsync(agents);
+            Task person = BuildAsync(rig.Beside, persons);
+            JsonElement whole = McpWindowTests.Json(await McpWindowTests.CallAsync(client, McpTools.Build, new() { ["module"] = rig.Inside }, Long));
+            Assert.True(whole.GetProperty("succeeded").GetBoolean(), whole.GetRawText());
+            await person;
+            Assert.True(Directory.Exists(Path.Combine(rig.Inside, "app", "build", "classes")), "The whole build left a module unbuilt");
+            Assert.False(Directory.Exists(Path.Combine(rig.Main, "library", "build", "classes")), "The open folder was built for its worktree");
+
+            // One module, by its folder.
+            Directory.Delete(Path.Combine(rig.Inside, "library", "build"), recursive: true);
+            Directory.Delete(Path.Combine(rig.Inside, "app", "build"), recursive: true);
+            JsonElement one = McpWindowTests.Json(await McpWindowTests.CallAsync(client, McpTools.Build, new() { ["module"] = Path.Combine(rig.Inside, "library") }, Long));
+            Assert.True(one.GetProperty("succeeded").GetBoolean(), one.GetRawText());
+            Assert.True(Directory.Exists(Path.Combine(rig.Inside, "library", "build")) && !Directory.Exists(Path.Combine(rig.Inside, "app", "build")));
+            string none = McpWindowTests.Text(await McpWindowTests.Refused(client, McpTools.Build, new() { ["module"] = Path.Combine(rig.Inside, "library", "src") }, Long));
+            Assert.Contains("No module's folder is", none, StringComparison.Ordinal);
+
+            int child = Assert.Single(rig.Claims()).ProcessId;
+            string folder = PrivateDaemons.FolderOf(child);
+            int[] its = [.. PrivateDaemons.Listed(folder)], theirs = [.. PrivateDaemons.Listed(persons)];
+            Assert.NotEmpty(its);
+            Assert.NotEmpty(theirs);
+            Assert.NotEmpty(Directory.GetFiles(Path.Combine(folder, "kotlin"), "*.run"));
+            if (!OperatingSystem.IsWindows())
+            {
+                // The Kotlin daemon is in its Gradle daemon's group, whose end takes it along.
+                Assert.Contains(its, id => DotnetProcesses.Runs(id) && ChildrenOf(id).Length > 0);
+            }
+            int[] kotlin = [.. its.SelectMany(ChildrenOf)];
+
+            await WorktreeRig.EndAsync(agents);
+            await Wait.UntilAsync(() => its.Concat(kotlin).All(id => !DotnetProcesses.Runs(id)), "the worktree's daemons to end", () => rig.Logs());
+            Assert.False(Directory.Exists(HelperFolders.Of(child)));
+            Assert.All(theirs, id => Assert.True(DotnetProcesses.Runs(id), "The person's Gradle daemon ended with the worktree's"));
+        }
+        finally
+        {
+            foreach (int id in PrivateDaemons.Listed(persons))
+            {
+                using Process daemon = Process.GetProcessById(id);
+                daemon.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    /// <summary>One killed outright, as a worktree removed from the disk has it, leaves its daemons to what started it.</summary>
+    [Fact]
+    public async Task OneThatIsKilledLeavesNoDaemon()
+    {
+        Process agents = rig.Start(LaunchArguments.McpFlag, rig.Main);
+        await using McpClient client = await WorktreeRig.ClientAsync(agents);
+        await McpWindowTests.CallAsync(client, McpTools.Build, new() { ["module"] = Path.Combine(rig.Beside, "library") }, Long);
+        int child = Assert.Single(rig.Claims()).ProcessId;
+        int[] its = [.. PrivateDaemons.Listed(PrivateDaemons.FolderOf(child))];
+        Assert.NotEmpty(its);
+        await TestGit.RunAsync(rig.Main, "worktree", "remove", "--force", rig.Beside);
+        await Wait.UntilAsync(() => !DotnetProcesses.Runs(child) && its.All(id => !DotnetProcesses.Runs(id)), "all that worked in the worktree to end", () => rig.Logs());
+        await Wait.UntilAsync(() => !Directory.Exists(HelperFolders.Of(child)), "its temporary folder to go");
+        Assert.False(Path.Exists(rig.Beside));
+        await WorktreeRig.EndAsync(agents);
+    }
+
+    /// <summary>A folder's problems are looked for by the language servers it needs, which nothing started before.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install the language servers to ask them about a worktree.")]
+    public async Task AFoldersProblemsStartTheServersItNeeds()
+    {
+        string broken = Path.Combine(rig.Inside, "library", "src", "main", "java", "example", "Broken.java");
+        File.WriteAllText(broken, "package example;\n\nclass Broken extends Missing {}\n");
+        Process agents = rig.StartWith(new() { [McpNames.ServerLimitVariable] = "240000" }, LaunchArguments.McpFlag, rig.Main);
+        await using McpClient client = await WorktreeRig.ClientAsync(agents);
+        CallToolResult found = await McpWindowTests.CallAsync(client, McpTools.Diagnostics, new() { ["path"] = rig.Inside, ["severity"] = "error" }, Long);
+        Assert.Contains(JsonSerializer.Serialize(broken).Trim('"'), McpWindowTests.Text(found), StringComparison.Ordinal);
+        await WorktreeRig.EndAsync(agents);
+    }
+
+    /// <summary>The processes a daemon started, on Linux; none elsewhere.</summary>
+    private static int[] ChildrenOf(int id) => OperatingSystem.IsLinux()
+        ? [.. Directory.GetDirectories($"/proc/{id}/task").SelectMany(task => File.ReadAllText(Path.Combine(task, "children")).Split(' ', StringSplitOptions.RemoveEmptyEntries)).Select(int.Parse)] : [];
+
+    private static async Task BuildAsync(string folder, string daemons)
+    {
+        ProcessStartInfo start = OperatingSystem.IsWindows() ? new(Path.Combine(folder, "gradlew.bat")) : new("sh", [Path.Combine(folder, "gradlew")]);
+        (start.WorkingDirectory, start.RedirectStandardOutput, start.RedirectStandardError) = (folder, true, true);
+        start.ArgumentList.Add("classes");
+        start.Environment["GRADLE_OPTS"] = string.Join(' ', PrivateDaemons.OptionsFor(daemons));
+        using Process build = Process.Start(start)!;
+        Task<string> said = build.StandardOutput.ReadToEndAsync(Cancel), failed = build.StandardError.ReadToEndAsync(Cancel);
+        await build.WaitForExitAsync(Cancel);
+        Assert.True(build.ExitCode == 0, await said + await failed);
+    }
+}

@@ -56,6 +56,11 @@ public sealed partial class EditorWindow
     /// tests, which lets in its agents unasked. Set before it is shown.</summary>
     public bool AgentsUnattended { get; set; }
 
+    /// <summary>Whether this window, which nobody sees, answers agents about another worktree of their folder's repository:
+    /// it starts no language server until one is asked something, and keeps no edit it could not save, as only it would have
+    /// the text. Set before it is shown.</summary>
+    internal bool AnswersForWorktree { get; set; }
+
     /// <summary>Whether an agent is let in without asking: Enable MCP server, the folder's Always, or nobody at the window.</summary>
     public bool LetsAgentsIn => AgentsUnattended || SettingsKept.Value.McpServer || AlwaysLetsAgentsIn;
 

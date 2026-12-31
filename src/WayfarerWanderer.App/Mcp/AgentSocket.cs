@@ -3,7 +3,7 @@
 // the system dropped, Godot reads and the test-only line stall cut; per-connection shut-out added for the status bar's list.
 // Commits 8259e5ec1 and 3c62e77db ported: Allow until Close, Allow Always and questions in the person's words; Always kept
 // in settings.json by canonical folder, and never for input to the IDE's own windows. From 92c0fbf23: a call about another
-// worktree is told apart once its agent is let in (WorktreeRouter), and refused.
+// worktree is told apart once its agent is let in (WorktreeRouter), and sent on there.
 using System.Globalization;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -314,6 +314,10 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
 
     /// <summary>Which of its calls name places in another worktree, and whose.</summary>
     internal WorktreeRouter Router { get; } = new(Declines);
+
+    /// <summary>What answers for other worktrees of the open folder's repository, for an agent's own Wayfarer; null for a
+    /// window's connection, whose relay sends the calls on.</summary>
+    internal WorktreeWayfarers? Worktrees { get; init; }
 
     /// <summary>Whether the person's kept answer for a folder is that it is not trusted: a window's state as it stands, else (an
     /// agent's own Wayfarer keeps none) the person's file as it is now. One that cannot be read says so of every folder.</summary>
@@ -842,7 +846,11 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
                 return connection.StillAt(window, mark) ? null : AgentConnection.FolderChanged(mark.Folder);
             });
             // Let in, and before anything is asked of the person: a call about another worktree is not this folder's to answer.
-            refused ??= await ElsewhereAsync(request, shown, told, mark.Folder, stepCancel);
+            if (refused is null && await ElsewhereAsync(request, shown, told, mark.Folder, stepCancel) is { } elsewhere)
+            {
+                stepCancel.ThrowIfCancellationRequested();
+                return elsewhere;
+            }
             refused ??= await UiThread.InvokeAsync(async () =>
             {
                 // Git may have taken a while: the settings are read again, as they were before the question.
@@ -919,10 +927,11 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
         }
     }
 
-    /// <summary>Why a call that names places in another worktree of the open <paramref name="folder"/>'s repository
-    /// (<see cref="WorktreeRouter"/>) is not answered, as nothing answers about one yet; null for a call this window answers,
-    /// its paths in full where it was sent here for its worktree.</summary>
-    private async Task<string?> ElsewhereAsync(RequestContext<CallToolRequestParams> request, Tool shown, AgentCall told, string? folder, CancellationToken cancel)
+    /// <summary>The answer to a call that names places in another worktree of the open <paramref name="folder"/>'s repository
+    /// (<see cref="WorktreeRouter"/>): from what answers there for an agent's own Wayfarer, and from a window where the call
+    /// goes on, which its relay sends there; null for a call this window answers, its paths in full where it was sent here
+    /// for its worktree.</summary>
+    private async Task<CallToolResult?> ElsewhereAsync(RequestContext<CallToolRequestParams> request, Tool shown, AgentCall told, string? folder, CancellationToken cancel)
     {
         WorktreeRouter router = connection.Router;
         if (request.Params is not { } call || !WorktreeRouter.Asks(call) && !router.Sends)
@@ -930,10 +939,15 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
             return null;
         }
         bool asks = connection.Attached && !await UiThread.InvokeAsync(() => window.AgentsUnattended);
+        // What the leave given below stands on, read before it is.
+        int leave = connection.Worktrees?.Stands ?? 0;
         if (await router.RouteAsync(shown, call, folder, static _ => Task.FromResult<string?>(null), asks, cancel) is { } routed)
         {
             told.Logged($"names a place in {routed.There?.Worktree ?? "no worktree answered about"}");
-            return routed.Refused;
+            return routed.There is not { } there ? Refused(routed.Refused)
+                : connection.Attached ? there.Said(routed.Refused)
+                : connection.Worktrees is { } worktrees && there.Opens is not null ? await worktrees.CallAsync(there, leave, call, request.Server, told, null, cancel)
+                : Refused(routed.Refused);
         }
         told.NamesInFull = Elsewhere.MarkOf(call) is not null;
         if (folder is not null && router.OpenFolderAlone(shown, call, folder))

@@ -326,6 +326,10 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         List<TextEdit> edits = [.. found.Select(o => new TextEdit(o, needle.Length, written))];
         window.ApplyEditsAsOneUndo(document, edits);
         (string? refused, string? converted) = window.SaveDocumentForAgent(document);
+        if (refused is not null && window.AnswersForWorktree && !document.IsModified)
+        {
+            throw new InvalidOperationException($"{name} was not changed: it could not be saved, {refused}");
+        }
         string saved = refused is not null ? $"not saved: {refused}"
             : converted is not null ? $"saved ({converted})"
             : "saved";

@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntPredicate;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
@@ -31,6 +32,7 @@ import org.gradle.tooling.GradleConnectionException;
 import org.gradle.tooling.GradleConnector;
 import org.gradle.tooling.ModelBuilder;
 import org.gradle.tooling.ProjectConnection;
+import org.gradle.tooling.internal.consumer.DefaultGradleConnector;
 import org.gradle.tooling.model.build.BuildEnvironment;
 import org.gradle.util.GradleVersion;
 import wayfarer.gradle.Redaction;
@@ -60,6 +62,8 @@ final class GradleEvaluator {
 
     /** The most projects that may fail before the build does: each is another evaluation. */
     private static final int MOST_FAILED = 10;
+    /** Where this host's Gradle keeps its daemons apart from the user's (PrivateDaemons names it); null for the user's. */
+    private static final Path DAEMONS = daemons();
     private static final Pattern FAILED_PROJECT = Pattern.compile("(?:configuring|evaluating) project '(:[^']+)'");
 
     Protocol.WorkspaceResult evaluate(Path root, Protocol.ImportParams params, Host.Context context) {
@@ -91,6 +95,13 @@ final class GradleEvaluator {
             script = takeInitScript(root);
             Path daemon = StoppedDaemon.saidBy(script);
             List<String> arguments = new ArrayList<>(List.of("--init-script", script.toString()));
+            if (DAEMONS != null) {
+                arguments.add("-Dkotlin.daemon.options=runFilesPath=" + DAEMONS.resolve("kotlin"));
+                if (!Files.isDirectory(DAEMONS.resolve(version.getVersion()))) {
+                    System.err.println("Gradle " + version.getVersion() + " does not keep its daemons in " + DAEMONS
+                            + ", so they are left to end by themselves");
+                }
+            }
             // What is no variant's name goes nowhere from here, not into the reason either.
             String variant = params.androidVariant() != null && params.androidVariantProblem() == null && VARIANT_NAME.matcher(params.androidVariant()).matches()
                     ? params.androidVariant() : null;
@@ -337,7 +348,18 @@ final class GradleEvaluator {
         } else {
             connector.useBuildDistribution();
         }
+        if (DAEMONS != null) {
+            // Not in the public API (gradle/gradle#2408): a Gradle that passes over it keeps its daemons with the user's.
+            DefaultGradleConnector kept = (DefaultGradleConnector) connector;
+            kept.daemonBaseDir(DAEMONS.toFile());
+            kept.daemonMaxIdleTime(20, TimeUnit.MINUTES);
+        }
         return connector.connect();
+    }
+
+    private static Path daemons() {
+        String folder = System.getenv("WAYFARER_GRADLE_DAEMONS");
+        return folder == null || folder.isBlank() ? null : Path.of(folder);
     }
 
     private static Path resolveInstallation(String configured) {

@@ -109,7 +109,7 @@ internal sealed class WorktreeRouter(Func<string, bool> declines)
                 + $"{Product.Name}'s answers about it take in, or ask them to open the worktree in a window of its own.");
         }
         return new Routed(new Elsewhere(worktree, common, places[0].Path, opens, full),
-            $"{where}, which {Product.Name} does not answer about over this connection yet: connect the agent to one of its own there ({Product.Name} {LaunchArguments.McpFlag} {worktree}).");
+            $"{where}, which nothing on this connection answers about: connect the agent through {Product.Name} {LaunchArguments.McpAttachFlag}, or to one of its own there ({Product.Name} {LaunchArguments.McpFlag} {worktree}).");
     }
 
     /// <summary>The folder a Wayfarer opens to answer about <paramref name="worktree"/>: that at the path <paramref name="below"/>

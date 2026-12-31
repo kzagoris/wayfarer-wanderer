@@ -244,6 +244,12 @@ public static class McpHost
     /// isolated on Unix so native library output cannot corrupt JSON-RPC framing.</summary>
     public static int RunStdio(LaunchArguments launch)
     {
+        string? worktree = McpProxy.Worktree;
+        if (worktree is not null && WorktreeRouter.WhyNotOpened(launch.Folder ?? worktree, worktree) is { } outside)
+        {
+            Console.Error.WriteLine($"wayfarer: {outside}");
+            return 2;
+        }
         Stream input = Console.OpenStandardInput();
         // Standard output is the protocol's alone, on every system: what else writes there (a library, a program started with
         // nothing redirected, the C library) goes to the log, said as written to the standard output.
@@ -252,19 +258,32 @@ public static class McpHost
         EditorApplication.StandsStill = true;
 
         bool startServers = StartsLanguageServer;
-        WorkspaceTrust.TrustEverything();
+        if (worktree is null)
+        {
+            WorkspaceTrust.TrustEverything();
+        }
+        else
+        {
+            // Started to answer about one worktree: it trusts nothing outside it, and shares no build daemon with the person.
+            WorkspaceTrust.TrustOnly(worktree);
+            WayfarerWanderer.Jvm.PrivateDaemons.KeepApart();
+            // The servers cost the machine most of what it takes: each begins once an agent asks about its language.
+            startServers = false;
+        }
+        WayfarerWanderer.Jvm.JvmProjectHost.ErrorLine += (process, line) => IdeLog.Write(IdeLog.Ide, $"JVM project host (process {process}): {line}");
         // The person's JDKs, as their own window has them; what an agent adds is this run's alone.
         WayfarerWanderer.Jvm.JdkEnvironment.Current = WayfarerWanderer.Jvm.JdkEnvironment.In(Shell.State.StateStore.DefaultRoot, keeps: false);
 
         using CancellationTokenSource done = new();
         TaskCompletionSource<(EditorWindow Window, WayfarerTools Tools)> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        AgentConnection connection = new(done.Token, attached: false);
+        WorktreeWayfarers worktrees = new(beside: false);
+        AgentConnection connection = new(done.Token, attached: false) { Worktrees = worktrees };
         Exception? serverFault = null;
 
         // Taken before the server answers, as its client may ask for the end from then on. It may come while the window opens, which
         // then closes within a limit of its own: both fit, so it ends with 0.
-        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => ended.TrySetResult(), CloseLimit + SystemEnd.Limit);
+        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = SystemEnd.Take(() => ended.TrySetResult(), CloseLimit + WorktreeWayfarers.EndsWithin + SystemEnd.Limit);
 
         IdeErrors.Observe(BackgroundWork.Unheld(async () =>
         {
@@ -305,11 +324,12 @@ public static class McpHost
                 return 0;
             }
             EditorWindow.StartsLanguageServersOnOpen = startServers;
-            window = new(null)
+            window = new(null, McpProxy.BesidePerson && PersonsSettings() is { } persons ? Shell.Settings.SettingsStore.Unkept(persons) : null)
             {
                 Width = 1600,
                 Height = 1000,
                 AgentsUnattended = true,
+                AnswersForWorktree = worktree is not null,
                 AgentsAllowed = false,
             };
             window.Show();
@@ -331,6 +351,7 @@ public static class McpHost
         IdeErrors.Observe(ended.Task.ContinueWith(_ => UiThread.Post(done.Cancel), TaskScheduler.Default));
         Dispatcher.UIThread.MainLoop(done.Token);
 
+        Task others = worktrees.EndAsync();
         bool closedCleanly = false;
         using CancellationTokenSource closed = new(CloseLimit);
         window.Closed += (_, _) =>
@@ -347,8 +368,26 @@ public static class McpHost
         {
             IdeErrors.Write("Agents: standalone --mcp headless window did not finish closing within 10 s");
         }
+        // Main's thread, whose work is done: what answered about other worktrees, and this one's own daemons, end before it.
+        Task daemons = worktree is null ? Task.CompletedTask : BackgroundWork.Unheld(() => WayfarerWanderer.Jvm.PrivateDaemons.EndAsync(Environment.ProcessId));
+        Task.WhenAll(others, daemons).EndedWithin(WorktreeWayfarers.EndsWithin).GetAwaiter().GetResult();
         IdeLog.Flush();
         return serverFault is not null || !closedCleanly ? 1 : 0;
+    }
+
+    /// <summary>The person's settings as their file keeps them now, for a Wayfarer that answers beside them and writes none:
+    /// one that does not read is left where it is, and says nothing.</summary>
+    private static Shell.Settings.AppSettings? PersonsSettings()
+    {
+        try
+        {
+            using FileStream file = new(Path.Combine(Shell.State.StateStore.DefaultRoot, Shell.State.StateStore.SettingsFile), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return JsonSerializer.Deserialize<Shell.Settings.AppSettings>(file, Shell.State.StateFile.Options)?.Clamped();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
     }
 
     private sealed class DeferredTool : DelegatingMcpServerTool

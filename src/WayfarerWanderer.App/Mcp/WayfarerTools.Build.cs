@@ -16,7 +16,7 @@ namespace WayfarerWanderer.App.Mcp;
 public sealed partial class WayfarerTools
 {
     [McpServerTool(Name = McpTools.Build, Title = "Build", Destructive = true), Description(
-        "Builds the open Maven, Gradle or IntelliJ project (or one module, as workspace lists them), saving open modified files " +
+        "Builds the open Maven, Gradle or IntelliJ project (or one module, by its name as workspace lists it or its folder in full), saving open modified files " +
         "first and showing output in the Build tool window. task defaults to the project's build (or build, rebuild, clean, " +
         "package, or a Maven goal / Gradle task). Returns whether it succeeded, its errors and warnings, and the output's last " +
         "lines when it failed (output of build has them all).")]
@@ -25,6 +25,7 @@ public sealed partial class WayfarerTools
         string? task = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        module = await ModuleAskedAsync(module, cancel);
         ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, module), cancel);
         if (session.IsRunning)
         {
@@ -377,7 +378,7 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.TestsRun, Title = "Run unit tests", Destructive = true), Description(
         "Builds and runs JUnit tests through the project's Maven or Gradle wrapper, showing results in the Tests tool window " +
         "and build output in Build. filter selects a class (AppTest, example.AppTest), a method (AppTest#greets or " +
-        "AppTest.greets) or a substring matching a discovered test; module narrows to one module. With debug true the test " +
+        "AppTest.greets) or a substring matching a discovered test; module narrows to one module, by its name or its folder in full. With debug true the test " +
         "runs under the debugger on the window's breakpoints: the call returns at the first breakpoint stop (say where it " +
         "paused) or when the run ends, and debug_state, debug_step and debug_continue drive it from there. Returns the summary counts " +
         "and every failure with its location and details.")]
@@ -387,6 +388,7 @@ public sealed partial class WayfarerTools
         bool debug = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        module = await ModuleAskedAsync(module, cancel);
         ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within, module), cancel);
         if (session.IsRunning)
         {
@@ -566,6 +568,51 @@ public sealed partial class WayfarerTools
         {
             throw new InvalidOperationException($"Could not save modified files first: {string.Join(", ", failed.Select(f => $"{Relative(f.Path)} ({f.Why})"))}");
         }
+    }
+
+    /// <summary>The module an argument asks for, by the name the tools take it by: a full path is a module's folder, and null
+    /// where it is the open folder or, for a call sent here for its worktree, a folder above that, which is the whole build;
+    /// what is no full path is as it was given.</summary>
+    /// <exception cref="ArgumentException">No module is in the folder, or several are, which are named.</exception>
+    private async Task<string?> ModuleAskedAsync(string? module, CancellationToken cancel)
+    {
+        if (module?.Trim() is not { Length: > 0 } given || !Path.IsPathFullyQualified(given))
+        {
+            return module;
+        }
+        string folder = Resolve(Named(given));
+        await OpenedAsync(cancel);
+        if (window.Folder is { } open && PathNames.Same(folder, PathNames.Canonical(open)))
+        {
+            return null;
+        }
+        ProjectSession session = window.Session ?? throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
+        if (session.IsTrusted)
+        {
+            session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        }
+        (SelectedBuild Of, JvmModule Module)[] there = InFolder();
+        if (there.Length == 0 && session is { IsTrusted: true, Linked.HasLinks: true })
+        {
+            // It may be a linked build's, imported after the folder's own.
+            await WithServerAsync(async (say, within) =>
+            {
+                say($"Waiting for the builds linked in {session.Name} to be imported");
+                await session.Linked.SettleAsync(within);
+                return true;
+            }, cancel);
+            there = InFolder();
+        }
+        string Called((SelectedBuild Of, JvmModule Module) one) => session.Linked.HasLinks ? EditorWindow.Said(one.Of, one.Module) : one.Module.Id;
+        return there switch
+        {
+            [var only] => Called(only),
+            [] => throw new ArgumentException($"No module's folder is {folder}: workspace lists the modules, and {session.Root} is the whole build"),
+            _ => throw new ArgumentException($"Which module of {folder} is meant cannot be told: {string.Join(", ", there.Select(Called))}. Give its name"),
+        };
+
+        (SelectedBuild Of, JvmModule Module)[] InFolder() =>
+            [.. session.Linked.Builds.SelectMany(build => build.Snapshot.Modules.Where(one => PathNames.Same(PathNames.Canonical(one.Root), folder)).Select(one => (build, one)))];
     }
 
     /// <summary>The module of a name, and the build it is of (<see cref="EditorWindow.AgentModule"/> where builds are linked).</summary>

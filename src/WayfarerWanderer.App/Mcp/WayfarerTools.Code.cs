@@ -250,6 +250,14 @@ public sealed partial class WayfarerTools
             {
                 throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
             }
+            if (window.AnswersForWorktree)
+            {
+                await WithServerAsync(async (say, at) =>
+                {
+                    await window.LookAtProblemsForAgentAsync(say, at);
+                    return true;
+                }, cancel);
+            }
         }
         bool oneFile = within is not null && File.Exists(within), isAnyOld = false;
         bool IsOld(string file)

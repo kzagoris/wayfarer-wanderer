@@ -408,7 +408,8 @@ public sealed partial class EditorWindow
                     return ProjectTrustDecision.Cancel;
                 }
             }
-            if (!IsVisible)
+            // Nobody is there to answer, and one that answers about a worktree trusts nothing else.
+            if (!IsVisible || AnswersForWorktree)
             {
                 return ProjectTrustDecision.SafeMode;
             }

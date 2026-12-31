@@ -65,7 +65,7 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.LibraryAdd, Title = "Add a Maven library", Destructive = true), Description(
         "Adds a Maven library (coordinates: group:artifact:version) to the project and re-imports it. On an IntelliJ IDEA " +
         "project, writes .idea/libraries/<name>.xml (optionally fetching sources/javadoc into the local repository) and adds " +
-        "the dependency to module (or every module when omitted). On Maven (pom.xml) or Gradle (build.gradle / build.gradle.kts), " +
+        "the dependency to module, by its name or its folder in full (or every module when omitted). On Maven (pom.xml) or Gradle (build.gradle / build.gradle.kts), " +
         "inserts the dependency into the target module's build file as one Undo step, saves it, and re-imports. Refused while " +
         "the folder is untrusted.")]
     public Task<LibraryAddedInfo> LibraryAdd(
@@ -77,6 +77,7 @@ public sealed partial class WayfarerTools
         bool javadoc = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        module = await ModuleAskedAsync(module, cancel);
         ProjectSession session = await WithServerAsync((say, withinLimit) => window.AgentSessionAsync(say, withinLimit, module), cancel);
         SelectedBuild of;
         if (session.Linked.HasLinks && !string.IsNullOrWhiteSpace(module))
@@ -287,7 +288,7 @@ public sealed partial class WayfarerTools
         "(JDK, source folders, dependencies, problems), project libraries, and problems. languageLevel is a module's main sources' and " +
         "the project's where all agree (else null, with languageLevels saying which differ, the first few); a dependency whose module " +
         "cannot be told says why in unresolved. " +
-        "Write actions (re-importing when the folder is trusted): " +
+        "module is a module's name, or its folder in full. Write actions (re-importing when the folder is trusted): " +
         "'set_project_jdk' (jdk, optional languageLevel on IntelliJ projects), " +
         "'set_language_level' (languageLevel, IntelliJ projects), " +
         "'set_compiler_output' (path, IntelliJ projects), " +
@@ -311,6 +312,7 @@ public sealed partial class WayfarerTools
     {
         await OpenedAsync(cancel);
         await ShellReady.Landed.WaitAsync(cancel);
+        module = await ModuleAskedAsync(module, cancel);
         ProjectSession session = window.Session ?? throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
         if (session.IsTrusted && module is not null && session.Linked.Named(module).Count > 0)
         {

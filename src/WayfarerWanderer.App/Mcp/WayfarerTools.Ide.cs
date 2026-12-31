@@ -100,7 +100,7 @@ public sealed partial class WayfarerTools
                 (string? saveRefused, string? saveConverted) = window.SaveDocumentForAgent(open);
                 if (saveRefused is not null)
                 {
-                    notes.Add($"{Relative(changedPath)} is changed in the editor but could not be saved: {saveRefused}");
+                    notes.Add(open.IsModified ? $"{Relative(changedPath)} is changed in the editor but could not be saved: {saveRefused}" : $"{Relative(changedPath)} could not be saved: {saveRefused}");
                 }
                 else if (saveConverted is not null)
                 {
@@ -143,6 +143,11 @@ public sealed partial class WayfarerTools
             throw new ArgumentException("module and project name the same scope; give only one");
         }
         string? projectName = module ?? project;
+        if (projectName is not null && await ModuleAskedAsync(projectName, cancel) is var named && named != projectName)
+        {
+            // A folder given for the whole build searches it all.
+            (projectName, scope) = (named, named is null && scope is null or "module" ? "project" : scope);
+        }
         string kind = scope ?? (projectName is not null ? "module" : directory is not null ? "directory" : "project");
         if (kind == "module" && session.IsTrusted && projectName is not null && session.Linked.Named(projectName).Count > 0)
         {

@@ -78,6 +78,30 @@ public sealed partial class EditorWindow
             : session;
     }
 
+    /// <summary>The folder's problems looked at again, once the server of each language it has files of runs and has read it:
+    /// for a window whose servers start only as they are asked (<see cref="AnswersForWorktree"/>), whose Problems list would
+    /// be empty for want of them. Throws as <see cref="AgentServerAsync"/> does.</summary>
+    internal async Task LookAtProblemsForAgentAsync(Action<string?> say, CancellationToken cancel)
+    {
+        ProjectSession session = await AgentSessionAsync(say, cancel);
+        HashSet<string> languages = new(StringComparer.Ordinal);
+        foreach (WorkspaceSnapshot build in session.Linked.Builds.Select(build => build.Snapshot).Append(session.Snapshot).OfType<WorkspaceSnapshot>().Distinct().ToArray())
+        {
+            languages.UnionWith((await SourceLanguagesAsync(build, cancel)).Languages);
+        }
+        // Java first, whose server the Kotlin classes are handed to.
+        foreach (string language in languages.Order(StringComparer.Ordinal))
+        {
+            await AgentServerAsync(language, say, cancel);
+        }
+        if (languages.Count > 0)
+        {
+            say("Checking the project's problems");
+            await RefreshProblemsAsync().WaitAsync(cancel);
+            say(null);
+        }
+    }
+
     /// <summary>The running server of <paramref name="language"/>, started where it is not, once it has read the folder:
     /// waits for the folder (<see cref="AgentSessionAsync"/>), the server's own import, and on Maven for the Kotlin classes
     /// Java sees (<see cref="RefreshLanguageClasses"/>). Throws saying why none can answer: those of
@@ -520,8 +544,20 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Saves one document for an agent: writes over disk, marks saved, notifies language servers and refreshes
-    /// Kotlin classes when needed. Returns any save error or encoding conversion note.</summary>
+    /// Kotlin classes when needed. Returns any save error or encoding conversion note. Where nobody sees the window
+    /// (<see cref="AnswersForWorktree"/>), a text that could not be saved is taken back.</summary>
     internal (string? Refused, string? Converted) SaveDocumentForAgent(OpenDocument source)
+    {
+        (string? refused, string? converted) = SavedForAgent(source);
+        if (refused is not null && AnswersForWorktree && source.IsModified)
+        {
+            source.Reload(overUnsaved: true);
+            refused = source.IsModified ? refused : $"{refused}. Its text is the disk's again, so the change was not made";
+        }
+        return (refused, converted);
+    }
+
+    private (string? Refused, string? Converted) SavedForAgent(OpenDocument source)
     {
         UiThread.Check();
         if (AgentSaveRefusal(source) is { } invalid)

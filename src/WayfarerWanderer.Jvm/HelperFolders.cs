@@ -7,7 +7,8 @@ namespace WayfarerWanderer.Jvm;
 /// server's private workspace, the scratch files a JVM writes to <c>java.io.tmpdir</c>) goes with this process: the next
 /// Wayfarer removes the folders of Wayfarers no longer running (<see cref="UserTemporary.OfThisProcess"/>), so a crash or a
 /// kill leaves nothing for good. Only each helper's own JVM is pointed here, never its environment: a Gradle daemon a
-/// helper starts outlives it and keeps the system's temporary folder. Any thread.</summary>
+/// helper starts outlives it and keeps the system's temporary folder, but where a Wayfarer keeps its daemons apart
+/// (<see cref="PrivateDaemons"/>). Any thread.</summary>
 public static class HelperFolders
 {
     /// <summary>The folder in the user's temporary folder holding each Wayfarer's own.</summary>
@@ -19,6 +20,9 @@ public static class HelperFolders
 
     /// <summary>Where the folders are kept; tests put their own here.</summary>
     internal static Func<string> Root { get; set; } = () => Path.Combine(UserTemporary.Folder(), Kept + "-" + UserMark());
+
+    /// <summary>The folder of a Wayfarer by its process's id, whether or not it is there.</summary>
+    internal static string Of(int processId) => Path.Combine(Root(), processId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     /// <summary>What tells this user's folder from another's where the temporary folder is shared (Linux's /tmp without
     /// XDG_RUNTIME_DIR), the first user's made theirs alone: a short hash of the account, its effective user id off Windows

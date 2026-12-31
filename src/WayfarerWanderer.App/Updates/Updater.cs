@@ -154,15 +154,16 @@ public abstract class Updater
     private readonly HashSet<int> orderedRelays = [];
 
     /// <summary>What runs from this install besides this process, tagging <c>--mcp-attach</c> relays so an in-place
-    /// update on Linux or macOS hands them over rather than blocking on them.</summary>
+    /// update on Linux or macOS hands them over rather than blocking on them. One that answers an agent about another
+    /// worktree is none: it ends with the relay or the agent's Wayfarer that started it.</summary>
     public IReadOnlyList<OtherCopy> Others() =>
-        [.. OtherProcesses().Select(id => new OtherCopy(id, Mcp.McpProxy.RelayAt(id)))];
+        [.. OtherProcesses().Where(id => !Mcp.WorktreeClaims.Holds(id)).Select(id => new OtherCopy(id, Mcp.McpProxy.RelayAt(id)))];
 
     /// <summary>Other processes running from this install that must close before an update can proceed. On Linux and
     /// macOS, <c>--mcp-attach</c> relays follow the update rather than blocking it.</summary>
     public IReadOnlyList<int> BlockingProcesses() =>
         OperatingSystem.IsWindows()
-            ? OtherProcesses()
+            ? [.. OtherProcesses().Where(id => !Mcp.WorktreeClaims.Holds(id))]
             : [.. Others().Where(o => !o.Relay).Select(o => o.ProcessId)];
 
     /// <summary>Orders every <c>--mcp-attach</c> relay running from this install to hold before the last window closes

@@ -79,6 +79,21 @@ public class McpPartsTests
             Assert.Null(Environment.GetEnvironmentVariable(McpNames.StartedForVariable));
             Environment.SetEnvironmentVariable(McpNames.StartedForVariable, "person");
             Assert.Throws<FormatException>(McpProxy.CheckVariables);
+            // One for a worktree says which, by a full path to a folder that is there.
+            Environment.SetEnvironmentVariable(McpNames.StartedForVariable, McpProxy.StartedForWorktree);
+            Assert.Throws<FormatException>(McpProxy.CheckVariables);
+            foreach (string none in new[] { "somewhere", Path.Combine(AppContext.BaseDirectory, "not-there") })
+            {
+                Environment.SetEnvironmentVariable(McpNames.WorktreeVariable, none);
+                Assert.Throws<FormatException>(McpProxy.CheckVariables);
+            }
+            Environment.SetEnvironmentVariable(McpNames.StartedForVariable, McpProxy.StartedForWorktree);
+            Environment.SetEnvironmentVariable(McpNames.WorktreeVariable, AppContext.BaseDirectory);
+            McpProxy.CheckVariables();
+            Assert.True(McpProxy.BesidePerson && !McpProxy.StartedForAgent);
+            Assert.Equal(PathNames.Canonical(AppContext.BaseDirectory), McpProxy.Worktree);
+            Assert.Null(Environment.GetEnvironmentVariable(McpNames.StartedForVariable));
+            Assert.Null(Environment.GetEnvironmentVariable(McpNames.WorktreeVariable));
             Environment.SetEnvironmentVariable(McpNames.StartedForVariable, null);
             Environment.SetEnvironmentVariable(McpNames.StartVariable, "visible");
             Assert.Throws<FormatException>(McpProxy.CheckVariables);
@@ -90,6 +105,7 @@ public class McpPartsTests
         {
             Environment.SetEnvironmentVariable(McpNames.StartVariable, start);
             Environment.SetEnvironmentVariable(McpNames.StartedForVariable, null);
+            Environment.SetEnvironmentVariable(McpNames.WorktreeVariable, null);
             McpProxy.CheckVariables();
             Environment.SetEnvironmentVariable(McpNames.StartedForVariable, was);
         }

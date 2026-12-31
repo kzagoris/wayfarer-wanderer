@@ -1,8 +1,9 @@
 // From Passenger 018932bc src/Passenger.App/Mcp/McpProxy.cs, MIT (notices/Passenger/LICENSE): adapted for Wayfarer
 // (InstalledApp for one-window starts and AppImage-safe update follow; Main's waits block on its own thread). From
 // 1f938cdb2 and b3d6ff421: the window an agent's open goes to, the folder it works in from then, windows on a folder inside
-// its own, checkouts told apart, and a connection's end read at two looks. Upstream's app socket is left out, as each
-// Wayfarer window is a process of its own; an open sent to another window names its path in full, which upstream's does not.
+// its own, checkouts told apart, and a connection's end read at two looks. From 92c0fbf23: calls sent on to another worktree.
+// Upstream's app socket is left out, as each Wayfarer window is a process of its own; an open sent to another window names
+// its path in full, which upstream's does not.
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -37,6 +38,17 @@ public sealed partial class McpProxy
     /// start's question to the person's next start.</summary>
     public static bool StartedForAgent { get; private set; }
 
+    /// <summary>What <see cref="McpNames.StartedForVariable"/> says to a Wayfarer with no window that answers about another
+    /// worktree beside a person (<see cref="WorktreeWayfarers"/>), whose settings it opens on, read alone.</summary>
+    internal const string StartedForWorktree = "worktree";
+
+    /// <summary>Whether this Wayfarer is one (<see cref="StartedForWorktree"/>).</summary>
+    public static bool BesidePerson { get; private set; }
+
+    /// <summary>The worktree this Wayfarer was started to answer about (<see cref="McpNames.WorktreeVariable"/>), its
+    /// canonical top; null for any other.</summary>
+    public static string? Worktree { get; private set; }
+
     /// <summary>Whether <see cref="McpNames.StartVariable"/> says headless: the test run's, whose starts show no window.</summary>
     public static bool StartsHeadless => Environment.GetEnvironmentVariable(McpNames.StartVariable) == "headless";
 
@@ -47,20 +59,16 @@ public sealed partial class McpProxy
     /// <summary>How long joining may take, including old connection cleanup, opening a window and initialization.</summary>
     private static readonly TimeSpan StartLimit = TimeSpan.FromMinutes(2);
 
-    /// <summary>How long a call's failure waits for its connection's end to be told, as the thread pool may run it late on a
-    /// busy machine; only a failure that is no such end waits it out.</summary>
-    private static readonly TimeSpan EndingLimit = TimeSpan.FromSeconds(5);
-
     private readonly int? processId;
 
     /// <summary>The folder the agent works in, which a join looks for a window on: the one it was set up in, until its own
     /// open takes it to another (a folder it opened, or the window already on what it opened).</summary>
     private volatile string working;
     private readonly SemaphoreSlim joining = new(1, 1);
-    private McpClient? joined;
+    private WayfarerPeer? joined;
 
-    /// <summary>The calls on the window that the agent asked progress of, by the token the window tells it under.</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<ProgressToken, AgentCall> told = new();
+    /// <summary>What answers for other worktrees of the joined window's repository, which ends as that window lets the agent go.</summary>
+    private WorktreeWayfarers? joinedWorktrees;
 
     /// <summary>The socket <see cref="joined"/> talks over.</summary>
     private Socket? joinedSocket;
@@ -115,7 +123,7 @@ public sealed partial class McpProxy
         await using AgentCall call = AgentCall.Begin(null, null, null, McpTools.Workspace, $"Joining the {Product.Name} window on {working}", "test-agent", working, traced: false);
         try
         {
-            return (await JoinAsync(new Implementation { Name = "test-agent", Version = "1.0" }, null, call, opens, cancel)).Window;
+            return (await JoinAsync(new Implementation { Name = "test-agent", Version = "1.0" }, null, call, opens, cancel)).Window.Client;
         }
         catch (NotJoined refused)
         {
@@ -133,8 +141,9 @@ public sealed partial class McpProxy
         this.resumedFromUpdate = resumedFromUpdate;
     }
 
-    /// <summary>Fails a start whose <see cref="McpNames.StartVariable"/> or <see cref="McpNames.StartedForVariable"/> is not
-    /// one this build knows, as a malformed flag does; the second is read into <see cref="StartedForAgent"/> and taken out,
+    /// <summary>Fails a start whose <see cref="McpNames.StartVariable"/>, <see cref="McpNames.StartedForVariable"/> or
+    /// <see cref="McpNames.WorktreeVariable"/> is not one this build knows, as a malformed flag does; the second is read into
+    /// <see cref="StartedForAgent"/> or <see cref="BesidePerson"/> and the third into <see cref="Worktree"/>, each taken out,
     /// so nothing the process runs inherits it.</summary>
     public static void CheckVariables() => CheckVariables(acceptRelaySession: false);
 
@@ -148,15 +157,28 @@ public sealed partial class McpProxy
             throw new FormatException($"{McpNames.StartVariable} takes headless (the test run's), not '{how}'");
         }
         StartedForAgent = false;
+        BesidePerson = false;
+        Worktree = null;
         followed = null;
         if (Environment.GetEnvironmentVariable(McpNames.StartedForVariable) is { Length: > 0 } started)
         {
-            if (started != "agent")
+            if (started is not ("agent" or StartedForWorktree))
             {
-                throw new FormatException($"{McpNames.StartedForVariable} takes agent (a {Product.Name} an agent's --mcp-attach started), not '{started}'");
+                throw new FormatException($"{McpNames.StartedForVariable} takes agent (a {Product.Name} an agent's --mcp-attach started) or {StartedForWorktree} (one it started to answer about another worktree), not '{started}'");
             }
-            StartedForAgent = true;
+            StartedForAgent = started == "agent";
+            BesidePerson = started == StartedForWorktree;
             OwnEnvironment.Set(McpNames.StartedForVariable, null);
+        }
+        if (Environment.GetEnvironmentVariable(McpNames.WorktreeVariable) is { Length: > 0 } worktree)
+        {
+            Worktree = Path.IsPathFullyQualified(worktree) && Directory.Exists(worktree) ? PathNames.Canonical(worktree)
+                : throw new FormatException($"{McpNames.WorktreeVariable} takes a worktree's full path, not '{worktree}'");
+            OwnEnvironment.Set(McpNames.WorktreeVariable, null);
+        }
+        else if (BesidePerson)
+        {
+            throw new FormatException($"{McpNames.StartedForVariable} takes {StartedForWorktree} only with {McpNames.WorktreeVariable}, the one it is started for");
         }
         if (acceptRelaySession && Environment.GetEnvironmentVariable(McpNames.RelaySessionVariable) is { Length: > 0 } session)
         {
@@ -425,7 +447,10 @@ public sealed partial class McpProxy
             AtomicFile.Write(file, session.Written(), UnixFileMode.UserRead | UnixFileMode.UserWrite);
             string installing = (FollowOrder() ?? self).ToString(CultureInfo.InvariantCulture);
             string app = InstalledApp.Program ?? throw new InvalidOperationException($"No {Product.Name} executable path is known");
+            // What answers for other worktrees runs from the app too: ended before the relay's place is taken, as nothing would end it after.
+            Task others = joinedWorktrees?.EndAsync() ?? Task.CompletedTask;
             EndHeadless();
+            others.EndedWithin(WorktreeWayfarers.EndsWithin).GetAwaiter().GetResult();
             IdeErrors.Write($"Agents: this relay follows {Product.Name}'s update: it lets go of the app until the update is in place, then starts again from {app}"
                 + $" with its agent's session ({Plural.Of(session.Carried.Count, "call")} carried over)");
             IdeErrors.Flush();
@@ -517,28 +542,26 @@ public sealed partial class McpProxy
 
     private async Task<CallToolResult> ForwardAsync(RequestContext<CallToolRequestParams> request, string tool, AgentCall call, CancellationToken cancel)
     {
-        McpClient window;
+        WayfarerPeer window;
+        WorktreeWayfarers worktrees;
         string? taken;
         try
         {
-            (window, taken) = await JoinAsync(request.Server.ClientInfo, request.Server.NegotiatedProtocolVersion, call,
+            (window, worktrees, taken) = await JoinAsync(request.Server.ClientInfo, request.Server.NegotiatedProtocolVersion, call,
                 tool == McpTools.Open ? PathAsked(request.Params) : null, cancel);
         }
         catch (NotJoined why)
         {
             call.Logged($"no window: {why.Message}");
-            return Refused(why.Message);
+            return ConnectedTool.Refused(why.Message);
         }
-        string name = $"agent-{Guid.NewGuid():N}";
-        RequestId id = new(name);
-        // The window tells its progress under a token of the proxy's, which this call's agent hears as its own.
-        ProgressToken? asked = call.Token is null ? null : new ProgressToken(name);
-        if (asked is { } token)
-        {
-            told[token] = call;
-        }
+        // Frozen for an update handoff, a call begins nowhere, here or in another worktree: the next relay carries and answers it.
+        WayfarerPeer.Begins? begins = agentTransport is not { } transport ? null
+            : send => transport.TryForward(request.JsonRpcRequest.Id, send, out Task<CallToolResult>? started) ? started : null;
         call.Logged("forwarded to the window");
         AgentCall.Say($"Waiting for the {Product.Name} window on {working} to answer");
+        // What another worktree's answer stands on, before the window is asked for leave to go there.
+        int leave = worktrees.Stands;
         bool opens = tool == McpTools.Open;
         bool opened = false;
         if (opens)
@@ -547,54 +570,14 @@ public sealed partial class McpProxy
         }
         try
         {
-            Task<CallToolResult> answer;
-            if (agentTransport is not null)
-            {
-                if (!agentTransport.TryForward(request.JsonRpcRequest.Id,
-                    () => window.SendRequestAsync<CallToolRequestParams, CallToolResult>(RequestMethods.ToolsCall, Forwarded(request.Params!, asked, taken), requestId: id).AsTask(),
-                    out Task<CallToolResult>? started) || started is null)
-                {
-                    // Frozen for an update handoff; the next relay carries and answers this call.
-                    return Refused($"{Product.Name} is updating; the updated relay will handle this call.");
-                }
-                answer = started;
-            }
-            else
-            {
-                answer = window.SendRequestAsync<CallToolRequestParams, CallToolResult>(RequestMethods.ToolsCall, Forwarded(request.Params!, asked, taken), requestId: id).AsTask();
-            }
-            CallToolResult answered = await answer.WaitAsync(cancel);
-            opened = answered.IsError != true;
-            return answered;
-        }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
-        {
-            // The agent gave up: the window is told, as the protocol has it, and stops waiting on the call.
-            try
-            {
-                await window.SendNotificationAsync(NotificationMethods.CancelledNotification, new CancelledNotificationParams { RequestId = id });
-            }
-            catch (Exception error) when (error is IOException or McpException or ObjectDisposedException or InvalidOperationException)
-            {
-                // The window went too.
-            }
-            throw;
-        }
-        // The window's own error answers (a protocol error) are passed on as they came.
-        catch (Exception error) when (error is not McpProtocolException && !cancel.IsCancellationRequested)
-        {
-            if (!await EndedAsync(window, cancel))
-            {
-                throw;
-            }
-            return Refused($"The connection to the {Product.Name} window ended before it answered {tool}; a later call joins one again.");
+            CallToolResult? answered = await window.CallAsync(request.Params!, call, begins, cancel, taken);
+            opened = answered is { IsError: not true };
+            return answered is null ? ConnectedTool.Refused($"The connection to the {Product.Name} window ended before it answered {tool}; a later call joins one again.")
+                : Elsewhere.Of(answered) is { } there ? await ThereAsync(there, leave, answered, worktrees, request, call, begins, cancel)
+                : answered;
         }
         finally
         {
-            if (asked is { } forwarded)
-            {
-                told.TryRemove(forwarded, out _);
-            }
             if (opens)
             {
                 await FollowAsync(window, taken is not null, opened);
@@ -603,12 +586,33 @@ public sealed partial class McpProxy
         }
     }
 
+    /// <summary>A call the window the agent is let in at sent on to another worktree of its repository: to the person's window
+    /// there on a folder that holds the place it names, or lies in it, by that window's rules; else to a Wayfarer with no
+    /// window; else, where none may take it, <paramref name="refused"/>, the window's own words.</summary>
+    private async Task<CallToolResult> ThereAsync(Elsewhere there, int leave, CallToolResult refused, WorktreeWayfarers worktrees, RequestContext<CallToolRequestParams> request, AgentCall call,
+        WayfarerPeer.Begins? begins, CancellationToken cancel)
+    {
+        string? window = Listed(ofAll: true).Where(each => (joinedPath is not { } here || !PathNames.Same(each.Path, here)) && each.Folder is { } folder
+                && (PathNames.Within(there.Place, folder) || PathNames.Within(folder, there.Place)) && WorkspaceTrust.WorkTreeOf(folder) is { } tree && PathNames.Same(tree, there.Worktree))
+            .OrderByDescending(each => each.Folder!.Length).Select(each => each.Path).FirstOrDefault();
+        return window is not null && await worktrees.CallAsync(there, window, request.Params!, request.Server, call, begins, cancel) is { } answered ? answered
+            : there.Opens is null ? new CallToolResult { IsError = true, Content = refused.Content }
+            : await worktrees.CallAsync(there, leave, request.Params!, request.Server, call, begins, cancel);
+    }
+
+    /// <summary>What answers for other worktrees ends as the window the agent was let in at lets it go, however it did.</summary>
+    private static async Task EndWithAsync(WayfarerPeer window, WorktreeWayfarers worktrees)
+    {
+        await window.Completion.Ended();
+        await worktrees.EndAsync();
+    }
+
     /// <summary>The agent's own open answered: the window it joined is on the folder that open left it on, the agent's to
     /// work in from now where the open moved it there or went to that window (<paramref name="taken"/>); a window it went to
     /// that did not take its open is let go, so its next call goes back to the window on the folder it works in.</summary>
-    private async Task FollowAsync(McpClient window, bool taken, bool opened)
+    private async Task FollowAsync(WayfarerPeer window, bool taken, bool opened)
     {
-        McpClient? left = null;
+        WayfarerPeer? left = null;
         await joining.WaitAsync();
         try
         {
@@ -635,16 +639,17 @@ public sealed partial class McpProxy
         }
         if (left is not null)
         {
-            await Quietly(left);
+            await left.DisposeAsync();
         }
     }
 
     /// <summary>The joined window let go of: its connection's socket closed, the client handed back to end.</summary>
-    private McpClient? LetGo()
+    private WayfarerPeer? LetGo()
     {
-        McpClient? left = joined;
+        WayfarerPeer? left = joined;
         joinedSocket?.Dispose();
         joined = null;
+        joinedWorktrees = null;
         joinedSocket = null;
         joinedPath = null;
         joinedOn = null;
@@ -684,58 +689,6 @@ public sealed partial class McpProxy
         return sent.Deserialize<CallToolRequestParams>(McpJsonUtilities.DefaultOptions)!;
     }
 
-    /// <summary>The window's progress on a call the agent asked progress of, passed on to the agent.</summary>
-    private void Heard(JsonRpcNotification notification)
-    {
-        if (notification.Params?.Deserialize<ProgressNotificationParams>(McpJsonUtilities.DefaultOptions) is { } progress
-            && told.TryGetValue(progress.ProgressToken, out AgentCall? call))
-        {
-            call.Heard(progress.Progress.Message);
-        }
-    }
-
-    /// <summary>The connection to a window, its progress heard as each message is read, in the order the window wrote
-    /// them, so a call's last word reaches the call before the answer written after it.</summary>
-    private sealed class InOrder(IClientTransport inner, Action<JsonRpcNotification> heard) : IClientTransport
-    {
-        public string Name => inner.Name;
-
-        public async Task<ITransport> ConnectAsync(CancellationToken cancellationToken = default) =>
-            new Connected(await inner.ConnectAsync(cancellationToken).ConfigureAwait(false), heard);
-
-        private sealed class Connected(ITransport transport, Action<JsonRpcNotification> heard) : ITransport
-        {
-            public string? SessionId => transport.SessionId;
-
-            public ChannelReader<JsonRpcMessage> MessageReader { get; } = new Reader(transport.MessageReader, heard);
-
-            public Task SendMessageAsync(JsonRpcMessage message, CancellationToken cancellationToken = default) =>
-                transport.SendMessageAsync(message, cancellationToken);
-
-            public ValueTask DisposeAsync() => transport.DisposeAsync();
-        }
-
-        private sealed class Reader(ChannelReader<JsonRpcMessage> messages, Action<JsonRpcNotification> heard) : ChannelReader<JsonRpcMessage>
-        {
-            public override Task Completion => messages.Completion;
-
-            public override bool TryRead([MaybeNullWhen(false)] out JsonRpcMessage item)
-            {
-                if (!messages.TryRead(out item))
-                {
-                    return false;
-                }
-                if (item is JsonRpcNotification { Method: NotificationMethods.ProgressNotification } progress)
-                {
-                    heard(progress);
-                }
-                return true;
-            }
-
-            public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) => messages.WaitToReadAsync(cancellationToken);
-        }
-    }
-
     /// <summary>Whether Settings' protocol traces are on in the state this proxy shares with the person's windows, read as
     /// each call begins, since the proxy keeps no settings of its own.</summary>
     private static bool Traced()
@@ -757,7 +710,7 @@ public sealed partial class McpProxy
     /// (<see cref="Taking"/>), that window, with the path in full where the join went there for it alone. Joined in the
     /// protocol version the agent agreed with this server, so what the window answers, passed on as it is, has nothing of a
     /// later version in it. The whole join has <see cref="StartLimit"/>.</summary>
-    private async Task<(McpClient Window, string? Taken)> JoinAsync(Implementation? agent, string? protocol, AgentCall call, string? opens, CancellationToken cancel)
+    private async Task<(WayfarerPeer Window, WorktreeWayfarers Worktrees, string? Taken)> JoinAsync(Implementation? agent, string? protocol, AgentCall call, string? opens, CancellationToken cancel)
     {
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(StartLimit);
@@ -773,11 +726,11 @@ public sealed partial class McpProxy
             string? taking = asked is null ? null : Taking(asked);
             if (taking is null && joined is { Completion.IsCompleted: false } live && !Moved() && !await GoneAsync(live, joiningCancel))
             {
-                return (live, null);
+                return (live, joinedWorktrees!, null);
             }
             if (LetGo() is { } old)
             {
-                await Quietly(old).WaitAsync(joiningCancel);
+                await old.DisposeAsync().AsTask().WaitAsync(joiningCancel);
             }
             for (int attempt = 1; ; attempt++)
             {
@@ -786,17 +739,10 @@ public sealed partial class McpProxy
                     ?? await StartAsync(call, joiningCancel);
                 // Gone to for the open alone where it is another window than the folder the agent works in would have it join.
                 bool isTaken = taking is not null && PathNames.Same(socket, taking) && !(windows.FirstOrDefault() is { } usual && PathNames.Same(usual, taking));
-                McpClient window;
+                WayfarerPeer window;
                 try
                 {
-                    window = await McpClient.CreateAsync(new InOrder(PeerTransport.Of(new StreamClientTransport(stream, stream)), Heard), new McpClientOptions
-                    {
-                        // The agent's own name, which the window shows the person when it asks.
-                        ClientInfo = agent ?? new Implementation { Name = "An agent", Version = "0" },
-                        ProtocolVersion = protocol,
-                        // This build's own server always answers the latest version's probe, so it is waited for, never given up on.
-                        DiscoverProbeTimeout = Timeout.InfiniteTimeSpan,
-                    }, cancellationToken: joiningCancel);
+                    window = await WayfarerPeer.ConnectAsync(new StreamClientTransport(stream, stream), agent, protocol, joiningCancel);
                 }
                 catch (Exception error) when (error is IOException or McpException or InvalidOperationException)
                 {
@@ -820,7 +766,7 @@ public sealed partial class McpProxy
                     IdeErrors.Write($"Agents: the {Product.Name} window at {socket} opened {on ?? "no folder"} as the agent joined it, which is not one for {(isTaken ? asked!.Path : working)}: "
                         + (attempt < JoinTries ? "another is picked" : "the call is refused"));
                     stream.Socket.Dispose();
-                    await Quietly(window).WaitAsync(joiningCancel);
+                    await window.DisposeAsync().AsTask().WaitAsync(joiningCancel);
                     await stream.DisposeAsync();
                     if (attempt < JoinTries)
                     {
@@ -829,11 +775,21 @@ public sealed partial class McpProxy
                     }
                     throw new NotJoined($"The {Product.Name} window on {working} opened another folder as the agent joined it, {JoinTries} times; a later call tries again.");
                 }
+                WorktreeWayfarers worktrees = new(beside: true);
+                window.Notified += method =>
+                {
+                    if (method == Elsewhere.TrustTakenBack)
+                    {
+                        IdeErrors.Observe(worktrees.EndRunningAsync("its repository is trusted no longer"));
+                    }
+                };
+                IdeErrors.Observe(EndWithAsync(window, worktrees));
                 joined = window;
+                joinedWorktrees = worktrees;
                 joinedSocket = stream.Socket;
                 joinedPath = socket;
                 joinedOn = on;
-                return (window, isTaken ? asked!.Path : null);
+                return (window, worktrees, isTaken ? asked!.Path : null);
             }
         }
         catch (OperationCanceledException) when (joiningCancel.IsCancellationRequested && !cancel.IsCancellationRequested)
@@ -849,24 +805,9 @@ public sealed partial class McpProxy
         }
     }
 
-    /// <summary>Whether a call's failure is its connection to the window ending: the session fails the calls still waiting as
-    /// its reader stops, and says it is complete only a moment after, on another of the pool's threads.</summary>
-    private static async Task<bool> EndedAsync(McpClient window, CancellationToken cancel)
-    {
-        try
-        {
-            await window.Completion.WaitAsync(EndingLimit, cancel);
-            return true;
-        }
-        catch (TimeoutException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>Whether the joined window's connection has ended though its client has yet to say so: its socket looks ended
-    /// (<see cref="LooksEnded"/>), and its client then says so within <see cref="EndingLimit"/>.</summary>
-    private async Task<bool> GoneAsync(McpClient window, CancellationToken cancel)
+    /// (<see cref="LooksEnded"/>), and its client then says so in a moment.</summary>
+    private async Task<bool> GoneAsync(WayfarerPeer window, CancellationToken cancel)
     {
         if (joinedSocket is not { } socket)
         {
@@ -883,7 +824,7 @@ public sealed partial class McpProxy
         {
             return true;
         }
-        return await EndedAsync(window, cancel);
+        return await window.EndedAsync(cancel);
     }
 
     /// <summary>Whether a connection looks ended: readable with nothing to read, at two looks. One look alone is a hint, as
@@ -894,7 +835,7 @@ public sealed partial class McpProxy
 
     /// <summary>A connection to the first of <paramref name="windows"/> that connects, with its socket's file, or null when
     /// none does. Each endpoint has five seconds.</summary>
-    private static async Task<(NetworkStream Stream, string Socket)?> ConnectAsync(IEnumerable<string> windows, CancellationToken cancel)
+    internal static async Task<(NetworkStream Stream, string Socket)?> ConnectAsync(IEnumerable<string> windows, CancellationToken cancel)
     {
         foreach (string path in windows)
         {
@@ -948,13 +889,13 @@ public sealed partial class McpProxy
     }
 
     /// <summary>The windows' sockets, each with the folder its window is on, the newest first: the named process's alone
-    /// where there is one, those of Wayfarers no longer running taken away first.</summary>
-    private List<(string Path, string? Folder)> Listed()
+    /// where there is one, unless <paramref name="ofAll"/>, those of Wayfarers no longer running taken away first.</summary>
+    private List<(string Path, string? Folder)> Listed(bool ofAll = false)
     {
         McpHost.RemoveStale();
         return McpHost.FoundSocketFolder() is not { } sockets ? []
             : [.. Directory.EnumerateFiles(sockets, "*.sock")
-                .Where(path => processId is not int pid || McpHost.ProcessOf(path) == pid)
+                .Where(path => ofAll || processId is not int pid || McpHost.ProcessOf(path) == pid)
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .Select(path => (path, McpHost.WindowFolder(path)))];
     }
@@ -1120,12 +1061,13 @@ public sealed partial class McpProxy
         {
             ChildProcesses.CloseInput(child);
         }
+        Task others = joinedWorktrees?.EndAsync() ?? Task.CompletedTask;
         if (joined is { } window)
         {
             try
             {
                 // On Main's thread as the process ends, which has nothing to go on to while the window hears it.
-                Quietly(window).WaitAsync(Left() < TimeSpan.FromSeconds(5) ? Left() : TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                window.DisposeAsync().AsTask().WaitAsync(Left() < TimeSpan.FromSeconds(5) ? Left() : TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             }
             catch (TimeoutException)
             {
@@ -1137,6 +1079,7 @@ public sealed partial class McpProxy
         {
             EndHeadlessAsync(child, Left()).GetAwaiter().GetResult();
         }
+        others.EndedWithin(Left() < WorktreeWayfarers.EndsWithin ? Left() : WorktreeWayfarers.EndsWithin).GetAwaiter().GetResult();
     }
 
     private void EndHeadless()
@@ -1166,20 +1109,6 @@ public sealed partial class McpProxy
             // Left to the next Wayfarer's look at what is stale.
         }
     }
-
-    private static async Task Quietly(McpClient window)
-    {
-        try
-        {
-            await window.DisposeAsync();
-        }
-        catch (Exception error) when (error is IOException or McpException or ObjectDisposedException or OperationCanceledException)
-        {
-            // Gone already.
-        }
-    }
-
-    private static CallToolResult Refused(string why) => new() { IsError = true, Content = [new TextContentBlock { Text = why }] };
 
     /// <summary>The tools the relay lists, which tell the agent their list changed when the relay before this one listed others.</summary>
     private sealed class ToolList : McpServerPrimitiveCollection<McpServerTool>

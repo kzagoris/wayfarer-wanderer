@@ -606,6 +606,7 @@ public sealed partial class ProjectTrustTests
         "App.Mcp.InstalledApp.StartAsync",
         "App.Mcp.McpProxy.LaunchAsync",
         "App.Mcp.WayfarerTools.AgentShellAsync",
+        "App.Mcp.WorktreeWayfarers.StartAsync",
         "App.Previews.PreviewProcess`1.Start",
         "App.ProgramConsole.ConsoleProgram.Adopted",
         "App.ProgramConsole.StartHereAsync",

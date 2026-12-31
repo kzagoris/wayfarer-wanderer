@@ -20,8 +20,13 @@ internal static class McpNames
     public const string StartVariable = "WAYFARER_START";
 
     /// <summary>What <c>--mcp-attach</c> tells a Wayfarer it starts for an agent, which takes it out of its own environment
-    /// as it starts, so nothing it runs inherits it (Passenger's <c>PASSENGER_STARTED_FOR</c>).</summary>
+    /// as it starts, so nothing it runs inherits it (Passenger's <c>PASSENGER_STARTED_FOR</c>): <c>agent</c>, or
+    /// <c>worktree</c> for one with no window that answers about another worktree beside a person.</summary>
     public const string StartedForVariable = "WAYFARER_STARTED_FOR";
+
+    /// <summary>The top of the worktree a Wayfarer is started to answer about, a full path: it trusts that alone, and opens
+    /// nothing outside it (Passenger's <c>PASSENGER_WORKTREE</c>). Taken out of its environment as it starts.</summary>
+    public const string WorktreeVariable = "WAYFARER_WORKTREE";
 
     /// <summary>How often, in milliseconds, a tool call tells its agent it is still working (Passenger's
     /// <c>PASSENGER_MCP_PROGRESS_MS</c>).</summary>

@@ -1,6 +1,6 @@
 # Agents in several worktrees over one connection
 
-**Status:** In progress. Phases 0 and 1 done; 2 to 4 left.
+**Status:** In progress. Phases 0, 1 and 2 done; 3 and 4 left.
 **Branch:** `agents-per-worktree`, from local `main` at `015ec53e`. Not pushed or merged until phase 4 is done.
 **Source:** Passenger `d0f3e6ce7` (the feature) and `92c0fbf23` (its hardening), ported at the end state of both; `962deaf76` judged below. The commit messages are the specification: read them before each phase.
 
@@ -25,22 +25,23 @@ A `--mcp` Wayfarer keeps no state (`EditorApplication.State` is null). So it tak
 
 - Each call looks for the person's window first, so calls move to a window as soon as one is open and let the agent in.
 - **Differs from upstream:** once such a window is there, the child ends after its running calls (phase 3). Upstream leaves it idle for up to 20 minutes. Here it would hold about 8 GB and compete with the window's Gradle.
-- A child saves each edit at once. A save can still fail (the disk changed, or is full), and then the child alone holds that text. Phase 2: a child whose save failed puts the file back as the disk has it and says the edit was not made. Phase 3: no child is ended while a file in it is unsaved.
+- A child saves each edit at once. A save can still fail (the disk changed, or is full), and then the child alone holds that text. So a child whose save failed puts the file back as it was and says the edit was not made (done). Phase 3: no child is ended while a file in it is unsaved.
 - `--no-mcp` closes the worktree to an agent's own `--mcp` Wayfarer too, not only to attached agents as upstream does (phase 3).
 
 ### Language servers, Gradle and Maven
 
-- A child sets `EditorWindow.StartsLanguageServersOnOpen = false`. The first question about code starts JDT LS or the Kotlin server through `StartedClientAsync`. Check in phase 2 that `diagnostics` for a folder starts what it needs, as it reads the Problems list.
+- A child sets `EditorWindow.StartsLanguageServersOnOpen = false`. The first question about code starts JDT LS or the Kotlin server through `StartedClientAsync`. `diagnostics` for a folder reads the Problems list, so in a child it starts the servers the folder needs first.
 - **Measured trap:** Gradle and Kotlin daemons outlive the Wayfarer that started them. After `--mcp` on jadx ended (exit 0 in 3.5 s), two Gradle and two Kotlin daemons, about 4.6 GB, still ran. Killing the child's process family does not reach them.
 - So a child gets its own Gradle daemon registry, a private folder under its temporary folder: `-Dorg.gradle.daemon.registry.base=<folder>` for wrapper runs (through `GRADLE_OPTS`; measured to work) and `DefaultGradleConnector.daemonBaseDir` for the project host. On teardown the daemons in that registry are ended by process id and start time, then their Kotlin daemons. This also keeps the child from ending the person's builds: two Wayfarers that share a daemon can cancel each other's work.
-- That property is internal to Gradle ([GRADLE-2408](https://issues.gradle.org/browse/GRADLE-2408); [daemon documentation](https://docs.gradle.org/userguide/gradle_daemon.html)). Phase 2 needs a test with a real wrapper that no daemon is left. A build script can also start or join a Kotlin daemon through its own settings, so ending one needs proof that only the child's Gradle uses it: test a person's build and a child's at once. If a Gradle version ignores it, leave the daemons to their own idle end and say so in the log; seeing one start does not prove nobody else uses it.
-- Maven runs in the child's process family and needs nothing more, unless a project uses `mvnd`. Check that in phase 2.
+- That property is internal to Gradle ([GRADLE-2408](https://issues.gradle.org/browse/GRADLE-2408); [daemon documentation](https://docs.gradle.org/userguide/gradle_daemon.html)). **Checked with a real 9.7.1 wrapper:** it is honoured from `GRADLE_OPTS`, also for a folder with spaces in its name, and a Gradle daemon leads a process group that its Kotlin daemon stays in. `-Dkotlin.daemon.options=runFilesPath=<folder>` keeps the Kotlin daemon to the child too, so no other build joins it. `PrivateDaemons` ends each daemon the folder lists (SIGTERM, then its group after a second) and deletes the folder, which alone ends both kinds within about 3 s. The parent does the same for a child that was killed. A Gradle that ignores the folder keeps its own idle end, and the log says so.
+- Maven needs nothing more: nothing in Wayfarer starts `mvnd`.
+- **A child asks nobody.** Opening a folder that is not trusted asks a question in a window; in a child nobody could answer it, and the call hung. `EditorWindow.AnswersForWorktree` opens it in safe mode instead.
 
 | Kept in | Shared between worktrees? |
 | --- | --- |
 | `build/`, `target/`, `.gradle/`, `.wayfarer/` | No, inside each worktree |
 | JDT LS and Kotlin server data | No, a private folder for each child, deleted at its end |
-| Gradle daemon registry | No, private to each child (phase 2) |
+| Gradle daemon registry | No, private to each child |
 | `~/.gradle/caches`, `~/.m2` | Yes. Gradle locks its caches. Maven's local repository is shared today by any two Wayfarers, so a child adds no new hazard |
 | Settings | Read by the child, written only by the person's Wayfarer |
 
@@ -60,16 +61,16 @@ On jadx: Gradle daemons 3.2 GB, Kotlin server 2.2, Kotlin daemons 1.4, JDT LS 1.
 
 ### Naming a worktree for a build
 
-Upstream's `build` and `run` take a project's path. Wayfarer's take a Gradle or Maven module's name, or a run configuration's, so nothing in them can name a worktree. A full path is therefore a place in `module` as well (`McpTools.Places`), which routes `build`, `tests_run`, `library_add`, `project_structure` and the searches. Phase 2 makes those tools take a module's folder, and the worktree's top for the whole build. `run`, `debug_start`, `profile`, `tests_list` and `terminal_run` stay the open folder's, and say so once a worktree is in use.
+Upstream's `build` and `run` take a project's path. Wayfarer's take a Gradle or Maven module's name, or a run configuration's, so nothing in them can name a worktree. A full path is therefore a place in `module` as well (`McpTools.Places`), which routes `build`, `tests_run`, `library_add`, `project_structure` and the searches. Those tools take a module's folder, and the worktree's top for the whole build. `run`, `debug_start`, `profile`, `tests_list` and `terminal_run` stay the open folder's, and say so once a worktree is in use.
 
 ### Links, attaching, updates and permissions
 
-- **Linked folders:** a build linked from outside the worktree is not trusted in a child, because `TrustOnly` makes `WorkspaceTrust.Lends` false. The child says the link is not trusted; it never imports it. Test in phase 2.
+- **Linked folders:** a build linked from outside the worktree is not trusted in a child, because `TrustOnly` makes `WorkspaceTrust.Lends` false. In practice a child has no links at all: the list is kept in the window's own state, which a `--mcp` Wayfarer does not have. A symbolic link that leads out of the worktree is refused as outside.
 - **`--mcp-attach` joining** chooses its window as before. The worktree is chosen per call, after that.
 - **Two legs:** when a window says "elsewhere", the relay sends the call on. The second leg must pass `agentTransport.TryForward` again, or a call could be forwarded while an update is under way.
 - **Updates:** `Follow` ends the children before the relay starts its successor. Children run through the same installed program path, as `InstalledApp` finds it; on an AppImage each holds the old image mounted until it ends. The updater must not count children as other copies in use (`WorktreeClaims.Holds`).
 - **Permissions:** the agent is let in by the window it is attached to before anything about a worktree is said. An "allow" given in one window never covers a change in another worktree.
-- **Held reads** belong to a window's connection. A person's window on the worktree applies its own; a child holds none, as nobody is there to ask. Read `HeldReads.cs` before phase 2.
+- **Held reads** belong to a window's connection. A person's window on the worktree applies its own; a child holds none, as nobody is there to ask.
 
 ## What does not apply
 
@@ -110,7 +111,7 @@ Upstream's `build` and `run` take a project's path. Wayfarer's take a Gradle or 
 Every phase ends with `fast` plus the touched MCP classes, and a commit.
 
 1. **Routing and refusals.** `McpWorktreesTests` (places, `within`, links, planted and fake worktrees, forged marks, two worktrees in one call, Git failing to list, removal straight after a call, untrusted, a person's no, a person's window), `WorktreeRoomTests`, `WorktreeClaimsTests`. Until children exist, a call about a worktree is refused with how to connect an agent there.
-2. **Children.** Two agents at once, each seeing its own edits; a change in one worktree only; the refusal when every child is busy and the room made by one at rest; two first calls sharing one start; idle end; no daemon, server or temporary folder left; a link out of the worktree; the AppImage relay.
+2. **Children.** Two agents at once, each seeing its own edits; a change in one worktree only; the refusal when every child is busy and the room made by one at rest; two first calls sharing one start; idle end; no daemon, server or temporary folder left; a link out of the worktree; the AppImage relay. Not tested yet, so for phase 4: a child started from an AppImage, an update that follows while a child runs, and `tests_run`, `library_add` and `project_structure` given a module's folder (`build` is).
 3. **The person's windows.** Handing calls over and ending the child; unsaved text answered; `--no-mcp`; Remove Worktree with a child on it; trust and access withdrawn while a child starts, answers or waits.
 4. **Finish.** Agent instructions (4096 characters at most), wording of the "which folder" note, docs, adversarial review, `full --parallel`, the triage entry moved to ported, this plan archived.
 
