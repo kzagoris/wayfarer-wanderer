@@ -258,6 +258,8 @@ The others recorded here were mended on 2026-12-28, in the product or in the tes
   refuses while a file in it is being read: look for that first if it returns.
 - `LinkedJavaServerTests.NoCompileStartsOfALinkThatWent(unlinked)` failed once in a full run: the opened folder's own build was not compiled either. 250 repeats under load passed, and so did the
   unlinking put before that compile. The test now checks the errors reported first: if it fails again, its message says why.
+- `ChangedLinesTests.ADiffSaysItsRowsOwnAndWhatIsTypedCountsThatFileAlone` failed once in a 21-minute fast run beside another worktree's tests (2 where line 177 expects 1), and passed when its
+  class was run again.
 
 ## A test that fails in a folder with "passenger" in its path (2026-12-24)
 

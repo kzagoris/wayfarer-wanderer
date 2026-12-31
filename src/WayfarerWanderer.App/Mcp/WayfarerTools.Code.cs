@@ -39,12 +39,13 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.FindSymbol, Title = "Go to symbol", ReadOnly = true), Description(
         "The folder's own Java and Kotlin classes and members whose names match query, as Go to Symbol finds them through the " +
         "language servers, the name itself first, then names starting with it, types before members. Other files' names are " +
-        "in their outline.")]
+        "in their outline. within narrows to a folder or file.")]
     public Task<CallToolResult> FindSymbol(
         string query,
         [Description("class, interface, enum, object, method, function, constructor, property, field...")] string? kind = null,
         int limit = 50,
         [Description("Only the symbols named query exactly")] bool exact = false,
+        string? within = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -55,9 +56,10 @@ public sealed partial class WayfarerTools
         {
             throw new ArgumentException($"limit {limit} finds nothing: give 1 or more");
         }
-        List<SymbolFound> found = await SymbolsNamedAsync(query, kind, exact, cancel);
-        (IReadOnlyList<SymbolFound> kept, string? more) = AgentAnswers.Listed(found, limit, "symbol", "kind or a longer query narrows them, a larger limit lists them");
-        (kept, string? cut) = AgentAnswers.Within(kept, Size, AgentAnswers.MostCharacters - WordsRoom, "symbol", "kind or a longer query narrows them");
+        string? inside = Narrowed(within);
+        List<SymbolFound> found = await SymbolsNamedAsync(query, kind, exact, inside, cancel);
+        (IReadOnlyList<SymbolFound> kept, string? more) = AgentAnswers.Listed(found, limit, "symbol", "kind, within or a longer query narrows them, a larger limit lists them");
+        (kept, string? cut) = AgentAnswers.Within(kept, Size, AgentAnswers.MostCharacters - WordsRoom, "symbol", "kind, within or a longer query narrows them");
         string answer = System.Text.Json.JsonSerializer.Serialize(kept, McpHost.AnswerJson);
         List<ContentBlock> content = [new TextContentBlock { Text = answer }];
         if ((more ?? cut) is { } left)
@@ -66,18 +68,19 @@ public sealed partial class WayfarerTools
         }
         else if (kept.Count == 0)
         {
-            content = [new TextContentBlock { Text = $"No symbol of the folder's code is named {(exact ? string.Empty : "like ")}{query}{(kind is null ? string.Empty : $" ({kind})")}" }];
+            content = [new TextContentBlock { Text = $"No symbol of the folder's code is named {(exact ? string.Empty : "like ")}{query}{(kind is null ? string.Empty : $" ({kind})")}{(inside is null ? string.Empty : $" in {Relative(inside)}")}" }];
         }
         return new CallToolResult { Content = content };
     });
 
-    /// <summary>The symbols the language servers find by <paramref name="query"/>, of the folder's own code, best first.</summary>
-    private async Task<List<SymbolFound>> SymbolsNamedAsync(string query, string? kind, bool exact, CancellationToken cancel)
+    /// <summary>The symbols the language servers find by <paramref name="query"/>, of the folder's own code, or of
+    /// what lies in <paramref name="inside"/> (a full path) where one is given, best first.</summary>
+    private async Task<List<SymbolFound>> SymbolsNamedAsync(string query, string? kind, bool exact, string? inside, CancellationToken cancel)
     {
-        IReadOnlyList<SymbolRow> rows = await WithServerAsync((say, within) => window.SymbolsForAgentAsync(query, say, within), cancel);
+        IReadOnlyList<SymbolRow> rows = await WithServerAsync((say, withinLimit) => window.SymbolsForAgentAsync(query, say, withinLimit), cancel);
         string? folder = window.Folder;
         return [.. rows
-            .Where(r => folder is not null && PathNames.IsUnder(r.Path, folder))
+            .Where(r => folder is not null && PathNames.IsUnder(r.Path, folder) && (inside is null || PathNames.Within(PathNames.Canonical(r.Path), inside)))
             .Where(r => kind is null || KindOf(r.Kind).Equals(kind, StringComparison.OrdinalIgnoreCase)
                 || (kind.Equals("method", StringComparison.OrdinalIgnoreCase) && r.Kind is SymbolKind.Function)
                 || (kind.Equals("function", StringComparison.OrdinalIgnoreCase) && r.Kind is SymbolKind.Method))
@@ -101,10 +104,10 @@ public sealed partial class WayfarerTools
 
     [McpServerTool(Name = McpTools.SymbolInfo, Title = "What a symbol is", ReadOnly = true), Description(
         "What the symbol at a position is, as the hover card says: its declaration and documentation; by symbol, the hover card " +
-        "of each declaration the name names; in a .gitignore what a line ignores or keeps in the working tree, as git answers, " +
+        "of each declaration the name names, of those in within (a folder or file) where given; in a .gitignore what a line ignores or keeps in the working tree, as git answers, " +
         "in a .gitattributes what an attribute or value does, and in an .editorconfig what a key does and the values it takes, " +
         "or what files a section's glob matches.")]
-    public Task<string> SymbolInfo(string? path = null, int? line = null, int? column = null, string? symbol = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
+    public Task<string> SymbolInfo(string? path = null, int? line = null, int? column = null, string? symbol = null, string? within = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         if (path is not null && symbol is null && ConfigFile(path) is { } config)
         {
@@ -114,9 +117,9 @@ public sealed partial class WayfarerTools
                 : $"Nothing is said of line {line}, column {column} of {Relative(config)}";
         }
         List<string> said = [];
-        foreach ((string file, TextPosition at) in await AskedAtAsync(path, line, column, symbol, cancel))
+        foreach ((string file, TextPosition at) in await AskedAtAsync(path, line, column, symbol, cancel, Narrowed(within)))
         {
-            string card = await WithServerAsync((say, within) => window.HoverForAgentAsync(file, at, say, within), cancel);
+            string card = await WithServerAsync((say, withinLimit) => window.HoverForAgentAsync(file, at, say, withinLimit), cancel);
             if (card.Length > 0)
             {
                 said.Add(symbol is null ? card : $"{Relative(file)}:{at.Line + 1}:{at.Column + 1}\n{card}");
@@ -129,15 +132,16 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.Definition, Title = "Go to definition", ReadOnly = true), Description(
         "Where the symbol at a position is declared, as Go to Declaration goes: in the folder's code (a Java call of a Kotlin " +
         "function or class goes to its Kotlin declaration), or a JDK or library class's source as the Java language server " +
-        "gives it, written to a file to read. A place outside what an agent reads is given without its line's text.")]
-    public Task<CallToolResult> Definition(string? path = null, int? line = null, int? column = null, string? symbol = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
+        "gives it, written to a file to read. A place outside what an agent reads is given without its line's text. within, a folder or file, narrows what symbol names.")]
+    public Task<CallToolResult> Definition(string? path = null, int? line = null, int? column = null, string? symbol = null, string? within = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        string? inside = Narrowed(within);
         if (symbol is not null && path is null)
         {
-            return Held([.. (await AskedAtAsync(null, null, null, symbol, cancel)).Select(p => PlaceOf(p.Path, p.At, null))], "declaration", "symbol with its type (Type.member) narrows them");
+            return Held([.. (await AskedAtAsync(null, null, null, symbol, cancel, inside)).Select(p => PlaceOf(p.Path, p.At, null))], "declaration", "symbol with its type (Type.member) narrows them");
         }
         (string file, TextPosition at) = (await AskedAtAsync(path, line, column, symbol, cancel))[0];
-        IReadOnlyList<(string Path, TextPosition At)> found = await WithServerAsync((say, within) => window.DeclarationsForAgentAsync(file, at, say, within), cancel);
+        IReadOnlyList<(string Path, TextPosition At)> found = await WithServerAsync((say, withinLimit) => window.DeclarationsForAgentAsync(file, at, say, withinLimit), cancel);
         List<Place> places = [];
         foreach ((string named, TextPosition where) in found)
         {
@@ -164,8 +168,9 @@ public sealed partial class WayfarerTools
     private Place PlaceOf(string path, TextPosition at, string[]? lines) =>
         new(Relative(path), at.Line + 1, at.Column + 1, lines is not null && at.Line < lines.Length ? AgentAnswers.Line(lines[at.Line], at.Column + 1) : string.Empty);
 
-    /// <summary>The places a tool asks about: a file's line and column, or each declaration a symbol's name names.</summary>
-    private async Task<IReadOnlyList<(string Path, TextPosition At)>> AskedAtAsync(string? path, int? line, int? column, string? symbol, CancellationToken cancel)
+    /// <summary>The places a tool asks about: a file's line and column, or each declaration a symbol's name names, of those in
+    /// <paramref name="inside"/> (a full path) where one is given.</summary>
+    private async Task<IReadOnlyList<(string Path, TextPosition At)>> AskedAtAsync(string? path, int? line, int? column, string? symbol, CancellationToken cancel, string? inside = null)
     {
         if (path is null)
         {
@@ -175,10 +180,10 @@ public sealed partial class WayfarerTools
             }
             string name = symbol.Contains('.') ? symbol[(symbol.LastIndexOf('.') + 1)..] : symbol;
             string? container = symbol.Contains('.') ? symbol[..symbol.LastIndexOf('.')] : null;
-            List<SymbolFound> named = [.. (await SymbolsNamedAsync(name, null, exact: true, cancel))
+            List<SymbolFound> named = [.. (await SymbolsNamedAsync(name, null, exact: true, inside, cancel))
                 .Where(s => container is null || s.Container is { } c && (c == container || c.EndsWith("." + container, StringComparison.Ordinal)))];
             return named.Count > 0 ? [.. named.Select(s => (Named(s.Path), new TextPosition(s.Line - 1, s.Column - 1)))]
-                : throw new InvalidOperationException($"No symbol of the folder's code is named {symbol}: find_symbol finds it by part of its name");
+                : throw new InvalidOperationException($"No symbol of the folder's code {(inside is null ? string.Empty : $"in {Relative(inside)} ")}is named {symbol}: find_symbol finds it by part of its name");
         }
         string file = CodeFile(path);
         return [(file, await PlaceInAsync(file, line, column, cancel))];
@@ -526,6 +531,10 @@ public sealed partial class WayfarerTools
             ? full
             : throw new ArgumentException($"within names {within}, which is no folder or file here", nameof(within));
     }
+
+    /// <summary>The folder or file (in full) a search for symbols is narrowed to: none for the open folder itself.</summary>
+    private string? Narrowed(string? within) =>
+        WithinPath(within) is { } full && !(window.Folder is { } open && PathNames.Same(full, open)) ? full : null;
 
     private async Task<string[]?> TryReadAllowedLinesAsync(string canonical, CancellationToken cancel)
     {

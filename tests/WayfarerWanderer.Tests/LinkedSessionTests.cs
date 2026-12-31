@@ -173,7 +173,7 @@ public sealed class LinkedSessionTests : IAsyncLifetime
             Assert.Equal(refused, window.ImportBannerText.Text);
             Assert.Null(session.WhyNoBuild);
             Assert.Null(window.Actions[EditorActions.Build].WhyNot!());
-            Assert.StartsWith("not read: the import failed", (await tools.GetWorkspace(Cancel)).Import, StringComparison.Ordinal);
+            Assert.StartsWith("not read: the import failed", (await tools.GetWorkspace(cancel: Cancel)).Import, StringComparison.Ordinal);
 
             Assert.Null((await session.Linked.LinkAsync(Linked, null, Cancel)).Refusal);
             importer.Answer(await importer.NextAsync(Linked));
@@ -203,7 +203,7 @@ public sealed class LinkedSessionTests : IAsyncLifetime
             Assert.NotNull(session.Snapshot);
             Assert.Null(session.WhyNoBuild);
             Assert.Null(window.Actions[EditorActions.Build].WhyNot!());
-            Assert.Equal("read", (await tools.GetWorkspace(Cancel)).Import);
+            Assert.Equal("read", (await tools.GetWorkspace(cancel: Cancel)).Import);
 
             // Its build file goes while the window is open: it is told, once.
             int changes = 0;
@@ -227,7 +227,7 @@ public sealed class LinkedSessionTests : IAsyncLifetime
             Assert.Null(session.WhyNoBuild);
             Assert.Null(window.Actions[EditorActions.Build].WhyNot!());
             // The model it had went as it became a container.
-            Assert.StartsWith("not read: the import failed", (await tools.GetWorkspace(Cancel)).Import, StringComparison.Ordinal);
+            Assert.StartsWith("not read: the import failed", (await tools.GetWorkspace(cancel: Cancel)).Import, StringComparison.Ordinal);
             Assert.Equal(0, importer.Waiting);
 
             async Task ReloadAsync() => await Wait.ForTaskAsync(window.TryImportAgainAsync(), TimeSpan.FromSeconds(20));
@@ -257,7 +257,7 @@ public sealed class LinkedSessionTests : IAsyncLifetime
                 Assert.Equal((1, NoBuild + "."), (built.ExitCode, Assert.Single(built.Output).Line));
                 Assert.Contains($"Build failed: {NoBuild}.", window.BuildTool.Output);
                 Assert.Equal(NoBuild + ".", (await Assert.ThrowsAsync<InvalidOperationException>(() => of.ImportAsync(Cancel))).Message);
-                Assert.Equal("none: the folder has no build of its own, only builds linked in it", (await tools.GetWorkspace(Cancel)).Import);
+                Assert.Equal("none: the folder has no build of its own, only builds linked in it", (await tools.GetWorkspace(cancel: Cancel)).Import);
                 // An agent's work is of the linked build: its modules are the ones there are.
                 Assert.StartsWith("Module 'none' is not in this project. workspace lists: ", (await Assert.ThrowsAnyAsync<Exception>(() => tools.Build("none", cancel: Cancel))).Message, StringComparison.Ordinal);
                 await ReloadAsync();

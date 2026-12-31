@@ -81,6 +81,35 @@ public static class McpTools
     /// every tool at once. An agent's own Wayfarer (<c>--mcp</c>), which asks nobody, lists the rest.</summary>
     public static IReadOnlySet<string> AttachedOnly { get; } = new HashSet<string>(StringComparer.Ordinal) { RequestFullAccess };
 
+    /// <summary>The parameters by which a call names a file or folder, whatever tool has them, each with whether a relative
+    /// path is one: a module is a name too, so only a full path there is a place. The worktree they lie in is the one the call
+    /// is answered about (<see cref="WorktreeRouter"/>); vcs_commit's lines name files as its keys.</summary>
+    public static IReadOnlyDictionary<string, bool> Places { get; } = new Dictionary<string, bool>(StringComparer.Ordinal)
+    {
+        ["path"] = true,
+        ["paths"] = true,
+        ["lines"] = true,
+        ["within"] = true,
+        ["directory"] = true,
+        ["module"] = false,
+        ["project"] = false,
+    };
+
+    /// <summary>The tools whose call is the open folder's whatever worktree a path it names lies in: open, which chooses what is
+    /// open; the debugger's places, which are a debugged program's, built anywhere; and Local History, which the Wayfarer
+    /// that saw a file's versions keeps.</summary>
+    public static IReadOnlySet<string> OfTheOpenFolder { get; } =
+        new HashSet<string>(StringComparer.Ordinal) { Open, BreakpointSet, DebugContinue, LocalHistory, LocalHistoryRevert };
+
+    /// <summary>The tools whose answer is of no folder's code: a program's that runs, an app's shown, a database's, a
+    /// repository of libraries', or Wayfarer's own.</summary>
+    public static IReadOnlySet<string> OfNoFolder { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        Open, RequestFullAccess, SaveAll, Settings, SettingsSet, IdeActions, Output, Stop, Database, LibrarySearch, Containers, ContainerExec, ContainerAction,
+        AppWindows, AppScreenshot, AppTree, AppClick, AppType, AppKey, AppScroll,
+        DebugAttach, DebugState, DebugContinue, DebugStep, DebugPause, DebugInput, DebugEvaluate,
+    };
+
     /// <summary>The IDE's actions a tool does for an agent, each with that tool, so an agent has one way to do each thing:
     /// ide_action refuses them naming the tool, and ide_actions leaves them out. The tool takes a path, a name or a place
     /// where the action takes the person's caret, tab or chosen row, and answers what it came to. Only the actions the window

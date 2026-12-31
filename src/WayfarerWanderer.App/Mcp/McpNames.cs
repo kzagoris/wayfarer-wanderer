@@ -39,6 +39,20 @@ internal static class McpNames
     /// macOS (Passenger's <c>PASSENGER_RELAY_SESSION</c>).</summary>
     public const string RelaySessionVariable = "WAYFARER_RELAY_SESSION";
 
+    /// <summary>How long, in milliseconds, a Wayfarer that answers agents about another worktree stays with no call
+    /// (Passenger's <c>PASSENGER_WORKTREE_IDLE_MS</c>).</summary>
+    public const string WorktreeIdleVariable = "WAYFARER_WORKTREE_IDLE_MS";
+
+    /// <summary>How long, in milliseconds, one not called makes no room for another (Passenger's
+    /// <c>PASSENGER_WORKTREE_RESTING_MS</c>).</summary>
+    public const string WorktreeRestingVariable = "WAYFARER_WORKTREE_RESTING_MS";
+
+    /// <summary>The meta key under which an answer says which worktree a call goes on to, and that marks a call sent there.</summary>
+    public const string WorktreeMeta = "wayfarer-wanderer/worktree";
+
+    /// <summary>The notification by which a window tells an agent's relay that a worktree it sent calls to is trusted no longer.</summary>
+    public const string TrustTakenBack = "notifications/wayfarer-wanderer/trustTakenBack";
+
     /// <summary>The folder each window's agent socket is in: the state folder's socket folder, the user's alone, which Git's
     /// askpass socket shares (<see cref="Shell.Vcs.GitAskers"/>). Read after <see cref="StateStore.NameWhole"/>, so a
     /// <see cref="StateStore.Variable"/> given by a relative path names the same folder in every process.</summary>

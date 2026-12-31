@@ -2,8 +2,8 @@ namespace WayfarerWanderer.Tests;
 
 public sealed partial class UnlinkedMcpTests
 {
-    /// <summary>The SHA-256 of the list of tools as 4fb74d1c gave it, but for the words of request_full_access and settings_set on allowing a tool: each tool as JSON, in order, a line each.</summary>
-    private const string ToolsAtTheBase = "FA4BC0ACAB482F39D39EA29BBF3B5048E6BB372FC60C743A22DE970516DF9E5A";
+    /// <summary>The SHA-256 of the list of tools as 4fb74d1c gave it, but for the words of request_full_access and settings_set on allowing a tool, those of run on shell commands, and within of workspace, find_symbol, symbol_info and definition: each tool as JSON, in order, a line each.</summary>
+    private const string ToolsAtTheBase = "9392E8AA347F4AA4F842DFA172C5D749FE43BD41B1FC5764F444B1EA4628C683";
 
     /// <summary>What each call was answered on 4fb74d1c, and after <c>&gt;</c> what the wrapper was asked, written by it there.</summary>
     private static readonly string AnswersAtTheBase = """""

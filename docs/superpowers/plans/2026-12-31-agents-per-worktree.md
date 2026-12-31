@@ -25,7 +25,7 @@ A `--mcp` Wayfarer keeps no state (`EditorApplication.State` is null). So it tak
 
 - Each call looks for the person's window first, so calls move to a window as soon as one is open and let the agent in.
 - **Differs from upstream:** once such a window is there, the child ends after its running calls (phase 3). Upstream leaves it idle for up to 20 minutes. Here it would hold about 8 GB and compete with the window's Gradle.
-- A child saves each edit at once, so it holds no unsaved text a window could miss. The window reloads from disk as for any outside change.
+- A child saves each edit at once. A save can still fail (the disk changed, or is full), and then the child alone holds that text. Phase 2: a child whose save failed puts the file back as the disk has it and says the edit was not made. Phase 3: no child is ended while a file in it is unsaved.
 - `--no-mcp` closes the worktree to an agent's own `--mcp` Wayfarer too, not only to attached agents as upstream does (phase 3).
 
 ### Language servers, Gradle and Maven
@@ -33,7 +33,7 @@ A `--mcp` Wayfarer keeps no state (`EditorApplication.State` is null). So it tak
 - A child sets `EditorWindow.StartsLanguageServersOnOpen = false`. The first question about code starts JDT LS or the Kotlin server through `StartedClientAsync`. Check in phase 2 that `diagnostics` for a folder starts what it needs, as it reads the Problems list.
 - **Measured trap:** Gradle and Kotlin daemons outlive the Wayfarer that started them. After `--mcp` on jadx ended (exit 0 in 3.5 s), two Gradle and two Kotlin daemons, about 4.6 GB, still ran. Killing the child's process family does not reach them.
 - So a child gets its own Gradle daemon registry, a private folder under its temporary folder: `-Dorg.gradle.daemon.registry.base=<folder>` for wrapper runs (through `GRADLE_OPTS`; measured to work) and `DefaultGradleConnector.daemonBaseDir` for the project host. On teardown the daemons in that registry are ended by process id and start time, then their Kotlin daemons. This also keeps the child from ending the person's builds: two Wayfarers that share a daemon can cancel each other's work.
-- That property is internal to Gradle ([GRADLE-2408](https://issues.gradle.org/browse/GRADLE-2408); [daemon documentation](https://docs.gradle.org/userguide/gradle_daemon.html)). Phase 2 needs a test with a real wrapper that no daemon is left. If a Gradle version ignores it, end the daemons whose start the child saw instead.
+- That property is internal to Gradle ([GRADLE-2408](https://issues.gradle.org/browse/GRADLE-2408); [daemon documentation](https://docs.gradle.org/userguide/gradle_daemon.html)). Phase 2 needs a test with a real wrapper that no daemon is left. A build script can also start or join a Kotlin daemon through its own settings, so ending one needs proof that only the child's Gradle uses it: test a person's build and a child's at once. If a Gradle version ignores it, leave the daemons to their own idle end and say so in the log; seeing one start does not prove nobody else uses it.
 - Maven runs in the child's process family and needs nothing more, unless a project uses `mvnd`. Check that in phase 2.
 
 | Kept in | Shared between worktrees? |
@@ -119,6 +119,7 @@ Every phase ends with `fast` plus the touched MCP classes, and a commit.
 - **Answering about the wrong code.** A mark only Wayfarer sets, checked by the one that answers; the disk looked at on every call; no fallback to the open folder.
 - **Processes left behind.** The daemon registry above; a claim names process id and start time, so a reused id is never killed.
 - **Trust taken back while a call is on its way.** The router records the worktree before it checks trust, so the change is seen by the check or by `TrustTakenBack`.
+- **A no only the settings file keeps.** Wayfarer does not load every kept refusal into `WorkspaceTrust`, so the router asks the kept answers too. Phase 3: a new no must also end a running child, though `WorkspaceTrust.Changed` is not raised for it.
 - **Folder switched during a call.** `StillAt` is checked again after routing and before anything runs.
 - **Memory.** 8 GB each, and the minimum of 2 stands on small machines.
 - **Tool list.** `within` changed four tools' schemas and `UnlinkedMcpTests.ToolsAtTheBase`.

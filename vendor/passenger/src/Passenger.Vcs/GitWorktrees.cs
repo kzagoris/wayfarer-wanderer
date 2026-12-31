@@ -52,12 +52,12 @@ public sealed partial class Git
     }
 
     /// <summary>The repository's working trees as git lists them, with no dates, and why git listed none where it failed.</summary>
-    public Task<(IReadOnlyList<WorktreeInfo> Listed, Words? Unread)> WorktreesListedAsync() => ListedAsync(Root);
+    public Task<(IReadOnlyList<WorktreeInfo> Listed, Words? Unread)> WorktreesListedAsync(CancellationToken cancel = default) => ListedAsync(Root, cancel);
 
-    private static async Task<(IReadOnlyList<WorktreeInfo> Listed, Words? Unread)> ListedAsync(string from)
+    private static async Task<(IReadOnlyList<WorktreeInfo> Listed, Words? Unread)> ListedAsync(string from, CancellationToken cancel = default)
     {
         // Lines, not -z, which git 2.36 brought.
-        GitResult listed = await RunAsync(from, ["worktree", "list", "--porcelain"]);
+        GitResult listed = await RunAsync(from, ["worktree", "list", "--porcelain"], cancel: cancel);
         return listed.Succeeded ? (Worktrees.Read(listed.Output), null) : ([], listed.Said);
     }
 
@@ -65,9 +65,9 @@ public sealed partial class Git
     /// whose own <c>.git</c> leads back to it (<see cref="Worktrees.CommonOf"/>), so neither a folder that only says it is one
     /// nor another's that the repository's files name counts. Canonical paths; none where git could not list them, saying
     /// why, or did not list this one.</summary>
-    public async Task<(IReadOnlyList<string> Folders, Words? Unread)> WorktreeFoldersAsync()
+    public async Task<(IReadOnlyList<string> Folders, Words? Unread)> WorktreeFoldersAsync(CancellationToken cancel = default)
     {
-        (IReadOnlyList<WorktreeInfo> listed, Words? unread) = await WorktreesListedAsync();
+        (IReadOnlyList<WorktreeInfo> listed, Words? unread) = await WorktreesListedAsync(cancel);
         IReadOnlyList<string> folders = await BackgroundWork.Run<IReadOnlyList<string>>(() =>
         {
             string[] own = [.. listed.Where(w => w.Gone is null && !w.Bare && FoundPaths.Askable(w.Folder, [Root])).Select(w => PathNames.Canonical(w.Folder))
@@ -126,7 +126,7 @@ public sealed partial class Git
             {
                 try
                 {
-                    return File.ReadAllText(System.IO.Path.Combine(kept, name));
+                    return GitFolders.Read(System.IO.Path.Combine(kept, name));
                 }
                 catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
                 {

@@ -313,6 +313,16 @@ public sealed partial class LinkedWindowTests
         Assert.Equal(["desktop/core/src/main/java/example/Main.java", "server/core/src/main/java/example/Main.java"],
             Texts(await ToldAsync(agent, McpTools.FindSymbol, ("query", "Main"), ("exact", true)), "path").Select(path => path.Replace('\\', '/')).Order(StringComparer.Ordinal));
 
+        // within narrows what a name finds, to a folder or a file, and the open folder itself to nothing.
+        foreach (string within in new[] { "server", Main("server") })
+        {
+            Assert.Equal(["server/core/src/main/java/example/Main.java"], Texts(await ToldAsync(agent, McpTools.FindSymbol, ("query", "Main"), ("within", within)), "path").Select(path => path.Replace('\\', '/')));
+            Assert.Equal(["server/core/src/main/java/example/Main.java"], Texts(await ToldAsync(agent, McpTools.Definition, ("symbol", "Main"), ("within", within)), "path").Select(path => path.Replace('\\', '/')));
+        }
+        Assert.Equal(2, Texts(await ToldAsync(agent, McpTools.FindSymbol, ("query", "Main"), ("within", root)), "path").Count());
+        string empty = Directory.CreateDirectory(Path.Combine(root, "desktop", "empty")).FullName;
+        Assert.Contains($"in {Path.Combine("desktop", "empty")}", await RefusedAsync(agent, McpTools.SymbolInfo, ("symbol", "Main"), ("within", empty)), StringComparison.Ordinal);
+
         foreach (string folder in new[] { "desktop", "server" }) Window.ApplyDiagnostics(Main(folder), [new JvmDiagnostic(Main(folder), 2, 0, 2, 5, JvmDiagnosticSeverity.Error, "of " + folder, "E")]);
         Assert.Equal(["of desktop", "of server"], Texts(await ToldAsync(agent, McpTools.Diagnostics), "message").Order(StringComparer.Ordinal));
         foreach (string folder in new[] { "desktop", "server" }) Assert.Equal(["of " + folder], Texts(await ToldAsync(agent, McpTools.Diagnostics, ("path", folder)), "message"));

@@ -281,6 +281,8 @@ internal static class Program
             // What an agent's --mcp-attach told a Wayfarer it started, taken out of the environment, so nothing it runs inherits it.
             Mcp.McpProxy.CheckVariables(acceptRelaySession: launch.McpAttach);
             _ = Mcp.McpHost.StartsLanguageServer;
+            _ = Mcp.WorktreeRoom.Idle;
+            _ = Mcp.WorktreeRoom.Resting;
         }
         catch (FormatException error)
         {

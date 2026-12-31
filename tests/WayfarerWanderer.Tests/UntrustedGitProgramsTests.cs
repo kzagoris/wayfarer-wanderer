@@ -264,7 +264,7 @@ public sealed class UntrustedGitProgramsTests
         Git linked = await OpenAsync(other);
         Assert.Empty((await linked.StatusAsync()).Changes);
         Assert.Equal("other", await linked.BranchAsync());
-        Assert.Equal(2, (await linked.WorktreesListedAsync()).Listed.Count);
+        Assert.Equal(2, (await linked.WorktreesListedAsync(TestContext.Current.CancellationToken)).Listed.Count);
         // One gone already is not forgotten by the way round (prune) either.
         await TestGit.RunAsync(tree, "worktree", "add", "-q", "-b", "gone", tree + "-gone");
         TestFolders.Delete(tree + "-gone");

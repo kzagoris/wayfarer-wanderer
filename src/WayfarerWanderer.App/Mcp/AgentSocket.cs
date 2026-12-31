@@ -2,7 +2,8 @@
 // EditorWindow: one socket a process, as each Wayfarer window is a process of its own; the window's look again for what
 // the system dropped, Godot reads and the test-only line stall cut; per-connection shut-out added for the status bar's list.
 // Commits 8259e5ec1 and 3c62e77db ported: Allow until Close, Allow Always and questions in the person's words; Always kept
-// in settings.json by canonical folder, and never for input to the IDE's own windows.
+// in settings.json by canonical folder, and never for input to the IDE's own windows. From 92c0fbf23: a call about another
+// worktree is told apart once its agent is let in (WorktreeRouter), and refused.
 using System.Globalization;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -11,6 +12,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.State;
 
 namespace WayfarerWanderer.App.Mcp;
 
@@ -309,6 +311,25 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
 
     /// <summary>A person's window, rather than the agent's own IDE.</summary>
     public bool Attached { get; } = attached;
+
+    /// <summary>Which of its calls name places in another worktree, and whose.</summary>
+    internal WorktreeRouter Router { get; } = new(Declines);
+
+    /// <summary>Whether the person's kept answer for a folder is that it is not trusted: a window's state as it stands, else (an
+    /// agent's own Wayfarer keeps none) the person's file as it is now. One that cannot be read says so of every folder.</summary>
+    private static bool Declines(string folder)
+    {
+        try
+        {
+            TrustState? kept = EditorApplication.State is { } state ? state.Trust.Value
+                : new StateDocument<TrustState>(Path.Combine(StateStore.DefaultRoot, StateStore.TrustFile)).KeptNow();
+            return kept?.Declines(folder) == true;
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
 
     /// <summary>The agent as its client names itself (initialize's clientInfo: its title, else its name), once it has
     /// called a tool.</summary>
@@ -756,7 +777,7 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
                 told.Ended("answered an error");
                 return Refused(misgiven);
             }
-            CallToolResult answer = await ServeAsync(request, shown, told, call.Token);
+            CallToolResult answer = Whole(await ServeAsync(request, shown, told, call.Token), told);
             told.Ended(answer.IsError == true ? "answered an error" : "answered");
             return answer;
         }
@@ -770,7 +791,7 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
             // Every tool's refusal in Wayfarer's words alone, where the SDK would wrap them, or hide an argument's; the log has it whole.
             told.Ended("answered an error");
             IdeErrors.Write($"An agent's {shown.Name} failed: {refused}");
-            return Refused(WayfarerTools.RefusalWords(refused));
+            return Whole(Refused(WayfarerTools.RefusalWords(refused)), told);
         }
         catch (Exception error)
         {
@@ -779,6 +800,16 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
             IdeErrors.Write($"An agent's {shown.Name} failed: {error}");
             throw;
         }
+    }
+
+    /// <summary>An answer, a refusal's too, with what it is not of said after it (<see cref="AgentCall.LeftOut"/>).</summary>
+    private static CallToolResult Whole(CallToolResult answer, AgentCall told)
+    {
+        if (told.LeftOut is { } without)
+        {
+            answer.Content = [.. answer.Content, new TextContentBlock { Text = without }];
+        }
+        return answer;
     }
 
     /// <summary>A call's workspace binding and tool name, checked again at execution in <see cref="WayfarerTools"/>.</summary>
@@ -806,6 +837,15 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
                 {
                     return notAdmitted;
                 }
+                await window.RefreshAgentSettingsAsync(stepCancel);
+                stepCancel.ThrowIfCancellationRequested();
+                return connection.StillAt(window, mark) ? null : AgentConnection.FolderChanged(mark.Folder);
+            });
+            // Let in, and before anything is asked of the person: a call about another worktree is not this folder's to answer.
+            refused ??= await ElsewhereAsync(request, shown, told, mark.Folder, stepCancel);
+            refused ??= await UiThread.InvokeAsync(async () =>
+            {
+                // Git may have taken a while: the settings are read again, as they were before the question.
                 await window.RefreshAgentSettingsAsync(stepCancel);
                 stepCancel.ThrowIfCancellationRequested();
                 if (!connection.StillAt(window, mark))
@@ -879,7 +919,32 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
         }
     }
 
-    private static CallToolResult Refused(string why) => new() { IsError = true, Content = [new TextContentBlock { Text = why }] };
+    /// <summary>Why a call that names places in another worktree of the open <paramref name="folder"/>'s repository
+    /// (<see cref="WorktreeRouter"/>) is not answered, as nothing answers about one yet; null for a call this window answers,
+    /// its paths in full where it was sent here for its worktree.</summary>
+    private async Task<string?> ElsewhereAsync(RequestContext<CallToolRequestParams> request, Tool shown, AgentCall told, string? folder, CancellationToken cancel)
+    {
+        WorktreeRouter router = connection.Router;
+        if (request.Params is not { } call || !WorktreeRouter.Asks(call) && !router.Sends)
+        {
+            return null;
+        }
+        bool asks = connection.Attached && !await UiThread.InvokeAsync(() => window.AgentsUnattended);
+        if (await router.RouteAsync(shown, call, folder, static _ => Task.FromResult<string?>(null), asks, cancel) is { } routed)
+        {
+            told.Logged($"names a place in {routed.There?.Worktree ?? "no worktree answered about"}");
+            return routed.Refused;
+        }
+        told.NamesInFull = Elsewhere.MarkOf(call) is not null;
+        if (folder is not null && router.OpenFolderAlone(shown, call, folder))
+        {
+            told.LeftOut = $"This is of {folder}, the folder open here, not of another worktree of its repository.";
+        }
+        return null;
+    }
+
+    /// <summary>The answer that refuses a call, in Wayfarer's words to the agent.</summary>
+    internal static CallToolResult Refused(string why) => new() { IsError = true, Content = [new TextContentBlock { Text = why }] };
 
     /// <summary>Whether a tool's calls on a person's window wait for them to allow it: it may change something, being neither
     /// read-only nor declared harmless.</summary>
@@ -887,7 +952,7 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
 
     /// <summary>Whether a call of a tool that may change something changes nothing by what it is given, and so asks nobody:
     /// ide_action of an action a tool does, which it refuses (<see cref="McpTools.Covered"/>).</summary>
-    private static bool ChangesNothing(Tool tool, IDictionary<string, JsonElement>? arguments) =>
+    internal static bool ChangesNothing(Tool tool, IDictionary<string, JsonElement>? arguments) =>
         tool.Name == McpTools.IdeAction && arguments is not null && arguments.TryGetValue("action", out JsonElement action)
         && action.ValueKind == JsonValueKind.String && McpTools.Covered.ContainsKey(AppActions.Now(action.GetString()!));
 

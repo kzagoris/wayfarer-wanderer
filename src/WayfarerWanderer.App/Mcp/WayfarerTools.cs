@@ -135,8 +135,12 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         "The open folder, its build system (Maven, Gradle or IntelliJ) and modules (each with its folder and source roots, and older where they are an earlier import's), the " +
         "run configurations as the toolbar lists them (Gradle's saved ones with their task, then each module's main classes; " +
         "the one Run starts marked chosen), whether the folder is trusted, the import's and the language servers' " +
-        "state, and the open files (unsaved marked) with the active one and its caret.")]
-    public Task<Workspace> GetWorkspace(CancellationToken cancel = default) => OnUi(cancel, async () => Held(await WorkspaceNowAsync(cancel)));
+        "state, and the open files (unsaved marked) with the active one and its caret. within is a folder of the workspace asked about.")]
+    public Task<Workspace> GetWorkspace(string? within = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        _ = WithinPath(within);
+        return Held(await WorkspaceNowAsync(cancel));
+    });
 
     /// <summary>Called once the disk was asked which source folders are there: a seam for tests.</summary>
     internal static Func<Task>? WorkspaceLooked { get; set; }
@@ -586,10 +590,23 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     }
 
     /// <summary>A path an agent gave, refused in the one sentence where the agent may not read it (<see cref="AgentReach"/>).</summary>
-    private string Resolve(string full) => AgentReach.Reads(full, window.Folder) ? full
+    private string Resolve(string full) => OpenPartOf(full) is { } part ? part : AgentReach.Reads(full, window.Folder) ? full
         : throw new InvalidOperationException(window.Folder is { } folder
             ? $"{full} is outside {folder}, the open folder, which is all an agent reads (besides the JDK's and the libraries' sources)"
             : $"{Refusals.NoFolder}: open opens one");
+
+    /// <summary>For a call sent here for its worktree, which may name it whole, or a folder of it above the open one: the open
+    /// folder, which is meant, the answer saying what it leaves out; null for any other path.</summary>
+    private string? OpenPartOf(string full)
+    {
+        if (AgentCall.Current is { NamesInFull: true } sent && window.Folder is { } open && PathNames.IsUnder(open, full)
+            && WorkspaceTrust.WorkTreeOf(open) is { } tree && PathNames.Within(full, tree))
+        {
+            sent.LeftOut = $"Of {full}, only {open} is open here, as it is in the folder this agent's {Product.Name} has open: nothing outside it is in this answer.";
+            return open;
+        }
+        return null;
+    }
 
     /// <summary>A path an agent gave to change, refused where it lies outside the open folder (<see cref="AgentReach.Changes"/>).</summary>
     private string ResolveChange(string full) => AgentReach.Changes(full, window.Folder) ? full
@@ -610,7 +627,7 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
 
     private string Relative(string path) => Relative(path, window.Folder);
 
-    private static string Relative(string path, string? open) => open is { } folder && PathNames.IsUnder(path, folder)
+    private static string Relative(string path, string? open) => open is { } folder && AgentCall.Current is not { NamesInFull: true } && PathNames.IsUnder(path, folder)
         ? Path.GetRelativePath(folder, path)
         : path;
 }
