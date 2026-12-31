@@ -29,22 +29,30 @@ public final class WorkspaceAction implements BuildAction<List<String>> {
         if (!seen.add(build.getBuildIdentifier().getRootDir().getAbsolutePath())) {
             return;
         }
-        List<BuildAction<String>> asked = new ArrayList<>();
+        // The root by itself, before the others: a task of its own may, as it is made, make those of every other project (the
+        // Kotlin plugin's rootPackageJson does), and one that is being made for that project's own model fails.
+        List<BuildAction<String>> root = new ArrayList<>();
+        List<BuildAction<String>> others = new ArrayList<>();
         for (BasicGradleProject project : build.getProjects()) {
-            asked.add(new OneProject(project));
+            (project.getParent() == null ? root : others).add(new OneProject(project));
         }
+        add(controller.run(root), models);
         // At the same time where the build allows parallel work (org.gradle.parallel), else one after another; the answers
         // come in the order asked. Spring Boot's 467 projects take 36 s so, in place of 86.
-        for (String json : controller.run(asked)) {
-            if (json != null) {
-                models.add(json);
-            }
-        }
+        add(controller.run(others), models);
         for (GradleBuild included : build.getIncludedBuilds()) {
             visit(included, controller, models, seen);
         }
         for (GradleBuild editable : editable(build)) {
             visit(editable, controller, models, seen);
+        }
+    }
+
+    private static void add(List<String> answers, List<String> models) {
+        for (String json : answers) {
+            if (json != null) {
+                models.add(json);
+            }
         }
     }
 

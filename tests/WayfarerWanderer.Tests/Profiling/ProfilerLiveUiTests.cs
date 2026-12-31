@@ -334,7 +334,7 @@ public sealed class ProfilerLiveUiTests
             JvmProfilingSession second = session.Profiling!;
             Press("Stop Program");
             await Wait.UntilAsync(() => !session.IsRunning && second.State == JvmRecordingState.ProgramStopped, "the program to stop", limit: limit);
-            Assert.NotNull(await second.Ended);
+            Assert.True(await second.Ended is not null, second.Problem);
             await Wait.UntilAsync(() => window.Profiler.Live is null);
 
             await window.OpenWorkspaceAsync(other, Cancel);

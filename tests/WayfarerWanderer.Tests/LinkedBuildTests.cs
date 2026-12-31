@@ -729,6 +729,36 @@ public sealed class LinkedBuildTests : IAsyncLifetime
         }
     }
 
+    /// <summary>A cancelled Gradle import whose script heeds nothing has its daemon ended after ten seconds. The next import, which goes on by then in a daemon of its own, is left alone.</summary>
+    [Fact]
+    public async Task TheEndOfACancelledImportsDaemonIsNotTheNextOnes()
+    {
+        Gradle(root, "rootProject.name = 'alone'\n", "plugins { id 'java' }\n");
+        // The first writes who runs it and goes on; the next goes on until the first one's daemon is gone, and for longer than its end is waited for.
+        File.AppendAllText(In("settings.gradle"), """
+
+            def first = new File(settingsDir, 'first.txt')
+            if (!first.exists()) {
+                first.text = ProcessHandle.current().pid()
+                for (int beat = 0; beat < 1200; beat++) { new File(settingsDir, 'beats.txt') << '.'; Thread.sleep(100) }
+            } else {
+                new File(settingsDir, 'second.txt').text = ProcessHandle.current().pid()
+                for (int beat = 0; beat < 1200 && ProcessHandle.of(first.text as long).present; beat++) Thread.sleep(100)
+                Thread.sleep(4000)
+            }
+
+            """);
+        LinkedImports imports = Imports();
+        Task<WorkspaceSnapshot?> first = imports.ImportAsync(Cancel);
+        await Wait.UntilAsync(() => File.Exists(In("beats.txt")), limit: Long);
+        await imports.CancelAsync("Stop was pressed");
+        Assert.Null(await first.WaitAsync(Long, Cancel));
+        WorkspaceSnapshot second = (await imports.ImportAsync(Cancel).WaitAsync(Long, Cancel))!;
+        Assert.Null(Assert.Single(second.Modules).Problem);
+        Assert.NotEqual(File.ReadAllText(In("first.txt")), File.ReadAllText(In("second.txt")));
+        Assert.False(IsRunning(int.Parse(File.ReadAllText(In("first.txt")), System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
     /// <summary>A link's folder makes way for a junction to a build elsewhere while its host starts, once it was judged: nothing there is run. Left alone, its own wrapper is.</summary>
     [Theory]
     [InlineData(true)]

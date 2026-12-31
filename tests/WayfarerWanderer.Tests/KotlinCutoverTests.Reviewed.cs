@@ -417,7 +417,8 @@ public sealed partial class KotlinCutoverTests
         JvmLanguageClient client = window.LanguageSession.Running("kotlin")!;
         string uri = new Uri(on.Source).AbsoluteUri;
         using IDisposable pause = window.HoldDiagnosticsPause();
-        window.Editor.Document.Rewrite(0, 0, " ");
+        // Unsaved: a text that counts as saved would be read from the disk again once the window hears, late, that its file was written as the test began.
+        window.Editor.Document.Edit([new Passenger.Text.TextEdit(0, 0, " ")], window.Editor.Selections, window.Editor.Selections);
         await on.AskAsync();
         int version = server.Sent.Where(sent => sent.TryGetProperty("method", out JsonElement of) && of.GetString() is "textDocument/didChange" or "textDocument/didOpen").Max(sent => sent.GetProperty("params").GetProperty("textDocument").GetProperty("version").GetInt32());
         // What anyone is shown, but for what is held.

@@ -2,6 +2,7 @@ package wayfarer.host;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.Supplier;
 
 /** Whether a request was cancelled, with what to tell when it is: the thread running it and any build tool's own token. */
@@ -9,6 +10,8 @@ public final class Cancellation {
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private volatile boolean cancelled;
     private volatile Thread thread;
+    /** Open once everything was told of the cancel. */
+    private final CountDownLatch told = new CountDownLatch(1);
     /** Whether the thread waits for a build tool that hears of the cancel itself. Read and changed with this held. */
     private boolean outwaits;
 
@@ -31,16 +34,41 @@ public final class Cancellation {
     }
 
     public void cancel() {
-        if (cancelled) {
-            return;
-        }
-        cancelled = true;
-        listeners.forEach(Runnable::run);
         synchronized (this) {
-            Thread running = thread;
-            if (running != null && !outwaits) {
-                running.interrupt();
+            if (cancelled) {
+                return;
             }
+            cancelled = true;
+        }
+        try {
+            listeners.forEach(Runnable::run);
+            synchronized (this) {
+                Thread running = thread;
+                if (running != null && !outwaits) {
+                    running.interrupt();
+                }
+            }
+        } finally {
+            told.countDown();
+        }
+    }
+
+    /**
+     * Waits, where the request is cancelled, until everything was told of it. The app may end the host as soon as it has the answer, and
+     * what was not yet killed by then would run on: a killed child's end is seen before its parent is killed too.
+     */
+    void awaitTold() {
+        boolean interrupted = false;
+        while (cancelled) {
+            try {
+                told.await();
+                break;
+            } catch (InterruptedException again) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -69,7 +97,7 @@ public final class Cancellation {
         }
     }
 
-    void unbind() {
+    synchronized void unbind() {
         thread = null;
     }
 

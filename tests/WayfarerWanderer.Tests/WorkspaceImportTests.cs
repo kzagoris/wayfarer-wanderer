@@ -126,6 +126,40 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>Where a build allows parallel work its root is still read by itself: a task of the root's may make those of the other projects as it is made, as the Kotlin plugin's
+    /// <c>rootPackageJson</c> does, and must not find them being made.</summary>
+    [Fact]
+    public async Task TheRootOfAParallelGradleBuildIsReadBeforeTheOthers()
+    {
+        string root = Copy("gradle");
+        foreach (string module in new[] { "library", "app", "service" }) Directory.Delete(Path.Combine(root, module), recursive: true);
+        void Write(string path, string text)
+        {
+            string full = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+        const string during = "new File(rootDir, 'during.txt')";
+        Write("gradle.properties", "org.gradle.parallel=true\norg.gradle.workers.max=4\n");
+        Write("settings.gradle.kts", "include(\"one\", \"two\")\n");
+        Write("build.gradle", $"plugins {{ id 'java' }}\ntasks.register('ofAll') {{ group = 'build'; {during}.text = ''; Thread.sleep(2000); {during}.delete() }}\n");
+        foreach (string name in new[] { "one", "two" })
+            Write(name + "/build.gradle", $"plugins {{ id 'java' }}\ntasks.register('own') {{ group = 'build'; for (int at = 0; at < 10; at++) {{ if ({during}.exists()) throw new GradleException('at once'); Thread.sleep(100) }} }}\n");
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            Assert.Equal(3, snapshot.Modules.Count);
+            Assert.All(snapshot.Modules, module => Assert.Null(module.Problem));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
     /// <summary>A project whose script fails is its own problem: the rest of the build is imported whole.</summary>
     [Fact]
     public async Task OneGradleProjectThatFailsLeavesTheOthersImported()

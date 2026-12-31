@@ -72,6 +72,12 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     /// <summary>How long a failed jcmd waits for news that the program had ended under it.</summary>
     private static readonly TimeSpan ExitNews = TimeSpan.FromSeconds(1.5);
 
+    /// <summary>How often a JVM is asked whether it has the recording before it is not taken for the program's.</summary>
+    private const int MostChecks = 2;
+
+    /// <summary>How often a program about to be stopped is asked for its recording, where it refuses.</summary>
+    private const int MostDumps = 2;
+
     private readonly Lock gate = new();
     private readonly JcmdClient jcmd;
     private readonly string stateRoot;
@@ -318,7 +324,7 @@ public sealed class JvmProfilingSession : IAsyncDisposable
             pid = VerifiedTarget?.ProcessId;
         }
         Changed?.Invoke();
-        string? file = null;
+        string? file = null, notWritten = null;
         try
         {
             GiveUp(snapshot);
@@ -326,16 +332,27 @@ public sealed class JvmProfilingSession : IAsyncDisposable
             if (pid is { } process && !exited.Task.IsCompleted)
             {
                 using CancellationTokenSource limit = new(limits.Finalizing);
-                try
+                for (int tries = 1; file is null; tries++)
                 {
-                    // Past its limit it is waited for no longer, whether or not jcmd itself goes.
-                    Task<string> dump = Task.Run(() => DumpAsync(process, limit.Token));
-                    Observe(dump);
-                    written = file = await dump.WaitAsync(limits.Finalizing + limits.GivenUp).ConfigureAwait(false);
-                }
-                catch (Exception error) when (Expected(error))
-                {
-                    // The program is stopped all the same; as it ends it may still write the recording itself.
+                    try
+                    {
+                        // Past its limit it is waited for no longer, whether or not jcmd itself goes.
+                        Task<string> dump = Task.Run(() => DumpAsync(process, limit.Token));
+                        Observe(dump);
+                        written = file = await dump.WaitAsync(limits.Finalizing + limits.GivenUp).ConfigureAwait(false);
+                    }
+                    catch (Exception error) when (Expected(error))
+                    {
+                        // Refused, as by a JVM that has only just begun, it is asked once more: one that is killed, as on Windows, writes nothing as it ends.
+                        if (error is ProfilerFailure && tries < MostDumps && !limit.IsCancellationRequested)
+                        {
+                            await Task.WhenAny(exited.Task, Task.Delay(ExitNews)).ConfigureAwait(false);
+                            if (!exited.Task.IsCompleted) continue;
+                        }
+                        // The program is stopped all the same; as it ends it may still write the recording itself.
+                        notWritten = error is ProfilerFailure failure ? failure.Why : "The program did not write its recording in time.";
+                        break;
+                    }
                 }
             }
             bool byItself = exited.Task.IsCompleted;
@@ -343,6 +360,10 @@ public sealed class JvmProfilingSession : IAsyncDisposable
             if (file is null)
             {
                 file = await Task.Run(Harvest).ConfigureAwait(false);
+                if (file is null)
+                {
+                    Problem ??= notWritten;
+                }
             }
             else
             {
@@ -724,8 +745,7 @@ public sealed class JvmProfilingSession : IAsyncDisposable
             bool confirmed = launched.Handoff is null;
             if (!confirmed)
             {
-                Task<bool> check = ConfirmAsync(id);
-                confirmed = await Task.WhenAny(gone, check).ConfigureAwait(false) == check && await check.ConfigureAwait(false);
+                confirmed = await ConfirmAsync(id, gone).ConfigureAwait(false);
             }
             if (!gone.IsCompleted && !released.IsCancellationRequested)
             {
@@ -754,6 +774,20 @@ public sealed class JvmProfilingSession : IAsyncDisposable
         {
             // Only accept if the process is confirmed to have exited as it was inspected; unavailable observation is refused.
             return ObservedState(process) == ProcessObservation.ConfirmedExited;
+        }
+    }
+
+    /// <summary>The same, asked once more where it was not said. A JVM that ends as it is asked says nothing either, a moment before its end is heard of: that is no doubt about whose it was.</summary>
+    private async Task<bool> ConfirmAsync(int pid, Task gone)
+    {
+        for (int tries = 1; ; tries++)
+        {
+            Task<bool> check = ConfirmAsync(pid);
+            if (await Task.WhenAny(gone, check).ConfigureAwait(false) == gone) return false;
+            if (await check.ConfigureAwait(false)) return true;
+            if (tries == MostChecks) return false;
+            await Task.WhenAny(gone, Task.Delay(ExitNews, released.Token)).ConfigureAwait(false);
+            if (gone.IsCompleted || released.IsCancellationRequested) return false;
         }
     }
 
@@ -883,8 +917,13 @@ public sealed class JvmProfilingSession : IAsyncDisposable
         }
         // The original process handle is retained, including after Stop Profiling removed its recording.
         if (program.Handoff is not null && VerifiedTarget is not { Ownership: JvmRecordingOwnership.Launched }
-            && !await ConfirmAsync(id).ConfigureAwait(false))
+            && !await ConfirmAsync(id, naturalExit).ConfigureAwait(false))
         {
+            if (ObservedState(process) == ProcessObservation.ConfirmedExited)
+            {
+                exited.TrySetResult();
+                return;
+            }
             throw new ProfilerFailure($"{Target} did not stop. Process {id} could not be confirmed to be it, so it was left running.");
         }
         try

@@ -160,6 +160,47 @@ public sealed class JvmProfilingSessionTests : IDisposable
         Assert.False(session.IsWatching);
     }
 
+    /// <summary>A short program ends as it is asked whose it is: jcmd fails a moment before its end is heard of, and its recording is kept with nothing said against it.</summary>
+    [Fact]
+    public async Task AJvmThatEndsAsItIsAskedWhoseItIsIsInNoDoubt()
+    {
+        Process jvm = processes.Start();
+        jcmd.Answer = (_, _) =>
+        {
+            jvm.Kill();
+            return Task.FromResult<string?>("No such process.");
+        };
+        JvmProfilingSession session = Launch();
+        File.WriteAllBytes(recording.Path, ToldJcmd.Whole);
+        Says(jvm.Id);
+        await Wait.UntilAsync(() => jcmd.Asked.Count > 0, "the JVM to be asked");
+        wrapper.SetResult();
+        Assert.NotNull(await Wait.ForTaskAsync(session.Ended, Limit));
+        Assert.Null(session.Problem);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
+    }
+
+    /// <summary>A JVM that has only just begun may refuse to write its recording, and one that is killed writes none as it ends: it is asked again, and why there is none is said.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AProgramStoppedAsItBeganIsAskedAgainForItsRecording(int refusals)
+    {
+        Process jvm = processes.Start();
+        JvmProfilingSession session = Launch();
+        Says(jvm.Id);
+        await ReadyAsync(session);
+        int asked = 0;
+        jcmd.Answer = (command, _) => Task.FromResult(command == "JFR.dump" && ++asked <= refusals ? "Dump failed. No data found in the specified interval." : null);
+        wrapper.SetResult();
+        string? last = await Wait.ForTaskAsync(session.StopProgramAsync(), Limit);
+        Assert.Equal((2, refusals == 1), (asked, last is not null));
+        Assert.Equal(refusals == 1, session.Problem is null);
+        Assert.True(jvm.HasExited);
+        Assert.Equal(JvmRecordingState.ProgramStopped, session.State);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
+    }
+
     [Fact]
     public async Task AProcessThatHasNotTheRecordingIsNeverEnded()
     {

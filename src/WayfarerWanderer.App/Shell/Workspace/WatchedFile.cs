@@ -25,6 +25,12 @@ public sealed class WatchedFile : IDisposable
     /// <summary>The file's stamp as last seen, under <see cref="stamped"/>; null for a file not there.</summary>
     private FileStamp? seen;
 
+    /// <summary>How often what was seen was noted, under <see cref="stamped"/>: a look that read the file before the last of them has an old stamp.</summary>
+    private int noted;
+
+    /// <summary>Called as a look has read the file's stamp and not yet noted it: for a test.</summary>
+    internal Action? Stamped { get; set; }
+
     /// <summary>Watches a file, its folder made where it is not there unless it may not be (<paramref name="makesFolder"/>),
     /// <paramref name="moved"/> told from the first look on (the file as it stands now taken for seen where
     /// <paramref name="asSeen"/>), on the thread that looked; false from it has the next look tell it again. It is looked at
@@ -278,6 +284,7 @@ public sealed class WatchedFile : IDisposable
         lock (stamped)
         {
             (looked, seen) = (true, stamp);
+            noted++;
         }
     }
 
@@ -337,14 +344,31 @@ public sealed class WatchedFile : IDisposable
             // Its folder may have come or gone, or its watcher ended: watched from where it can be now, before the file is looked at.
             Arm();
         }
-        FileStamp? now = FileStamp.Of(Path);
-        lock (stamped)
+        FileStamp? now;
+        while (true)
         {
-            if (looked && now == seen)
+            int before;
+            lock (stamped)
             {
-                return;
+                before = noted;
             }
-            (looked, seen) = (true, now);
+            now = FileStamp.Of(Path);
+            Stamped?.Invoke();
+            lock (stamped)
+            {
+                if (before != noted)
+                {
+                    // Seen by another meanwhile. Noted over that, the old stamp would hide a file that goes back to it: one just written, then deleted.
+                    continue;
+                }
+                if (looked && now == seen)
+                {
+                    return;
+                }
+                (looked, seen) = (true, now);
+                noted++;
+                break;
+            }
         }
         if (!moved(now))
         {

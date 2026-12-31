@@ -232,22 +232,20 @@ the next option's colon, for a variable of its own; Surefire then says `unbalanc
 to the forked JVM as `@<file>` (Java 9 and later, as `-Xlog` is), would need no quoting on any of the ways there. Until then
 `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays` skips its Maven case on Windows.
 
-## Tests that failed once under load: what is still open (2026-12-30)
+## Tests that failed once under load: what is still open (2026-12-31)
 
-Each failed in a long run and passed in the unchanged rerun. On 2026-12-30 those whose cause was found were mended, in the product or in the test. The causes of the ones below are still open; the
-first three lines passed three runs beside 14 busy loops on four cores.
+Each failed in a long run and passed in the unchanged rerun. Those whose cause was found were mended on 2026-12-30 and 2026-12-31, in the product or in the test. These are left:
 
-- `KotlinCutoverTests`: `ByAnOlderModelNothingIsChanged` (agent's action, agent's rename) and `ProblemsThatWaitAreDroppedWithWhatTheyAreOf` (nothing changed; queued, held), which waits in vain for its problems.
-- `LinkedKotlinServerTests.OneBuildIsGivenOnlyWhileItStands`, `ProjectTrustTests.TrustIsTakenBackWithinALockThatTheLinksLogWaitsFor` (not evaluating) and `ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName`.
-- `RepeatedWorkTests.WhatAChangeCosts` (files of both, with a link) counted one step three times where two are allowed: perhaps its ten files were written too far apart for one pause.
-- `JvmProfilingIntegrationTests.ATestIsRecordedInItsOneForkWhateverTheBuildSays` (`maven-layouts`) could not confirm the process as the JVM it started.
-- `KotlinVariantImportTests.TheConfigurationCacheAndParallelProjectsChangeNothing` (`kotlin-multiplatform`): "task :rootPackageJson: its configuration failed (TaskCreationException)".
-- On Windows, `LinkedBuildTests.WithNoLinkACancelledImportHoldsNothingUp` ("Gradle build daemon disappeared unexpectedly") and
-  `ProfilerLiveUiTests.TheGuttersProfileIsRecordedRerunAndStoppedFromTheWindow` (no recording of the second program).
 - `KotlinImportTests.ABuildWithoutKotlinLoadsNothingOfIt` stood still for over ten minutes in a full run, which ended that part of the run and left the tests after it unrun. It got no further than its
   IntelliJ or Maven folder. An import there now has a limit, and says what the build tool said last: look at that if it fails.
+- On Windows, `ProfilerLiveUiTests.TheGuttersProfileIsRecordedRerunAndStoppedFromTheWindow` had no recording of the second program. A program that refuses to write its recording as it is stopped is now asked
+  once more, and why there is none is said (`JvmProfilingSession.Problem`), which the test shows. That is not confirmed on Windows: if it fails again, its message says why.
+- `RepeatedWorkTests.WhatAChangeCosts` (files of both, with a link) counted one step three times where two are allowed. 30 repeats under load passed. It now is skipped where the computer took too long over
+  writing its ten files for them to be one change, and says all that was counted if it fails.
 
-Two were mended by what the code shows alone, without having been seen to fail again: `FolderGoneTests.AFolderDeletedOrMovedIsLeftForTheWelcomeScreenThatSaysSo` (a look asked for during another
+Five were mended by what the code shows alone, without having been seen to fail again: `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` (the project host could say that a build was
+cancelled before it had killed Maven's script, and be ended with the script left running), `ProjectTrustTests.TrustIsTakenBackWithinALockThatTheLinksLogWaitsFor` (the thread that is to hold the lock may begin late),
+`ContextFindTests.TipsAtTheWindowsFootOpenClearOfWhatTheyName` (the pointer resting there opened the tip again), `FolderGoneTests.AFolderDeletedOrMovedIsLeftForTheWelcomeScreenThatSaysSo` (a look asked for during another
 was dropped, and so was the system's word that it lost some changes) and `LinkedListTests.AnEntryThatChangedIsAnotherLink` (a list read before an unlink brought the link back).
 
 The others recorded here were mended on 2026-12-28, in the product or in the test. `test.py --parallel` also gives every wait 2.5 times as long. Three causes are not certain:

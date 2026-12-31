@@ -371,7 +371,7 @@ public sealed partial class ProjectTrustTests
         WorkspaceTrust.Trust(root);
         Steered steered = new();
         object held = new();
-        using ManualResetEventSlim saying = new(), entered = new(), taken = new();
+        using ManualResetEventSlim holding = new(), saying = new(), entered = new(), taken = new();
         LinkedImports imports = new(root, () => new LinkedWorkspaceTests.Asking(steered), Path.Combine(state, WorkspaceModelCache.FileName));
         if (!evaluating)
         {
@@ -393,6 +393,7 @@ public sealed partial class ProjectTrustTests
             {
                 lock (held)
                 {
+                    holding.Set();
                     Assert.True(saying.Wait(Soon));
                     if (evaluating) Assert.True(SpinWait.SpinUntil(() => steered.IsAsked, Soon));
                     WorkspaceTrust.TakeBack(root);
@@ -400,6 +401,8 @@ public sealed partial class ProjectTrustTests
                     taken.Set();
                 }
             }, Cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            // Its thread may begin late: a line said before it has the lock would be let through.
+            Assert.True(holding.Wait(Soon, Cancel));
             Assert.Null((await imports.LinkAsync(a, null, Cancel)).Refusal);
             await taking.WaitAsync(Soon, Cancel);
             if (evaluating)

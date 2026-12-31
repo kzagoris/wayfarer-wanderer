@@ -4,6 +4,7 @@ using Passenger.Core;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Database;
+using WayfarerWanderer.App.Shell.Workspace;
 
 namespace WayfarerWanderer.Tests;
 
@@ -497,6 +498,33 @@ public sealed class SharedConnectionsTests
         await SharesAsync(deck, "Shop");
         File.Delete(Shared);
         await TakenAsync(deck, () => deck.Deck.Sources.Count == 0);
+    }
+
+    /// <summary>A look that read the file before it was written, and ends after it was, leaves what the writer saw: deleted then, the file is seen to go.</summary>
+    [Fact]
+    public async Task ALookOvertakenByAWriteDoesNotHideThatTheFileGoes()
+    {
+        string path = Path.Combine(root, "watched.json");
+        List<Passenger.Core.FileStamp?> told = [];
+        using WatchedFile watched = new(path, "a test", stamp =>
+        {
+            lock (told) told.Add(stamp);
+            return true;
+        }, asSeen: true, followsLag: false);
+        using IDisposable deaf = watched.Deaf();
+        int looks = 0;
+        watched.Stamped = () =>
+        {
+            if (Interlocked.Increment(ref looks) != 1) return;
+            File.WriteAllText(path, "{}");
+            watched.Saw(Passenger.Core.FileStamp.Of(path));
+        };
+        watched.Fail();
+        await Wait.UntilAsync(() => Volatile.Read(ref looks) >= 2);
+        File.Delete(path);
+        watched.Fail();
+        await Wait.UntilAsync(() => { lock (told) return told.Count > 0; });
+        lock (told) Assert.Null(Assert.Single(told));
     }
 
     [AvaloniaFact]

@@ -374,6 +374,8 @@ public sealed class ContextFindTests : IDisposable
 
         Button foot = new() { Content = "Foot", VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom };
         ToolTip.SetTip(foot, "What the foot does");
+        // Opened and closed by hand here: the pointer resting on it is not to open it again.
+        ToolTip.SetShowDelay(foot, 3_600_000);
         Window small = new() { Content = foot, Width = 200, Height = 100 };
         try
         {

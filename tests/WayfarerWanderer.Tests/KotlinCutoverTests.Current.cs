@@ -30,7 +30,8 @@ public sealed partial class KotlinCutoverTests
     {
         await on.ImportAsync("bad");
         await Wait.UntilAsync(() => on.State == "Kotlin · Out of date", "the good model to be given back", now: () => on.State ?? "", cancel: Cancel);
-        Assert.Equal("good", on.Stand.Has);
+        // That is said from when the next is refused: the server has read the good one again only once nothing goes on.
+        await on.HasAsync("good", "the server to have the good model again");
     }
 
     private static void Diagnosing(Setting on, Func<string?> message)

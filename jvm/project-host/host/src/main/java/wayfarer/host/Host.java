@@ -134,7 +134,13 @@ public final class Host {
     private void handle(Protocol.Request request, Cancellation cancellation) {
         cancellation.bind(Thread.currentThread());
         try {
-            Object result = methods.run(request, new Context(request.id(), replies, cancellation));
+            Object result;
+            try {
+                result = methods.run(request, new Context(request.id(), replies, cancellation));
+            } finally {
+                // Before any answer: the app may end this process with it.
+                cancellation.awaitTold();
+            }
             if (cancellation.isCancelled()) {
                 replies.error(request.id(), "cancelled");
             } else {

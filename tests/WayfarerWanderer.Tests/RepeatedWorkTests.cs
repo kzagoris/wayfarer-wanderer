@@ -320,8 +320,11 @@ public sealed partial class RepeatedWorkTests : IDisposable
             if (change == "files of both") builds.As[LinkAdmission.Folder(Link)] = WithLibrary;
             if (change.StartsWith("five files", StringComparison.Ordinal) || change == "files of both")
             {
+                Stopwatch writing = Stopwatch.StartNew();
                 foreach (string file in Inputs(root)) File.WriteAllText(file, "<project><!-- another --></project>");
                 if (change == "files of both") foreach (string file in Inputs(Link)) File.WriteAllText(file, "<project><!-- another --></project>");
+                // The watchers wait half a second for more: files further apart are two changes, whose cost is not this row's.
+                Assert.SkipWhen(writing.ElapsedMilliseconds > 400, $"The computer took {writing.ElapsedMilliseconds} ms to write the files, which are to be one change.");
                 await Wait.UntilAsync(() => Now().Own > before.Own && (change != "files of both" || Now().Link > before.Link), "the watchers to have them read again");
             }
             else if (change is "a file put back" or "the same bytes")
@@ -353,7 +356,7 @@ public sealed partial class RepeatedWorkTests : IDisposable
                 after.Told - before.Told, after.Jdks - before.Jdks, after.Banner - before.Banner, after.Previews - before.Previews);
             if (change == "files of both")
             {
-                foreach (int times in new[] { cost.Java.Made, cost.Java.Put, cost.Java.Asked, cost.Kotlin.Made, cost.Kotlin.Put, cost.Kotlin.Asked }) Assert.InRange(times, 1, 2);
+                foreach (int times in new[] { cost.Java.Made, cost.Java.Put, cost.Java.Asked, cost.Kotlin.Made, cost.Kotlin.Put, cost.Kotlin.Asked }) Assert.True(times is 1 or 2, $"Each step is to be done once or twice: {cost}");
                 cost = cost with { Java = Once, Kotlin = Once, Jdks = 0 };
                 foreach (string of in new[] { root, Link }) Assert.True(JavaHas().Contains(JsonEncodedText.Encode(Path.Combine(of, "lib", "added.jar")).ToString(), StringComparison.OrdinalIgnoreCase), "the Java server lacks the library");
                 using JsonDocument kotlinHas = JsonDocument.Parse(File.ReadAllText(kotlinFile));

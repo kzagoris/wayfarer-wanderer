@@ -54,7 +54,8 @@ final class GradleEvaluator {
     static final GradleVersion MINIMUM = GradleVersion.version("8.0");
 
     private final Map<Path, ProjectConnection> connections = new ConcurrentHashMap<>();
-    /** The init script of each workspace, which says for it alone what daemon it runs in. */
+    /** The init script of each workspace that no evaluation has now. Each says what daemon it runs in, so one evaluation has it at a time: a cancelled one that goes on beside the next would
+     * else take the next one's daemon for its own, and end it. */
     private final Map<Path, Path> initScripts = new HashMap<>();
 
     /** The most projects that may fail before the build does: each is another evaluation. */
@@ -73,6 +74,7 @@ final class GradleEvaluator {
         context.cancellation().onCancel(cancel::cancel);
         ImportReports reports = new ImportReports(context);
         OutputStream output = reports.output();
+        Path script = null;
         try {
             // The wrapper fetches its Gradle here when it has none yet: the download is told as any other.
             reports.step("Starting Gradle");
@@ -86,7 +88,8 @@ final class GradleEvaluator {
             GradleVersion version = GradleVersion.version(environment.getGradle().getGradleVersion());
             refuseOld(version);
             Protocol.Jvm importJvm = Jvms.at(environment.getJava().getJavaHome().toPath());
-            Path script = initScript(root), daemon = StoppedDaemon.saidBy(script);
+            script = takeInitScript(root);
+            Path daemon = StoppedDaemon.saidBy(script);
             List<String> arguments = new ArrayList<>(List.of("--init-script", script.toString()));
             // What is no variant's name goes nowhere from here, not into the reason either.
             String variant = params.androidVariant() != null && params.androidVariantProblem() == null && VARIANT_NAME.matcher(params.androidVariant()).matches()
@@ -201,6 +204,9 @@ final class GradleEvaluator {
             throw jdk == null ? new Problems.Problem(say(root, failure), failure)
                     : new Problems.Problem(say(root, failure), new Protocol.Failure(Protocol.MISSING_JDK, jdk));
         } finally {
+            if (script != null) {
+                giveBack(root, script);
+            }
             closeQuietly(output);
         }
     }
@@ -397,10 +403,21 @@ final class GradleEvaluator {
         return inputs;
     }
 
-    /** The init script, written once per workspace and host: it puts the staged gradle-model.jar on the build's init classpath. */
-    private Path initScript(Path root) {
+    /** An evaluation that has the init script is over: the next has it, or it goes where that has one of its own by now. */
+    private void giveBack(Path root, Path script) {
         synchronized (initScripts) {
-            Path script = initScripts.get(root);
+            if (initScripts.putIfAbsent(root, script) == null) {
+                return;
+            }
+        }
+        deleteQuietly(script);
+    }
+
+    /** The init script, for one evaluation until it is given back; written once per workspace and host, but for evaluations at the same time. It puts the staged gradle-model.jar on the
+     * build's init classpath. */
+    private Path takeInitScript(Path root) {
+        synchronized (initScripts) {
+            Path script = initScripts.remove(root);
             if (script != null && Files.isRegularFile(script)) {
                 return script;
             }
@@ -423,7 +440,6 @@ final class GradleEvaluator {
                 Path written = Files.createTempFile("wayfarer-model-", ".gradle");
                 Files.writeString(written, model + StoppedDaemon.saying(written), StandardCharsets.UTF_8);
                 written.toFile().deleteOnExit();
-                initScripts.put(root, written);
                 return written;
             } catch (IOException failure) {
                 throw new Problems.Problem("the project host could not write its Gradle init script: " + failure.getMessage(), failure);
