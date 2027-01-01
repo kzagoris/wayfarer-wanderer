@@ -1,7 +1,7 @@
 # Agents in several worktrees over one connection
 
 **Status:** In progress. Phases 0 to 3 done; 4 left.
-**Branch:** phases 0 to 2 are on local `main` since 2027-01-01. Phase 3 is on `mcp-worktree-person-windows`, from there; phase 4 goes on from it.
+**Branch:** phases 0 to 3 are on `main` since 2027-01-01. Phase 4 starts from there on a new branch.
 **Source:** Passenger `d0f3e6ce7` (the feature) and `92c0fbf23` (its hardening), ported at the end state of both; `962deaf76` judged below. The commit messages are the specification: read them before each phase.
 
 One agent connection often serves several helpers, each in a Git worktree of its own. Today a call about another worktree is refused as outside the open folder. After this port it is answered about that worktree, by the person's window there or by a Wayfarer with no window.
