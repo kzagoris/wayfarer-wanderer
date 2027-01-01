@@ -551,10 +551,33 @@ public sealed partial class EditorWindow
         (string? refused, string? converted) = SavedForAgent(source);
         if (refused is not null && AnswersForWorktree && source.IsModified)
         {
-            source.Reload(overUnsaved: true);
-            refused = source.IsModified ? refused : $"{refused}. Its text is the disk's again, so the change was not made";
+            refused = TakeBackForAgent(source) ? $"{refused}. Its text is as it was, so the change was not made" : null;
         }
         return (refused, converted);
+    }
+
+    /// <summary>Takes back a document's unsaved text where only this window has it (<see cref="AnswersForWorktree"/>): the
+    /// disk's again, or as last read or written where the disk's cannot be read or is gone. False where the disk holds that
+    /// very text, so there is nothing to take back and it counts as saved.</summary>
+    internal bool TakeBackForAgent(OpenDocument source)
+    {
+        UiThread.Check();
+        string unsaved = source.Text.Snapshot.ToString();
+        if (!source.Reload(overUnsaved: true))
+        {
+            // Reload took the disk's text as the file's where it could be read, and left the editor's as it was.
+            if (source.File.Text != unsaved)
+            {
+                source.Text.SetText(source.File.Text, SelectionSet.Single(0));
+            }
+            source.Text.MarkSaved();
+        }
+        if (source.Text.Snapshot.ToString() != unsaved)
+        {
+            return true;
+        }
+        NotifyDocumentSaved(source.Path, unsaved);
+        return false;
     }
 
     private (string? Refused, string? Converted) SavedForAgent(OpenDocument source)

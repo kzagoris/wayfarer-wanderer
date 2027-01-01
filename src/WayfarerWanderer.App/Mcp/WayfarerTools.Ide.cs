@@ -91,7 +91,8 @@ public sealed partial class WayfarerTools
         {
             notes.Add(outside);
         }
-        // Save modified open files that were touched by this replacement.
+        // Save modified open files that were touched by this replacement; one taken back, as it could not be saved, is none.
+        HashSet<string> takenBack = new(PathNames.Comparer);
         foreach (string changedPath in changedFiles)
         {
             if (window.FindOpenDocument(changedPath) is { IsModified: true })
@@ -100,6 +101,10 @@ public sealed partial class WayfarerTools
                 (string? saveRefused, string? saveConverted) = window.SaveDocumentForAgent(open);
                 if (saveRefused is not null)
                 {
+                    if (!open.IsModified)
+                    {
+                        takenBack.Add(changedPath);
+                    }
                     notes.Add(open.IsModified ? $"{Relative(changedPath)} is changed in the editor but could not be saved: {saveRefused}" : $"{Relative(changedPath)} could not be saved: {saveRefused}");
                 }
                 else if (saveConverted is not null)
@@ -107,6 +112,11 @@ public sealed partial class WayfarerTools
                     notes.Add(saveConverted);
                 }
             }
+        }
+        if (takenBack.Count > 0)
+        {
+            changedFiles = [.. changedFiles.Where(path => !takenBack.Contains(path))];
+            replacedMatches -= replaceable.Where(file => takenBack.Contains(file.Path)).Sum(file => (long)file.Matches);
         }
         if (refused.Count > 0)
         {

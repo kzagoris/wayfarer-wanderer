@@ -38,10 +38,12 @@ public sealed class McpWorktreeBuildTests : IDisposable
         string persons = Path.Combine(rig.Aside, "persons daemons");
         // No server for the open folder, which would have its classes compiled for it.
         Process agents = rig.StartWith(new() { [McpNames.LanguageServerVariable] = "off" }, LaunchArguments.McpFlag, rig.Main);
+        using CancellationTokenSource over = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        Task person = Task.CompletedTask;
         try
         {
             await using McpClient client = await WorktreeRig.ClientAsync(agents);
-            Task person = BuildAsync(rig.Beside, persons);
+            person = BuildAsync(rig.Beside, persons, over.Token);
             JsonElement whole = McpWindowTests.Json(await McpWindowTests.CallAsync(client, McpTools.Build, new() { ["module"] = rig.Inside }, Long));
             Assert.True(whole.GetProperty("succeeded").GetBoolean(), whole.GetRawText());
             await person;
@@ -63,12 +65,12 @@ public sealed class McpWorktreeBuildTests : IDisposable
             Assert.NotEmpty(its);
             Assert.NotEmpty(theirs);
             Assert.NotEmpty(Directory.GetFiles(Path.Combine(folder, "kotlin"), "*.run"));
-            if (!OperatingSystem.IsWindows())
+            int[] kotlin = [.. its.SelectMany(KotlinOf)];
+            if (OperatingSystem.IsLinux())
             {
                 // The Kotlin daemon is in its Gradle daemon's group, whose end takes it along.
-                Assert.Contains(its, id => DotnetProcesses.Runs(id) && ChildrenOf(id).Length > 0);
+                Assert.NotEmpty(kotlin);
             }
-            int[] kotlin = [.. its.SelectMany(ChildrenOf)];
 
             await WorktreeRig.EndAsync(agents);
             await Wait.UntilAsync(() => its.Concat(kotlin).All(id => !DotnetProcesses.Runs(id)), "the worktree's daemons to end", () => rig.Logs());
@@ -77,6 +79,9 @@ public sealed class McpWorktreeBuildTests : IDisposable
         }
         finally
         {
+            // Ended first where the test failed beside it, so it starts no daemon after those listed.
+            await over.CancelAsync();
+            await person.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
             foreach (int id in PrivateDaemons.Listed(persons))
             {
                 using Process daemon = Process.GetProcessById(id);
@@ -116,19 +121,30 @@ public sealed class McpWorktreeBuildTests : IDisposable
         await WorktreeRig.EndAsync(agents);
     }
 
-    /// <summary>The processes a daemon started, on Linux; none elsewhere.</summary>
-    private static int[] ChildrenOf(int id) => OperatingSystem.IsLinux()
-        ? [.. Directory.GetDirectories($"/proc/{id}/task").SelectMany(task => File.ReadAllText(Path.Combine(task, "children")).Split(' ', StringSplitOptions.RemoveEmptyEntries)).Select(int.Parse)] : [];
+    /// <summary>The Kotlin daemons a Gradle daemon started, on Linux; none elsewhere.</summary>
+    private static int[] KotlinOf(int id) => OperatingSystem.IsLinux()
+        ? [.. Directory.GetDirectories($"/proc/{id}/task").SelectMany(task => File.ReadAllText(Path.Combine(task, "children")).Split(' ', StringSplitOptions.RemoveEmptyEntries)).Select(int.Parse)
+            .Where(child => File.ReadAllText($"/proc/{child}/cmdline").Contains("KotlinCompileDaemon", StringComparison.Ordinal))] : [];
 
-    private static async Task BuildAsync(string folder, string daemons)
+    private static async Task BuildAsync(string folder, string daemons, CancellationToken cancel)
     {
         ProcessStartInfo start = OperatingSystem.IsWindows() ? new(Path.Combine(folder, "gradlew.bat")) : new("sh", [Path.Combine(folder, "gradlew")]);
         (start.WorkingDirectory, start.RedirectStandardOutput, start.RedirectStandardError) = (folder, true, true);
         start.ArgumentList.Add("classes");
         start.Environment["GRADLE_OPTS"] = string.Join(' ', PrivateDaemons.OptionsFor(daemons));
         using Process build = Process.Start(start)!;
-        Task<string> said = build.StandardOutput.ReadToEndAsync(Cancel), failed = build.StandardError.ReadToEndAsync(Cancel);
-        await build.WaitForExitAsync(Cancel);
+        Task<string> said = build.StandardOutput.ReadToEndAsync(cancel), failed = build.StandardError.ReadToEndAsync(cancel);
+        try
+        {
+            await build.WaitForExitAsync(cancel);
+        }
+        finally
+        {
+            if (!build.HasExited)
+            {
+                build.Kill(entireProcessTree: true);
+            }
+        }
         Assert.True(build.ExitCode == 0, await said + await failed);
     }
 }

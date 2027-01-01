@@ -24,6 +24,20 @@ public static class HelperFolders
     /// <summary>The folder of a Wayfarer by its process's id, whether or not it is there.</summary>
     internal static string Of(int processId) => Path.Combine(Root(), processId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
+    /// <summary>Whether the folders are kept in one that is there and is this user's alone, so what its files say can be
+    /// acted on: where the temporary folder is shared, another user may have made it first.</summary>
+    internal static bool IsOwn()
+    {
+        try
+        {
+            return Directory.Exists(Root()) && UserTemporary.Own(Root()) is not null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>What tells this user's folder from another's where the temporary folder is shared (Linux's /tmp without
     /// XDG_RUNTIME_DIR), the first user's made theirs alone: a short hash of the account, its effective user id off Windows
     /// (never HOME, which two launches of one account may set apart), its security identifier's name on Windows.</summary>

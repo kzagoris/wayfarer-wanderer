@@ -417,13 +417,21 @@ internal sealed class WorktreeWayfarers(bool beside)
         {
             return await McpProxy.ConnectAsync([socket], limit.Token) is ({ } stream, _)
                 ? await WayfarerPeer.ConnectAsync(new StreamClientTransport(stream, stream), agent, protocol, limit.Token)
-                : throw new WindowGone($"The Wayfarer window on {there.Worktree} has gone");
+                : throw Unreached(there, socket);
         }
         catch (Exception error) when (error is IOException or ModelContextProtocol.McpException or InvalidOperationException or OperationCanceledException)
         {
             throw new NotAnswered($"The person's Wayfarer window on {there.Worktree} did not answer, so nothing answers about it for them ({error.Message}). Try again shortly.");
         }
     }
+
+    /// <summary>What a window that could not be joined is: gone, its socket's file with it or its process ended, so another may
+    /// answer; or there still, too busy to take a connection, where one that answered in its place would pass over its rules
+    /// and the text it has unsaved.</summary>
+    internal static Exception Unreached(Elsewhere there, string socket) =>
+        File.Exists(socket) && McpHost.ProcessOf(socket) is int window && DotnetProcesses.Runs(window)
+            ? new NotAnswered($"The person's Wayfarer window on {there.Worktree} took no connection, so nothing answers about it for them. Try again shortly.")
+            : new WindowGone($"The Wayfarer window on {there.Worktree} has gone");
 
     /// <summary>Looks at each, <see cref="Every"/>, until none is left: one that ended by itself is let go of; one whose
     /// worktree has gone, that nobody called for <see cref="WorktreeRoom.Idle"/>, or that is at rest as another agent asks for

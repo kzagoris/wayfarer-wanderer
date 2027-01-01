@@ -63,6 +63,8 @@ internal sealed class WayfarerPeer : IAsyncDisposable
     /// <param name="path">The path of an open that goes to another window than the agent's, in full.</param>
     public async Task<CallToolResult?> CallAsync(CallToolRequestParams call, AgentCall telling, Begins? begins, CancellationToken cancel, string? path = null)
     {
+        // A wait for what answers may end as its call is given up, and still give it: nothing is begun for one given up.
+        cancel.ThrowIfCancellationRequested();
         string name = $"agent-{Guid.NewGuid():N}";
         RequestId id = new(name);
         // Its progress is told under a token of this connection's, which the call's agent hears as its own.

@@ -6,8 +6,10 @@ using Avalonia.Headless.XUnit;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Passenger.Core;
+using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
+using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.App.Updates;
 using WayfarerWanderer.Jvm;
@@ -231,6 +233,115 @@ public sealed class McpWorktreeChildrenTests : IDisposable
             window.Close();
             WorkspaceTrust.TakeBack(main);
         }
+    }
+
+    /// <summary>What a replacement in several files changed is taken back where it is given up before they are saved, where
+    /// none can be saved, and where the disk's own text can't be read either; none of it is counted as made.</summary>
+    [AvaloniaFact]
+    public async Task AReplacementThatIsNotSavedIsTakenBack()
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
+        {
+            return;
+        }
+        WorkspaceTrust.Trust(main);
+        string folder = Path.Combine(main, "sub");
+        string[] files = [.. Enumerable.Range(0, 3).Select(each => Path.Combine(folder, $"Each{each}.txt"))];
+        foreach (string file in files)
+        {
+            File.WriteAllText(file, "a token here\n");
+        }
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        (window.AgentsUnattended, window.AnswersForWorktree, window.ReplaceBatchLimit) = (true, true, 1);
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(main, Cancel);
+            SearchQuery query = new("token", false, false, false);
+            FilesFound found = await window.SearchFilesAsync(query, new SearchScope(SearchScopeKind.Project, null, null, true, null, null), Cancel, int.MaxValue);
+            IReadOnlyList<FileMatches> matches = MatchCounts.From(found).Files;
+            Assert.Equal(3, matches.Count);
+            using CancellationTokenSource givenUp = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+            int prepared = 0, changed = 0;
+            window.AgentReplacementPrepared = () =>
+            {
+                if (++prepared == 2)
+                {
+                    changed = files.Count(file => window.FindOpenDocument(file) is { IsModified: true });
+                    givenUp.Cancel();
+                }
+                return Task.CompletedTask;
+            };
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => window.ReplaceInFilesCountsAsync(query, "pin", matches, givenUp.Token, openClosedForAgent: true));
+            window.AgentReplacementPrepared = null;
+            Assert.Equal(1, changed);
+            AssertAsTheyWere();
+
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            foreach (string file in files)
+            {
+                window.OpenDocumentBehind(file);
+                File.SetUnixFileMode(file, UnixFileMode.UserRead);
+            }
+            string refused = Text(await McpWindowTests.Refused(agent, McpTools.ReplaceInFiles, new() { ["text"] = "token", ["replacement"] = "pin" }));
+            Assert.Contains("Nothing was replaced", refused, StringComparison.Ordinal);
+            AssertAsTheyWere();
+
+            // The disk's text is out of reach, so it is as it was last read.
+            OpenDocument unread = window.OpenDocumentBehind(files[0]);
+            window.ApplyEditsAsOneUndo(unread, [new(0, 1, "the")]);
+            File.SetUnixFileMode(files[0], UnixFileMode.None);
+            Assert.NotNull(window.SaveDocumentForAgent(unread).Refused);
+            File.SetUnixFileMode(files[0], UnixFileMode.UserRead);
+            AssertAsTheyWere();
+
+            void AssertAsTheyWere() => Assert.All(files, file =>
+            {
+                Assert.Equal("a token here\n", File.ReadAllText(file));
+                Assert.True(window.FindOpenDocument(file) is null or { IsModified: false });
+                Assert.Equal("a token here\n", window.OpenDocumentBehind(file).Text.Snapshot.ToString());
+            });
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            foreach (string file in files)
+            {
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            window.Close();
+            WorkspaceTrust.TakeBack(main);
+        }
+    }
+
+    /// <summary>A window that takes no connection is gone only once its socket's file or its process is.</summary>
+    [Fact]
+    public void AWindowTooBusyToAnswerIsNotTakenAsGone()
+    {
+        Elsewhere there = new(inside, main, inside, inside, new Dictionary<string, JsonElement>());
+        string busy = Path.Combine(rig.Aside, $"{Environment.ProcessId}-1.sock"), dead = Path.Combine(rig.Aside, $"{int.MaxValue}-1.sock");
+        File.WriteAllText(busy, string.Empty);
+        File.WriteAllText(dead, string.Empty);
+        Assert.Contains("took no connection", WorktreeWayfarers.Unreached(there, busy).Message, StringComparison.Ordinal);
+        Assert.Contains("has gone", WorktreeWayfarers.Unreached(there, dead).Message, StringComparison.Ordinal);
+        File.Delete(busy);
+        Assert.Contains("has gone", WorktreeWayfarers.Unreached(there, busy).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A call given up as it waited for what answers is never sent there.</summary>
+    [Fact]
+    public async Task ACallGivenUpIsNotBegun()
+    {
+        bool begun = false;
+        // Never connected, so there is no connection to end.
+        WayfarerPeer peer = new();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => peer.CallAsync(new() { Name = McpTools.Edit }, null!, _ =>
+        {
+            begun = true;
+            return null;
+        }, new CancellationToken(canceled: true)));
+        Assert.False(begun);
     }
 
     private sealed class Copies(IReadOnlyList<int> processes) : Updater

@@ -555,6 +555,19 @@ public sealed partial class EditorWindow
             }
             cancel.ThrowIfCancellationRequested();
         }
+        catch when (AnswersForWorktree && StillInFolder(startedSession, startedGeneration))
+        {
+            // Its caller saves what was changed only once all was, and nobody sees what stays unsaved here.
+            recording.Abort();
+            foreach (string path in changedOrder)
+            {
+                if (documents.TryGetValue(path, out OpenDocument? open) && open.IsModified)
+                {
+                    TakeBackForAgent(open);
+                }
+            }
+            throw;
+        }
         finally
         {
             // A workspace switch can cancel an await before the next generation check.

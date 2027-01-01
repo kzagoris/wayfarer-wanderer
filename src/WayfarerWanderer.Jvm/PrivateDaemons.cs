@@ -18,6 +18,7 @@ public static class PrivateDaemons
     private const string GradleOptions = "GRADLE_OPTS";
     private const string Name = "gradle";
     private const int EndSignal = 15;
+    private const int KillSignal = 9;
 
     /// <summary>How long a daemon no build uses stays, should nothing end it: as long as the Wayfarer it serves.</summary>
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(20);
@@ -62,6 +63,11 @@ public static class PrivateDaemons
     /// where it has ended. Nothing to do is no fault, so both it and what started it may ask.</summary>
     public static async Task EndAsync(int processId)
     {
+        if (!HelperFolders.IsOwn())
+        {
+            // None was made, or another user's stands there, whose files would name processes of this user's to end.
+            return;
+        }
         string folder = FolderOf(processId);
         await Task.WhenAll(Listed(folder).Select(EndOneAsync)).ConfigureAwait(false);
         // A Kotlin daemon left ends as its run file goes, and a Gradle daemon begun meanwhile as the registry does.
@@ -117,11 +123,21 @@ public static class PrivateDaemons
                 await daemon.WaitForExitAsync().EndedWithin(EndLimit).ConfigureAwait(false);
                 return;
             }
+            // While the daemon or anything else of its group is there, the group's id is no other's.
+            bool leads = Libc.Signal(-id, 0) == 0;
             // Asked first: one killed as it writes leaves the caches it shares with the person's builds to be made again.
             _ = Libc.Signal(id, EndSignal);
             await daemon.WaitForExitAsync().EndedWithin(EndLimit).ConfigureAwait(false);
             // Then all of its group, which it leads: itself where it still runs, its Kotlin daemon and its test JVMs.
-            ChildProcesses.KillLeft(id);
+            // Not ChildProcesses.KillLeft, which passes over a group this process did not make.
+            if (leads)
+            {
+                _ = Libc.Signal(-id, KillSignal);
+            }
+            else
+            {
+                ChildProcesses.Kill(daemon);
+            }
         }
         catch (Exception gone) when (gone is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
