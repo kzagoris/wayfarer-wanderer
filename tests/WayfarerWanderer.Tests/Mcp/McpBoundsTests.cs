@@ -338,5 +338,8 @@ public sealed class McpBoundsTests
         Assert.Contains(McpTools.RequestFullAccess, attached, StringComparison.Ordinal);
         Assert.All(McpTools.Untrusted.Keys, tool => Assert.Contains(tool, attached, StringComparison.Ordinal));
         Assert.DoesNotContain(McpTools.RequestFullAccess, own, StringComparison.Ordinal);
+        Assert.All((string[])[attached, own], told => Assert.Contains("another Git worktree, give full paths", told, StringComparison.Ordinal));
+        Assert.Contains("a change needs a window of theirs", attached, StringComparison.Ordinal);
+        Assert.DoesNotContain("a change needs a window of theirs", own, StringComparison.Ordinal);
     }
 }

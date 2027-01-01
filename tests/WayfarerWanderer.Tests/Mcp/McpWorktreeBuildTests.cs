@@ -107,6 +107,45 @@ public sealed class McpWorktreeBuildTests : IDisposable
         await WorktreeRig.EndAsync(agents);
     }
 
+    /// <summary>A module of the worktree, named by its folder, is the one shown, given a library and tested, and the open folder's
+    /// stays as it is.</summary>
+    [Fact]
+    public async Task AModulesFolderNamesItForItsStructureALibraryAndItsTests()
+    {
+        string library = Path.Combine(rig.Inside, "library"), openOnes = Path.Combine(rig.Main, "library", "build.gradle");
+        string before = File.ReadAllText(openOnes);
+        Process agents = rig.StartWith(new() { [McpNames.LanguageServerVariable] = "off" }, LaunchArguments.McpFlag, rig.Main);
+        await using McpClient client = await WorktreeRig.ClientAsync(agents);
+        JsonElement shown = McpWindowTests.Json(await McpWindowTests.CallAsync(client, McpTools.ProjectStructure, new() { ["module"] = library }, Long));
+        Assert.Equal(rig.Inside, shown.GetProperty("root").GetString());
+
+        McpWindowTests.Json(await McpWindowTests.CallAsync(client, McpTools.LibraryAdd,
+            new() { ["coordinates"] = "junit:junit:4.13.2", ["scope"] = "TEST", ["module"] = library, ["sources"] = false }, Long));
+        Assert.Contains("junit:junit:4.13.2", File.ReadAllText(Path.Combine(library, "build.gradle")), StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllText(openOnes));
+
+        string tests = Path.Combine(library, "src", "test", "java", "example");
+        Directory.CreateDirectory(tests);
+        File.WriteAllText(Path.Combine(tests, "WorktreeTest.java"),
+            "package example;\n\npublic class WorktreeTest {\n    @org.junit.Test\n    public void passes() {}\n}\n");
+        JsonElement ran = McpWindowTests.Json(await McpWindowTests.CallAsync(client, McpTools.TestsRun, new() { ["module"] = library }, Long));
+        Assert.True(ran.GetProperty("passed").GetInt32() == 1 && ran.GetProperty("failed").GetInt32() == 0, ran.GetRawText());
+        Assert.False(Directory.Exists(Path.Combine(rig.Main, "library", "build")), "The open folder was built for its worktree");
+        Assert.False(Directory.Exists(Path.Combine(rig.Inside, "app", "build")), "The whole build was tested for one module of it");
+        foreach (string tool in (string[])[McpTools.TestsRun, McpTools.ProjectStructure])
+        {
+            string none = McpWindowTests.Text(await McpWindowTests.Refused(client, tool, new() { ["module"] = Path.Combine(library, "src") }, Long));
+            Assert.Contains("No module's folder is", none, StringComparison.Ordinal);
+        }
+
+        // All of them killed outright, which leaves the daemons to nobody but the watchdog.
+        int child = Assert.Single(rig.Claims()).ProcessId;
+        int[] its = [.. PrivateDaemons.Listed(PrivateDaemons.FolderOf(child))];
+        Assert.NotEmpty(its);
+        agents.Kill();
+        await Wait.UntilAsync(() => !DotnetProcesses.Runs(child) && its.All(id => !DotnetProcesses.Runs(id)), "the daemons of an agent's Wayfarer that was killed to end", () => rig.Logs());
+    }
+
     /// <summary>A folder's problems are looked for by the language servers it needs, which nothing started before.</summary>
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install the language servers to ask them about a worktree.")]

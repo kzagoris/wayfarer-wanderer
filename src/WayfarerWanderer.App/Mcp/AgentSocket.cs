@@ -991,7 +991,7 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
         told.NamesInFull = Elsewhere.MarkOf(call) is not null;
         if (folder is not null && router.OpenFolderAlone(shown, call, folder))
         {
-            told.LeftOut = $"This is of {folder}, the folder open here, not of another worktree of its repository.";
+            told.LeftOut = $"This is about {folder}, the open folder, and not another worktree of its repository. {McpTools.HowToName(shown)}";
         }
         return null;
     }

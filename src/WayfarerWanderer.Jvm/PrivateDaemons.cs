@@ -43,6 +43,8 @@ public static class PrivateDaemons
         }
         string folder = FolderOf(Environment.ProcessId);
         Directory.CreateDirectory(KotlinIn(folder));
+        // Killed, or its starter with it, it ends none of them: the watchdog then takes the folder away, at which they end.
+        ChildProcesses.AtIdeEnd(Name, $"rm -rf -- {ShellKinds.QuotedAsSh(folder)}");
         OwnEnvironment.Set(FolderVariable, folder);
         string?[] options = [Environment.GetEnvironmentVariable(GradleOptions), .. OptionsFor(folder)];
         OwnEnvironment.Set(GradleOptions, string.Join(' ', options.Where(option => !string.IsNullOrWhiteSpace(option))));

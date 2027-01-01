@@ -203,6 +203,62 @@ public sealed class McpWorktreeChildrenTests : IDisposable
         Assert.Empty(rig.Claims());
     }
 
+    /// <summary>A relay run from an AppImage starts what answers from the image, never from the mount that goes with the relay.
+    /// As the app updates, that ends before the relay lets go of the image, and the relay from the updated one, on the same
+    /// connection, starts another when asked.</summary>
+    [Fact]
+    public async Task OneStartedFromAnAppImageEndsAsTheRelayFollowsAnUpdate()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Skip("An AppImage is Linux's");
+            return;
+        }
+        // What the image's runtime does: it says where the image and its mount are, and becomes the program in it.
+        string image = Path.Combine(rig.State, "Wayfarer.AppImage"), starts = Path.Combine(rig.State, "starts.txt"), mount = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        File.WriteAllText(image, $"#!/bin/sh\necho \"$$ $1\" >> '{starts}'\nexport APPIMAGE='{image}' APPDIR='{mount}'\nexec '{mount}/WayfarerWanderer.App' \"$@\"\n");
+        File.SetUnixFileMode(image, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string[] Started() => File.Exists(starts) ? File.ReadAllLines(starts) : [];
+
+        Process relay = rig.StartWith(new() { ["APPIMAGE"] = image, ["APPDIR"] = mount }, LaunchArguments.McpAttachFlag, main);
+        await using McpClient client = await WorktreeRig.ClientAsync(relay);
+        Assert.Contains("class First", Text(await McpWindowTests.CallAsync(client, McpTools.EditorText, Of(inside), TimeSpan.FromMinutes(1))), StringComparison.Ordinal);
+        int child = Assert.Single(rig.Claims()).ProcessId;
+        Assert.Contains($"{child} {LaunchArguments.McpFlag}", Started());
+
+        rig.InItsState(() => McpProxy.OrderFollowing(relay.Id));
+        bool ended = false;
+        try
+        {
+            using (Process signal = Process.Start("kill", ["-TERM", $"{relay.Id}"]))
+            {
+                await signal.WaitForExitAsync(Cancel);
+            }
+            await Wait.UntilAsync(() =>
+            {
+                bool gone = false;
+                rig.InItsState(() => gone = McpProxy.LetGo(relay.Id));
+                ended = !DotnetProcesses.Runs(child);
+                return gone;
+            }, "the relay to let go of the image", () => rig.Logs());
+            Assert.True(ended, "What answered about the worktree still ran from the image as the relay let go of it");
+            await Wait.UntilAsync(() => rig.Claims().Length == 0, "its claim to go");
+            Assert.DoesNotContain($"{relay.Id} {LaunchArguments.McpAttachFlag}", Started());
+        }
+        finally
+        {
+            rig.InItsState(() => McpProxy.Unordered(relay.Id));
+        }
+
+        Assert.Contains("class First", Text(await McpWindowTests.CallAsync(client, McpTools.EditorText, Of(inside), TimeSpan.FromMinutes(1))), StringComparison.Ordinal);
+        Assert.Contains($"{relay.Id} {LaunchArguments.McpAttachFlag}", Started());
+        int next = Assert.Single(rig.Claims()).ProcessId;
+        Assert.NotEqual(child, next);
+        Assert.Contains($"{next} {LaunchArguments.McpFlag}", Started());
+        await WorktreeRig.EndAsync(relay);
+        await Wait.UntilAsync(() => !DotnetProcesses.Runs(next) && rig.Claims().Length == 0, "what the updated relay started to end with it");
+    }
+
     /// <summary>An edit that could not be saved is taken back where only this Wayfarer would have it, and said not to be made.</summary>
     [AvaloniaFact]
     public async Task AnEditThatCannotBeSavedIsTakenBack()

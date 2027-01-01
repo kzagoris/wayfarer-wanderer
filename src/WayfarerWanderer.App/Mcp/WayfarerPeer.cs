@@ -84,9 +84,12 @@ internal sealed class WayfarerPeer : IAsyncDisposable
             // The agent gave up: the other end is told, as the protocol has it, and stops waiting on the call.
             try
             {
-                await Client.SendNotificationAsync(NotificationMethods.CancelledNotification, new CancelledNotificationParams { RequestId = id });
+                // Not waited for long: one that reads nothing any more would keep the call, and itself in use, for ever.
+                Task saying = Client.SendNotificationAsync(NotificationMethods.CancelledNotification, new CancelledNotificationParams { RequestId = id });
+                UnawaitedWork.Dismiss(saying);
+                await saying.WaitAsync(EndingLimit);
             }
-            catch (Exception error) when (error is IOException or McpException or ObjectDisposedException or InvalidOperationException)
+            catch (Exception error) when (error is IOException or McpException or ObjectDisposedException or InvalidOperationException or TimeoutException)
             {
                 // It went too.
             }

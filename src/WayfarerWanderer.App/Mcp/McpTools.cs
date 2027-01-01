@@ -1,6 +1,8 @@
 // From Passenger 018932bc src/Passenger.App/Mcp/McpTools.cs, MIT (notices/Passenger/LICENSE): Wayfarer's set alone (the
 // .NET-only tools and debug_set_next_statement cut), its untrusted list the JVM's, and Covered the actions
 // Wayfarer's tools do.
+using ModelContextProtocol.Protocol;
+using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App.Mcp;
@@ -109,6 +111,16 @@ public static class McpTools
         AppWindows, AppScreenshot, AppTree, AppClick, AppType, AppKey, AppScroll,
         DebugAttach, DebugState, DebugContinue, DebugStep, DebugPause, DebugInput, DebugEvaluate,
     };
+
+    /// <summary>How a call of <paramref name="tool"/> is made about another worktree of the open folder's repository, or that
+    /// none is, for an agent whose call named no place.</summary>
+    public static string HowToName(Tool tool)
+    {
+        string[] takes = OfTheOpenFolder.Contains(tool.Name) || JsonMembers.Object(tool.InputSchema, "properties") is not { } parameters ? []
+            : [.. ((string[])["path", "paths", "directory", "module", "within"]).Where(name => parameters.TryGetProperty(name, out _))];
+        return takes.Length == 0 ? $"{tool.Name} works in the open folder alone."
+            : $"For one, give {string.Join(" or ", takes)} as a full path in it.";
+    }
 
     /// <summary>The IDE's actions a tool does for an agent, each with that tool, so an agent has one way to do each thing:
     /// ide_action refuses them naming the tool, and ide_actions leaves them out. The tool takes a path, a name or a place

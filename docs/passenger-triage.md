@@ -22,6 +22,7 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Agents in several worktrees over one connection (`d0f3e6ce7`, `92c0fbf23`, 2027-01-01)** — A call that names a place in another worktree of the open repository is answered about it, by the person's window there or a headless Wayfarer. Differences: that Wayfarer ends once a window opens on its worktree, keeps Gradle and Kotlin daemons of its own, counts as 8 GB and takes back an edit it can't save; `--no-mcp` closes a worktree to `--mcp` agents too; a module's folder names a worktree for `build`, `tests_run`, `library_add` and `project_structure`; tests are not debugged in another worktree. `962deaf76` does not apply (no solution-wide analysis). Decisions in [the plan](archive/plans/2026-12-31-agents-per-worktree.md).
 - **Git in a folder not trusted (`c5af3f4e4`, `a9a976f79`, v0.5.11, a security release, 2026-12-30)** — Git runs there only by settings that can be answered for whole, and a repository's own file pointers (`GitPointers`) are read as text first. Rebases, Continue, Skip, worktrees added or removed and an abort that restores changes set aside wait for trust. Limits in [`docs/todo.md`](todo.md).
 - **A clone asks for trust (`1d06aa04e`, v0.5.11, 2026-12-30)** — as any folder does. Wayfarer's own beside it: a worktree the person declined is no longer trusted along with its repository.
 - **An agent's SQLite and DuckDB reads (`49530c75e`, v0.5.12, a security release, 2026-12-30)** — the library itself finds one statement that only reads before any of it runs.
@@ -183,11 +184,6 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 
 ### Vendored, waiting for its window wiring
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
-
-### Left from `d346150f2..32c967849` (2026-12-23)
-
-Needs a product decision:
-- **Agents in several worktrees over one connection** (`d0f3e6ce7`, `92c0fbf23`) — about 2,100 added lines; starts a headless Wayfarer for each worktree.
 
 ### Left on the unreleased `1.0.0` (2026-12-30)
 

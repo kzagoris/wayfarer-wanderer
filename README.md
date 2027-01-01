@@ -494,10 +494,19 @@ the window.
   before opening another folder. You allow a tool once, until the window closes, or always in that folder;
   **Settings › Agents** lists what you allowed always, each to take back. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests,
   debugging, terminal commands, commands in containers, and dependency edits are refused until you trust the project. Start with
-  `--no-mcp` to disable the agent socket for a window.
+  `--no-mcp` to disable the agent socket for a window. Agents attached to other windows are then refused answers about
+  that window's worktree too.
 - **Standalone headless IDE (`--mcp [FOLDER]`):** runs a headless Wayfarer directly on standard input and output
   for unattended agent sessions. Unlike attached sessions, standalone `--mcp` trusts the workspace it starts on
   and runs tools without interactive consent prompts.
+- **Helpers in other Git worktrees:** when an agent's helpers share its connection, each can work in its own worktree of
+  the open repository. A call that gives a full path in a worktree is answered about that worktree, by your window if you
+  have it open there, otherwise by a headless Wayfarer started for it. Your trust in the repository covers its worktrees,
+  except any you have declined. In an attached session a headless Wayfarer only reads: a change needs your window on that
+  worktree, where you can be asked. With standalone `--mcp` it can change, build and test code there. Calls without a path
+  are about the open folder, and say so once a worktree is in use. Running programs and debugging stay with the open
+  folder. Between two and four of these run at once, depending on memory, and each ends after 20 idle minutes, when its
+  worktree is removed or when the agent disconnects.
 - **JVM and UI tools:** agents get semantic Java and Kotlin navigation (`definition`, `usages`, `hierarchy`,
   `find_symbol`, `outline`, `symbol_info`, `diagnostics`), refactoring (`rename`, `refactor`, `format`,
   `code_actions`), Maven/Gradle builds, JUnit runs, JDWP debugging (launching via `debug_start` or attaching to

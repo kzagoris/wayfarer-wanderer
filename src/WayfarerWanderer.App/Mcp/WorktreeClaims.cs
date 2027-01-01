@@ -126,7 +126,7 @@ internal sealed class WorktreeClaims : IDisposable
     /// <summary>Whether one is still asked for its room.</summary>
     public static bool IsAsked(Claimed one) => File.Exists(AskedOf(one.File));
 
-    /// <summary>The question for a claim's room taken away: it is in use, or nobody waits for it any more.</summary>
+    /// <summary>The question for a claim's room taken away by who claimed it, as it is in use.</summary>
     public static void Keep(string file) => Remove(AskedOf(file));
 
     /// <summary>Every claim whose process still runs, and started before it was written (a dead one's id taken again).</summary>

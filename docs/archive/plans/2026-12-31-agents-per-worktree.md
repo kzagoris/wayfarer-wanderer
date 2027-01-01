@@ -1,7 +1,6 @@
 # Agents in several worktrees over one connection
 
-**Status:** In progress. Phases 0 to 3 done; 4 left.
-**Branch:** phases 0 to 3 are on `main` since 2027-01-01. Phase 4 starts from there on a new branch.
+**Status:** Done, 2027-01-01.
 **Source:** Passenger `d0f3e6ce7` (the feature) and `92c0fbf23` (its hardening), ported at the end state of both; `962deaf76` judged below. The commit messages are the specification: read them before each phase.
 
 One agent connection often serves several helpers, each in a Git worktree of its own. Today a call about another worktree is refused as outside the open folder. After this port it is answered about that worktree, by the person's window there or by a Wayfarer with no window.
@@ -112,9 +111,9 @@ Upstream's `build` and `run` take a project's path. Wayfarer's take a Gradle or 
 Every phase ends with `fast` plus the touched MCP classes, and a commit.
 
 1. **Routing and refusals.** `McpWorktreesTests` (places, `within`, links, planted and fake worktrees, forged marks, two worktrees in one call, Git failing to list, removal straight after a call, untrusted, a person's no, a person's window), `WorktreeRoomTests`, `WorktreeClaimsTests`. Until children exist, a call about a worktree is refused with how to connect an agent there.
-2. **Children.** Two agents at once, each seeing its own edits; a change in one worktree only; the refusal when every child is busy and the room made by one at rest; two first calls sharing one start; idle end; no daemon, server or temporary folder left; a link out of the worktree; the AppImage relay. Not tested yet, so for phase 4: a child started from an AppImage, an update that follows while a child runs, and `tests_run`, `library_add` and `project_structure` given a module's folder (`build` is).
+2. **Children.** Two agents at once, each seeing its own edits; a change in one worktree only; the refusal when every child is busy and the room made by one at rest; two first calls sharing one start; idle end; no daemon, server or temporary folder left; a link out of the worktree; the AppImage relay. Tested in phase 4: a child started from an AppImage, an update that follows while a child runs, and `tests_run`, `library_add` and `project_structure` given a module's folder.
 3. **The person's windows.** Handing calls over and ending the child; unsaved text answered; `--no-mcp`; Remove Worktree with a child on it; trust and access withdrawn while a child starts, answers or waits. Done. Trust taken back ends every child of the relay, not only that worktree's. Remove Worktree is refused where a child does not end, or may still start.
-4. **Finish.** Agent instructions (4096 characters at most), wording of the "which folder" note, docs, adversarial review, `full --parallel`, the triage entry moved to ported, this plan archived.
+4. **Finish.** Agent instructions (4096 characters at most), wording of the "which folder" note, docs, adversarial review, `full --parallel`, the triage entry moved to ported, this plan archived. Done. The review's fixes: daemons end by the watchdog where the child and its parent are killed; `tests_run` with `debug` is refused for another worktree, as the debugger's tools are the open folder's; a relay waits for what it started for windows it has left too; a child just used is not ended as one at rest; a child asked again for its room is asked anew; a cancelled call waits at most 5 s to say so; a window that connects late is let go; a look at the children that fails is tried again. From its second pass: debugging is refused before any window takes the call; a failed look for windows lets the child go; an agent that gives up waiting for room leaves the question to its owner, as another may wait on it. Declined: a size limit on Wayfarer's own small state files, and a stricter order check in the AppImage test.
 
 ## Risks
 

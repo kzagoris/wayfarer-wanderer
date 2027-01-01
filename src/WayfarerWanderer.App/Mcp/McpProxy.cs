@@ -70,6 +70,10 @@ public sealed partial class McpProxy
     /// <summary>What answers for other worktrees of the joined window's repository, which ends as that window lets the agent go.</summary>
     private WorktreeWayfarers? joinedWorktrees;
 
+    /// <summary>Those and what answered for windows let go of since, each until all it started has ended: what the process
+    /// ends, or becomes the updated app's, only after.</summary>
+    private readonly HashSet<WorktreeWayfarers> allWorktrees = [];
+
     /// <summary>The socket <see cref="joined"/> talks over.</summary>
     private Socket? joinedSocket;
 
@@ -448,7 +452,7 @@ public sealed partial class McpProxy
             string installing = (FollowOrder() ?? self).ToString(CultureInfo.InvariantCulture);
             string app = InstalledApp.Program ?? throw new InvalidOperationException($"No {Product.Name} executable path is known");
             // What answers for other worktrees runs from the app too: ended before the relay's place is taken, as nothing would end it after.
-            Task others = joinedWorktrees?.EndAsync() ?? Task.CompletedTask;
+            Task others = EndWorktreesAsync();
             EndHeadless();
             others.EndedWithin(WorktreeWayfarers.EndsWithin).GetAwaiter().GetResult();
             IdeErrors.Write($"Agents: this relay follows {Product.Name}'s update: it lets go of the app until the update is in place, then starts again from {app}"
@@ -587,10 +591,27 @@ public sealed partial class McpProxy
     }
 
     /// <summary>What answers for other worktrees ends as the window the agent was let in at lets it go, however it did.</summary>
-    private static async Task EndWithAsync(WayfarerPeer window, WorktreeWayfarers worktrees)
+    private async Task EndWithAsync(WayfarerPeer window, WorktreeWayfarers worktrees)
     {
+        lock (allWorktrees)
+        {
+            allWorktrees.Add(worktrees);
+        }
         await window.Completion.Ended();
         await worktrees.EndAsync();
+        lock (allWorktrees)
+        {
+            allWorktrees.Remove(worktrees);
+        }
+    }
+
+    /// <summary>Ends all that answers for other worktrees, for the window joined and for those let go of.</summary>
+    private Task EndWorktreesAsync()
+    {
+        lock (allWorktrees)
+        {
+            return Task.WhenAll(allWorktrees.Select(each => each.EndAsync()));
+        }
     }
 
     /// <summary>The agent's own open answered: the window it joined is on the folder that open left it on, the agent's to
@@ -1049,7 +1070,7 @@ public sealed partial class McpProxy
         {
             ChildProcesses.CloseInput(child);
         }
-        Task others = joinedWorktrees?.EndAsync() ?? Task.CompletedTask;
+        Task others = EndWorktreesAsync();
         if (joined is { } window)
         {
             try

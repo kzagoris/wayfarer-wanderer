@@ -125,8 +125,19 @@ internal sealed class WorktreeWayfarers(bool beside)
         try
         {
             Answering one = await TakeAsync(there.Worktree, there, leave, taken => StartAsync(taken, agent.ClientInfo, agent.NegotiatedProtocolVersion), telling, cancel);
-            bool isUnread = KeptTrust.Declines(there.Worktree) is null;
-            if (isUnread || WindowOn(there, passed) is not null)
+            bool isUnread, isTheirs;
+            try
+            {
+                isUnread = KeptTrust.Declines(there.Worktree) is null;
+                isTheirs = isUnread || WindowOn(there, passed) is not null;
+            }
+            catch
+            {
+                // The folder of sockets can't be read: the call fails, and is none of the child's.
+                one.Left();
+                throw;
+            }
+            if (isTheirs)
             {
                 one.Left();
                 // It runs on: a file that can't be read for a moment says no more than that, and it may hold a text not saved.
@@ -341,14 +352,15 @@ internal sealed class WorktreeWayfarers(bool beside)
     {
         Answering? own;
         Task? going = null;
-        bool rests = false;
+        Task<bool>? gives = null;
         lock (gate)
         {
             own = answering.Values.FirstOrDefault(each => each.Claim is { } claim && PathNames.Same(claim.FilePath, resting.File));
             if (own is not null)
             {
                 going = own.Ending;
-                rests = Rests(own);
+                // Asked to go under the gate it is found at rest by, so a call that comes now is seen.
+                gives = Rests(own) ? GivesWayAsync(own, "it made room for another") : null;
             }
         }
         if (going is not null)
@@ -358,28 +370,22 @@ internal sealed class WorktreeWayfarers(bool beside)
         }
         if (own is not null)
         {
-            return rests && await GivesWayAsync(own, "it made room for another");
+            return gives is not null && await gives;
         }
         WorktreeClaims.Ask(resting);
         long asked = Stopwatch.GetTimestamp();
-        try
+        // The question is its owner's alone to take away: another agent may wait on it too, and would hear a refusal.
+        while (File.Exists(resting.File))
         {
-            while (File.Exists(resting.File))
+            if (!WorktreeClaims.IsAsked(resting) || Stopwatch.GetElapsedTime(asked) > RoomLimit)
             {
-                if (!WorktreeClaims.IsAsked(resting) || Stopwatch.GetElapsedTime(asked) > RoomLimit)
-                {
-                    return false;
-                }
-                // Not longer than the calls it is for last, nor than its worktree does.
-                Stays(one);
-                await Task.Delay(TimeSpan.FromMilliseconds(100));
+                return false;
             }
-            return true;
+            // Not longer than the calls it is for last, nor than its worktree does.
+            Stays(one);
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
         }
-        finally
-        {
-            WorktreeClaims.Keep(resting.File);
-        }
+        return true;
     }
 
     /// <summary>Whether one makes room for another: with no call under way, nor one a moment ago. Under the gate.</summary>
@@ -519,18 +525,20 @@ internal sealed class WorktreeWayfarers(bool beside)
         $"Whether the person trusts {worktree} can't be read from their settings now, so nothing answers about it. Try again shortly.";
 
     /// <summary>One ended for another's sake (the person's window there, another worktree's, nobody's call for long): only with
-    /// no call under way, and once it says that no file in it is unsaved, as it alone has that text. Whether it ended.</summary>
+    /// no call under way nor one since this was asked, and once it says that no file in it is unsaved, as it alone has that
+    /// text. Whether it ended.</summary>
     private Task<bool> GivesWayAsync(Answering one, string why)
     {
         lock (gate)
         {
+            // Read as it is found at rest, not as the work below begins: a call may come and go in between.
+            long used = one.UsedAt;
             return one.GivingWay ??= BackgroundWork.Unheld(async () =>
             {
                 try
                 {
-                    long used = one.UsedAt;
                     string? keeps = one.Calls > 0 ? "a call of it still runs" : await WhyKeptAsync(one);
-                    Task ending;
+                    Task? ending = null;
                     lock (gate)
                     {
                         if (one.Ending is null && (keeps is not null || one.Calls > 0 || one.UsedAt != used))
@@ -540,12 +548,23 @@ internal sealed class WorktreeWayfarers(bool beside)
                                 one.Kept = keeps;
                                 IdeErrors.Write($"Agents: the Wayfarer that answers about the worktree {one.Worktree} stays, though {why}: {keeps}");
                             }
-                            return false;
                         }
-                        ending = EndAsync(one, why);
+                        else
+                        {
+                            ending = EndAsync(one, why);
+                        }
                     }
-                    await ending;
-                    return true;
+                    if (ending is not null)
+                    {
+                        await ending;
+                        return true;
+                    }
+                    if (one.Claim is { } claim)
+                    {
+                        // Whoever asks for its room hears it now, never from what it said to one before.
+                        SaysUse(claim, one, asked: true);
+                    }
+                    return false;
                 }
                 finally
                 {
@@ -596,6 +615,7 @@ internal sealed class WorktreeWayfarers(bool beside)
     private async Task LookAsync()
     {
         TimeSpan idle = WorktreeRoom.Idle;
+        string? unseen = null;
         while (true)
         {
             await Task.Delay(Every < idle ? Every : idle);
@@ -609,40 +629,59 @@ internal sealed class WorktreeWayfarers(bool beside)
                 }
                 running = [.. answering.Values];
             }
-            List<(string Path, string? Folder)> windows = McpProxy.AllListed();
-            foreach (Answering one in running)
+            try
             {
-                if (EndedAsGone(one))
+                Look(running, idle);
+                unseen = null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // The folder of sockets went, or can't be read for a moment: the next look sees more.
+                if (unseen != error.Message)
                 {
-                    continue;
+                    unseen = error.Message;
+                    IdeErrors.Write($"Agents: what answers about other worktrees could not be looked at: {error.Message}");
                 }
-                if (one.OwnProcess && WhyClosed(one.Worktree) is { } closed)
+            }
+        }
+    }
+
+    /// <summary>One look at each that runs (<see cref="LookAsync"/>).</summary>
+    private void Look(Answering[] running, TimeSpan idle)
+    {
+        List<(string Path, string? Folder)> windows = McpProxy.AllListed();
+        foreach (Answering one in running)
+        {
+            if (EndedAsGone(one))
+            {
+                continue;
+            }
+            if (one.OwnProcess && WhyClosed(one.Worktree) is { } closed)
+            {
+                IdeErrors.Observe(EndAsync(one, closed));
+                continue;
+            }
+            // All it has open is that window's to answer about; one on a folder inside leaves it the rest.
+            bool isTaken = one.OwnProcess && windows.Any(each => each.Folder is { } folder && PathNames.Within(one.Opens!, folder) && IsIn(folder, one.Worktree));
+            bool asked = one.Claim is { Asked: true };
+            string? why;
+            // Taken for a call and ended under one gate, so none is ended as a call takes it.
+            lock (gate)
+            {
+                bool ended = !one.Answers;
+                why = ended ? "it ended by itself"
+                    : isTaken && one.Calls == 0 ? "a window of the person's shows its worktree"
+                    : one.Calls == 0 && one.Unused >= idle ? $"nobody asked about it for {Durations.Said(idle)}"
+                    : asked && Rests(one) ? "it made room for another agent's"
+                    : null;
+                if (why is not null)
                 {
-                    IdeErrors.Observe(EndAsync(one, closed));
-                    continue;
+                    IdeErrors.Observe(ended ? EndAsync(one, why) : GivesWayAsync(one, why));
                 }
-                // All it has open is that window's to answer about; one on a folder inside leaves it the rest.
-                bool isTaken = one.OwnProcess && windows.Any(each => each.Folder is { } folder && PathNames.Within(one.Opens!, folder) && IsIn(folder, one.Worktree));
-                bool asked = one.Claim is { Asked: true };
-                string? why;
-                // Taken for a call and ended under one gate, so none is ended as a call takes it.
-                lock (gate)
-                {
-                    bool ended = !one.Answers;
-                    why = ended ? "it ended by itself"
-                        : isTaken && one.Calls == 0 ? "a window of the person's shows its worktree"
-                        : one.Calls == 0 && one.Unused >= idle ? $"nobody asked about it for {Durations.Said(idle)}"
-                        : asked && Rests(one) ? "it made room for another agent's"
-                        : null;
-                    if (why is not null)
-                    {
-                        IdeErrors.Observe(ended ? EndAsync(one, why) : GivesWayAsync(one, why));
-                    }
-                }
-                if ((why is null || one.Kept is not null) && one.Claim is { } claim)
-                {
-                    SaysUse(claim, one, asked);
-                }
+            }
+            if (why is null && one.Claim is { } claim)
+            {
+                SaysUse(claim, one, asked);
             }
         }
     }
@@ -707,6 +746,11 @@ internal sealed class WorktreeWayfarers(bool beside)
                 {
                     await connected.DisposeAsync();
                 }
+                else
+                {
+                    // One that connects yet, a busy window of the person's, is let go of then.
+                    IdeErrors.Observe(LetGoAsync(one.Peer));
+                }
                 one.Child?.Dispose();
                 lock (gate)
                 {
@@ -716,6 +760,16 @@ internal sealed class WorktreeWayfarers(bool beside)
                     }
                 }
             });
+        }
+    }
+
+    /// <summary>A connection that nobody waits for any more closed once it is made, if it is.</summary>
+    private static async Task LetGoAsync(Task<WayfarerPeer> peer)
+    {
+        await peer.Ended();
+        if (peer.IsCompletedSuccessfully)
+        {
+            await (await peer).DisposeAsync();
         }
     }
 

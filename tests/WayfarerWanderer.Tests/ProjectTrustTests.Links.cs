@@ -667,6 +667,8 @@ public sealed partial class ProjectTrustTests
         "Jvm.JvmProjectHost.StartAsync",
         "Jvm.JvmUiInspector.EnsureAgentJarAsync",
         "Jvm.PipedProgramHost.StartAsync",
+        // What takes away its own temporary folder, should it be killed.
+        "Jvm.PrivateDaemons.KeepApart",
         "Jvm.Profiling.JcmdClient.RunAsync",
         "Jvm.Profiling.JfrSnapshotReader.EnsureClassesAsync",
         "Jvm.Profiling.JfrSnapshotReader.StartAsync",

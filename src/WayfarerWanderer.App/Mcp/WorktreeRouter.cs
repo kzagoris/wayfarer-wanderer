@@ -79,6 +79,12 @@ internal sealed class WorktreeRouter(Func<string, bool> declines)
         string? refused = await shut(worktree);
         Dictionary<string, JsonElement> full = InFull(call.Arguments!, places);
         string where = $"{places[0].Path} is {(PathNames.Same(places[0].Path, worktree) ? string.Empty : $"in {worktree}, ")}another worktree of {own}'s repository";
+        if (tool.Name == McpTools.TestsRun && call.Arguments!.TryGetValue("debug", out JsonElement debug) && debug.ValueKind == JsonValueKind.True)
+        {
+            // What debugs is the open folder's (McpTools.OfTheOpenFolder): a stop there could be neither stepped nor ended from here.
+            return new Routed(null, $"{where}, and the debugger's tools reach the open folder's programs alone, so tests are not debugged there. Run them without debug, "
+                + $"or connect an agent to the worktree itself ({Product.Name} {LaunchArguments.McpAttachFlag} {worktree}).");
+        }
         (string? opens, string? cannot) = refused is not null ? (null, refused) : Opens(PathNames.Relative(folder!, own) ?? ".", own, worktree);
         // Known first as one calls go to, then asked of, and last of all, so trust taken back at any moment is heard here or by what is told of it.
         bool isNew;

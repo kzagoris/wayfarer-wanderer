@@ -320,6 +320,32 @@ What the tests share is in `Rig/`:
 
 Set `WAYFARER_SSH_HOME` to an empty folder too, so no test reads your own keys or known hosts.
 
+## Agents in several worktrees
+
+One agent connection can serve helpers in several worktrees of the open repository. The code is in
+`src/WayfarerWanderer.App/Mcp/`, and the decisions and measurements are in
+[the archived plan](archive/plans/2026-12-31-agents-per-worktree.md).
+
+- `WorktreeRouter` decides which worktree a call is about from the arguments in `McpTools.Places`. A new tool parameter
+  that names a file or folder belongs there. A tool that always acts on the open folder belongs in `OfTheOpenFolder`, and
+  one whose answer is about no folder in `OfNoFolder`.
+- `WorktreeWayfarers` sends the call to the person's window on that worktree, or starts a child (`--mcp` with
+  `WAYFARER_WORKTREE` set). A relay and an agent's own `--mcp` each have one.
+- **Nobody can answer a question in a child.** Code that asks must check `EditorWindow.AnswersForWorktree` and choose the
+  safe answer, or the call hangs.
+- `WorktreeClaims` keeps a file for each child beside the agent sockets. The claim goes a moment after the child's process,
+  once its Gradle daemons have ended, so a test waits for the claim.
+- A child whose file is unsaved, or that can't say, stays until its agent goes. Withdrawn trust, a `--no-mcp` window or a
+  removed worktree ends it at once.
+- `--no-mcp` leaves a `.shut` file beside the sockets (`ShutWindow`), which closes that window's worktree to agents on every
+  connection. `--headless` refuses `--no-mcp`, as such a window exists only for agents.
+- `PrivateDaemons` keeps a child's Gradle and Kotlin daemons in a registry of its own. They end with the child, and the
+  watchdog deletes the registry where the child was killed (Linux and macOS).
+
+`WAYFARER_WORKTREE_IDLE_MS` and `WAYFARER_WORKTREE_RESTING_MS` shorten the 20 minutes until an idle child ends and the 2
+minutes until one makes room for another. `WorktreeRig` in the tests starts the built app on a repository with two
+worktrees.
+
 ## Editor themes and publish check
 
 Run `python3 tools/test.py full`. The two Skia renders are written to `artifacts/test-results`

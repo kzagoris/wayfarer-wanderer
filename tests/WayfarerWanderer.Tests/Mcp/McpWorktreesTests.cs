@@ -88,6 +88,21 @@ public sealed class McpWorktreesTests : IDisposable
         Assert.Null(await RoutedAsync(McpTools.Open, new() { ["path"] = inside }));
     }
 
+    /// <summary>Tests are not debugged in another worktree, where the debugger's tools reach nothing; they run there.</summary>
+    [Fact]
+    public async Task TestsAreNotDebuggedInAnotherWorktree()
+    {
+        WorktreeRouter.Routed? debugged = await RoutedAsync(McpTools.TestsRun, new() { ["module"] = inside, ["debug"] = true });
+        Assert.True(debugged is { There: null } && debugged.Refused.Contains("without debug", StringComparison.Ordinal), $"{debugged}");
+        Assert.Equal(inside, (await RoutedAsync(McpTools.TestsRun, new() { ["module"] = inside, ["debug"] = false }))?.There?.Worktree);
+
+        // Nor in a window of the person's, which alone may take a call where the worktree lacks the folder open here.
+        string lacked = Path.Combine(main, "untracked");
+        Directory.CreateDirectory(lacked);
+        WorktreeRouter.Routed? there = await RoutedAsync(McpTools.TestsRun, new() { ["module"] = inside, ["debug"] = true }, folder: lacked);
+        Assert.True(there is { There: null }, $"{there}");
+    }
+
     /// <summary>A call is answered about one worktree: places in two, or in one and the open folder, are refused by name.</summary>
     [Fact]
     public async Task PlacesInTwoWorktreesAreRefused()
@@ -316,7 +331,7 @@ public sealed class McpWorktreesTests : IDisposable
 
             window.AgentsUnattended = true;
             await using McpClient let = await McpWindowTests.ConnectAsync(window);
-            Assert.DoesNotContain("folder open here", McpWindowTests.Text(await McpWindowTests.CallAsync(let, McpTools.VcsStatus, [])), StringComparison.Ordinal);
+            Assert.DoesNotContain("the open folder, and not", McpWindowTests.Text(await McpWindowTests.CallAsync(let, McpTools.VcsStatus, [])), StringComparison.Ordinal);
             window.AgentsUnattended = false;
             string read = McpWindowTests.Text(await McpWindowTests.Refused(let, McpTools.EditorText, new() { ["path"] = Path.Combine(inside, "Main.java") }));
             Assert.True(read.Contains($"--mcp {inside}", StringComparison.Ordinal) && !read.Contains("class Main", StringComparison.Ordinal), read);
@@ -324,7 +339,10 @@ public sealed class McpWorktreesTests : IDisposable
             Assert.Contains("none is on it", edit, StringComparison.Ordinal);
             Assert.Empty(window.AgentQuestions);
             Assert.Contains("class", File.ReadAllText(Path.Combine(beside, "Main.java")), StringComparison.Ordinal);
-            Assert.Contains($"This is of {main}", McpWindowTests.Text(await McpWindowTests.CallAsync(let, McpTools.VcsStatus, [])), StringComparison.Ordinal);
+            string whose = McpWindowTests.Text(await McpWindowTests.CallAsync(let, McpTools.VcsStatus, []));
+            Assert.Contains($"This is about {main}, the open folder, and not another worktree of its repository. For one, give path as a full path in it.", whose, StringComparison.Ordinal);
+            string alone = McpWindowTests.Text(await McpWindowTests.CallAsync(let, McpTools.JavaImportStatus, []));
+            Assert.Contains($"{McpTools.JavaImportStatus} works in the open folder alone.", alone, StringComparison.Ordinal);
             string outside = McpWindowTests.Text(await McpWindowTests.Refused(let, McpTools.EditorText, new() { ["path"] = Path.Combine(aside, "Main.java") }));
             Assert.Contains("outside", outside, StringComparison.Ordinal);
 

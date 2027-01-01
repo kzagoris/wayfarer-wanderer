@@ -81,16 +81,18 @@ public static class McpHost
         - They may be asked before each call that changes something, {McpTools.SaveAll}, {McpTools.Stop} and stepping included, or opens another folder. The call waits up to 2 minutes; if refused, a later one asks again. Reading never asks.
         - Before several changes, {McpTools.RequestFullAccess} asks once for them all.
         - They allow a call alone, or the tool for any agent until the window closes or always in this folder. Input to {Product.Name}'s own windows (app ide) is asked apart, and never allowed always.
+        - In another worktree, a change needs a window of theirs there. Else edit it on disk.
         - Until they trust the folder, none of its code runs: no import, no language server, and {Plural.Listed([.. McpTools.Untrusted.Keys])} are refused.
         """;
 
     private static readonly string Own =
-        $"This {Product.Name} is your own (--mcp [FOLDER]). It has no window, asks nobody and trusts the folder it was started on.";
+        $"This {Product.Name} is your own (--mcp [FOLDER]). It has no window, asks nobody and trusts the folder it was started on. It changes other worktrees too.";
 
     /// <summary>What holds for several tools, said once here rather than on each.</summary>
-    private const string Shared = """
+    private static readonly string Shared = $"""
         For every tool
-        - Lines and columns count from 1. Relative paths are the open folder's. A file outside it is read only where definition leads, and never changed.
+        - Lines and columns count from 1. Relative paths are the open folder's. A file outside its worktrees is read only where definition leads, never changed.
+        - For another Git worktree, give full paths (path, directory, a module's folder, within). Calls without one are about the open folder, {McpTools.Build} and {McpTools.TestsRun} too. {McpTools.Run}, {McpTools.DebugStart} and {McpTools.TerminalRun} always are.
         - Code tools wait for the import and the language server, so a first call can take a while.
         - A long answer keeps what comes first and says how to read on.
         """;
