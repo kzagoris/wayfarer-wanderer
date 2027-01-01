@@ -197,13 +197,13 @@ public sealed partial class EditorWindow
 
     /// <summary>What a worktree opens on (<see cref="OpenWorktree"/>, <see cref="WorktreeLaunch"/>): the folder at the same path
     /// below its folder as <paramref name="shown"/> lies below <paramref name="top"/>, the top of the worktree it was opened
-    /// in, where the worktree has one; else the worktree's folder. Canonical paths.</summary>
+    /// in, where the worktree has one, no link out of it; else the worktree's folder. Canonical paths.</summary>
     internal static string SameInWorktree(string? shown, string? top, string worktree)
     {
         string? same = shown is not null && top is not null && PathNames.Relative(shown, top) is { } below
             ? PathNames.Canonical(Path.Combine(worktree, below))
             : null;
-        return same is not null && Directory.Exists(same) ? same : worktree;
+        return same is not null && PathNames.Within(same, worktree) && Directory.Exists(same) ? same : worktree;
     }
 
     /// <summary>Remove Worktree… (<see cref="BeginRemovalAsync"/>) to its end: whether it was agreed to.</summary>

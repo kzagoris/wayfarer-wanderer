@@ -105,6 +105,10 @@ public sealed class StateDocument<T> where T : class, IStateDocument<T>, new()
         }
     }
 
+    /// <summary>The value as this side has it, a change still to be written with it, on any thread: the file's where none was
+    /// read yet, which is not taken in.</summary>
+    public T Held => Volatile.Read(ref value) ?? Peek();
+
     /// <summary>Whether a value is kept, read from the file or set since, rather than only the defaults.</summary>
     public bool IsKept
     {

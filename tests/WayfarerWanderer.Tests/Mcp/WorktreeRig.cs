@@ -88,21 +88,31 @@ internal sealed class WorktreeRig : IDisposable
     /// <summary>Something looked at in the state folder of those started here.</summary>
     public void InItsState(Action look)
     {
-        string? was = Environment.GetEnvironmentVariable("WAYFARER_SETTINGS");
-        Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", state);
-        try
+        using (SharesState())
         {
             look();
         }
-        finally
-        {
-            Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", was);
-        }
+    }
+
+    /// <summary>This process in the state folder of those started here until what this gives is disposed, so a window opened in
+    /// it is one of the person's to them.</summary>
+    public IDisposable SharesState() => new Sharing(state);
+
+    /// <summary>The state folder of those started here.</summary>
+    public string State => state;
+
+    private sealed class Sharing : IDisposable
+    {
+        private readonly string? was = Environment.GetEnvironmentVariable("WAYFARER_SETTINGS");
+
+        public Sharing(string state) => Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", state);
+
+        public void Dispose() => Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", was);
     }
 
     /// <summary>What the logs of those started here say.</summary>
     public string Logs() => Directory.Exists(Path.Combine(state, "logs"))
-        ? string.Join("\n", Directory.EnumerateFiles(Path.Combine(state, "logs"), "ide*.log").Select(File.ReadAllText)) : "(no logs)";
+        ? string.Join("\n", Directory.EnumerateFiles(Path.Combine(state, "logs"), "*.log").Select(File.ReadAllText)) : "(no logs)";
 
     public void Dispose()
     {

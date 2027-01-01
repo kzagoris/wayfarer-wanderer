@@ -556,6 +556,15 @@ public sealed partial class EditorWindow
         return (refused, converted);
     }
 
+    /// <summary>Whether a file here holds text its disk does not, once every save under way has landed: what answers about a
+    /// worktree is not ended for another while only it has that text.</summary>
+    internal async Task<bool> HoldsUnsavedAsync(CancellationToken cancel)
+    {
+        UiThread.Check();
+        await SettleLandingsAsync(cancel);
+        return documents.Values.Any(each => each.IsModified);
+    }
+
     /// <summary>Takes back a document's unsaved text where only this window has it (<see cref="AnswersForWorktree"/>): the
     /// disk's again, or as last read or written where the disk's cannot be read or is gone. False where the disk holds that
     /// very text, so there is nothing to take back and it counts as saved.</summary>

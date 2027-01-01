@@ -58,6 +58,10 @@ internal static class McpNames
     /// <summary>The notification by which a window tells an agent's relay that a worktree it sent calls to is trusted no longer.</summary>
     public const string TrustTakenBack = "notifications/wayfarer-wanderer/trustTakenBack";
 
+    /// <summary>The call by which whoever started a Wayfarer to answer about a worktree asks whether it may end: no tool an
+    /// agent is shown, and answered by such a Wayfarer alone.</summary>
+    public const string MayEnd = "wayfarer-wanderer/mayEnd";
+
     /// <summary>The folder each window's agent socket is in: the state folder's socket folder, the user's alone, which Git's
     /// askpass socket shares (<see cref="Shell.Vcs.GitAskers"/>). Read after <see cref="StateStore.NameWhole"/>, so a
     /// <see cref="StateStore.Variable"/> given by a relative path names the same folder in every process.</summary>

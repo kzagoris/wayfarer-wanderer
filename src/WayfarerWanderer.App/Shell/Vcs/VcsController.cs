@@ -2296,6 +2296,15 @@ public sealed class VcsController : IDisposable
                         refusedAtMove = refused;
                         return null;
                     }
+                    // A Wayfarer that answers an agent about it goes first: what works in the folder keeps Windows from moving it,
+                    // and would write there again elsewhere.
+                    using IDisposable removing = await Mcp.WorktreeClaims.RemovingAsync(PathNames.Canonical(worktree.Folder));
+                    // Once more, as its end took a moment.
+                    if (WhyNotRemoveElsewhere?.Invoke(worktree) is { } opened)
+                    {
+                        refusedAtMove = opened;
+                        return null;
+                    }
                     return Trash.Move(worktree.Folder);
                 });
             }

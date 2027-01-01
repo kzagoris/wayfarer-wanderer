@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Mcp;
 
@@ -31,6 +32,9 @@ internal sealed class WorktreeClaims : IDisposable
 
     /// <summary>How long room is waited for while others take theirs, which each does in moments.</summary>
     private static readonly TimeSpan TakingLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long one about to start on a worktree the person removes is waited for, which sees the removal and gives up in moments.</summary>
+    private static readonly TimeSpan StartingLimit = TimeSpan.FromSeconds(5);
 
     private static int numbered;
 
@@ -139,32 +143,70 @@ internal sealed class WorktreeClaims : IDisposable
     public static bool IsRemoving(string worktree) => Files(RemovingExtension).Any(each => PathNames.Same(each.Said, worktree));
 
     /// <summary>A worktree the person removes let go: nothing is started on it until what this gives is disposed, and each
-    /// Wayfarer that answers about it ends now, with all it started. Off the window's thread.</summary>
+    /// Wayfarer that answers about it ends now, with all it started and its build daemons, which would write there again. Throws
+    /// (<see cref="IOException"/>) where one does not end, or may still start. Off the window's thread.</summary>
     public static async Task<IDisposable> RemovingAsync(string worktree)
     {
         string file = Named(RemovingExtension);
         AtomicFile.Write(file, Encoding.UTF8.GetBytes(worktree));
-        // Said first, so one claimed before is found here, and one after finds this.
-        foreach (Claimed each in All().Where(each => each.ProcessId > 0 && PathNames.Same(each.Worktree, worktree)))
+        Removing removing = new(file);
+        try
         {
-            try
+            // Said first, so one claimed before is found here, and one after finds this.
+            HashSet<string> ended = new(PathNames.Comparer);
+            long began = Stopwatch.GetTimestamp();
+            while (true)
             {
-                using Process answering = Process.GetProcessById(each.ProcessId);
-                // Looked at again on the handle that ends it: its id may be another program's since it was listed.
-                if (!Began(answering, each.Began))
+                Claimed[] left = [.. All().Where(each => PathNames.Same(each.Worktree, worktree) && !ended.Contains(each.File))];
+                foreach (Claimed each in left.Where(each => each.ProcessId > 0))
                 {
-                    continue;
+                    await EndAsync(each);
+                    ended.Add(each.File);
                 }
-                IdeErrors.Write(string.Create(CultureInfo.InvariantCulture, $"Agents: Wayfarer {each.ProcessId}, which answered about the worktree {worktree}, ends, as the person removes it"));
-                ChildProcesses.Kill(answering);
-                await answering.WaitForExitAsync().EndedWithin(TimeSpan.FromSeconds(5));
-            }
-            catch (Exception gone) when (gone is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-                // It ended meanwhile.
+                // Claimed with no process yet: it may be starting.
+                if (left.All(each => each.ProcessId > 0 || each.Began > 0))
+                {
+                    return removing;
+                }
+                if (Stopwatch.GetElapsedTime(began) > StartingLimit)
+                {
+                    throw new IOException("Wayfarer is starting there to answer an agent, and did not give up in time. Try again shortly.");
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(50));
             }
         }
-        return new Removing(file);
+        catch
+        {
+            removing.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Ends a Wayfarer claimed on a worktree the person removes, and its build daemons, which outlive it.</summary>
+    private static async Task EndAsync(Claimed one)
+    {
+        try
+        {
+            using Process answering = Process.GetProcessById(one.ProcessId);
+            // Looked at again on the handle that ends it: its id may be another program's since it was listed.
+            if (!Began(answering, one.Began))
+            {
+                return;
+            }
+            IdeErrors.Write(string.Create(CultureInfo.InvariantCulture, $"Agents: Wayfarer {one.ProcessId}, which answered about the worktree {one.Worktree}, ends, as the person removes it"));
+            ChildProcesses.Kill(answering);
+            await answering.WaitForExitAsync().EndedWithin(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception gone) when (gone is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It ended meanwhile.
+        }
+        await PrivateDaemons.EndAsync(one.ProcessId);
+        // A zombie, which its parent has yet to hear of, has ended.
+        if (DotnetProcesses.Runs(one.ProcessId) && Is(one.ProcessId, one.Began))
+        {
+            throw new IOException($"Wayfarer (process {one.ProcessId}), which answers an agent about it, did not end.");
+        }
     }
 
     private sealed class Removing(string file) : IDisposable

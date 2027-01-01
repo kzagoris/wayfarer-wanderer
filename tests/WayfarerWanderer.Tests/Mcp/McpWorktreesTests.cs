@@ -246,6 +246,8 @@ public sealed class McpWorktreesTests : IDisposable
         WorkspaceTrust.DeclineAlone(inside);
         try
         {
+            // A call refused before the word of it is heard takes nothing from that word.
+            NotTrusted(await RoutedAsync(McpTools.EditorText, inA));
             Assert.True(router.TrustTakenBack());
             Assert.False(router.TrustTakenBack());
             NotTrusted(await RoutedAsync(McpTools.EditorText, inA));

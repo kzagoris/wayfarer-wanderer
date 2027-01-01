@@ -37,6 +37,32 @@ public sealed class WorktreeWindowsTests
     }
 
     [Fact]
+    public void AWorktreeOpensOnTheSameFolderInItButNeverThroughALinkOutOfIt()
+    {
+        string made = TestFolders.Create("wayfarer-wt-same-");
+        try
+        {
+            string folder = PathNames.Canonical(made);
+            string top = Path.Combine(folder, "shop"), side = Path.Combine(folder, "side"), outside = Path.Combine(folder, "outside");
+            foreach (string each in new[] { Path.Combine(top, "app"), Path.Combine(top, "lib"), Path.Combine(side, "app"), outside })
+            {
+                Directory.CreateDirectory(each);
+            }
+            Assert.Equal(Path.Combine(side, "app"), EditorWindow.SameInWorktree(Path.Combine(top, "app"), top, side));
+            Assert.Equal(side, EditorWindow.SameInWorktree(Path.Combine(top, "lib"), top, side));
+            if (!OperatingSystem.IsWindows())
+            {
+                Directory.CreateSymbolicLink(Path.Combine(side, "lib"), outside);
+                Assert.Equal(side, EditorWindow.SameInWorktree(Path.Combine(top, "lib"), top, side));
+            }
+        }
+        finally
+        {
+            Directory.Delete(made, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AnOpeningCountsForTheDeepestWorktreeHoldingItAndTheLatestWins()
     {
         WorktreeInfo main = Tree("", main: true);

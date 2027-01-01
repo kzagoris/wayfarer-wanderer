@@ -196,11 +196,32 @@ public sealed class AgentSocket : IDisposable
             McpServerOptions options = await BackgroundWork.Unheld(() => McpHost.Options(window, connection));
             StreamServerTransport transport = new(stream, stream, McpNames.Server);
             await using McpServer server = McpServer.Create(new PeerTransport(transport), options);
-            Task running = server.RunAsync(gone.Token);
-            // The server waits out the calls still running when the agent goes, so its going is watched for here.
-            await Task.WhenAny(running, transport.MessageReader.Completion);
-            await gone.CancelAsync();
-            await running;
+            void Look() => IdeErrors.Observe(BackgroundWork.Unheld(() => SayTrustTakenBackAsync(server, connection)));
+            EventHandler trust = (_, _) => Look();
+            // A no for a folder that Wayfarer held no trust for, or that lies in a trusted one, is only kept: WorkspaceTrust hears nothing of it.
+            Action<FileStamp> answered = _ => Look();
+            StateDocument<TrustState>? answers = EditorApplication.State?.Trust;
+            WorkspaceTrust.Changed += trust;
+            if (answers is not null)
+            {
+                answers.Wrote += answered;
+            }
+            try
+            {
+                Task running = server.RunAsync(gone.Token);
+                // The server waits out the calls still running when the agent goes, so its going is watched for here.
+                await Task.WhenAny(running, transport.MessageReader.Completion);
+                await gone.CancelAsync();
+                await running;
+            }
+            finally
+            {
+                WorkspaceTrust.Changed -= trust;
+                if (answers is not null)
+                {
+                    answers.Wrote -= answered;
+                }
+            }
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or SocketException)
         {
@@ -209,6 +230,23 @@ public sealed class AgentSocket : IDisposable
         {
             clients.TryRemove(client, out _);
             UiThread.Post(() => connection.Left(window));
+        }
+    }
+
+    /// <summary>Tells an agent's relay that a worktree it sent calls to is trusted no longer, so what answers there ends.</summary>
+    private static async Task SayTrustTakenBackAsync(McpServer server, AgentConnection connection)
+    {
+        if (!connection.Router.TrustTakenBack())
+        {
+            return;
+        }
+        try
+        {
+            await server.SendNotificationAsync(Elsewhere.TrustTakenBack, CancellationToken.None);
+        }
+        catch (Exception gone) when (gone is IOException or InvalidOperationException or ObjectDisposedException or McpException)
+        {
+            // The agent went, and what answers for it ends with its connection.
         }
     }
 
@@ -313,26 +351,27 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     public bool Attached { get; } = attached;
 
     /// <summary>Which of its calls name places in another worktree, and whose.</summary>
-    internal WorktreeRouter Router { get; } = new(Declines);
+    internal WorktreeRouter Router { get; } = new(static folder => KeptTrust.Declines(folder) != false);
 
     /// <summary>What answers for other worktrees of the open folder's repository, for an agent's own Wayfarer; null for a
     /// window's connection, whose relay sends the calls on.</summary>
     internal WorktreeWayfarers? Worktrees { get; init; }
 
-    /// <summary>Whether the person's kept answer for a folder is that it is not trusted: a window's state as it stands, else (an
-    /// agent's own Wayfarer keeps none) the person's file as it is now. One that cannot be read says so of every folder.</summary>
-    private static bool Declines(string folder)
+    private int running;
+
+    /// <summary>The calls an agent's own Wayfarer serves now, one its agent gave up among them until its tool lets go.</summary>
+    internal int CallsRunning => Volatile.Read(ref running);
+
+    /// <summary>Counts a call among <see cref="CallsRunning"/> until what this gives is disposed.</summary>
+    internal IDisposable CallRuns()
     {
-        try
-        {
-            TrustState? kept = EditorApplication.State is { } state ? state.Trust.Value
-                : new StateDocument<TrustState>(Path.Combine(StateStore.DefaultRoot, StateStore.TrustFile)).KeptNow();
-            return kept?.Declines(folder) == true;
-        }
-        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
-        {
-            return true;
-        }
+        Interlocked.Increment(ref running);
+        return new Running(this);
+    }
+
+    private sealed class Running(AgentConnection connection) : IDisposable
+    {
+        public void Dispose() => Interlocked.Decrement(ref connection.running);
     }
 
     /// <summary>The agent as its client names itself (initialize's clientInfo: its title, else its name), once it has
@@ -928,7 +967,7 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
     }
 
     /// <summary>The answer to a call that names places in another worktree of the open <paramref name="folder"/>'s repository
-    /// (<see cref="WorktreeRouter"/>): from what answers there for an agent's own Wayfarer, and from a window where the call
+    /// (<see cref="WorktreeRouter"/>): from the person's window or what else answers there for an agent's own Wayfarer, and from a window where the call
     /// goes on, which its relay sends there; null for a call this window answers, its paths in full where it was sent here
     /// for its worktree.</summary>
     private async Task<CallToolResult?> ElsewhereAsync(RequestContext<CallToolRequestParams> request, Tool shown, AgentCall told, string? folder, CancellationToken cancel)
@@ -941,12 +980,12 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
         bool asks = connection.Attached && !await UiThread.InvokeAsync(() => window.AgentsUnattended);
         // What the leave given below stands on, read before it is.
         int leave = connection.Worktrees?.Stands ?? 0;
-        if (await router.RouteAsync(shown, call, folder, static _ => Task.FromResult<string?>(null), asks, cancel) is { } routed)
+        if (await router.RouteAsync(shown, call, folder, static worktree => BackgroundWork.Unheld(() => ShutWindow.WhyShut(worktree)), asks, cancel) is { } routed)
         {
             told.Logged($"names a place in {routed.There?.Worktree ?? "no worktree answered about"}");
             return routed.There is not { } there ? Refused(routed.Refused)
                 : connection.Attached ? there.Said(routed.Refused)
-                : connection.Worktrees is { } worktrees && there.Opens is not null ? await worktrees.CallAsync(there, leave, call, request.Server, told, null, cancel)
+                : connection.Worktrees is { } worktrees ? await worktrees.CallAsync(there, Refused(routed.Refused), leave, null, call, request.Server, told, null, cancel)
                 : Refused(routed.Refused);
         }
         told.NamesInFull = Elsewhere.MarkOf(call) is not null;

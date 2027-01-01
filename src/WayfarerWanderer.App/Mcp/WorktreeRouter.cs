@@ -81,8 +81,10 @@ internal sealed class WorktreeRouter(Func<string, bool> declines)
         string where = $"{places[0].Path} is {(PathNames.Same(places[0].Path, worktree) ? string.Empty : $"in {worktree}, ")}another worktree of {own}'s repository";
         (string? opens, string? cannot) = refused is not null ? (null, refused) : Opens(PathNames.Relative(folder!, own) ?? ".", own, worktree);
         // Known first as one calls go to, then asked of, and last of all, so trust taken back at any moment is heard here or by what is told of it.
+        bool isNew;
         lock (sent)
         {
+            isNew = sent.TryAdd(worktree, common);
             sent[worktree] = common;
         }
         if (!Elsewhere.IsThere(worktree, common))
@@ -91,9 +93,13 @@ internal sealed class WorktreeRouter(Func<string, bool> declines)
         }
         if (!IsTrusted(worktree, common))
         {
-            lock (sent)
+            // One that calls went to stays until TrustTakenBack hears of it, as what answers there has yet to end.
+            if (isNew)
             {
-                sent.Remove(worktree);
+                lock (sent)
+                {
+                    sent.Remove(worktree);
+                }
             }
             return new Routed(refused is null ? new Elsewhere(worktree, common, places[0].Path, null, full) : null,
                 $"{where}, which the person has not trusted, so {Product.Name} answers nothing about it.");

@@ -1,6 +1,8 @@
 // From Passenger 92c0fbf23 src/Passenger.App/Mcp/WorktreePassengers.cs, MIT (notices/Passenger/LICENSE): each is started by
 // the installed app's own program, opens a folder, never a solution, keeps its Gradle daemons apart (PrivateDaemons), which
-// are ended after it, and a call begins under the relay's lock.
+// are ended after it, and a call begins under the relay's lock. Wayfarer's own beside it: which window of the person's answers
+// is looked for here, for a relay and an agent's own Wayfarer alike; one started gives way to that window, and is ended for
+// another's sake only once it says no file in it is unsaved; and a no the person keeps ends it, as does their window that lets no agent in.
 using System.Diagnostics;
 using System.Globalization;
 using ModelContextProtocol.Client;
@@ -41,6 +43,9 @@ internal sealed class WorktreeWayfarers(bool beside)
     /// (<see cref="Every"/>), and the end of it (<see cref="EndLimit"/>).</summary>
     private static TimeSpan RoomLimit => Waits.Of(TimeSpan.FromSeconds(5));
 
+    /// <summary>How long one has to say whether it may end (<see cref="McpNames.MayEnd"/>); one that says nothing stays.</summary>
+    private static TimeSpan SayLimit => Waits.Of(TimeSpan.FromSeconds(2));
+
     private readonly Lock gate = new();
 
     /// <summary>Those that answer or are starting, by the worktree, or by the socket of the person's window there.</summary>
@@ -66,15 +71,67 @@ internal sealed class WorktreeWayfarers(bool beside)
 
     private int stands;
 
+    /// <summary>A call about another worktree, answered by the person's window there on a folder that holds the place it names, or
+    /// lies in it, by that window's rules; else by a Wayfarer with no window; else, where none may take it, by
+    /// <paramref name="refused"/>.</summary>
+    /// <param name="but">The socket of the window that sent the call on, which is not asked again.</param>
+    public async Task<CallToolResult> CallAsync(Elsewhere there, CallToolResult refused, int leave, string? but, CallToolRequestParams call, McpServer agent, AgentCall telling,
+        WayfarerPeer.Begins? begins, CancellationToken cancel)
+    {
+        HashSet<string> passed = new(PathNames.Comparer);
+        if (but is not null)
+        {
+            passed.Add(but);
+        }
+        while (true)
+        {
+            if (WindowOn(there, passed) is { } window)
+            {
+                if (await CallAsync(there, window, call, agent, telling, begins, cancel) is { } answered)
+                {
+                    return answered;
+                }
+                // Gone: not asked again, though its socket's file is still there.
+                passed.Add(window);
+            }
+            if (there.Opens is null)
+            {
+                return refused;
+            }
+            if (await CallAsync(there, leave, passed, call, agent, telling, begins, cancel) is { } said)
+            {
+                return said;
+            }
+        }
+    }
+
+    /// <summary>The socket of the person's window that answers about a place, the one on the deepest folder, but for those
+    /// <paramref name="passed"/> over; null where none does.</summary>
+    private static string? WindowOn(Elsewhere there, HashSet<string> passed) =>
+        McpProxy.AllListed().Where(each => !passed.Contains(each.Path) && each.Folder is { } folder
+                && (PathNames.Within(there.Place, folder) || PathNames.Within(folder, there.Place)) && IsIn(folder, there.Worktree))
+            .OrderByDescending(each => each.Folder!.Length).Select(each => each.Path).FirstOrDefault();
+
+    /// <summary>Whether a window's folder is a worktree's, and no other checkout's inside it.</summary>
+    private static bool IsIn(string folder, string worktree) => WorkspaceTrust.WorkTreeOf(folder) is { } tree && PathNames.Same(tree, worktree);
+
     /// <summary>A call answered by a Wayfarer with no window on its worktree, started now where none runs, or anew where the
     /// folder open here is another than it was started on; refused where the machine has room for no more and each is
-    /// in use, one does not start, or what gave the call leave no longer stands (<paramref name="leave"/>, <see cref="Stands"/>).</summary>
-    public async Task<CallToolResult> CallAsync(Elsewhere there, int leave, CallToolRequestParams call, McpServer agent, AgentCall telling,
+    /// in use, one does not start, or what gave the call leave no longer stands (<paramref name="leave"/>, <see cref="Stands"/>);
+    /// null, the call not sent, where a window of the person's opened there as it started, whose the call is.</summary>
+    private async Task<CallToolResult?> CallAsync(Elsewhere there, int leave, HashSet<string> passed, CallToolRequestParams call, McpServer agent, AgentCall telling,
         WayfarerPeer.Begins? begins, CancellationToken cancel)
     {
         try
         {
             Answering one = await TakeAsync(there.Worktree, there, leave, taken => StartAsync(taken, agent.ClientInfo, agent.NegotiatedProtocolVersion), telling, cancel);
+            bool isUnread = KeptTrust.Declines(there.Worktree) is null;
+            if (isUnread || WindowOn(there, passed) is not null)
+            {
+                one.Left();
+                // It runs on: a file that can't be read for a moment says no more than that, and it may hold a text not saved.
+                return isUnread ? ConnectedTool.Refused(Unread(there.Worktree)) : null;
+            }
             return await AnswerAsync(one, there, call, telling, begins, cancel) ?? ConnectedTool.Refused($"The Wayfarer that answers about {there.Worktree} ended before it answered {call.Name}; a later call starts another.");
         }
         catch (NotAnswered why)
@@ -175,7 +232,7 @@ internal sealed class WorktreeWayfarers(bool beside)
                     }
                     else if (leave is not null && !PathNames.Same(one.Opens!, there.Opens!))
                     {
-                        going = EndAsync(one, $"{there.Opens} is asked about now, as another folder is open beside it");
+                        going = MovesAsync(one, there);
                     }
                     else
                     {
@@ -214,12 +271,17 @@ internal sealed class WorktreeWayfarers(bool beside)
                 {
                     Leave(there, leave);
                 }
+                // Said since the call was let go there: a no they keep, or a window of theirs that lets no agent in.
+                if (leave is not null && WhyClosed(there.Worktree) is { } closed)
+                {
+                    throw new NotAnswered(closed);
+                }
                 answers = true;
                 return one;
             }
-            catch (NotAnswered)
+            catch (NotAnswered why)
             {
-                await EndAsync(one!, "it did not start").WaitAsync(cancel);
+                await EndAsync(one!, why.Message).WaitAsync(cancel);
                 throw;
             }
             finally
@@ -279,18 +341,24 @@ internal sealed class WorktreeWayfarers(bool beside)
     {
         Answering? own;
         Task? going = null;
+        bool rests = false;
         lock (gate)
         {
             own = answering.Values.FirstOrDefault(each => each.Claim is { } claim && PathNames.Same(claim.FilePath, resting.File));
             if (own is not null)
             {
-                going = own.Ending ?? (Rests(own) ? EndAsync(own, "it made room for another") : null);
+                going = own.Ending;
+                rests = Rests(own);
             }
+        }
+        if (going is not null)
+        {
+            await going;
+            return true;
         }
         if (own is not null)
         {
-            await (going ?? Task.CompletedTask);
-            return going is not null;
+            return rests && await GivesWayAsync(own, "it made room for another");
         }
         WorktreeClaims.Ask(resting);
         long asked = Stopwatch.GetTimestamp();
@@ -404,6 +472,14 @@ internal sealed class WorktreeWayfarers(bool beside)
         {
             going = one.Ending is not null;
         }
+        if (WhyClosed(one.Worktree) is { } closed)
+        {
+            throw new NotAnswered(closed);
+        }
+        if (KeptTrust.Declines(one.Worktree) is null)
+        {
+            throw new NotAnswered(Unread(one.Worktree));
+        }
         if (going || WorktreeClaims.IsRemoving(one.Worktree) || !IsAsItWas(one) || WorktreeRouter.WhyNotOpened(one.Opens!, one.Worktree) is not null)
         {
             throw new NotAnswered($"{one.Worktree} is no longer as it was when it was asked about, so nothing answers about it; a later call looks again.");
@@ -433,7 +509,88 @@ internal sealed class WorktreeWayfarers(bool beside)
             ? new NotAnswered($"The person's Wayfarer window on {there.Worktree} took no connection, so nothing answers about it for them. Try again shortly.")
             : new WindowGone($"The Wayfarer window on {there.Worktree} has gone");
 
+    /// <summary>Why nothing of this process's answers about a worktree, whatever let a call go there: a window of the person's on
+    /// it lets no agent in, or they said since that it is not trusted, here or in another window; null where neither is so.</summary>
+    private static string? WhyClosed(string worktree) => ShutWindow.WhyShut(worktree)
+        ?? (KeptTrust.Declines(worktree) == true ? $"The person said not to trust {worktree}, so {Product.Name} answers nothing about it." : null);
+
+    /// <summary>Why nothing answers about a worktree while the person's answers can't be read.</summary>
+    private static string Unread(string worktree) =>
+        $"Whether the person trusts {worktree} can't be read from their settings now, so nothing answers about it. Try again shortly.";
+
+    /// <summary>One ended for another's sake (the person's window there, another worktree's, nobody's call for long): only with
+    /// no call under way, and once it says that no file in it is unsaved, as it alone has that text. Whether it ended.</summary>
+    private Task<bool> GivesWayAsync(Answering one, string why)
+    {
+        lock (gate)
+        {
+            return one.GivingWay ??= BackgroundWork.Unheld(async () =>
+            {
+                try
+                {
+                    long used = one.UsedAt;
+                    string? keeps = one.Calls > 0 ? "a call of it still runs" : await WhyKeptAsync(one);
+                    Task ending;
+                    lock (gate)
+                    {
+                        if (one.Ending is null && (keeps is not null || one.Calls > 0 || one.UsedAt != used))
+                        {
+                            if (keeps is not null && one.Kept != keeps)
+                            {
+                                one.Kept = keeps;
+                                IdeErrors.Write($"Agents: the Wayfarer that answers about the worktree {one.Worktree} stays, though {why}: {keeps}");
+                            }
+                            return false;
+                        }
+                        ending = EndAsync(one, why);
+                    }
+                    await ending;
+                    return true;
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        one.GivingWay = null;
+                    }
+                }
+            });
+        }
+    }
+
+    /// <summary>Why one of its own may not end for another's sake, in its words; null where it may, has yet to answer, or has
+    /// ended already.</summary>
+    private static async Task<string?> WhyKeptAsync(Answering one)
+    {
+        if (!one.OwnProcess || one.Connected is not { } connected)
+        {
+            return null;
+        }
+        using CancellationTokenSource limit = new(SayLimit);
+        try
+        {
+            CallToolResult said = await connected.Client.SendRequestAsync<CallToolRequestParams, CallToolResult>(RequestMethods.ToolsCall,
+                new CallToolRequestParams { Name = McpNames.MayEnd }, cancellationToken: limit.Token).AsTask().WaitAsync(limit.Token);
+            return said.IsError == true ? said.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text ?? "it may not end" : null;
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or ModelContextProtocol.McpException or InvalidOperationException)
+        {
+            return connected.Completion.IsCompleted ? null : "it did not say whether a file in it is unsaved";
+        }
+    }
+
+    /// <summary>One ended as another folder of its worktree is asked about, or the call refused while it may not end.</summary>
+    private async Task MovesAsync(Answering one, Elsewhere there)
+    {
+        if (!await GivesWayAsync(one, $"{there.Opens} is asked about now, as another folder is open beside it"))
+        {
+            throw new NotAnswered($"The Wayfarer that answers about {there.Worktree} is on {one.Opens}, and is in use or has a file it could not save, so it does not go on to {there.Opens} now. Try again shortly.");
+        }
+    }
+
     /// <summary>Looks at each, <see cref="Every"/>, until none is left: one that ended by itself is let go of; one whose
+    /// worktree is closed to agents (<see cref="WhyClosed"/>) ends, its calls refused; one whose worktree a window of the
+    /// person's shows now ends once its calls are answered, as those go to that window; one whose
     /// worktree has gone, that nobody called for <see cref="WorktreeRoom.Idle"/>, or that is at rest as another agent asks for
     /// its room (<see cref="WorktreeClaims.Ask"/>) ends; and its claim says how it is used.</summary>
     private async Task LookAsync()
@@ -452,27 +609,37 @@ internal sealed class WorktreeWayfarers(bool beside)
                 }
                 running = [.. answering.Values];
             }
+            List<(string Path, string? Folder)> windows = McpProxy.AllListed();
             foreach (Answering one in running)
             {
                 if (EndedAsGone(one))
                 {
                     continue;
                 }
+                if (one.OwnProcess && WhyClosed(one.Worktree) is { } closed)
+                {
+                    IdeErrors.Observe(EndAsync(one, closed));
+                    continue;
+                }
+                // All it has open is that window's to answer about; one on a folder inside leaves it the rest.
+                bool isTaken = one.OwnProcess && windows.Any(each => each.Folder is { } folder && PathNames.Within(one.Opens!, folder) && IsIn(folder, one.Worktree));
                 bool asked = one.Claim is { Asked: true };
                 string? why;
                 // Taken for a call and ended under one gate, so none is ended as a call takes it.
                 lock (gate)
                 {
-                    why = !one.Answers ? "it ended by itself"
+                    bool ended = !one.Answers;
+                    why = ended ? "it ended by itself"
+                        : isTaken && one.Calls == 0 ? "a window of the person's shows its worktree"
                         : one.Calls == 0 && one.Unused >= idle ? $"nobody asked about it for {Durations.Said(idle)}"
                         : asked && Rests(one) ? "it made room for another agent's"
                         : null;
                     if (why is not null)
                     {
-                        IdeErrors.Observe(EndAsync(one, why));
+                        IdeErrors.Observe(ended ? EndAsync(one, why) : GivesWayAsync(one, why));
                     }
                 }
-                if (why is null && one.Claim is { } claim)
+                if ((why is null || one.Kept is not null) && one.Claim is { } claim)
                 {
                     SaysUse(claim, one, asked);
                 }
@@ -598,6 +765,12 @@ internal sealed class WorktreeWayfarers(bool beside)
         /// lowest class, which a loaded Mac runs seconds late, and a relay becomes the updated app's only once each of its
         /// threads has run to its end, so an update would end the agent's session.</summary>
         public IDisposable? Watch { get; set; }
+
+        /// <summary>What asks it whether it may end, and ends it then, while that is under way. Under the gate.</summary>
+        public Task<bool>? GivingWay { get; set; }
+
+        /// <summary>Why it stayed as it was last to end for another's sake, said in the log once.</summary>
+        public string? Kept { get; set; }
 
         /// <summary>Its end, once begun.</summary>
         public Task? Ending { get; set; }

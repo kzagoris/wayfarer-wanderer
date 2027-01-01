@@ -573,7 +573,7 @@ public sealed partial class McpProxy
             CallToolResult? answered = await window.CallAsync(request.Params!, call, begins, cancel, taken);
             opened = answered is { IsError: not true };
             return answered is null ? ConnectedTool.Refused($"The connection to the {Product.Name} window ended before it answered {tool}; a later call joins one again.")
-                : Elsewhere.Of(answered) is { } there ? await ThereAsync(there, leave, answered, worktrees, request, call, begins, cancel)
+                : Elsewhere.Of(answered) is { } there ? await worktrees.CallAsync(there, new CallToolResult { IsError = true, Content = answered.Content }, leave, joinedPath, request.Params!, request.Server, call, begins, cancel)
                 : answered;
         }
         finally
@@ -584,20 +584,6 @@ public sealed partial class McpProxy
                 Interlocked.Decrement(ref opening);
             }
         }
-    }
-
-    /// <summary>A call the window the agent is let in at sent on to another worktree of its repository: to the person's window
-    /// there on a folder that holds the place it names, or lies in it, by that window's rules; else to a Wayfarer with no
-    /// window; else, where none may take it, <paramref name="refused"/>, the window's own words.</summary>
-    private async Task<CallToolResult> ThereAsync(Elsewhere there, int leave, CallToolResult refused, WorktreeWayfarers worktrees, RequestContext<CallToolRequestParams> request, AgentCall call,
-        WayfarerPeer.Begins? begins, CancellationToken cancel)
-    {
-        string? window = Listed(ofAll: true).Where(each => (joinedPath is not { } here || !PathNames.Same(each.Path, here)) && each.Folder is { } folder
-                && (PathNames.Within(there.Place, folder) || PathNames.Within(folder, there.Place)) && WorkspaceTrust.WorkTreeOf(folder) is { } tree && PathNames.Same(tree, there.Worktree))
-            .OrderByDescending(each => each.Folder!.Length).Select(each => each.Path).FirstOrDefault();
-        return window is not null && await worktrees.CallAsync(there, window, request.Params!, request.Server, call, begins, cancel) is { } answered ? answered
-            : there.Opens is null ? new CallToolResult { IsError = true, Content = refused.Content }
-            : await worktrees.CallAsync(there, leave, request.Params!, request.Server, call, begins, cancel);
     }
 
     /// <summary>What answers for other worktrees ends as the window the agent was let in at lets it go, however it did.</summary>
@@ -889,13 +875,15 @@ public sealed partial class McpProxy
     }
 
     /// <summary>The windows' sockets, each with the folder its window is on, the newest first: the named process's alone
-    /// where there is one, unless <paramref name="ofAll"/>, those of Wayfarers no longer running taken away first.</summary>
-    private List<(string Path, string? Folder)> Listed(bool ofAll = false)
+    /// where there is one, those of Wayfarers no longer running taken away first.</summary>
+    private List<(string Path, string? Folder)> Listed() => [.. AllListed().Where(window => processId is not int pid || McpHost.ProcessOf(window.Path) == pid)];
+
+    /// <summary>As <see cref="Listed"/>, whichever process's they are.</summary>
+    internal static List<(string Path, string? Folder)> AllListed()
     {
         McpHost.RemoveStale();
         return McpHost.FoundSocketFolder() is not { } sockets ? []
             : [.. Directory.EnumerateFiles(sockets, "*.sock")
-                .Where(path => ofAll || processId is not int pid || McpHost.ProcessOf(path) == pid)
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .Select(path => (path, McpHost.WindowFolder(path)))];
     }

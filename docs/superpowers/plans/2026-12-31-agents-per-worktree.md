@@ -1,7 +1,7 @@
 # Agents in several worktrees over one connection
 
-**Status:** In progress. Phases 0, 1 and 2 done; 3 and 4 left.
-**Branch:** phases 0 to 2 are on local `main` since 2027-01-01. Phases 3 and 4 start from there on a new branch.
+**Status:** In progress. Phases 0 to 3 done; 4 left.
+**Branch:** phases 0 to 2 are on local `main` since 2027-01-01. Phase 3 is on `mcp-worktree-person-windows`, from there; phase 4 goes on from it.
 **Source:** Passenger `d0f3e6ce7` (the feature) and `92c0fbf23` (its hardening), ported at the end state of both; `962deaf76` judged below. The commit messages are the specification: read them before each phase.
 
 One agent connection often serves several helpers, each in a Git worktree of its own. Today a call about another worktree is refused as outside the open folder. After this port it is answered about that worktree, by the person's window there or by a Wayfarer with no window.
@@ -24,9 +24,10 @@ One agent connection often serves several helpers, each in a Git worktree of its
 A `--mcp` Wayfarer keeps no state (`EditorApplication.State` is null). So it takes no lock in `open-worktrees/`, reads and writes no window state, and gives its language servers private data folders that go when it ends. A child therefore never stops the person from opening or removing the worktree.
 
 - Each call looks for the person's window first, so calls move to a window as soon as one is open and let the agent in.
-- **Differs from upstream:** once such a window is there, the child ends after its running calls (phase 3). Upstream leaves it idle for up to 20 minutes. Here it would hold about 8 GB and compete with the window's Gradle.
-- A child saves each edit at once. A save can still fail (the disk changed, or is full), and then the child alone holds that text. So a child whose save failed puts the file back as it was and says the edit was not made (done). Phase 3: no child is ended while a file in it is unsaved.
-- `--no-mcp` closes the worktree to an agent's own `--mcp` Wayfarer too, not only to attached agents as upstream does (phase 3).
+- **Differs from upstream:** once such a window is there, the child ends after its running calls (done). Upstream leaves it idle for up to 20 minutes. Here it would hold about 8 GB and compete with the window's Gradle.
+- A child saves each edit at once. A save can still fail (the disk changed, or is full), and then the child alone holds that text. So a child whose save failed puts the file back as it was and says the edit was not made (done). No child is ended for another's sake (a window, room, idleness, another folder) while a file in it is unsaved, or while it can't say whether one is (done). One that stays so ends with its agent. Withdrawn trust or access, a `--no-mcp` window and a removed worktree end it at once all the same.
+- A window on a folder inside what the child has open answers for that folder, and leaves the child for the rest. A window that opens while a child starts takes the call it starts for.
+- `--no-mcp` closes the worktree to an agent's own `--mcp` Wayfarer too, not only to attached agents as upstream does (done). `--headless` still refuses `--no-mcp`.
 
 ### Language servers, Gradle and Maven
 
@@ -112,7 +113,7 @@ Every phase ends with `fast` plus the touched MCP classes, and a commit.
 
 1. **Routing and refusals.** `McpWorktreesTests` (places, `within`, links, planted and fake worktrees, forged marks, two worktrees in one call, Git failing to list, removal straight after a call, untrusted, a person's no, a person's window), `WorktreeRoomTests`, `WorktreeClaimsTests`. Until children exist, a call about a worktree is refused with how to connect an agent there.
 2. **Children.** Two agents at once, each seeing its own edits; a change in one worktree only; the refusal when every child is busy and the room made by one at rest; two first calls sharing one start; idle end; no daemon, server or temporary folder left; a link out of the worktree; the AppImage relay. Not tested yet, so for phase 4: a child started from an AppImage, an update that follows while a child runs, and `tests_run`, `library_add` and `project_structure` given a module's folder (`build` is).
-3. **The person's windows.** Handing calls over and ending the child; unsaved text answered; `--no-mcp`; Remove Worktree with a child on it; trust and access withdrawn while a child starts, answers or waits.
+3. **The person's windows.** Handing calls over and ending the child; unsaved text answered; `--no-mcp`; Remove Worktree with a child on it; trust and access withdrawn while a child starts, answers or waits. Done. Trust taken back ends every child of the relay, not only that worktree's. Remove Worktree is refused where a child does not end, or may still start.
 4. **Finish.** Agent instructions (4096 characters at most), wording of the "which folder" note, docs, adversarial review, `full --parallel`, the triage entry moved to ported, this plan archived.
 
 ## Risks
@@ -120,7 +121,7 @@ Every phase ends with `fast` plus the touched MCP classes, and a commit.
 - **Answering about the wrong code.** A mark only Wayfarer sets, checked by the one that answers; the disk looked at on every call; no fallback to the open folder.
 - **Processes left behind.** The daemon registry above; a claim names process id and start time, so a reused id is never killed.
 - **Trust taken back while a call is on its way.** The router records the worktree before it checks trust, so the change is seen by the check or by `TrustTakenBack`.
-- **A no only the settings file keeps.** Wayfarer does not load every kept refusal into `WorkspaceTrust`, so the router asks the kept answers too. Phase 3: a new no must also end a running child, though `WorkspaceTrust.Changed` is not raised for it.
+- **A no only the settings file keeps.** Wayfarer does not load every kept refusal into `WorkspaceTrust`, so the router asks the kept answers too. A new no raises no `WorkspaceTrust.Changed`, so the window tells its relays as it writes the answers, and each running child's owner reads the file every second (`KeptTrust`). While that file can't be read, calls are refused and a running child is left.
 - **Folder switched during a call.** `StillAt` is checked again after routing and before anything runs.
 - **Memory.** 8 GB each, and the minimum of 2 stands on small machines.
 - **Tool list.** `within` changed four tools' schemas and `UnlinkedMcpTests.ToolsAtTheBase`.

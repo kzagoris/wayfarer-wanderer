@@ -93,6 +93,15 @@ public sealed class WorktreeClaimsTests
         }
     }
 
+    /// <summary>A worktree on which one may still start is not removed, and is let go again.</summary>
+    [Fact]
+    public async Task AWorktreeOnWhichOneMayStillStartIsNotRemoved()
+    {
+        using WorktreeClaims claim = WorktreeClaims.Take(worktree, 4).Taken!;
+        await Assert.ThrowsAsync<IOException>(() => WorktreeClaims.RemovingAsync(worktree));
+        Assert.False(WorktreeClaims.IsRemoving(worktree));
+    }
+
     /// <summary>A file of a process that has ended, or that says nothing a claim says, claims nothing, and goes with what is stale.</summary>
     [Fact]
     public void AClaimWhoseProcessEndedIsNone()

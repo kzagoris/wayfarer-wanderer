@@ -35,6 +35,9 @@ public sealed partial class EditorWindow
     private readonly HashSet<Window> leftBehind = [];
 
     private AgentSocket? agentSocket;
+
+    /// <summary>What says to every Wayfarer that this window lets no agent in, while it is a person's with no socket.</summary>
+    private ShutWindow? shut;
     private int agents;
     private long workspaceGeneration;
 
@@ -60,6 +63,10 @@ public sealed partial class EditorWindow
     /// it starts no language server until one is asked something, and keeps no edit it could not save, as only it would have
     /// the text. Set before it is shown.</summary>
     internal bool AnswersForWorktree { get; set; }
+
+    /// <summary>Whether this window, which nobody sees, is an agent's own (<c>--mcp</c>): it has no socket, and keeps no other
+    /// agent from its folder. Set before it is shown.</summary>
+    internal bool IsAgentsOwn { get; set; }
 
     /// <summary>Whether an agent is let in without asking: Enable MCP server, the folder's Always, or nobody at the window.</summary>
     public bool LetsAgentsIn => AgentsUnattended || SettingsKept.Value.McpServer || AlwaysLetsAgentsIn;
@@ -114,6 +121,8 @@ public sealed partial class EditorWindow
         allowedUntilClose.Clear();
         agentSocket?.Dispose();
         agentSocket = null;
+        shut?.Dispose();
+        shut = null;
     }
 
     /// <summary>Disconnects every agent currently attached to this window; each asks again at its next call unless agents
@@ -160,6 +169,16 @@ public sealed partial class EditorWindow
                 IdeErrors.Write($"Agents: the window on {Folder ?? "no folder"} cannot listen for agents: {error.Message}");
             }
         }
+        if (agentSocket is null && IsVisible && !IsAgentsOwn)
+        {
+            shut ??= new ShutWindow();
+            shut.Describe(Folder);
+        }
+        else
+        {
+            shut?.Dispose();
+            shut = null;
+        }
         if (wasOn && !serverOn && !AgentsUnattended)
         {
             DisconnectAgents();
@@ -194,7 +213,9 @@ public sealed partial class EditorWindow
         }
         AppSettings now = SettingsKept.Value;
         agentSocket?.Moving(AgentsUnattended || now.McpServer || (folder is not null && LetsIn(now, folder)), opener);
-        agentSocket?.Describe(folder is null ? null : PathNames.Canonical(folder));
+        string? named = folder is null ? null : PathNames.Canonical(folder);
+        agentSocket?.Describe(named);
+        shut?.Describe(named);
     }
 
     /// <summary>Opens a folder for an agent's open: the agent stays let in on it, as its own move, and on no folder the

@@ -218,20 +218,39 @@ public static class McpHost
     };
 
     /// <summary>The tools for standalone <c>--mcp</c>, created immediately so <c>initialize</c> and <c>tools/list</c>
-    /// answer while headless Avalonia starts up; each call waits on <paramref name="ready"/>.</summary>
-    internal static McpServerOptions Options(Task<(EditorWindow Window, WayfarerTools Tools)> ready, AgentConnection connection)
+    /// answer while headless Avalonia starts up; each call waits on <paramref name="ready"/>. One that answers
+    /// <paramref name="forWorktree"/> also says whether it may end (<see cref="McpNames.MayEnd"/>).</summary>
+    internal static McpServerOptions Options(Task<(EditorWindow Window, WayfarerTools Tools)> ready, AgentConnection connection, bool forWorktree = false)
     {
         McpServerPrimitiveCollection<McpServerTool> collection = [];
         foreach (McpServerTool tool in ToolsOf(connection.Attached))
         {
             collection.Add(new DeferredTool(tool, ready, connection));
         }
-        return new McpServerOptions
+        McpServerOptions options = new()
         {
             ServerInfo = ServerInfo,
             ServerInstructions = Instructions(connection.Attached),
             ToolCollection = collection,
         };
+        if (forWorktree)
+        {
+            // Reached by what no tool is named for.
+            options.Handlers.CallToolHandler = async (request, cancel) => request.Params?.Name == McpNames.MayEnd
+                ? await WhyNotEndAsync(ready, connection, cancel) is { } why ? ConnectedTool.Refused(why) : new CallToolResult()
+                : throw new McpProtocolException($"Unknown tool: '{request.Params?.Name}'", McpErrorCode.InvalidParams);
+        }
+        return options;
+    }
+
+    /// <summary>Why a Wayfarer that answers about a worktree may not be ended for another now: a call of it still runs, one its
+    /// agent gave up too, or a file in it is not saved; null where it may.</summary>
+    private static async Task<string?> WhyNotEndAsync(Task<(EditorWindow Window, WayfarerTools Tools)> ready, AgentConnection connection, CancellationToken cancel)
+    {
+        (EditorWindow window, _) = await ready.WaitAsync(cancel).ConfigureAwait(false);
+        bool unsaved = await UiThread.InvokeAsync(() => window.HoldsUnsavedAsync(cancel));
+        // After the files: a call that ended meanwhile was looked at with what it left.
+        return connection.CallsRunning > 0 ? "a call of it still runs" : unsaved ? "a file in it is not saved" : null;
     }
 
     /// <summary>How long a headless window has to close, its session and servers ended.</summary>
@@ -290,7 +309,7 @@ public static class McpHost
             try
             {
                 await using Stream protocolOut = output;
-                McpServer server = McpServer.Create(new PeerTransport(new StreamServerTransport(input, protocolOut, McpNames.Server)), Options(ready.Task, connection));
+                McpServer server = McpServer.Create(new PeerTransport(new StreamServerTransport(input, protocolOut, McpNames.Server)), Options(ready.Task, connection, forWorktree: worktree is not null));
                 await server.RunAsync(done.Token);
             }
             catch (OperationCanceledException) when (done.IsCancellationRequested)
@@ -330,6 +349,7 @@ public static class McpHost
                 Height = 1000,
                 AgentsUnattended = true,
                 AnswersForWorktree = worktree is not null,
+                IsAgentsOwn = true,
                 AgentsAllowed = false,
             };
             window.Show();
@@ -406,6 +426,7 @@ public static class McpHost
 
         public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
         {
+            using IDisposable running = connection.CallRuns();
             (EditorWindow window, WayfarerTools tools) = await ready.WaitAsync(cancellationToken).ConfigureAwait(false);
             ConnectedTool connected = new(inner, window, connection, tools);
             return await connected.InvokeAsync(request, cancellationToken).ConfigureAwait(false);
@@ -508,7 +529,7 @@ public static class McpHost
         }
         foreach (string path in Directory.EnumerateFiles(sockets))
         {
-            if (Path.GetExtension(path) is ".sock" or ".folder" or ".relay" or ".follow" or ".held" or ".session" or ".worktree" or ".removing" or ".asked"
+            if (Path.GetExtension(path) is ".sock" or ".folder" or ".relay" or ".follow" or ".held" or ".session" or ".worktree" or ".removing" or ".asked" or ".shut"
                 && !path.EndsWith(AtomicFile.Temporary, StringComparison.Ordinal)
                 && ProcessOf(path) is int pid && of(pid))
             {
