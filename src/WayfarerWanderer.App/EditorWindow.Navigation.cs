@@ -312,7 +312,7 @@ public sealed partial class EditorWindow
             return null;
         }
         Task<FileIndex> index = IndexAsync(session.Root);
-        return ShowSymbols("Search Everywhere", "A class, member or file", async (query, cancel) =>
+        return ShowSymbols("Search Everywhere", "A class, member or file", async (query, leavesOut, cancel) =>
         {
             if (query.Trim().Length == 0)
             {
@@ -323,7 +323,7 @@ public sealed partial class EditorWindow
             string? why = null;
             try
             {
-                symbols = await WorkspaceSymbolsAsync(named, cancel);
+                symbols = await WorkspaceSymbolsAsync(named, cancel, leavesOut);
             }
             catch (SearchFailed failed)
             {
@@ -343,11 +343,17 @@ public sealed partial class EditorWindow
 
     /// <summary>Go to Symbol: the project's classes and members by name or CamelHumps, as the language servers find them.</summary>
     public SymbolPopup? ShowGoToSymbol() =>
-        Session is null ? null : ShowSymbols("Go to Symbol", "A class or member, by name or CamelHumps", WorkspaceSymbolsAsync);
+        Session is null ? null : ShowSymbols("Go to Symbol", "A class or member, by name or CamelHumps", (query, leavesOut, cancel) => WorkspaceSymbolsAsync(query, cancel, leavesOut));
 
-    private SymbolPopup ShowSymbols(string title, string placeholder, Func<string, CancellationToken, Task<IReadOnlyList<SymbolRow>>> search)
+    /// <param name="search">Finds the rows, and says what they leave out, which stands under them: the status bar's next message takes the place of what it says there.</param>
+    private SymbolPopup ShowSymbols(string title, string placeholder, Func<string, Action<string>, CancellationToken, Task<IReadOnlyList<SymbolRow>>> search)
     {
-        SymbolPopup popup = new(title, placeholder, search, SelectedWord());
+        string? missing = null;
+        SymbolPopup popup = new(title, placeholder, (query, cancel) =>
+        {
+            missing = null;
+            return search(query, why => missing = why, cancel);
+        }, SelectedWord(), missing: () => missing);
         ShowSearch(popup, popup, row =>
         {
             if (row is null)
@@ -367,8 +373,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The project's classes and members a query names, from every language server running, the project's own
-    /// files' first; none for an empty query. Fails, saying why, where no server can answer.</summary>
-    private async Task<IReadOnlyList<SymbolRow>> WorkspaceSymbolsAsync(string query, CancellationToken cancel)
+    /// files' first; none for an empty query. Fails, saying why, where no server can answer. <paramref name="leavesOut"/> is told why
+    /// Kotlin's are not among them.</summary>
+    private async Task<IReadOnlyList<SymbolRow>> WorkspaceSymbolsAsync(string query, CancellationToken cancel, Action<string>? leavesOut = null)
     {
         if (query.Trim().Length == 0)
         {
@@ -385,7 +392,9 @@ public sealed partial class EditorWindow
         // Whoever asked may have files to show all the same: that symbols of Kotlin are missing is said beside them.
         void SayUnread(string words)
         {
-            if (Session == session && !cancel.IsCancellationRequested) StatusText = words;
+            if (Session != session || cancel.IsCancellationRequested) return;
+            StatusText = words;
+            leavesOut?.Invoke(words);
         }
         List<JvmLanguageClient> clients = [.. languageClients.Values.Where(c => !c.HasExited)];
         if (clients.Count == 0)

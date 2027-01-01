@@ -1,6 +1,8 @@
 using System.Text.Json;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ModelContextProtocol;
 using Passenger.Core;
 using WayfarerWanderer.App;
@@ -449,23 +451,35 @@ public sealed partial class KotlinCutoverTests
 
     // ---- the small ones ---------------------------------------------------------------------------------
 
-    /// <summary>Files that match do not hide that Kotlin's classes and members could not be looked for.</summary>
+    /// <summary>Files that match do not hide that Kotlin's classes and members could not be looked for. It is said in the status bar, where the next message takes its place, and under the files as long as they are listed.</summary>
     [AvaloniaFact]
     public async Task SearchEverywhereSaysThatKotlinIsMissingBesideTheFilesItFound()
     {
         await using Setting on = await WithoutModelAsync();
-        async Task SearchAsync()
+        List<string> told = [];
+        on.Window.StatusText = "the status bar's own words";
+        on.Window.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == on.Window.StatusText).PropertyChanged += (_, change) =>
         {
-            on.Window.StatusText = null;
+            if (change.Property == TextBlock.TextProperty && change.NewValue is string said) told.Add(said);
+        };
+        string Now() => $"under the files: {on.Window.SearchShown switch { SymbolPopup shown => shown.SaidUnder, _ => "no list" }}; status bar: {string.Join(" | ", told)}; builds: {string.Join(" | ", on.Window.BuildTool.Output)}";
+        async Task<SymbolPopup> SearchAsync()
+        {
+            told.Clear();
             SymbolPopup popup = on.Window.ShowSearchEverywhere()!;
             popup.QueryBox.Text = "Main";
-            await Wait.UntilAsync(() => popup.Rows.Any(row => row.Path.EndsWith("Main.kt", StringComparison.Ordinal) && row.Name == "Main.kt"), "the file", now: () => popup.Said ?? "", cancel: Cancel);
+            await Wait.UntilAsync(() => popup.IsSettled && popup.Rows.Any(row => row.Path.EndsWith("Main.kt", StringComparison.Ordinal) && row.Name == "Main.kt"), "the file", now: Now, cancel: Cancel);
+            return popup;
         }
-        await SearchAsync();
-        await Wait.UntilAsync(() => on.Window.StatusText?.Contains(NoModel, StringComparison.Ordinal) == true, "the reason", now: () => on.Window.StatusText ?? "", cancel: Cancel);
+        SymbolPopup found = await SearchAsync();
+        Assert.True(found.SaidUnder?.Contains(NoModel, StringComparison.Ordinal) == true && told.Any(said => said.Contains(NoModel, StringComparison.Ordinal)), Now());
+        // The project is read again, as it is once a build file was written, and the status bar says that instead.
+        await on.ImportAsync("bad");
+        await Wait.UntilAsync(() => on.Window.StatusText?.StartsWith("Imported ", StringComparison.Ordinal) == true, "the import to be told of", now: Now, cancel: Cancel);
+        Assert.Contains(NoModel, found.SaidUnder, StringComparison.Ordinal);
         await TakeAsync(on, "good");
-        await SearchAsync();
-        Assert.DoesNotContain("model", on.Window.StatusText ?? "", StringComparison.Ordinal);
+        Assert.Null((await SearchAsync()).SaidUnder);
+        Assert.DoesNotContain(told, said => said.Contains("model", StringComparison.Ordinal));
     }
 
     [Fact]

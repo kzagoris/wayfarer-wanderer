@@ -3,6 +3,7 @@ using System.Formats.Tar;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -342,6 +343,44 @@ public sealed class SelfUpdateTests
         }
     }
 
+    /// <summary>The last window's close ends update checks for the process, which goes with it; a test's process goes on, and the next test's check asks all the same.</summary>
+    [AvaloniaFact]
+    public async Task AWindowThatATestClosedAsTheLastOneEndsNoLaterTestsChecks()
+    {
+        string stateDir = TestFolders.Create("wayfarer-update-ended-");
+        await using GitHubStandIn github = new();
+        github.ManifestReply = new GitHubStandIn.Reply(404, "Not Found");
+        PropertyInfo kept = typeof(EditorApplication).GetProperty(nameof(EditorApplication.State))!;
+        object? before = kept.GetValue(null);
+        StateStore state = StateStore.Open(stateDir);
+        EditorWindow? window = null;
+        try
+        {
+            kept.SetValue(null, state);
+            EditorWindow last = EditorApplication.CreateWindow(null);
+            last.Show();
+            last.Close();
+            await Wait.UntilAsync(() => !last.IsVisible);
+            kept.SetValue(null, before);
+
+            EditorWindow.ForgetUpdates();
+            EditorWindow.UpdateFeed = github.Feed();
+            EditorWindow.UpdateState = state;
+            window = EditorApplication.CreateWindow(null);
+            window.Show();
+            await window.CheckUpdatesAsync(automatic: false);
+            Assert.True(github.ManifestChecks == 1, $"{github.ManifestChecks} manifest checks; the window says: {window.StatusText}");
+        }
+        finally
+        {
+            window?.Close();
+            kept.SetValue(null, before);
+            EditorWindow.ForgetUpdates();
+            state.Release();
+            TestFolders.Delete(stateDir);
+        }
+    }
+
     [AvaloniaFact]
     public async Task RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain()
     {
@@ -375,7 +414,7 @@ public sealed class SelfUpdateTests
             try
             {
                 await firstWindow.CheckUpdatesAsync(automatic: false);
-                Assert.Equal(1, github.ManifestChecks);
+                Assert.True(github.ManifestChecks == 1, $"{github.ManifestChecks} manifest checks; the window says: {firstWindow.StatusText}");
                 Assert.Equal(1, github.ApiRequests);
                 string expectedResetMessage = $"Could not check for updates: {Releases.RateLimitedMessage(reset + TimeSpan.FromSeconds(1))}";
                 Assert.Equal(expectedResetMessage, firstWindow.StatusText);

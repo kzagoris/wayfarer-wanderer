@@ -79,6 +79,7 @@ public sealed class SymbolPopup : SearchPopup<SymbolRow>
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(120);
 
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<SymbolRow>>> search;
+    private readonly Func<string?>? missing;
     private readonly Debounce typing;
     private CancellationTokenSource? asking;
     private Task searching = Task.CompletedTask;
@@ -87,11 +88,13 @@ public sealed class SymbolPopup : SearchPopup<SymbolRow>
     /// a search that answers at once chooses it too.</param>
     /// <param name="width">How wide it is, a step of the popups' scale: wide for the files and places of a solution, less for
     /// a file's own few (a navigation bar's list).</param>
+    /// <param name="missing">What the search just answered leaves out, and why, said under the rows it found; null for nothing.</param>
     public SymbolPopup(string title, string placeholder, Func<string, CancellationToken, Task<IReadOnlyList<SymbolRow>>> search, string? initialQuery = null,
-        (string Label, bool Checked)? option = null, Func<IReadOnlyList<SymbolRow>, int>? initial = null, double width = PopupFrame.Wide)
+        (string Label, bool Checked)? option = null, Func<IReadOnlyList<SymbolRow>, int>? initial = null, double width = PopupFrame.Wide, Func<string?>? missing = null)
         : base(title, placeholder, width, initialQuery, option)
     {
         this.search = search;
+        this.missing = missing;
         Initial = initial;
         typing = new Debounce(Pause, Refresh);
         IdeErrors.Observe(Refresh());
@@ -153,6 +156,7 @@ public sealed class SymbolPopup : SearchPopup<SymbolRow>
                 return;
             }
             Show(found, "Nothing matches", Initial is { } initial && Query.Length == 0 ? initial(found) : 0);
+            SayUnder(found.Count > 0 ? missing?.Invoke() : null);
             IsSettled = true;
         }
         catch (OperationCanceledException)
@@ -163,6 +167,7 @@ public sealed class SymbolPopup : SearchPopup<SymbolRow>
             if (!mine.IsCancellationRequested)
             {
                 Show([], failed.Message);
+                SayUnder(null);
                 IsSettled = true;
             }
         }

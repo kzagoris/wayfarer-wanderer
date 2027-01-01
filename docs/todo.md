@@ -242,10 +242,8 @@ Each failed in a long run and passed in the unchanged rerun. Those whose cause w
   once more, and why there is none is said (`JvmProfilingSession.Problem`), which the test shows. That is not confirmed on Windows: if it fails again, its message says why.
 - `RepeatedWorkTests.WhatAChangeCosts` (files of both, with a link) counted one step three times where two are allowed. 30 repeats under load passed. It now is skipped where the computer took too long over
   writing its ten files for them to be one change, and says all that was counted if it fails.
-- `SelfUpdateTests.RateLimitRefusalIsRememberedAcrossRestartAndManualCheckSaysWhenToTryAgain` (line 378, 0 manifest checks where it expects 1) failed again in the full run of 2027-01-01 on Linux, after
-  failing the same way in earlier long runs. It passed in the unchanged rerun. The cause is not known.
-- `KotlinCutoverTests.SearchEverywhereSaysThatKotlinIsMissingBesideTheFilesItFound` waited 75 s for the reason in the same run, and passed in the unchanged rerun. The status bar said "Imported … in 0 ms"
-  instead: the import's message probably came after the reason and took its place, as the test reads only the latest message.
+- `KotlinCutoverTests.SearchEverywhereSaysThatKotlinIsMissingBesideTheFilesItFound` read the reason in the status bar, where the message of a later import had taken its place. It now stands under the
+  list of files too, which the test holds to. What asked for that import, in a project nobody wrote to, is not known: a failure of the test lists the imports.
 
 Five were mended by what the code shows alone, without having been seen to fail again: `LinkedBuildTests.ABuildStopsWithTheTrustOfItsFolder` (the project host could say that a build was
 cancelled before it had killed Maven's script, and be ended with the script left running), `ProjectTrustTests.TrustIsTakenBackWithinALockThatTheLinksLogWaitsFor` (the thread that is to hold the lock may begin late),

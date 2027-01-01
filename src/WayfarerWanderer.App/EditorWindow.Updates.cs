@@ -20,7 +20,8 @@ public sealed partial class EditorWindow
     private static CancellationTokenSource? active;
     private static bool restart;
     private static FileStream? updateLock;
-    private static readonly CancellationTokenSource Ending = new();
+    /// <summary>Canceled as the last window closes, for good: the process goes with it, but for a test's (<see cref="ForgetUpdates"/>).</summary>
+    private static CancellationTokenSource Ending = new();
 
     private static bool confirmingRestart;
     private static LatestRelease? available;
@@ -94,6 +95,8 @@ public sealed partial class EditorWindow
         UpdateFeed = null;
         UpdateClock = TimeProvider.System;
         UpdateState = null;
+        // A window closed as the last one, with the person's state open, ended every check there will be in the process.
+        if (Ending.IsCancellationRequested) Ending = new CancellationTokenSource();
     }
 
     /// <summary>The window a check's words land in: the one asked in for Help › Check for Updates while it is open, else the
