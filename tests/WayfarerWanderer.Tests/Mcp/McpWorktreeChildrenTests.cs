@@ -84,6 +84,8 @@ public sealed class McpWorktreeChildrenTests : IDisposable
         await TestGit.RunAsync(main, "worktree", "remove", "--force", beside);
         await Wait.UntilAsync(() => !DotnetProcesses.Runs(again), "the Wayfarer on a worktree removed to end");
         await McpWindowTests.Refused(client, McpTools.EditorText, Of(beside));
+        // Its claim goes a moment after it, once the daemons it started have ended.
+        await Wait.UntilAsync(() => rig.Claims().Length == 1, "the claim on the worktree removed to go");
         int first = Assert.Single(rig.Claims()).ProcessId;
         Assert.True(Directory.Exists(HelperFolders.Of(first)));
 
