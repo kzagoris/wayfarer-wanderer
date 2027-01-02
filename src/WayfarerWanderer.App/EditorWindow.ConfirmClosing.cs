@@ -79,6 +79,7 @@ public sealed partial class EditorWindow
         }
         TakeTyped();
         bool shutdown = SystemEnd.Asked || e.CloseReason == WindowCloseReason.OSShutdown;
+        bool quit = e.CloseReason == WindowCloseReason.ApplicationShutdown;
         closedForShutdown = shutdown;
         if (shutdown)
         {
@@ -88,6 +89,13 @@ public sealed partial class EditorWindow
         {
             e.Cancel = true;
             IdeErrors.Observe(asking);
+            return;
+        }
+        else if (AsksOfGit(quit))
+        {
+            e.Cancel = true;
+            bool quitting = quit || IsLastWindow;
+            IdeErrors.Observe(gitWaits is { } waits ? StopGitAskedAsync(waits, quitting) : GitFinishedAsync(quitting));
             return;
         }
         // Nothing has been let go of until here: what closes with the window now is kept for no leave.
@@ -239,5 +247,84 @@ public sealed partial class EditorWindow
     {
         closeAnswered = true;
         Close();
+    }
+
+    /// <summary>The repository root captured as this window starts closing, so shutdown waits for any Git operation running in it.</summary>
+    private string? closingGitRoot;
+
+    /// <summary>Whether the person agreed to stop Git as the window closes, for the whole of that close alone.</summary>
+    private bool gitAgreed;
+
+    /// <summary>What the window's close waits for while Git changes the repository: true to stop it, false to stay open; null while none waits.</summary>
+    private TaskCompletionSource<bool>? gitWaits;
+
+    /// <summary>Whether the question whether to stop Git is shown.</summary>
+    private bool askingOfGit;
+
+    /// <summary>Whether closing this window would end a git changing the repository; one waiting for the person's own answer (a passphrase) ends by itself.</summary>
+    private bool AsksOfGit(bool quit) => !gitAgreed && (quit || IsLastWindow) && Vcs is { IsBusy: true, AsksPerson: false };
+
+    /// <summary>The window closed while Git changes the repository: closes once Git finishes, or stops as the person closes it again and agrees.</summary>
+    private async Task GitFinishedAsync(bool quit)
+    {
+        TaskCompletionSource<bool> waits = gitWaits = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        StatusText = quit ? $"{Product.Name} exits once Git has finished. Exit again to stop Git."
+            : "The window closes once Git has finished. Close it again to stop Git.";
+        Task finished = Vcs.Idle;
+        bool proceed;
+        try
+        {
+            if (await Task.WhenAny(finished, waits.Task) == finished)
+            {
+                proceed = true;
+            }
+            else
+            {
+                proceed = await waits.Task;
+                gitAgreed = proceed;
+                if (!proceed)
+                {
+                    closeAnswered = false;
+                    StatusText = null;
+                }
+            }
+        }
+        finally
+        {
+            gitWaits = null;
+        }
+        if (proceed && !closing && !closed)
+        {
+            try
+            {
+                Close();
+            }
+            finally
+            {
+                gitAgreed = false;
+            }
+        }
+    }
+
+    private async Task StopGitAskedAsync(TaskCompletionSource<bool> waits, bool quit)
+    {
+        if (askingOfGit)
+        {
+            return;
+        }
+        askingOfGit = true;
+        try
+        {
+            string extra = OperatingSystem.IsWindows() ? " If Git then says that another of its processes is running, delete .git/index.lock." : string.Empty;
+            ConfirmDialog question = new("Stop Git?",
+                $"Git is still changing the repository. Stopped now, it leaves what it began half done: a commit not made, or the files of two branches mixed.{extra}",
+                quit ? "Stop and Exit" : "Stop and Close",
+                lasting: true);
+            waits.TrySetResult(await question.ShowDialog<bool>(this));
+        }
+        finally
+        {
+            askingOfGit = false;
+        }
     }
 }

@@ -63,12 +63,20 @@ public sealed class CommitRow(FileChange change, bool chosen) : Observable, ITre
     public bool? CheckState => Partial is null ? IsChosen : null;
 
     /// <summary>Whether each change of <paramref name="diff"/> goes in, asked as a diff of the file is shown: a choice of
-    /// some changes made on another text of the file moves onto the changes it still makes (<see cref="PartialCommit.Following"/>).</summary>
+    /// some changes made on another text of the file moves onto the changes it still makes (<see cref="PartialCommit.Following"/>),
+    /// and one against another last commit, a commit made since, leaves out the same changes as before, by their lines.</summary>
     public bool[] ChosenIn(FileDiff diff)
     {
         if (Partial is { } partial && !ReferenceEquals(partial.Diff, diff))
         {
-            Choose(diff, partial.Following(diff));
+            if (partial.Diff.Head == diff.Head)
+            {
+                Choose(diff, partial.Following(diff));
+            }
+            else
+            {
+                FollowHead(partial, diff);
+            }
         }
         if (Partial is { } chosen)
         {
@@ -77,6 +85,26 @@ public sealed class CommitRow(FileChange change, bool chosen) : Observable, ITre
         }
         return [.. diff.Hunks.Select(_ => IsChosen)];
     }
+
+    private void FollowHead(PartialCommit partial, FileDiff diff)
+    {
+        HashSet<string> left = [.. HeldBack.ChangesOf(partial.Diff, partial.Diff.Hunks.Except(partial.Hunks))];
+        IReadOnlyList<string> made = HeldBack.ChangesOf(diff, diff.Hunks);
+        DiffHunk[] held = [.. diff.Hunks.Where((_, i) => left.Contains(made[i]))];
+        // The last commit moved, not the person's choice: what they hold back stays the changes it is.
+        IsFollowing = held.Length > 0;
+        try
+        {
+            HoldOut(diff, held);
+        }
+        finally
+        {
+            IsFollowing = false;
+        }
+    }
+
+    /// <summary>Whether its box is being set as the last commit moved, holding back what it held.</summary>
+    internal bool IsFollowing { get; private set; }
 
     public void ChooseHunk(FileDiff diff, int index, bool take)
     {
@@ -285,6 +313,12 @@ public sealed class CommitView : DockPanel, IOwnKeys
     private readonly Button skipCommit;
     private readonly Button abort;
     private string? beforeAmend;
+
+    /// <summary>What Amend was ticked for: the branch checked out (null for none) and its last commit, which follows a commit made on it.</summary>
+    private (string? Branch, string? Commit)? amendsOn;
+
+    /// <summary>The message Amend put in the box as it was ticked, and what the box held before; null while it gave none.</summary>
+    private (string? Before, string? Given)? amendGave;
 
     /// <summary>The merge's message the box was given, taken away again if the merge ends some other way.</summary>
     private string? prefilled;
@@ -709,6 +743,30 @@ public sealed class CommitView : DockPanel, IOwnKeys
         {
             ShowSigning();
         }
+        IdeErrors.Observe(FollowAmendAsync());
+    }
+
+    /// <summary>Unticks Amend when another branch is checked out, or another commit that does not follow it on a detached head;
+    /// what Amend gave gives way to what was typed before it, while anything typed over it stays.</summary>
+    private async Task FollowAmendAsync()
+    {
+        if (amend.IsChecked != true || amendsOn is not { } on)
+        {
+            return;
+        }
+        (string? Branch, string? Commit) now = (vcs.Branch, vcs.HeadCommit);
+        bool went = now.Commit != on.Commit && (now.Branch != on.Branch
+            || now.Branch is null && on.Commit is { } was && vcs.Repository is { } repository && !await repository.IsMergedAsync(was));
+        if (amend.IsChecked != true || amendsOn != on)
+        {
+            return;
+        }
+        amendsOn = now;
+        if (went)
+        {
+            amendsOn = null;
+            amend.IsChecked = false;
+        }
     }
 
     /// <summary>Amend checked starts from the last commit's message, unless something is typed before git answers or Amend
@@ -720,6 +778,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
         IdeErrors.Observe(WarnOfPushedAsync());
         if (amend.IsChecked == true)
         {
+            amendsOn = (vcs.Branch, vcs.HeadCommit);
             string? typed = message.Text;
             beforeAmend = typed;
             string? read;
@@ -731,18 +790,33 @@ public sealed class CommitView : DockPanel, IOwnKeys
             {
                 // Not amended with a message the person never saw.
                 vcs.Refuse(unread.Message);
+                amendsOn = null;
                 amend.IsChecked = false;
                 return;
             }
             if (read is { } last && (typed ?? string.Empty).Trim().Length == 0 && amend.IsChecked == true && message.Text == typed)
             {
                 message.Text = last;
+                amendGave = (typed, message.Text);
             }
         }
-        else if (beforeAmend is not null)
+        else
         {
-            message.Text = beforeAmend;
-            beforeAmend = null;
+            amendsOn = null;
+            if (amendGave is { } gave)
+            {
+                amendGave = null;
+                beforeAmend = null;
+                if (message.Text == gave.Given)
+                {
+                    message.Text = gave.Before;
+                }
+            }
+            else if (beforeAmend is not null)
+            {
+                message.Text = beforeAmend;
+                beforeAmend = null;
+            }
         }
         UpdateButtons();
         LookForLostMoves();
@@ -1012,6 +1086,8 @@ public sealed class CommitView : DockPanel, IOwnKeys
             Committed?.Invoke(this, (committedIn, committing));
         }
         beforeAmend = null;
+        amendsOn = null;
+        amendGave = null;
         amend.IsChecked = false;
         message.Text = string.Empty;
         signTurned = false;
@@ -1237,6 +1313,11 @@ public sealed class CommitView : DockPanel, IOwnKeys
         {
             if (kept.Remove(change, out CommitRow? same))
             {
+                // Unticked, as all it made was held, it may make more by now, which goes in.
+                if (held is { Changes: not null } && !whole && same.CheckState is false && !resolving.ContainsKey(same))
+                {
+                    Resolve(same);
+                }
                 return same;
             }
             // Never in: conflicted, nothing to commit here, or held back whole or in a merge; held in part: in but for its changes, once found.
@@ -1356,6 +1437,11 @@ public sealed class CommitView : DockPanel, IOwnKeys
     {
         if (restoring || !row.CanChoose || row.Change.Kind is ChangeKind.Unversioned || HoldingBack is not { } holding)
         {
+            return;
+        }
+        if (row.IsFollowing)
+        {
+            ListUnder(row, held: row.CheckState is false);
             return;
         }
         unfound.Remove(row);

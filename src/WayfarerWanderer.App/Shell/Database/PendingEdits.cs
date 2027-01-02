@@ -39,6 +39,18 @@ public static class DatabaseNouns
     public const string Item = "item";
 }
 
+/// <summary>A write whose answer never came, as the connection failed while it was being saved: it may have been written or not, which only the database as it is
+/// now can tell, so it is never said to have failed. <paramref name="oneOfSeveral"/> where those before it are known to be written.</summary>
+public sealed class WriteUnknown(string why, Exception cause, bool oneOfSeveral = false)
+    : InvalidOperationException(TextOf(oneOfSeveral, why), cause), ISaidFailure
+{
+    public string Why { get; } = TextOf(oneOfSeveral, why);
+
+    private static string TextOf(bool oneOfSeveral, string why) => oneOfSeveral
+        ? $"The changes before this may be written, and it is not known whether this one was saved: {why} Read the table again to check."
+        : $"It is not known whether the changes were saved: {why} Read the table again to check.";
+}
+
 /// <summary>A submission that wrote some of its changes before a failure or Stop ended it, as no transaction held them
 /// together: those not written, which still wait, and what ended it.</summary>
 public sealed class PartlyWritten(PendingEdits left, string why, Exception cause) : InvalidOperationException(why, cause), ISaidFailure

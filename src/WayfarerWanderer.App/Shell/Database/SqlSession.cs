@@ -39,16 +39,22 @@ public sealed class SqlSession(DatabaseSource source, DbConnection connection) :
 
     /// <summary>What a run came to, then what is true of its statements now: those a transaction ended with as it ran, and
     /// those the open one holds.</summary>
-    internal string Said(string said)
+    internal string Said(string said) => !InTransaction ? SaidEnded(said)
+        : Failed ? $"{SaidEnded(said)} · the transaction failed with it: nothing in it can be committed, roll it back to go on"
+        : $"{SaidEnded(said)} · transaction open: {Plural.Of(Statements, "statement")}, {Plural.Of(Changed, "row")} changed";
+
+    /// <summary>What a run came to, then what its transactions ended with as it ran.</summary>
+    internal string SaidEnded(string said)
     {
         foreach (IGrouping<string, int> by in ended.GroupBy(e => e.By, e => e.Statements))
         {
             said = DatabaseText.EndedInRun(said, by.Key, by.Sum(), Source.Engine.Title);
         }
-        return !InTransaction ? said
-            : Failed ? $"{said} · the transaction failed with it: nothing in it can be committed, roll it back to go on"
-            : $"{said} · transaction open: {Plural.Of(Statements, "statement")}, {Plural.Of(Changed, "row")} changed";
+        return said;
     }
+
+    /// <summary>Whether the last run lost statements its transaction held, their database having taken them back unasked.</summary>
+    internal bool LostInRun => ended.Any(e => e.By is "lost" or "undone");
 
     internal static async Task<SqlSession> OpenAsync(DatabaseSource source, CancellationToken cancel) =>
         new(source, await DatabaseClient.OpenAsync(source, cancel, transacted: false));
@@ -63,8 +69,8 @@ public sealed class SqlSession(DatabaseSource source, DbConnection connection) :
     /// <summary>The database the connection stood in as it was opened.</summary>
     private readonly string opened = connection.Database;
 
-    /// <summary>The database its next statement runs in, which a USE may have changed since it was opened.</summary>
-    internal string Standing => connection.Database;
+    /// <summary>The database its next statement runs in, which a USE may have changed since it was opened; empty where it stands in none.</summary>
+    internal string Standing { get; private set; } = connection.Database;
 
     /// <summary>Whether it stands in another database of its server than it was opened in, where a console says which.</summary>
     internal bool Moved => Source.Engine.PicksDatabase && Standing != opened;
@@ -213,9 +219,36 @@ public sealed class SqlSession(DatabaseSource source, DbConnection connection) :
     }
 
     /// <summary>Runs statements each in the transaction open then (<see cref="HeldAsync"/>), each saying it ran in the
-    /// database <paramref name="asked"/>'s console chooses now, which a USE may have changed since the session opened.</summary>
+    /// database <paramref name="asked"/>'s console chooses now, which a USE may have changed since the session opened, and learns where the session stands after them, however they ended.</summary>
     internal async Task<bool> RunAsync(IReadOnlyList<string> runs, int limit, Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values = null,
         DatabaseSource? asked = null)
+    {
+        try
+        {
+            return await RunHeldAsync(runs, limit, told, cancel, values, asked);
+        }
+        finally
+        {
+            Standing = await StandingNowAsync();
+        }
+    }
+
+    /// <summary>The session's database, asked of the server where its driver may not know.</summary>
+    private async Task<string> StandingNowAsync()
+    {
+        try
+        {
+            return Source.Engine.StandingQuery is { } query ? await AnswerAsync(query, CancellationToken.None) as string ?? string.Empty : connection.Database;
+        }
+        catch (Exception gone) when (gone is DbException or InvalidOperationException)
+        {
+            IdeLog.Write(IdeLog.Ide, $"Database: a console's session could not be asked its database: {gone.Message}");
+            return connection.Database;
+        }
+    }
+
+    private async Task<bool> RunHeldAsync(IReadOnlyList<string> runs, int limit, Action<SqlResult> told, CancellationToken cancel, IReadOnlyDictionary<string, string>? values,
+        DatabaseSource? asked)
     {
         DatabaseSource source = asked is null ? Source : Source with { Chosen = asked.Chosen };
         ended.Clear();
@@ -267,7 +300,11 @@ public sealed class SqlSession(DatabaseSource source, DbConnection connection) :
             if (commit)
             {
                 sent = true;
-                await open.CommitAsync(cancel);
+                if (Source.Engine.NestedCommit is { } nested)
+                {
+                    await AnswerAsync(nested, cancel);
+                }
+                await DatabaseClient.CommitAsync(Source, connection, open);
             }
             else if (!Broken)
             {

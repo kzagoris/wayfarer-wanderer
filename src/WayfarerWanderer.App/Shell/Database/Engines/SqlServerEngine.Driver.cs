@@ -59,11 +59,50 @@ public sealed partial class SqlServerEngine
     internal override string CatalogQuery =>
         $"SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, {ColumnType} FROM INFORMATION_SCHEMA.COLUMNS ORDER BY 1, 2, ORDINAL_POSITION";
 
+    /// <summary>Its driver keeps a connection open whose wait for an answer ran out (-2).</summary>
+    internal override bool Answered(DbConnection connection, Exception failed) => base.Answered(connection, failed) && failed is not SqlException { Number: -2 };
+
     internal override string OwnSchemaQuery =>
         "SELECT SCHEMA_NAME()";
 
     internal override PlanStep Plan(DatabaseRows rows, IReadOnlyList<string> notices) =>
         SqlPlans.FromSqlServer(Said(rows, 0, 0));
+
+    /// <summary>A date is sent as datetime2, which holds every one, where its driver sends the old datetime, rounded and none before 1753; only what is compared
+    /// with an old one goes as that, as the two differ in the fraction they keep.</summary>
+    internal override void Fit(DbParameter parameter, string type, bool compared)
+    {
+        if (parameter is not Microsoft.Data.SqlClient.SqlParameter given)
+        {
+            return;
+        }
+        given.ResetSqlDbType();
+        if (compared && given.Value is string digits && Named(type).ToLowerInvariant() is "decimal" or "numeric")
+        {
+            given.Value = System.Data.SqlTypes.SqlDecimal.Parse(digits);
+        }
+        if (given.Value is DateTime && !(compared && Named(type).ToLowerInvariant() is "datetime" or "smalldatetime"))
+        {
+            given.SqlDbType = System.Data.SqlDbType.DateTime2;
+        }
+    }
+
+    /// <summary>Asked of the server, as its driver counts the rows of triggers too; its answer is the last, after any rows a trigger gives.</summary>
+    internal override async Task<int> ChangedAsync(DbCommand command, CancellationToken cancel)
+    {
+        command.CommandText += ";\nSELECT @@ROWCOUNT";
+        await using DbDataReader reader = await command.ExecuteReaderAsync(cancel);
+        int changed = 0;
+        do
+        {
+            while (await reader.ReadAsync(cancel))
+            {
+                changed = reader.FieldCount == 1 && reader.GetFieldType(0) == typeof(int) && !await reader.IsDBNullAsync(0, cancel) ? reader.GetInt32(0) : 0;
+            }
+        }
+        while (await reader.NextResultAsync(cancel));
+        return changed;
+    }
 
     /// <summary>A connection, a read-only one asking for a read-only session, which an availability
     /// group's listener gives on a readable secondary that holds every change away (a server standing alone has none).</summary>
@@ -201,13 +240,21 @@ public sealed partial class SqlServerEngine
     public override string AtHost(string host, int port, string? was) => DatabaseKinds.With(string.Empty, "Data Source", Address(host, port, was));
 
     /// <summary>A data source of a host and port, the one the string was opened on kept as written where it names the same
-    /// server at the usual port.</summary>
+    /// server at the usual port. A named instance (<c>SHOP\SQLEXPRESS</c>) is found by its name, which a port written after it takes the place of,
+    /// so the usual one is left out there.</summary>
     private static string Address(string written, int number, string? was)
     {
         if (was is not null)
         {
             string original = new SqlConnectionStringBuilder(was).DataSource;
-            if (!original.Contains(',', StringComparison.Ordinal) && original == written && number == 1433) { return original; }
+            if (!original.Contains(',', StringComparison.Ordinal) && original == written && number == 1433 || original == string.Create(CultureInfo.InvariantCulture, $"{written},{number}"))
+            {
+                return original;
+            }
+        }
+        if (number == 1433 && InstanceOf(written).Length > 0)
+        {
+            return written;
         }
         return string.Create(CultureInfo.InvariantCulture, $"{written},{number}");
     }

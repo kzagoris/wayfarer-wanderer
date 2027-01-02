@@ -14,6 +14,7 @@ public sealed class ColumnFit
     private static readonly HashSet<string> DatedWords = new(StringComparer.OrdinalIgnoreCase)
         { "now", "today", "tomorrow", "yesterday", "epoch", "infinity", "-infinity", "+infinity", "inf", "-inf", "allballs" };
 
+    /// <summary>The words PostgreSQL reads as true or false, by their beginnings too.</summary>
     private static readonly string[] Truths = ["true", "false", "yes", "no", "on", "off"];
 
     private readonly DatabaseEngine engine;
@@ -35,6 +36,9 @@ public sealed class ColumnFit
 
     /// <summary>Whether any text can be told not to fit it.</summary>
     public bool Judges => takes is not null;
+
+    /// <summary>Whether it holds days.</summary>
+    public bool IsDated => takes is ColumnTakes.Date or ColumnTakes.DateAndTime;
 
     /// <summary>Whether a text fits, as NULL (no text) always does.</summary>
     public bool Fits(string? text) => text is null || takes is not { } wanted || Reads(wanted, text);
@@ -60,7 +64,8 @@ public sealed class ColumnFit
         {
             ColumnTakes.WholeNumber => engine.ReadsNumber(text, whole: true),
             ColumnTakes.Number => engine.ReadsNumber(text, whole: false),
-            ColumnTakes.TrueOrFalse => Truths.Any(t => t.StartsWith(value, StringComparison.OrdinalIgnoreCase)) || engine.ReadsNumber(text, whole: false),
+            ColumnTakes.TrueOrFalse => ImportTypes.Truth(value) is not null
+                || engine.SpeaksPostgres && Truths.Count(t => t.StartsWith(value, StringComparison.OrdinalIgnoreCase)) == 1 || engine.ReadsNumber(text, whole: false),
             ColumnTakes.Guid => Guid.TryParse(value, CultureInfo.InvariantCulture, out _)
                 || value.Count(char.IsAsciiHexDigit) == 32 && value.All(c => char.IsAsciiHexDigit(c) || c is '-' or '{' or '}'),
             ColumnTakes.Bytes => ImportTypes.TryConvert(value, typeof(byte[]), out _),

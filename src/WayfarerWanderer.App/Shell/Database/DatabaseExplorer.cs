@@ -264,6 +264,7 @@ public sealed class DatabaseExplorer : DockPanel
         if (node.IsExpanded)
         {
             node.IsExpanded = false;
+            Left(node);
             rows.Close(node);
             return;
         }
@@ -276,7 +277,20 @@ public sealed class DatabaseExplorer : DockPanel
             return;
         }
         node.IsExpanded = true;
+        Left(node);
         rows.Open(node, TreeRows<DatabaseNode>.Shown(node.Children, n => n.Children));
+    }
+
+    /// <summary>While the filter holds words, each row it showed, by whether the person has it open: the filter opens those it finds something under.</summary>
+    private readonly Dictionary<DatabaseNode, bool> left = [];
+
+    /// <summary>Keeps a row opened or closed under the filter so once it is cleared.</summary>
+    private void Left(DatabaseNode node)
+    {
+        if (left.ContainsKey(node))
+        {
+            left[node] = node.IsExpanded;
+        }
     }
 
     /// <summary>Reads again what is under a connection, forgetting what was read.</summary>
@@ -634,6 +648,11 @@ public sealed class DatabaseExplorer : DockPanel
         DatabaseNode? chosen = Chosen;
         if (query.Length == 0)
         {
+            foreach ((DatabaseNode node, bool open) in left)
+            {
+                node.IsExpanded = open;
+            }
+            left.Clear();
             rows.Show([.. TreeRows<DatabaseNode>.Shown(roots, n => n.Children)]);
         }
         else
@@ -667,8 +686,12 @@ public sealed class DatabaseExplorer : DockPanel
             if (!any)
             {
                 into.RemoveRange(at, into.Count - at);
+                return false;
             }
-            return any;
+            // Its chevron says what is shown under it, which opening it again would show twice.
+            left.TryAdd(node, node.IsExpanded);
+            node.IsExpanded = into.Count > at + 1;
+            return true;
         }
 
         // A group's name as its row shows it, a table's as it is.

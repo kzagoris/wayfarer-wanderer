@@ -62,6 +62,11 @@
         <target state="translated" state-qualifier="leveraged-mt">Git はこのフォルダーのリポジトリを拒否しています: {why}</target>
         <note>Why the folder's Git repository is not read, as the window says it; {why} git's own words, on one line.</note>
       </trans-unit>
+      <trans-unit id="NothingNewClosing">
+        <source>Closing, so Git starts nothing new</source>
+        <target state="needs-translation">Closing, so Git starts nothing new</target>
+        <note>Why a git was not started: the last window has closed, and what Git was doing in the repository is being ended.</note>
+      </trans-unit>
       <trans-unit id="IndexUnread">
         <source>git could not read the index</source>
         <target state="translated" state-qualifier="leveraged-mt">git はインデックスを読み込めませんでした</target>
@@ -586,6 +591,21 @@
         <source>Changes from stash</source>
         <target state="translated" state-qualifier="leveraged-mt">スタッシュからの変更</target>
         <note>A conflict's side as the Conflicts dialog and the merge window name it; the stash's.</note>
+      </trans-unit>
+      <trans-unit id="SidesPutBack">
+        <source>Your uncommitted changes, set aside and put back, conflict with {branch}. Git keeps them in {stash} too.</source>
+        <target state="translated" state-qualifier="leveraged-mt">退避して戻した未コミットの変更が {branch} と競合しています。Git はその変更を {stash} にも保持しています。</target>
+        <note>What the conflicts are of, over the Conflicts dialog's list of files: a merge, rebase or update set the person's uncommitted changes aside, finished, and putting them back conflicted. {branch} is the branch checked out, {stash} git's name of the stash (stash@{0}).</note>
+      </trans-unit>
+      <trans-unit id="SideUncommitted">
+        <source>Your uncommitted changes</source>
+        <target state="translated" state-qualifier="leveraged-mt">未コミットの変更</target>
+        <note>A conflict's side as the merge window names it: the person's own changes, which a merge, rebase or update had set aside.</note>
+      </trans-unit>
+      <trans-unit id="SideBranchNow">
+        <source>Branch {branch} as it is now</source>
+        <target state="translated" state-qualifier="leveraged-mt">現在のブランチ {branch}</target>
+        <note>A conflict's side as the merge window names it: the branch checked out, with what the merge, rebase or update brought in. {branch} is its name.</note>
       </trans-unit>
       <trans-unit id="SidesConflicts">
         <source>The following files have conflicts:</source>

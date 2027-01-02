@@ -51,9 +51,9 @@ public sealed class MergeView : DockPanel
     private readonly IReadOnlyList<MergeChunk> chunks;
     private readonly string[]?[] simple;
 
-    /// <summary>Each change's place in the result and what is done with it, for every text the result has had, so an undo
-    /// or a redo of the result finds the changes as they were with that text.</summary>
-    private readonly Dictionary<TextSnapshot, Resolution[]> states = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Each change's place in the result and what is done with it, by the step of the result's that stood last then
+    /// (<see cref="LastStep"/>), so an undo or a redo finds the changes as they were: its text is made anew, never the same one.</summary>
+    private readonly Dictionary<long, Resolution[]> states = [];
     private Resolution[] state;
     private Resolution[]? taking;
 
@@ -99,7 +99,7 @@ public sealed class MergeView : DockPanel
             DiffSigns.Give(pane);
         }
         state = [.. chunks.Select(c => new Resolution(c.BaseStart, c.BaseEnd, !c.LeftChanged, !c.RightChanged, false))];
-        states[started] = state;
+        states[LastStep] = state;
         leftStrip = Strip(MergeSide.Left);
         rightStrip = Strip(MergeSide.Right);
 
@@ -371,6 +371,9 @@ public sealed class MergeView : DockPanel
         return strip.Icon(index, ignore) is { } rect ? strip.TranslatePoint(rect.Center, this) : null;
     }
 
+    /// <summary>The number of the result's step that Undo would take back next, 0 before the first.</summary>
+    private long LastStep => TextDocument.StepOf(result.NextUndo)?.Number ?? 0;
+
     private bool Done(int index) => state[index].Left && state[index].Right;
 
     private string[] Lines(MergeChunk chunk, MergeSide side) => side == MergeSide.Left
@@ -416,13 +419,22 @@ public sealed class MergeView : DockPanel
             }
         }
         taking = next;
-        Result.ApplyEdits(edits);
-        if (taking is not null)
+        bool changed;
+        try
+        {
+            Result.ApplyEdits(edits);
+        }
+        finally
+        {
+            // Lines that couldn't be put in are never taken for it at the next edit.
+            changed = taking is null;
+            taking = null;
+        }
+        if (!changed)
         {
             // Nothing in the text changed: only what is done with the changes did.
-            taking = null;
             state = next;
-            states[result.Snapshot] = next;
+            states[LastStep] = next;
             Show();
         }
     }
@@ -434,7 +446,7 @@ public sealed class MergeView : DockPanel
             taking = null;
             state = taken;
         }
-        else if (states.TryGetValue(e.After, out Resolution[]? known))
+        else if (e.Reason is ChangeReason.Undo or ChangeReason.Redo && states.TryGetValue(LastStep, out Resolution[]? known))
         {
             state = known;
         }
@@ -442,12 +454,13 @@ public sealed class MergeView : DockPanel
         {
             state = Moved(state, e);
         }
-        states[e.After] = state;
+        states[LastStep] = state;
         Show();
     }
 
     /// <summary>The changes' places after an edit of the result's own: those below it move with the lines it added or
-    /// took away, and one it falls in grows or shrinks with it.</summary>
+    /// took away, and one it falls in grows or shrinks with it. Of several it reaches the first has its lines, and the next
+    /// what is left of its own behind them, so no two ever hold one line.</summary>
     private static Resolution[] Moved(Resolution[] before, DocumentChangedEventArgs e)
     {
         Resolution[] after = [.. before];
@@ -461,7 +474,8 @@ public sealed class MergeView : DockPanel
             for (int i = 0; i < after.Length; i++)
             {
                 (int start, int end) = Moved(after[i].Start, after[i].End, first, last + 1, shift);
-                after[i] = after[i] with { Start = start, End = end };
+                start = Math.Max(start, i > 0 ? after[i - 1].End : 0);
+                after[i] = after[i] with { Start = start, End = Math.Max(start, end) };
             }
         }
         int lines = ThreeWayMerge.LineCount(e.After);

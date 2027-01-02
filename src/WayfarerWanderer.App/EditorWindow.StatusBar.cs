@@ -241,7 +241,11 @@ public sealed partial class EditorWindow
         document.Text.IsReadOnly = !document.HoldsText || FileText.IsReadOnly(document.Path) || IsContainerCopy(document.Path) || DatabaseDdl.IsCopy(document.Path);
         document.StorageChanged += (_, _) => FollowInGroups(document);
         document.WriteFailed += (_, why) => StatusText = why;
-        document.Saved += (_, _) => FollowLanding(document);
+        document.Saved += (_, _) =>
+        {
+            FollowLanding(document);
+            database?.FileBack(document.Path);
+        };
         // An .editorconfig saved here: every open file reads what it says again.
         document.Saved += (_, _) =>
         {

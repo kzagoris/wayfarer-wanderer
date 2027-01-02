@@ -598,6 +598,7 @@ public sealed partial class EditorWindow
     {
         TakeTyped();
         OpenDocument? one = diffed ?? inlineDiff?.File ?? ShownFile;
+        if (!all && one is not null) TakeUnsavedOnceGone(one);
         if (!SettingsKept.Value.ReformatOnSave)
         {
             if (all) await SaveAllAskingAsync();
@@ -861,14 +862,18 @@ public sealed partial class EditorWindow
         var copy = TrashWork;
         copy?.Cancel();
         Task landings = Task.WhenAll(documents.Values.Select(d => d.Landing).Append(copy?.Ended ?? Task.CompletedTask));
-        if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted && landings.IsCompleted) return;
+        string? gitRoot = Vcs.Repository?.Root ?? closingGitRoot;
+        Task gitEnd = (IsLastWindow || args.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown || SystemEnd.Asked) && gitRoot is not null
+            ? Passenger.Vcs.GitChanges.EndAsync([gitRoot], Shell.Vcs.VcsController.GitChangesEndLimit)
+            : Task.CompletedTask;
+        if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted && landings.IsCompleted && gitEnd.IsCompleted) return;
         args.Cancel = true;
         closing = true;
         if (SystemEnd.Asked || args.CloseReason == WindowCloseReason.OSShutdown) session?.ClosesInHaste();
         Explorer.StopUpdating();
         try
         {
-            await Task.WhenAll(session?.DisposeAsync().AsTask() ?? Task.CompletedTask, stoppedLanguageClients, checks, landings);
+            await Task.WhenAll(session?.DisposeAsync().AsTask() ?? Task.CompletedTask, stoppedLanguageClients, checks, landings, gitEnd);
         }
         catch (Exception error) { Shell.IdeErrors.Report(error); }
         finally

@@ -231,7 +231,7 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        int? changes = await vcs.WorktreeChangesAsync(worktree);
+        (int? changes, Words? unsaid) = await vcs.WorktreeChangesAsync(worktree);
         int orphaned = await vcs.OrphanedByAsync(worktree);
         string? branch = worktree.BranchName;
         string folder = PathNames.Shown(worktree.Folder, null);
@@ -241,10 +241,12 @@ public sealed partial class EditorWindow
         string committed = branch is null && orphaned > 0 ? "Its changes are all committed, but" : "Its changes are all committed;";
         string text = worktree.Gone is not null
             ? $"Forget the worktree {worktree.Name}? Its folder is gone already.{stays}"
+            : unsaid is not null
+                ? $"Move the folder of the worktree {worktree.Name}, {folder}, to the Trash and have git forget the worktree? Changes that no commit holds may go to the Trash with it, to be found there: git could not say what changed ({unsaid.Shown}).{stays}"
             : changes is int changed and > 0
                 ? $"Move the folder of the worktree {worktree.Name}, {folder}, to the Trash and have git forget the worktree? {(changed == 1 ? "1 file changed there that no commit holds goes" : $"{changed} files changed there that no commit holds go")} to the Trash with it, to be found there.{stays}"
                 : $"Move the folder of the worktree {worktree.Name}, {folder}, to the Trash and have git forget the worktree? {committed} what git ignores there (build output, local settings) goes to the Trash with it.{stays}";
-        ConfirmDialog question = new("Remove Worktree", text, "Remove");
+        ConfirmDialog question = new("Remove Worktree", text, "Remove", lasting: changes > 0 || unsaid is not null);
         WorktreeQuestion = question;
         bool agreed;
         try

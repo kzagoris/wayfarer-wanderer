@@ -182,7 +182,7 @@ public sealed partial class OpenDocument
         {
             return false;
         }
-        if (read is null)
+        if (read is null or { IsBinary: true })
         {
             return false;
         }

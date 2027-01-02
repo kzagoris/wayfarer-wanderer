@@ -1143,6 +1143,11 @@ public sealed partial class EditorWindow
         {
             return false;
         }
+        if (await TransactionsEndedAsync(paths) is { } open)
+        {
+            Explorer.Say($"Not deleted: {open}");
+            return false;
+        }
         List<string> gone = [];
         List<string> refused = [];
         List<Trashed> trashed = [];
@@ -1501,7 +1506,7 @@ public sealed partial class EditorWindow
             }
             else
             {
-                File.Copy(source, target);
+                HeldFiles.Copy(source, target);
             }
             return null;
         }
@@ -1535,7 +1540,7 @@ public sealed partial class EditorWindow
             }
             else
             {
-                File.Copy(entry.FullName, target);
+                HeldFiles.Copy(entry.FullName, target);
             }
         }
     }
@@ -1564,6 +1569,7 @@ public sealed partial class EditorWindow
             Vcs.Moved(open, now);
             FollowLanguage(now, documents[now].Document);
             FollowTableMoved(documents[now]);
+            database?.FileBack(now);
             if (SourcePath == open)
             {
                 SourcePath = now;
@@ -1578,6 +1584,7 @@ public sealed partial class EditorWindow
                 }
             }
         }
+        FollowConsoles(from, to);
         DesignersFollowFile();
         // Its bookmarks, its folds and its Local History follow it.
         Session?.Bookmarks.Move(from, to);
@@ -1595,6 +1602,10 @@ public sealed partial class EditorWindow
         List<Shell.Workspace.OpenDocument> gone = [];
         foreach (string open in documents.Keys.Where(p => PathNames.Within(p, full)).ToList())
         {
+            if (database?.StaysWithoutFile(open) == true)
+            {
+                continue;
+            }
             bool wasShown = SourcePath == open;
             if (documents.Remove(open, out var closed))
             {

@@ -136,9 +136,9 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     /// <summary>How long a question waits for the number of rows it says.</summary>
     private static readonly TimeSpan CountedWithin = TimeSpan.FromSeconds(1);
 
-    /// <summary>How many rows a table holds, named as a statement names it, counted on a connection of its own that only
-    /// reads, under Run Statement's work; null where that isn't known at once (<see cref="CountedWithin"/>), Stop ended it or
-    /// the connection isn't open yet.</summary>
+    /// <summary>How many rows a table holds, named as a statement names it, counted on a connection of its own to the
+    /// server the statement goes to, under Run Statement's work; null where that isn't known at once (<see cref="CountedWithin"/>),
+    /// Stop ended it or the connection isn't open yet.</summary>
     public async Task<long?> RowsAtOnceAsync(DatabaseSource source, string table)
     {
         if (!IsConnected(source) || work.Begin(AppActions.DatabaseRun, $"Counting rows of {ContainerSecrets.InSaid(table)}…") is not { } started)
@@ -147,7 +147,9 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         }
         using Working working = started;
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, working.Stopping);
-        Task<long> counting = BackgroundWork.Run(() => DatabaseClient.CountAsync(source with { Mark = DatabaseMark.ReadOnly }, table, stop.Token), stop.Token);
+        // SQL Server may send who says to only read to a copy of the database, which lags behind it.
+        DatabaseSource reads = source.Engine.TransactSql ? source : source with { Mark = DatabaseMark.ReadOnly };
+        Task<long> counting = BackgroundWork.Run(() => DatabaseClient.CountAsync(reads, table, stop.Token), stop.Token);
         try
         {
             return await counting.WaitAsync(CountedWithin, stop.Token);
@@ -648,6 +650,93 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     /// <summary>The console a .sql file is, where a connection was chosen for it.</summary>
     public SqlConsole? ConsoleOf(string path) => consoles.GetValueOrDefault(path);
 
+    /// <summary>A file or folder moved with the consoles that are it or under it, open or not: each keeps its connection, commit mode, database,
+    /// parameters and open transaction under its new path, and its place among the consoles last used while it stays in their folder; whether any moved.</summary>
+    public bool FollowMove(string from, string to)
+    {
+        UiThread.Check();
+        if (session is null)
+        {
+            return false;
+        }
+        if (consoleFolder is { } folder && Now(folder) == folder)
+        {
+            ConsoleUse[] uses = [.. State.RecentConsoles.Select(use => (Use: use, Was: Path.Combine(folder, use.File)))
+                .Where(u => Now(u.Was) == u.Was ? !PathNames.Same(u.Was, to) : PathNames.Same(Path.GetDirectoryName(Now(u.Was)) ?? string.Empty, folder))
+                .Select(u => u.Use with { File = Path.GetFileName(Now(u.Was)) })];
+            if (!uses.SequenceEqual(State.RecentConsoles))
+            {
+                SetState(State with { RecentConsoles = [.. uses] });
+            }
+        }
+        if (State.Parameters.Keys.Any(path => Now(path) != path))
+        {
+            SetState(State with { Parameters = Carried(State.Parameters, Now) });
+        }
+        bool carried = Carry(Now);
+        if (carried)
+        {
+            Keep();
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+        return carried;
+
+        string Now(string path) => PathNames.Moved(path, from, to);
+    }
+
+    /// <summary>Carries the consoles to where their files are <paramref name="now"/>, with the databases they chose; whether any moved.</summary>
+    private bool Carry(Func<string, string> now)
+    {
+        SqlConsole[] moving = [.. consoles.Values.Where(c => now(c.Path) != c.Path)];
+        foreach (SqlConsole console in moving)
+        {
+            consoles.Remove(console.Path);
+        }
+        foreach (SqlConsole console in moving)
+        {
+            console.Path = now(console.Path);
+            if (consoles.Remove(console.Path, out SqlConsole? gone))
+            {
+                LetGo(gone, "another console's file took the place of its own");
+            }
+            consoles[console.Path] = console;
+        }
+        if (State.ConsoleDatabases.Keys.Any(path => now(path) != path))
+        {
+            SetState(State with { ConsoleDatabases = Carried(State.ConsoleDatabases, now) });
+        }
+        return moving.Length > 0;
+    }
+
+    /// <summary>What is kept by consoles' paths, by where they are now: a moved one's in place of what its new path had before.</summary>
+    private static Dictionary<string, T> Carried<T>(Dictionary<string, T> kept, Func<string, string> now) =>
+        kept.OrderByDescending(c => now(c.Key) != c.Key).DistinctBy(c => now(c.Key), PathNames.Comparer).ToDictionary(c => now(c.Key), c => c.Value, PathNames.Comparer);
+
+    /// <summary>Whether the console of a file gone from disk keeps its tab, saying so: a transaction is open in it, which nothing else could end, or
+    /// the statement it runs in manual commit may open one.</summary>
+    public bool StaysWithoutFile(string path)
+    {
+        UiThread.Check();
+        if (ConsoleOf(path) is not { } console || !console.InTransaction && !(console.Manual && console.Running))
+        {
+            return false;
+        }
+        console.FileGone = true;
+        console.Raise();
+        return true;
+    }
+
+    /// <summary>A console's file is there, written again or come back.</summary>
+    public void FileBack(string path)
+    {
+        UiThread.Check();
+        if (ConsoleOf(path) is { FileGone: true } console)
+        {
+            console.FileGone = false;
+            console.Raise();
+        }
+    }
+
     private SqlConsole ConsoleAt(string path) => ConsoleOf(path) ?? (consoles[path] = new SqlConsole(path));
 
     /// <summary>Gives the consoles of connections found again their new ids. A file in the project itself is never
@@ -667,7 +756,12 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             {
                 continue;
             }
-            ConsoleAt(Path.Combine(folder, use.File)).Connection ??= source.Id;
+            SqlConsole console = ConsoleAt(Path.Combine(folder, use.File));
+            if (console.Connection is null)
+            {
+                console.Connection = source.Id;
+                console.Database ??= State.ConsoleDatabases.GetValueOrDefault(console.Path);
+            }
         }
     }
 
@@ -838,6 +932,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         }
         List<SqlResult> results = [];
         string? moved = null;
+        string? wentTo = null;
         return await InConsoleAsync(console, source, AppActions.DatabaseRun, $"Running on {source.Named}…", "Database console failed",
             static error => error is DbException or IOException or UnauthorizedAccessException or ArgumentException
                 or InvalidOperationException or FormatException or TimeoutException or System.Net.Sockets.SocketException,
@@ -872,11 +967,12 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
                 }
                 else
                 {
-                    await BackgroundWork.Run(() => DatabaseClient.RunAsync(source, runs, SqlConsole.RowLimit, told, stop, values), stop);
+                    await BackgroundWork.Run(() => DatabaseClient.RunAsync(source, runs, SqlConsole.RowLimit, told, stop, values, at => wentTo = at), stop);
                 }
                 string said = SqlConsole.Summary(results, System.Diagnostics.Stopwatch.GetElapsedTime(began));
                 said = console.Session?.Said(said) ?? said;
-                said += SqlConsole.In(moved ?? results.LastOrDefault()?.Within ?? source.Chosen);
+                // A connection of the run's own may have gone to another too, where nothing runs after it.
+                said += SqlConsole.In(moved ?? (source.Chosen is not null && wentTo is { Length: > 0 } ? wentTo : results.LastOrDefault()?.Within ?? source.Chosen));
                 return (results is not [.., { Error: not null }], said);
             },
             said =>
@@ -897,7 +993,8 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
                     Keep();
                 }
                 console.Ran(ran, said);
-            });
+            },
+            changes: runs.Any(run => SqlText.EffectOf(run, source.Kind) >= SqlEffect.ChangesData), stopped: said => console.Session?.SaidEnded(said) ?? said);
     }
 
     /// <summary>Explains a console's statement against its connection, under a <see cref="Working"/> of its own, never
@@ -925,8 +1022,9 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     /// said in its place, written to the IDE's errors after <paramref name="failed"/>, whole where it is none
     /// <paramref name="fails"/> foresees. What it
     /// came to is told to the console (<paramref name="ended"/>) and the status bar; false where one runs there already.</summary>
+    /// <param name="changes">Whether it may change data, which closing the console asks about; <c>stopped</c> says what a stop came to.</param>
     private async Task<bool> InConsoleAsync(SqlConsole console, DatabaseSource source, string id, string stage, string failed, Func<Exception, bool> fails,
-        Func<CancellationToken, Task<(bool Succeeded, string Said)>> run, Action<string> ended)
+        Func<CancellationToken, Task<(bool Succeeded, string Said)>> run, Action<string> ended, bool changes = false, Func<string, string>? stopped = null)
     {
         if (console.Running)
         {
@@ -947,7 +1045,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         using Working working = started;
         using IDisposable signingIn = AllowEntra(working);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(working.Stopping, lifetime.Token);
-        console.Run(working);
+        console.Run(working, changes);
         string said;
         try
         {
@@ -956,9 +1054,9 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             said = connected.Add(source.Id) && CloudSignIns.Unverified(source) ? $"{said}. Encrypted, but not verified: give Amazon's certificate file to verify the server" : said;
             working.Tell(succeeded, said);
         }
-        catch (Exception stopped) when (stopped is OperationCanceledException || stopped is DbException && stop.IsCancellationRequested)
+        catch (Exception ends) when (ends is OperationCanceledException || ends is DbException && stop.IsCancellationRequested)
         {
-            said = "Stopped.";
+            said = stopped?.Invoke("Stopped.") ?? "Stopped.";
             working.Tell(false, said);
         }
         catch (Exception error)
@@ -1099,6 +1197,11 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             {
                 said = DatabaseText.ImportedLeavingOut(said, rows.LeftOut);
             }
+            if (choice.MixedDates.Count > 0 && rows.Written > 0)
+            {
+                string named = string.Join(", ", choice.MixedDates.Select(name => ContainerSecrets.InSaid(name)));
+                said = $"{said} ({named} held dates in both day-first and month-first order, read as {source.Engine.Title} read each)";
+            }
             done = true;
         }
         catch (ImportRefused refused)
@@ -1108,6 +1211,11 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         catch (Exception stopped) when (stopped is OperationCanceledException || stopped is DbException && stop.IsCancellationRequested)
         {
             said = $"Import stopped: nothing of {file} was written";
+        }
+        catch (WriteUnknown unknown)
+        {
+            said = unknown.Why;
+            IdeErrors.Write($"Database import's commit was not answered: {said}");
         }
         catch (Exception error) when (error is DbException or IOException or UnauthorizedAccessException or InvalidOperationException or FormatException
             or JsonException or TimeoutException or System.Net.Sockets.SocketException)
@@ -1136,7 +1244,9 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
             // One of a shared connection that is gone with a branch is its console again as it comes back.
             Consoles = consoles.Values.Where(c => c.Connection is { } id && (made.Any(m => m.Id == id) || State.SharedOwn.ContainsKey(id.ToString()))).ToDictionary(c => c.Path, c => c.Connection!.Value),
             ManualCommit = [.. consoles.Values.Where(c => c.Manual).Select(c => c.Path)],
-            ConsoleDatabases = consoles.Values.Where(c => c.Database is { Length: > 0 }).ToDictionary(c => c.Path, c => c.Database!),
+            // A console whose connection is still to be found has the one it was left in.
+            ConsoleDatabases = State.ConsoleDatabases.Where(c => ConsoleOf(c.Key)?.Connection is null).Take(DatabaseState.MostConsoles)
+                .Concat(consoles.Values.Where(c => c is { Connection: not null, Database.Length: > 0 }).Select(c => KeyValuePair.Create(c.Path, c.Database!))).ToDictionary(PathNames.Comparer),
             FoundMarks = MarksOf(found),
             // What an earlier Wayfarer kept for several of one name is each one's own from here on.
             FoundSettings = new Dictionary<string, FoundSetting>(State.FoundSettings.Where(m => !found.Any(f => f.FoundKey == m.Key || f.SharedKey == m.Key))
@@ -1214,6 +1324,9 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
     /// <summary>The consoles holding a transaction open.</summary>
     public IReadOnlyList<SqlConsole> OpenTransactions => [.. consoles.Values.Where(c => c.InTransaction)];
 
+    /// <summary>The consoles something runs in whose stop could lose something.</summary>
+    public IReadOnlyList<SqlConsole> StopsLosing => [.. consoles.Values.Where(c => c.StopLoses is not null)];
+
     /// <summary>Whether a connection's consoles hold a transaction open.</summary>
     public bool InTransaction(DatabaseSource source) => consoles.Values.Any(c => c.Connection == source.Id && c.InTransaction);
 
@@ -1249,7 +1362,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
 
     /// <summary>Commits a console's open transaction, or rolls it back, under a <see cref="Working"/> of its own: true once it
     /// ended as asked (or none was open), false where it was rolled back in a commit's place, failed (its connection let go, the
-    /// failure said) or could not begin.</summary>
+    /// failure said) or could not begin, said.</summary>
     public async Task<bool> EndTransactionAsync(SqlConsole console, bool commit)
     {
         UiThread.Check();
@@ -1260,6 +1373,7 @@ public sealed partial class DatabaseController(ActionWork work, Action<string> s
         }
         if (console.Running || work.Begin(action, commit ? "Committing…" : "Rolling back…", stoppable: false) is not { } started)
         {
+            refuse(console.Running ? Refusals.SqlRunning : work.Of(action) is { } under ? ActionWork.Busy(under) : Refusals.DatabaseBusy);
             return false;
         }
         using Working working = started;

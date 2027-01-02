@@ -8,6 +8,8 @@ namespace WayfarerWanderer.App.Shell.Database;
 /// <summary>SQLite: a file of its own, opened through Microsoft.Data.Sqlite.</summary>
 public sealed partial class SqliteEngine : SqlEngine
 {
+    public override IReadOnlySet<string> Reserves => ReservedWords.Sqlite;
+
     public override DatabaseKind Kind => DatabaseKind.Sqlite;
 
     public override string Title => "SQLite";
@@ -88,7 +90,7 @@ public sealed partial class SqliteEngine : SqlEngine
 
     /// <summary>Its whole statement, made again under the target's name.</summary>
     public override IReadOnlyList<string> ViewMade(string name, string body, bool exists) =>
-        [.. exists ? [$"DROP VIEW {name}"] : Array.Empty<string>(), $"CREATE VIEW {name} AS{body[SchemaCompare.AsAt(body)..]}"];
+        [.. exists ? [$"DROP VIEW {name}"] : Array.Empty<string>(), $"CREATE VIEW {name}{body[SchemaCompare.NameEnd(body, "VIEW")..]}"];
 
     /// <summary>Dropped and made again.</summary>
     public override IReadOnlyList<string> TriggerMade(string name, string table, string definition, bool exists) =>

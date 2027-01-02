@@ -17,7 +17,7 @@ public sealed class KeptRollback : CommandHistory.IPart
     private readonly VcsController vcs;
     private readonly Git repository;
     private readonly string[] tracked;
-    private readonly List<(Trashed Item, bool InTrash, long? Stamp)> trashed = [];
+    private readonly List<(Trashed Item, bool InTrash, long? Stamp, bool InTheWay)> trashed = [];
     private Held[] before = [];
     private Held[] after = [];
     private string indexBefore = string.Empty;
@@ -88,12 +88,16 @@ public sealed class KeptRollback : CommandHistory.IPart
     /// thread; null where they cannot be kept (<see cref="WhyNotKept"/>) or none is git's to put back. What git cannot say
     /// of its index is a <see cref="GitUnreadException"/>, and a file that does not read an IOException or
     /// UnauthorizedAccessException, so nothing is rolled back that Undo was said to bring back.</summary>
-    internal static async Task<KeptRollback?> TakeAsync(VcsController vcs, Git repository, IReadOnlyList<FileChange> changes)
+    internal static async Task<KeptRollback?> TakeAsync(VcsController vcs, Git repository, IReadOnlyList<FileChange> changes, IReadOnlyList<Trashed>? inTheWay = null)
     {
         KeptRollback kept = new(vcs, repository, changes);
         if (await BackgroundWork.Run(() => WhyNotKept(changes)) is not null || changes.All(IsSubmodule))
         {
             return null;
+        }
+        if (inTheWay is { Count: > 0 })
+        {
+            kept.trashed.AddRange(inTheWay.Select(t => (t, true, (long?)null, true)));
         }
         kept.before = await BackgroundWork.Run(() => kept.Read());
         kept.indexBefore = kept.tracked.Length == 0 ? string.Empty : await repository.IndexOfAsync(kept.tracked);
@@ -103,7 +107,7 @@ public sealed class KeptRollback : CommandHistory.IPart
     /// <summary>The files as the rollback left them, with what it moved to the Trash: whether it changed anything to undo.</summary>
     internal async Task<bool> RolledAsync(IReadOnlyList<Trashed> moved)
     {
-        trashed.AddRange(moved.Select(t => (t, true, (long?)null)));
+        trashed.AddRange(moved.Select(t => (t, true, (long?)null, false)));
         after = await BackgroundWork.Run(Read);
         indexAfter = tracked.Length == 0 ? string.Empty : await repository.IndexOfAsync(tracked);
         return trashed.Count > 0 || indexBefore != indexAfter || !before.SequenceEqual(after);
@@ -122,6 +126,10 @@ public sealed class KeptRollback : CommandHistory.IPart
         {
             foreach (Held file in standing)
             {
+                if (redo && ClearBefore(file.Path))
+                {
+                    continue;
+                }
                 if (WhyOutside(file.Path) is { } outside)
                 {
                     return outside;
@@ -131,7 +139,7 @@ public sealed class KeptRollback : CommandHistory.IPart
                     return $"{Path.GetFileName(file.Path)} changed since";
                 }
             }
-            foreach ((Trashed item, bool inTrash, long? stamp) in trashed)
+            foreach ((Trashed item, bool inTrash, long? stamp, bool inTheWay) in trashed)
             {
                 if (WhyOutside(item.From) is { } outside)
                 {
@@ -145,7 +153,8 @@ public sealed class KeptRollback : CommandHistory.IPart
                 {
                     return $"{Path.GetFileName(item.From)} changed since";
                 }
-                if (!redo && Trash.Stands(item.From) && !tracked.Contains(item.From, PathNames.Comparer))
+                if (!redo && Trash.Stands(item.From) && !tracked.Contains(item.From, PathNames.Comparer)
+                    && !(inTheWay && tracked.Any(p => PathNames.IsUnder(p, item.From))))
                 {
                     return $"{Path.GetFileName(item.From)} is there again";
                 }
@@ -154,15 +163,33 @@ public sealed class KeptRollback : CommandHistory.IPart
             {
                 return "what is staged of its files changed since";
             }
+            if (redo)
+            {
+                for (int i = 0; i < trashed.Count; i++)
+                {
+                    if (trashed[i].InTheWay)
+                    {
+                        Carry(i, toTrash: true);
+                        carried.Add(i);
+                    }
+                }
+            }
             for (int i = 0; i < wanted.Length; i++)
             {
                 put.Add(i);
                 Put(standing[i], wanted[i]);
+                if (!redo && wanted[i].Bytes is null && wanted[i].Link is null)
+                {
+                    ClearEmptyParents(wanted[i].Path);
+                }
             }
             for (int i = 0; i < trashed.Count; i++)
             {
-                Carry(i, redo);
-                carried.Add(i);
+                if (!redo || !trashed[i].InTheWay)
+                {
+                    Carry(i, redo);
+                    carried.Add(i);
+                }
             }
             if (tracked.Length > 0 && await repository.PutIndexAsync(index) is { Succeeded: false } refused)
             {
@@ -177,16 +204,52 @@ public sealed class KeptRollback : CommandHistory.IPart
             return error.Message;
         }
 
+        bool ClearBefore(string path) => trashed.Any(t => t.InTheWay && PathNames.Within(path, t.Item.From));
+
+        // Remove empty folders that stood where an item in the way (a file/link that replaced a folder) goes back.
+        void ClearEmptyParents(string path)
+        {
+            foreach ((Trashed item, _, _, bool inTheWay) in trashed)
+            {
+                if (!inTheWay || !PathNames.IsUnder(path, item.From))
+                {
+                    continue;
+                }
+                for (string? dir = Path.GetDirectoryName(path); dir is not null && PathNames.Within(dir, item.From); dir = Path.GetDirectoryName(dir))
+                {
+                    if (!Directory.Exists(dir) || Directory.EnumerateFileSystemEntries(dir).Any())
+                    {
+                        break;
+                    }
+                    Directory.Delete(dir);
+                }
+            }
+        }
+
         // Each as it stood before this put; one that does not go back is left, said in the log.
         void Back()
         {
-            foreach (int i in Enumerable.Reverse(carried))
+            foreach (int i in Enumerable.Reverse(carried).Where(i => !redo || !trashed[i].InTheWay))
             {
                 Quietly(() => Carry(i, !redo), trashed[i].Item.From);
             }
             foreach (int i in Enumerable.Reverse(put))
             {
-                Quietly(() => Put(wanted[i], standing[i]), standing[i].Path);
+                Quietly(() =>
+                {
+                    Put(wanted[i], standing[i]);
+                    if (redo && standing[i].Bytes is null && standing[i].Link is null)
+                    {
+                        ClearEmptyParents(standing[i].Path);
+                    }
+                }, standing[i].Path);
+            }
+            if (redo)
+            {
+                foreach (int i in Enumerable.Reverse(carried).Where(i => trashed[i].InTheWay))
+                {
+                    Quietly(() => Carry(i, toTrash: false), trashed[i].Item.From);
+                }
             }
         }
     });
@@ -206,16 +269,16 @@ public sealed class KeptRollback : CommandHistory.IPart
     /// <summary>One new file to the Trash again, or back out of it.</summary>
     private void Carry(int index, bool toTrash)
     {
-        Trashed item = trashed[index].Item;
+        (Trashed item, _, _, bool inTheWay) = trashed[index];
         if (toTrash)
         {
-            trashed[index] = (Trash.Move(item.From) ?? item, true, null);
+            trashed[index] = (Trash.Move(item.From) ?? item, true, null, inTheWay);
         }
         else
         {
             Trash.PutBack(item);
-            trashed[index] = (item, false, null);
-            trashed[index] = (item, false, StampOf(item.From));
+            trashed[index] = (item, false, null, inTheWay);
+            trashed[index] = (item, false, StampOf(item.From), inTheWay);
         }
     }
 

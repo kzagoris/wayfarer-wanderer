@@ -22,8 +22,9 @@ public sealed class SqlConsole(string path)
     public const int RowLimit = 500;
 
     private Working? running;
+    private bool changes;
 
-    public string Path { get; } = path;
+    public string Path { get; internal set; } = path;
 
     /// <summary>The connection it runs against, by id.</summary>
     public Guid? Connection { get; internal set; }
@@ -42,6 +43,26 @@ public sealed class SqlConsole(string path)
     public string Said { get; internal set; } = "Run a statement, or the statements chosen, to see what they return here";
 
     public bool Running => running is not null;
+
+    /// <summary>What runs in it now whose stop could lose something, which its close asks about: a statement that may change
+    /// data, or any over an open transaction; null where nothing does.</summary>
+    internal Working? StopLoses => InTransaction || changes ? running is { Stoppable: true } ? running : null : null;
+
+    /// <summary>Stops what runs in it, if anything does, and waits for its end: false where the open transaction was lost by it.</summary>
+    internal async Task<bool> StoppedAsync()
+    {
+        if (running is not { } under)
+        {
+            return true;
+        }
+        bool held = InTransaction;
+        under.Cancel();
+        await under.Ended;
+        return !held || InTransaction || Session is { LostInRun: false };
+    }
+
+    /// <summary>Whether its file is gone from disk, renamed or deleted elsewhere, while its tab stays for what it holds.</summary>
+    public bool FileGone { get; internal set; }
 
     /// <summary>Whether a file of a language is run against a connection as a console is: SQL's, CQL's, MongoDB's shell and
     /// Redis's commands.</summary>
@@ -85,9 +106,10 @@ public sealed class SqlConsole(string path)
 
     public event EventHandler? Changed;
 
-    internal void Run(Working working)
+    internal void Run(Working working, bool changes = false)
     {
         running = working;
+        this.changes = changes;
         Raise();
     }
 
@@ -186,6 +208,7 @@ public sealed class SqlConsoleView : DockPanel
     private readonly Button rollback;
     private readonly Banner marked = new() { Name = "ConsoleMark" };
     private readonly MarkNotice markGone;
+    private readonly Banner fileGone = Banner.Wrapping();
     private readonly ToolTabs.Strip<int> tabs = new() { Name = "ConsoleTabs" };
     private readonly TextBox filter = SearchBox.Of("Filter rows", "Filter rows");
     private readonly Button export;
@@ -218,6 +241,14 @@ public sealed class SqlConsoleView : DockPanel
     public SqlConsoleView(Func<IReadOnlyList<DatabaseSource>> sources, Func<SqlConsole, IReadOnlyList<SqlRan>> ran, Action<string> request, MarkNotice markGone)
     {
         this.markGone = markGone;
+        fileGone.Name = "ConsoleFileGone";
+        fileGone.Link("Save", () =>
+        {
+            if (shown is { } console)
+            {
+                FileWanted?.Invoke(this, console);
+            }
+        });
         this.sources = sources;
         this.ran = ran;
         ReusedRows.Use(history, HistoryRow);
@@ -321,7 +352,7 @@ public sealed class SqlConsoleView : DockPanel
         results = new PaneSplit(grid, null, "3*,1,2*");
         grid.CaretMoved += (_, _) => FollowDocument();
         grid.TableChanged += (_, _) => FollowDocument();
-        Children.Add(TablePage.Of(new Panel { Children = { results, outputPlace, historyPlace, plan } }, bar, marked, markGone.Banner, strip));
+        Children.Add(TablePage.Of(new Panel { Children = { results, outputPlace, historyPlace, plan } }, bar, marked, markGone.Banner, fileGone, strip));
     }
 
     /// <summary>The result set shown sorted as its header asks, off the window's thread as a table file's is; dropped where
@@ -437,6 +468,9 @@ public sealed class SqlConsoleView : DockPanel
 
     /// <summary>A connection chosen for the console shown.</summary>
     public event EventHandler<(SqlConsole Console, DatabaseSource Source)>? ConnectionChosen;
+
+    /// <summary>Save in the line that says a console's file is gone: written again where it was.</summary>
+    public event EventHandler<SqlConsole>? FileWanted;
 
     /// <summary>A commit chosen for the console shown: true for manual.</summary>
     public event EventHandler<(SqlConsole Console, bool Manual)>? CommitChosen;
@@ -570,6 +604,7 @@ public sealed class SqlConsoleView : DockPanel
             ToolButtons.Grey(rollback, ended, ActionTips.Of(rollback));
             transaction.IsVisible = shown?.InTransaction == true;
             markGone.Show(source);
+            fileGone.Say(shown is { FileGone: true } gone ? $"{System.IO.Path.GetFileName(gone.Path)} was renamed or deleted on disk. This tab stays open because its transaction is open. Save writes the file again." : null);
             marked.Say(source?.Mark switch
             {
                 DatabaseMark.Production => $"{source.Named} is marked production: a statement that changes data or schema asks before it runs",

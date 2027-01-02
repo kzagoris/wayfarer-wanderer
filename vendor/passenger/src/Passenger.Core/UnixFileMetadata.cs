@@ -64,6 +64,43 @@ internal static unsafe partial class UnixFileMetadata
         return new UnixFile(*(uint*)(status + 16), *(uint*)(status + 20), *(ushort*)(status + 6)) { Inode = *(ulong*)(status + 8) };
     }
 
+    /// <summary>What tells the regular file at a path (no link to one) apart from every other: its volume, its inode, and on Linux,
+    /// which gives an inode let go of to the next file made, when it was made; null where there is none or it can't be read, on Windows,
+    /// and on a Linux whose C library has no statx.</summary>
+    public static (ulong Volume, ulong Inode, long Made)? FileOf(string path) => Told(path, RegularFile);
+
+    private static (ulong Volume, ulong Inode, long Made)? Told(string path, int type)
+    {
+        const uint Wanted = WantedType | WantedInode;
+        const uint WantedMade = 0x800;
+        byte* status = stackalloc byte[256];
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                if (StatX(AtWorkingFolder, path, NoFollow, Wanted | WantedMade, status) != 0 || (*(uint*)status & Wanted) != Wanted || (*(ushort*)(status + 28) & TypeBits) != type)
+                {
+                    return null;
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return null;
+            }
+            uint volume = *(uint*)(status + 136);
+            ulong minor = *(uint*)(status + 140);
+            long made = (*(uint*)status & WantedMade) != 0 ? *(long*)(status + 64) * 1_000_000_000L + *(uint*)(status + 72) : 0L;
+            return ((ulong)volume << 32 | minor, *(ulong*)(status + 32), made);
+        }
+        if (!OperatingSystem.IsMacOS())
+        {
+            return null;
+        }
+        int read = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? MacStatusX64(path, status) : MacStatus(path, status);
+        return read == 0 && (*(ushort*)(status + 4) & TypeBits) == type
+            ? (*(uint*)status, *(ulong*)(status + 8), 0L) : null;
+    }
+
     /// <summary>The type bits (S_IFMT's) of what a path names, links followed, read without opening it; null where nothing
     /// is there, on Windows, and on a Linux whose C library has no statx.</summary>
     public static int? TypeOf(string path)

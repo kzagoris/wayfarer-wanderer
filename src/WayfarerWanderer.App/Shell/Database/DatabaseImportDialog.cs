@@ -26,6 +26,7 @@ public sealed class DatabaseImportDialog : IdeWindow
     private readonly string schema;
     private readonly IReadOnlyList<DatabaseTable> tables;
     private readonly Func<DatabaseTable, CancellationToken, Task<DatabaseSchema>> columnsOf;
+    private readonly Func<string, System.Text.Encoding?>? encodingOf;
     private readonly TextBox file = new() { Name = "ImportFile" };
     private readonly FormDropDown format = new() { Name = "ImportFormat", ItemsSource = DropDown.Choices(["CSV", "JSON"]), SelectedIndex = 0 };
     private readonly FormDropDown separator = new()
@@ -59,9 +60,11 @@ public sealed class DatabaseImportDialog : IdeWindow
     /// <param name="tables">The tables of the database a file's rows may go into.</param>
     /// <param name="chosen">The table offered first, null for a new one.</param>
     /// <param name="columnsOf">Reads a table's columns.</param>
+    /// <param name="encodingOf">The encoding a file is open in, by its path; null for one that isn't.</param>
     public DatabaseImportDialog(DatabaseKind kind, string folder, string schema, IReadOnlyList<DatabaseTable> tables, DatabaseTable? chosen,
-        Func<DatabaseTable, CancellationToken, Task<DatabaseSchema>> columnsOf)
+        Func<DatabaseTable, CancellationToken, Task<DatabaseSchema>> columnsOf, Func<string, System.Text.Encoding?>? encodingOf = null)
     {
+        this.encodingOf = encodingOf;
         this.kind = kind;
         this.folder = folder;
         this.schema = schema;
@@ -209,7 +212,10 @@ public sealed class DatabaseImportDialog : IdeWindow
                 following = false;
             }
             Follow();
-            ImportFile chosen = new(full, format.SelectedIndex == 1, DatabaseExportDialog.Separators[Math.Max(0, separator.SelectedIndex)].Separator, header.IsChecked == true);
+            ImportFile chosen = new(full, format.SelectedIndex == 1, DatabaseExportDialog.Separators[Math.Max(0, separator.SelectedIndex)].Separator, header.IsChecked == true)
+            {
+                Encoding = encodingOf?.Invoke(full),
+            };
             ImportPreview first = await BackgroundWork.Run(() => RowImport.PreviewAsync(chosen, Previewed, now.Token), now.Token);
             if (now != reading)
             {
@@ -228,7 +234,7 @@ public sealed class DatabaseImportDialog : IdeWindow
             {
                 read = null;
                 preview.Table = null;
-                columns.Say(ContainerSecrets.InSaid(unread.Message));
+                columns.Say(Why(unread));
             }
         }
         finally
@@ -310,6 +316,10 @@ public sealed class DatabaseImportDialog : IdeWindow
     {
         if (read is { } first)
         {
+            IEnumerable<string> dropped = Chosen().Select((column, i) => (Column: column, Values: first.Samples[i]))
+                .Where(c => c.Column.Into is not null && kind.Engine.DropsOffset(c.Column.Type) && c.Values.Any(ImportTypes.HasOffset))
+                .Select(c => $"{ContainerSecrets.InSaid(c.Column.Into!)} ({c.Column.Type}) leaves out UTC offsets, keeping the clock time as written.");
+            holds.SetValue(TextBlock.TextProperty, string.Join("\n", ["An empty field of a CSV is NULL and \"\" empty text; JSON's null is NULL. A binary column takes Base64 or 0x-hex; dates and times are read as ISO 8601 (2024-05-01 13:45:00). The rows are written in one transaction: the first the database refuses stops the import, and nothing is written.", .. dropped]));
             preview.Table = new TextRows(first.Columns, first.Rows) { WhyNot = RowImport.Fits(kind, Chosen()).ToDictionary(c => c.Place, c => (Func<string?, string?>)c.Fit.WhyNot) };
         }
     }
@@ -323,8 +333,12 @@ public sealed class DatabaseImportDialog : IdeWindow
     private ImportChoice Choice()
     {
         DatabaseTable table = IsNew ? new DatabaseTable(schema, name.Text!.Trim()) : tables[into.SelectedIndex - 1];
-        ImportFile chosen = new(Path.GetFullPath(File.Trim(), folder), format.SelectedIndex == 1, DatabaseExportDialog.Separators[Math.Max(0, separator.SelectedIndex)].Separator,
-            header.IsChecked == true);
+        string full = Path.GetFullPath(File.Trim(), folder);
+        ImportFile chosen = new(full, format.SelectedIndex == 1, DatabaseExportDialog.Separators[Math.Max(0, separator.SelectedIndex)].Separator,
+            header.IsChecked == true)
+        {
+            Encoding = encodingOf?.Invoke(full),
+        };
         return new ImportChoice(chosen, table, IsNew, Chosen());
     }
 
@@ -356,9 +370,16 @@ public sealed class DatabaseImportDialog : IdeWindow
             {
                 return;
             }
+            catch (RefusedException moved)
+            {
+                // The file as it is now, for the person to look over.
+                await ReadAsync(choice.File.Path, fromName: false);
+                Tell(moved.Why, wrong: true);
+                return;
+            }
             catch (Exception unread) when (unread is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or FormatException or NotSupportedException)
             {
-                Tell(ContainerSecrets.InSaid(unread.Message), wrong: true);
+                Tell(Why(unread), wrong: true);
                 return;
             }
             finally
@@ -369,6 +390,11 @@ public sealed class DatabaseImportDialog : IdeWindow
         }
         // What was chosen otherwise meanwhile is checked again as it stands.
         while (WhyNotImport() is not null || !Choice().Writes(choice));
+        if (await OrderedAsync(choice, unfit.Dates) is not { } ordered)
+        {
+            return;
+        }
+        choice = ordered;
         if (unfit.Count > 0)
         {
             string leave = DatabaseText.LeaveRowsOut(unfit.Count);
@@ -383,6 +409,38 @@ public sealed class DatabaseImportDialog : IdeWindow
         }
         Close(choice);
     }
+
+    /// <summary>The choice with the order each column's days and months are written in: as its rows tell, and for those of which none does as the person says,
+    /// asked once for the file, which is written in one; null where they say neither.</summary>
+    private async Task<ImportChoice?> OrderedAsync(ImportChoice choice, IReadOnlyDictionary<int, DateOrder> dates)
+    {
+        bool? said = null;
+        if (dates.Where(d => d.Value.IsAsked).OrderBy(d => d.Key).ToArray() is [(_, { TwoWays: { } day }), ..] asked)
+        {
+            string dayFirst = $"Day first ({Day(day, true)})";
+            string monthFirst = $"Month first ({Day(day, false)})";
+            string named = string.Join(", ", asked.Select(a => ContainerSecrets.InSaid(choice.Columns[a.Key].Name)));
+            if (await new ChoiceDialog("Date Order",
+                $"Column{(asked.Length == 1 ? string.Empty : "s")} {named} hold dates written with the year last, such as {ContainerSecrets.InSaid(day)}. Should they be read day first or month first?",
+                [dayFirst, monthFirst], null).ShowDialog<string?>(this) is not { } answer)
+            {
+                return null;
+            }
+            said = answer == dayFirst;
+        }
+        return choice with
+        {
+            MixedDates = [.. dates.Where(d => d.Value.IsMixed).OrderBy(d => d.Key).Select(d => choice.Columns[d.Key].Name)],
+            Columns = [.. choice.Columns.Select((c, i) => dates.TryGetValue(i, out DateOrder? order) ? c with { DayFirst = order.IsAsked ? said : order.DayFirst } : c)],
+        };
+
+        static string Day(string text, bool dayFirst) => Moments.Read(DateOnly.ParseExact(DatedText.YearBefore(text, dayFirst)![..10], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Shown;
+    }
+
+    /// <summary>Why a file isn't read, in Wayfarer's own words where it has them.</summary>
+    private static string Why(Exception unread) => unread is IWordedFailure worded ? worded.Why.English
+        : unread is ISaidFailure said ? said.Why
+        : ContainerSecrets.InSaid(unread.Message);
 
     private Task<UnfitRows> CheckedAsync(ImportChoice choice) =>
         BackgroundWork.Run(() => RowImport.CheckAsync(kind, choice.File, choice.Columns, NamedUnfit, closing.Token), closing.Token);

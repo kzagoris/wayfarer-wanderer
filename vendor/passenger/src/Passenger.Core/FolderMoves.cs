@@ -142,7 +142,7 @@ public static partial class FolderMoves
             if (stop.CanBeCanceled && OperatingSystem.IsLinux() && entry is FileInfo { Length: > 1048576 })
             {
                 // Check Stop during a large file too. Never give its temporary copy broader permissions.
-                using FileStream source = File.OpenRead(entry.FullName);
+                using Stream source = HeldFiles.OpenRead(entry.FullName);
                 using FileStream targetFile = new(to, new FileStreamOptions
                 {
                     Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, UnixCreateMode = entry.UnixFileMode,
@@ -165,7 +165,7 @@ public static partial class FolderMoves
             }
             else
             {
-                File.Copy(entry.FullName, to);
+                HeldFiles.Copy(entry.FullName, to);
             }
             File.SetLastWriteTimeUtc(to, LastWritten(entry));
         }

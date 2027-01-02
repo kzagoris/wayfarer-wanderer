@@ -320,7 +320,7 @@ public sealed partial class EditorWindow
             {
                 if (ChosenConnection() is { } chosen)
                 {
-                    controller.SetMark(chosen, chosen.Mark == mark ? DatabaseMark.None : mark);
+                    IdeErrors.Observe(MarkAsync(controller, chosen, chosen.Mark == mark ? DatabaseMark.None : mark));
                 }
             })
             {
@@ -633,6 +633,14 @@ public sealed partial class EditorWindow
             if (WhyNotOpened(source) is null)
             {
                 IdeErrors.Observe(controller.LoadDatabasesAsync(source));
+            }
+        };
+        view.FileWanted += (_, console) =>
+        {
+            if (documents.TryGetValue(console.Path, out OpenDocument? document))
+            {
+                TakeUnsavedOnceGone(document);
+                IdeErrors.Observe(SaveAskingAsync(document));
             }
         };
         view.DatabaseChosen += (_, chosen) =>
@@ -1259,6 +1267,10 @@ public sealed partial class EditorWindow
             return;
         }
         bool manual = console.Manual;
+        if (!manual && SqlText.Unheld(runs, source.Kind) is { } unheld && !await HoldsAskedAsync(console, controller, runs, unheld, source.Kind))
+        {
+            return;
+        }
         bool production = source.Mark == DatabaseMark.Production;
         (string Said, bool Deletes)? every = changing.Length > 0 && (production || !console.ReachesEveryRow) ? await EveryRowSaidAsync(console, source, controller, runs) : null;
         if (changing.Length > 0 && production)
@@ -1301,12 +1313,53 @@ public sealed partial class EditorWindow
         static string Shortened(string statement) => ContainerSecrets.InSaid(TextCuts.To(statement, 401));
     }
 
+    /// <summary>Asks before a run in automatic commit whose transaction would hold nothing (<see cref="SqlText.Unheld"/>) whether it
+    /// goes in manual commit, which the console then stays in, or as it is; true to run it. A lone BEGIN has nothing to run, and a lone ROLLBACK
+    /// nothing to take back in either. Never run for an agent, which is told why.</summary>
+    private async Task<bool> HoldsAskedAsync(SqlConsole console, DatabaseController controller, IReadOnlyList<string> runs, SqlTransaction unheld, DatabaseKind kind)
+    {
+        bool begins = unheld == SqlTransaction.Begin;
+        bool lone = runs is [string one] && SqlText.TransactionOf(one, kind) is not null;
+        string why = begins ? "In auto-commit, a BEGIN without a COMMIT is rolled back when the run ends. Switch to manual commit to keep the transaction open until Commit or Roll Back."
+            : lone ? "In auto-commit, each statement commits as it runs, so there is no open transaction to roll back."
+            : "In auto-commit, a ROLLBACK without a preceding BEGIN has no transaction to roll back. Switch to manual commit to hold statements in a transaction.";
+        if (lone && !begins || !AnswersUnsaved || AgentActs)
+        {
+            console.Ran(console.Results, why);
+            Refuse(why);
+            return false;
+        }
+        string toManual = "Switch to Manual Commit";
+        string runInManual = "Run in Manual Commit";
+        string runAsItIs = "Run as It Is";
+        string? chosen = await new ChoiceDialog("Auto-Commit", why, lone ? [toManual] : [runInManual, runAsItIs], null).ShowDialog<string?>(this);
+        if (chosen is null)
+        {
+            console.Ran(console.Results, "Not run.");
+            return false;
+        }
+        if (chosen == runAsItIs)
+        {
+            return true;
+        }
+        if (controller.SetManual(console, true) is { } refused)
+        {
+            Refuse(refused);
+            return false;
+        }
+        if (lone)
+        {
+            console.Ran(console.Results, "Switched to manual commit.");
+        }
+        return !lone;
+    }
+
     /// <summary>The most tables a question names whose every row a run reaches.</summary>
     private const int MostTablesNamed = 5;
 
     /// <summary>What of a run's statements reaches every row of a table and lasts as it runs, a line each, with the number of
-    /// rows where one alone is asked about and it is known at once; null for none: a table with no rows, or a console in manual
-    /// commit whose run doesn't commit, which Roll Back takes back.</summary>
+    /// rows where one alone is asked about, it is surely that table's and known at once; null for none: a table with no rows, or
+    /// console in manual commit whose run doesn't commit, which Roll Back takes back.</summary>
     private async Task<(string Said, bool Deletes)?> EveryRowSaidAsync(SqlConsole console, DatabaseSource source, DatabaseController controller, IReadOnlyList<string> runs)
     {
         if (console.Manual && !runs.Any(run => SqlText.Commits(run, source.Kind)))
@@ -1314,8 +1367,8 @@ public sealed partial class EditorWindow
             return null;
         }
         SqlWholeTable[] whole = [.. runs.SelectMany(run => SqlWholeTables.Of(run, source.Kind))];
-        // What runs before a statement may change its table, or which one its name means.
-        long? rows = whole is [{ Alone: true } one] && runs.Count == 1 && !console.InTransaction ? await controller.RowsAtOnceAsync(source, one.Named) : null;
+        // What ran before a statement may change its table, or which one its name means, in a session held from an earlier run too.
+        long? rows = whole is [{ Counts: true } one] && runs.Count == 1 && console.Session is null ? await controller.RowsAtOnceAsync(source, one.Named) : null;
         return whole.Length == 0 || rows == 0 ? null : (string.Join("\n", whole.Take(MostTablesNamed).Select(w => w.Said(rows))), whole.All(w => w.Deletes));
     }
 
@@ -1406,7 +1459,7 @@ public sealed partial class EditorWindow
             return null;
         }
         SqlConsole? console = controller.ConsoleOf(file.Path);
-        if (console?.Connection is not { } id || controller.Find(id) is null)
+        if (console?.Connection is not { } id || controller.Find(id) is not { } bound || WhyNotConsoleOf(file.Path, bound) is not null)
         {
             IReadOnlyList<DatabaseSource> sources = [.. controller.Sources.Where(s => WhyNotConsoleOf(file.Path, s) is null)];
             if (sources.Count == 0)
@@ -1626,7 +1679,8 @@ public sealed partial class EditorWindow
             return;
         }
         DatabaseImportDialog dialog = new(within.Kind, folder, to.Schema, tables, to.Table,
-            (table, cancel) => BackgroundWork.Run(() => DatabaseClient.SchemaAsync(within, table, cancel), cancel));
+            (table, cancel) => BackgroundWork.Run(() => DatabaseClient.SchemaAsync(within, table, cancel), cancel),
+            path => documents.TryGetValue(PathNames.Canonical(path), out OpenDocument? open) && open.HoldsText ? open.Encoding : null);
         if (await dialog.ShowDialog<ImportChoice?>(this) is not { } choice)
         {
             return;
@@ -1673,33 +1727,89 @@ public sealed partial class EditorWindow
     private async Task<bool> AskProductionAsync(string title, string question, string yes) =>
         !AgentActs && await new ConfirmDialog(title, question, yes) .ShowDialog<bool>(this);
 
-    /// <summary>Whether leaving the folder asks first about what it holds of its databases unwritten: a table's changes not
-    /// submitted, a console's transaction open, an import or an export under way, and a person there to answer.</summary>
-    private bool AsksOfDatabase => AnswersUnsaved && database is { } controller
-        && (controller.Moving.Count > 0 || PendingTables().Count > 0 || controller.OpenTransactions.Count > 0);
+    /// <summary>Marks a connection, one to be read-only once its consoles' open transactions, whose sessions could still write, are ended as the person says; left
+    /// as it was where that is called off or one could not end.</summary>
+    private async Task MarkAsync(DatabaseController controller, DatabaseSource source, DatabaseMark mark)
+    {
+        SqlConsole[] open = [.. controller.OpenTransactions.Where(c => mark == DatabaseMark.ReadOnly && c.Connection == source.Id)];
+        if (open.Length > 0)
+        {
+            if (!AnswersUnsaved || AgentActs)
+            {
+                Refuse(Refusals.TransactionOpen);
+                return;
+            }
+            string held = Plural.Listed([.. open.Select(c => $"the transaction open in {ContainerSecrets.InSaid(Path.GetFileName(c.Path))}")]);
+            string? chosen = await new ChoiceDialog("Mark Read-Only",
+                $"{source.Named} still has {held}, whose session could write. Commit or roll back before marking it read-only?",
+                ["Commit", "Roll Back"], null).ShowDialog<string?>(this);
+            if (chosen is null)
+            {
+                return;
+            }
+            foreach (SqlConsole console in open)
+            {
+                if (!await controller.EndTransactionAsync(console, commit: chosen == "Commit") || console.InTransaction)
+                {
+                    return;
+                }
+            }
+        }
+        controller.SetMark(source, mark);
+    }
 
-    /// <summary>Asks, <paramref name="leaving"/> the folder, whether to stop its import and export under way, and waits for
+    /// <summary>A console's text is unsaved once its file is gone, for the person's Save to write it, changed or not.</summary>
+    private void TakeUnsavedOnceGone(OpenDocument document)
+    {
+        if (SavesGone(document))
+        {
+            document.Text.MarkUnsaved();
+        }
+    }
+
+    /// <summary>Whether Save writes a file with no changes, as the console it shows has lost it.</summary>
+    private bool SavesGone(OpenDocument? shown) => shown is { HoldsText: true, Document.IsModified: false } file && database?.ConsoleOf(file.Path) is { FileGone: true };
+
+    private void FollowConsoles(string from, string to)
+    {
+        if (database?.FollowMove(from, to) == true)
+        {
+            splits.ForEachGroup(group => group.Console?.Refresh());
+        }
+    }
+
+    /// <summary>Whether leaving the folder asks first about what it holds of its databases unwritten: a table's changes not
+    /// submitted, a console's transaction open, an import, an export or a running statement under way, and a person there to answer.</summary>
+    private bool AsksOfDatabase => AnswersUnsaved && database is { } controller
+        && (controller.Moving.Count > 0 || controller.StopsLosing.Count > 0 || PendingTables().Count > 0 || controller.OpenTransactions.Count > 0);
+
+    /// <summary>Asks, <paramref name="leaving"/> the folder, whether to stop its import, export and running statements under way, and waits for
     /// their end: true to go on, false for Cancel, which is the default.</summary>
     private async Task<bool> DatabaseWorkAskedAsync(string leaving)
     {
         ProjectSession? asked = Session;
         IReadOnlyList<Working> under = database?.Moving ?? [];
-        if (under.Count == 0)
+        IReadOnlyList<SqlConsole> running = database?.StopsLosing ?? [];
+        if (under.Count == 0 && running.Count == 0)
         {
             return true;
         }
-        string named = Plural.Listed([.. under.Select(work => work.Id == AppActions.DatabaseImport ? "the import" : "the export")]);
-        string text = $"{char.ToUpperInvariant(named[0])}{named[1..]} {(under.Count == 1 ? "is" : "are")} still under way, and would be stopped {leaving}.\n\nAn import stopped writes no rows, and an export stopped leaves its file as it was.";
-        if (!await new ConfirmDialog("Database Work Under Way", text, under.Count == 1 ? "Stop It" : "Stop Them").ShowDialog<bool>(this) || Session != asked)
+        string named = Plural.Listed([.. under.Select(work => work.Id == AppActions.DatabaseImport ? "the import" : "the export"),
+            .. running.Select(c => $"the statement running in {ContainerSecrets.InSaid(Path.GetFileName(c.Path))}")]);
+        int count = under.Count + running.Count;
+        string text = $"{char.ToUpperInvariant(named[0])}{named[1..]} {(count == 1 ? "is" : "are")} still under way, and would be stopped {leaving}.\n\nAn import stopped writes no rows, and an export stopped leaves its file as it was.";
+        if (!await new ConfirmDialog("Database Work Under Way", text, count == 1 ? "Stop It" : "Stop Them").ShowDialog<bool>(this) || Session != asked)
         {
             return false;
         }
+        Task<bool[]> consoles = Task.WhenAll(running.Select(c => c.StoppedAsync()));
         foreach (Working work in under)
         {
             work.Cancel();
         }
         await Task.WhenAll(under.Select(work => work.Ended));
-        return Session == asked;
+        // A transaction its database took back with the statement stopped is the person's to read of first.
+        return (await consoles).All(kept => kept) && Session == asked;
     }
 
     private List<DatabaseTableTab> PendingTables() => [.. documents.Values.Select(d => d.DatabaseTable).OfType<DatabaseTableTab>().Where(t => !t.Edits.IsEmpty)];
@@ -1765,9 +1875,10 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(CloseTableAsync(group, document, table));
             return true;
         }
-        if (document.HoldsText && controller.ConsoleOf(document.Path) is { } console)
+        // One renamed to a file that is no console's holds its transaction still.
+        if (controller.ConsoleOf(document.Path) is { } console)
         {
-            if (asks && console.InTransaction)
+            if (asks && (console.InTransaction || console.StopLoses is not null))
             {
                 IdeErrors.Observe(CloseConsoleAsync(group, document, console));
                 return true;
@@ -1797,15 +1908,45 @@ public sealed partial class EditorWindow
 
     private async Task CloseConsoleAsync(EditorGroup group, OpenDocument document, SqlConsole console)
     {
-        string? chosen = await new ChoiceDialog("Close Console", $"A transaction is open in {document.Name}. Commit it or roll it back before the console closes?",
-            ["Commit", "Roll Back"], null).ShowDialog<string?>(this);
-        if (chosen is not null && database is { } controller)
+        if (await EndAskedAsync(console) && group.Tabs.Has(document))
         {
-            if (await controller.EndTransactionAsync(console, commit: chosen == "Commit") && !console.InTransaction && group.Tabs.Has(document))
+            CloseTab(group, document);
+        }
+    }
+
+    /// <summary>Asks whether a console about to close commits its open transaction or rolls it back, a statement running in it stopped first: true once
+    /// it ended, false for Cancel or where it could not, said.</summary>
+    private async Task<bool> EndAskedAsync(SqlConsole console)
+    {
+        string named = Path.GetFileName(console.Path);
+        bool running = console.StopLoses is not null;
+        string commit = running ? "Stop and Commit" : "Commit";
+        string rollback = running ? "Stop and Roll Back" : "Roll Back";
+        string stopAndGoOn = "Stop and Close";
+        string question = !running ? $"A transaction is open in {named}. Commit it or roll it back before the console closes?"
+            : console.InTransaction ? $"A statement is running in {named} and a transaction is open. Stop it, then commit or roll back the transaction?"
+            : $"A statement is running in {named}. Stop it before the console closes?";
+        string? chosen = await new ChoiceDialog("Close Console", question,
+            running && !console.InTransaction ? [stopAndGoOn] : [commit, rollback], null).ShowDialog<string?>(this);
+        if (chosen is null || !await console.StoppedAsync() && chosen == commit)
+        {
+            return false;
+        }
+        return database is { } controller && await controller.EndTransactionAsync(console, commit: chosen == commit) && !console.InTransaction;
+    }
+
+    /// <summary>Asks about each open transaction of the consoles at or under paths about to be deleted, as their tabs' close would: null once all ended, else
+    /// why the paths stay, one left open or nobody there to ask.</summary>
+    private async Task<string?> TransactionsEndedAsync(IReadOnlyList<string> paths)
+    {
+        foreach (SqlConsole console in (database?.OpenTransactions ?? []).Where(c => paths.Any(path => PathNames.Within(c.Path, path))).ToList())
+        {
+            if (!AnswersUnsaved || AgentActs || !await EndAskedAsync(console))
             {
-                CloseTab(group, document);
+                return $"{Path.GetFileName(console.Path)} has an open transaction";
             }
         }
+        return null;
     }
 
     /// <summary>A connection listed in DB Deck chosen, and its row opened as a click would; why not once refused, said.</summary>

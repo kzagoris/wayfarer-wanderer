@@ -15,6 +15,9 @@ namespace WayfarerWanderer.App.Shell.Database;
 /// row names its columns.</summary>
 public sealed record ImportFile(string Path, bool Json, char Separator, bool Header)
 {
+    /// <summary>The encoding the person reads it in, where it is open in an editor; null for the one its bytes tell (<see cref="ReadThrough"/>).</summary>
+    public Encoding? Encoding { get; init; }
+
     /// <summary>A file's format as its name says it: JSON for .json, .jsonl and .ndjson, else CSV, a .tsv's at its tabs.</summary>
     public static ImportFile Of(string path, char separator) => System.IO.Path.GetExtension(path).ToLowerInvariant() switch
     {
@@ -26,13 +29,20 @@ public sealed record ImportFile(string Path, bool Json, char Separator, bool Hea
 
 /// <summary>A file's column as an import takes it: its name, the table's column it goes into (null: passed over), and that
 /// column's type: its own, or the one a new table gives it.</summary>
-public sealed record ImportColumn(string Name, string? Into, string Type);
+public sealed record ImportColumn(string Name, string? Into, string Type)
+{
+    /// <summary>Whether its days written in figures come before their months, or after (false); null where the database reads each as it stands.</summary>
+    public bool? DayFirst { get; init; }
+}
 
 /// <summary>An import as the person chose it: the file, the table, whether to make it, and each of the file's columns.</summary>
 public sealed record ImportChoice(ImportFile File, DatabaseTable Table, bool Made, IReadOnlyList<ImportColumn> Columns)
 {
     /// <summary>What is done with a row holding a value that doesn't fit its column.</summary>
     public UnfitRow Unfit { get; init; }
+
+    /// <summary>The file's columns whose dates are written in both orders (<see cref="DateOrder.IsMixed"/>), which the database reads each as it can.</summary>
+    public IReadOnlyList<string> MixedDates { get; init; } = [];
 
     /// <summary>Whether it writes the same rows into the same columns as another, whatever is done with those that don't fit.</summary>
     public bool Writes(ImportChoice other) => File == other.File && Table == other.Table && Made == other.Made && Columns.SequenceEqual(other.Columns);
@@ -51,7 +61,11 @@ public enum UnfitRow
 
 /// <summary>How many of a file's rows hold a value that doesn't fit its column, and why the first of them don't, by their
 /// places in the file, counting from 1.</summary>
-public sealed record UnfitRows(long Count, IReadOnlyList<(long Row, string Why)> First);
+public sealed record UnfitRows(long Count, IReadOnlyList<(long Row, string Why)> First)
+{
+    /// <summary>The order of days and months of each of the file's columns that goes into a date's, by its place.</summary>
+    public IReadOnlyDictionary<int, DateOrder> Dates { get; init; } = new Dictionary<int, DateOrder>();
+}
 
 /// <summary>How many rows an import wrote, and how many it left out.</summary>
 public readonly record struct ImportedRows(long Written, long LeftOut);
@@ -94,12 +108,12 @@ public static class RowImport
     {
         List<string?[]> rows = [];
         List<string> names = [];
+        Encoding encoding = ReadThrough.EncodingOf(file.Path, file.Encoding, cancel);
         if (file.Json)
         {
             List<IReadOnlyList<(string Name, string? Value)>> read = [];
             Dictionary<string, List<string>> samples = new(StringComparer.Ordinal);
-            await using Stream stream = FileText.OpenRead(file.Path);
-            await foreach (IReadOnlyList<(string Name, string? Value)> row in JsonRecords.ReadAsync(stream, cancel))
+            await foreach (IReadOnlyList<(string Name, string? Value)> row in JsonRecords.ReadAsync(() => ReadThrough.OpenUtf8(file.Path, encoding), cancel))
             {
                 if (read.Count < count)
                 {
@@ -121,7 +135,7 @@ public static class RowImport
             rows.AddRange(read.Select(row => names.Select(n => row.FirstOrDefault(m => m.Name == n).Value).ToArray()));
             return new ImportPreview(names, rows) { Samples = [.. names.Select(n => (IReadOnlyList<string>)samples[n])] };
         }
-        using StreamReader reader = new(FileText.OpenRead(file.Path), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using StreamReader reader = ReadThrough.Open(file.Path, encoding);
         CsvRecords records = new(reader, file.Separator);
         string?[]? header = file.Header ? records.Next() : null;
         while (rows.Count < count && records.Next() is { } record)
@@ -129,65 +143,84 @@ public static class RowImport
             rows.Add(record);
         }
         int width = Math.Max(header?.Length ?? 0, rows.Count == 0 ? 0 : rows.Max(r => r.Length));
-        names.AddRange(Enumerable.Range(0, width).Select(i => header is not null && i < header.Length && header[i] is { Length: > 0 } name
-            ? name : $"column{(i + 1).ToString(CultureInfo.InvariantCulture)}"));
+        names.AddRange(Named(header, width));
         return new ImportPreview(names, rows)
         {
             Samples = [.. Enumerable.Range(0, width).Select(i => (IReadOnlyList<string>)[.. rows.Select(r => i < r.Length ? r[i] : null).OfType<string>()])],
         };
     }
 
-    /// <summary>Each row of the file, its cells in the order of <paramref name="columns"/> (a JSON member it lacks is none),
-    /// read as they come.</summary>
+    /// <summary>A CSV's columns by its first row where that names them, column1 and on for one it doesn't.</summary>
+    private static IEnumerable<string> Named(string?[]? header, int width) => Enumerable.Range(0, width).Select(i => header is not null && i < header.Length && header[i] is { Length: > 0 } name
+        ? name : $"column{(i + 1).ToString(CultureInfo.InvariantCulture)}");
+
+    /// <summary>Each row of the file, its cells in the order of <paramref name="columns"/> (a JSON member it lacks is none), read as they come; refused where the
+    /// file names other columns than those by now, or the same in another order.</summary>
     private static async IAsyncEnumerable<string?[]> RowsAsync(ImportFile file, IReadOnlyList<string> columns, [EnumeratorCancellation] CancellationToken cancel)
     {
+        Encoding encoding = ReadThrough.EncodingOf(file.Path, file.Encoding, cancel);
         if (file.Json)
         {
-            await using Stream stream = FileText.OpenRead(file.Path);
             Dictionary<string, int> at = columns.Select((name, i) => (name, i)).ToDictionary(c => c.name, c => c.i, StringComparer.Ordinal);
-            await foreach (IReadOnlyList<(string Name, string? Value)> row in JsonRecords.ReadAsync(stream, cancel))
+            await foreach (IReadOnlyList<(string Name, string? Value)> row in JsonRecords.ReadAsync(() => ReadThrough.OpenUtf8(file.Path, encoding), cancel))
             {
                 string?[] cells = new string?[columns.Count];
                 foreach ((string name, string? value) in row)
                 {
-                    if (at.TryGetValue(name, out int place))
-                    {
-                        cells[place] = value;
-                    }
+                    cells[at.TryGetValue(name, out int place) ? place : throw Moved()] = value;
                 }
                 yield return cells;
             }
             yield break;
         }
-        using StreamReader reader = new(FileText.OpenRead(file.Path), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using StreamReader reader = ReadThrough.Open(file.Path, encoding);
         CsvRecords records = new(reader, file.Separator);
-        if (file.Header)
+        if (file.Header && records.Next() is { } header && !Named(header, Math.Max(header.Length, columns.Count)).SequenceEqual(columns))
         {
-            records.Next();
+            throw Moved();
         }
-        while (records.Next() is { } record)
+        long line = 0;
+        while (Next() is { } record)
         {
             cancel.ThrowIfCancellationRequested();
             yield return record;
         }
+
+        // Its bytes were all read as its encoding was found, so the file is another one by now.
+        string?[]? Next()
+        {
+            line++;
+            try
+            {
+                return records.Next();
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new UnreadBytesException(file.Path, line);
+            }
+        }
+
+        RefusedException Moved() => new($"The columns of {Path.GetFileName(file.Path)} changed since it was read.");
     }
 
-    /// <summary>The rows of a file holding a value that doesn't fit the column it goes into, the whole file read for them, the
-    /// first <paramref name="named"/> with why; none, with nothing read, where no column's type can tell.</summary>
+    /// <summary>The rows of a file holding a value that doesn't fit the column it goes into, or more cells than the file has columns, the whole file read for
+    /// them, the first <paramref name="named"/> with why, and the order its dates are written in, which all of its rows tell together.</summary>
     public static async Task<UnfitRows> CheckAsync(DatabaseKind kind, ImportFile file, IReadOnlyList<ImportColumn> columns, int named, CancellationToken cancel)
     {
         (int Place, ColumnFit Fit)[] judged = [.. Fits(kind, columns).Where(c => c.Fit.Judges)];
+        // A database that keeps any text in any column keeps a date as it is written.
+        Dictionary<int, DateOrder> dates = judged.Where(c => c.Fit.IsDated && !kind.Engine.KeepsUnfitValues).ToDictionary(c => c.Place, _ => new DateOrder());
         long count = 0;
         List<(long Row, string Why)> first = [];
-        if (judged.Length == 0)
-        {
-            return new UnfitRows(count, first);
-        }
         long row = 0;
         await foreach (string?[] cells in RowsAsync(file, [.. columns.Select(c => c.Name)], cancel))
         {
             row++;
-            if (WhyUnfit(judged, cells) is { } why)
+            foreach ((int place, DateOrder order) in dates)
+            {
+                order.See(place < cells.Length ? cells[place] : null);
+            }
+            if (WhyUnfit(judged, cells, columns.Count) is { } why)
             {
                 count++;
                 if (first.Count < named)
@@ -196,16 +229,23 @@ public static class RowImport
                 }
             }
         }
-        return new UnfitRows(count, first);
+        return new UnfitRows(count, first) { Dates = dates };
     }
 
     /// <summary>The fit of each of the table's columns a file's column goes into, with the file's column's place.</summary>
     public static IEnumerable<(int Place, ColumnFit Fit)> Fits(DatabaseKind kind, IReadOnlyList<ImportColumn> columns) =>
         Enumerable.Range(0, columns.Count).Where(i => columns[i].Into is not null).Select(i => (i, new ColumnFit(kind, columns[i].Into!, columns[i].Type, inFile: true)));
 
-    /// <summary>Why the first of a row's cells that doesn't fit its column doesn't; null where all do.</summary>
-    private static string? WhyUnfit((int Place, ColumnFit Fit)[] fits, string?[] cells)
+    /// <summary>Why the first of a row's cells that doesn't fit its column doesn't, or those past the file's <paramref name="columns"/> that hold anything; null
+    /// where all do.</summary>
+    private static string? WhyUnfit((int Place, ColumnFit Fit)[] fits, string?[] cells, int columns)
     {
+        if (cells.Skip(columns).Any(cell => !string.IsNullOrEmpty(cell)))
+        {
+            int extra = cells.Length - columns;
+            string sample = TextCuts.To(ContainerSecrets.InSaid(string.Join(", ", cells.Skip(columns))), 61);
+            return extra == 1 ? $"has 1 cell past the file's columns ({sample})" : $"has {extra.ToString(CultureInfo.InvariantCulture)} cells past the file's columns ({sample})";
+        }
         foreach ((int place, ColumnFit fit) in fits)
         {
             if (place < cells.Length && !fit.Fits(cells[place]))
@@ -272,7 +312,7 @@ public static class RowImport
             await foreach (string?[] cells in RowsAsync(choice.File, [.. choice.Columns.Select(c => c.Name)], cancel))
             {
                 row++;
-                if (choice.Unfit != UnfitRow.Written && WhyUnfit(fits, cells) is { } why)
+                if (choice.Unfit != UnfitRow.Written && WhyUnfit(fits, cells, choice.Columns.Count) is { } why)
                 {
                     if (choice.Unfit == UnfitRow.LeftOut)
                     {
@@ -286,7 +326,8 @@ public static class RowImport
                 Cell[] values = new Cell[mapped.Length];
                 for (int i = 0; i < mapped.Length; i++)
                 {
-                    values[i] = Valued(places[i] < cells.Length ? cells[places[i]] : null, types[i]);
+                    string? text = places[i] < cells.Length ? cells[places[i]] : null;
+                    values[i] = Valued(mapped[i].DayFirst is { } dayFirst ? DatedText.YearBefore(text, dayFirst) ?? text : text, types[i]);
                 }
                 if (batched)
                 {
@@ -327,7 +368,7 @@ public static class RowImport
                     {
                         DbParameter parameter = insert.CreateParameter();
                         parameter.ParameterName = DatabaseClient.Placed(connection, Named(i), i).Bound;
-                        Give(parameter, values[i]);
+                        Give(parameter, values[i], types[i].Name);
                         command.Parameters.Add(parameter);
                     }
                     batch.BatchCommands.Add(command);
@@ -357,7 +398,7 @@ public static class RowImport
             {
                 for (int i = 0; i < values.Length; i++)
                 {
-                    Give(parameters[i], values[i]);
+                    Give(parameters[i], values[i], types[i].Name);
                 }
                 try
                 {
@@ -381,7 +422,7 @@ public static class RowImport
                     IdeLog.Write(IdeLog.Ide, "Database import: the provider keeps its savepoints, which its transaction ends with.");
                 }
             }
-            await transaction.CommitAsync(cancel);
+            await DatabaseClient.CommitAsync(source, connection, transaction);
             return new ImportedRows(row - leftOut, leftOut);
         }
         catch (Exception failed) when (madeApart && failed is DbException or ImportRefused or OperationCanceledException or FormatException or IOException
@@ -427,7 +468,7 @@ public static class RowImport
         // Bytes as bytes; the rest as its engine takes a value of the column.
         Type Wanted((Type Type, string Name) type) => ImportTypes.IsBinary(type.Type, type.Name) ? typeof(byte[]) : kind.Engine.ImportedAs(type.Type, type.Name);
 
-        static void Give(DbParameter parameter, Cell cell)
+        void Give(DbParameter parameter, Cell cell, string type)
         {
             if (parameter is NpgsqlParameter literal)
             {
@@ -438,6 +479,7 @@ public static class RowImport
                 }
             }
             parameter.Value = cell.Value;
+            source.Sql.Fit(parameter, type, compared: false);
         }
 
         static string Named(int column) => $"p{column.ToString(CultureInfo.InvariantCulture)}";

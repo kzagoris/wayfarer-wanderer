@@ -171,6 +171,7 @@ public sealed partial class EditorWindow
         // As the window starts to close, before its session ends: nothing of Git holds the folder from then on.
         Closing += (_, _) =>
         {
+            closingGitRoot = Vcs.Repository?.Root ?? closingGitRoot;
             vcsClosed = true;
             Unwatch();
             IdeErrors.Observe(Vcs.CloseAsync());
@@ -788,13 +789,41 @@ public sealed partial class EditorWindow
     /// <summary>Continue Rebase, Skip Commit and the Aborts, said in the status line once done.</summary>
     private async Task ContinueRebase() => StatusText = (await Vcs.ContinueRebaseAsync()).Message;
 
-    private async Task SkipRebase() => StatusText = (await Vcs.SkipRebaseAsync()).Message;
+    /// <summary>The question before Skip Commit leaves out a commit that loses work, while it is asked.</summary>
+    public ConfirmDialog? SkipQuestion { get; private set; }
+
+    private async Task SkipRebase()
+    {
+        (string[] solved, string[] edited) = await TakenByAbortOrSkipAsync();
+        if (solved.Length + edited.Length > 0)
+        {
+            string commit = $"{Vcs.Merge.Commit} {Vcs.Merge.Subject}".Trim();
+            string header = commit.Length > 0 ? $"Skip commit {commit}?" : "Skip this commit?";
+            string lost = solved.Length == 0
+                ? $"What you changed in {FewFiles(edited)} goes with it."
+                : $"{Plural.Of(solved.Length, "solved conflict")}, in {FewFiles(solved)}, {(solved.Length == 1 ? "goes" : "go")} with it{(edited.Length == 0 ? string.Empty : $", and so does what you changed in {FewFiles(edited)}")}.";
+            ConfirmDialog question = new("Skip Commit", $"{header}\n\n{lost} This cannot be undone.", "Skip Commit", lasting: true);
+            SkipQuestion = question;
+            try
+            {
+                if (!await question.ShowDialog<bool>(this))
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                SkipQuestion = null;
+            }
+        }
+        StatusText = (await Vcs.SkipRebaseAsync()).Message;
+    }
 
     /// <summary>The question before a merge, rebase, cherry-pick or revert is aborted, while it is asked.</summary>
     public ConfirmDialog? AbortQuestion { get; private set; }
 
-    /// <summary>Abort, once the person agrees to what goes with it: the conflicts solved, and what was changed since of the
-    /// files the operation staged, saved or not.</summary>
+    /// <summary>Abort, once the person agrees to what goes with it: the conflicts solved, and what was changed besides that it
+    /// takes (<see cref="VcsController.AbortTakesAsync"/>), saved or not.</summary>
     private async Task AbortUnderWayAsync()
     {
         MergeOperation operation = Vcs.Merge.Operation;
@@ -807,7 +836,7 @@ public sealed partial class EditorWindow
                 MergeOperation.CherryPick => "Abort Cherry-Pick",
                 MergeOperation.Revert => "Abort Revert",
                 _ => "Abort Merge",
-            }, AbortLoses(operation, name), "Abort");
+            }, await AbortLosesAsync(name), "Abort");
             AbortQuestion = question;
             try
             {
@@ -829,23 +858,28 @@ public sealed partial class EditorWindow
         StatusText = (await Vcs.AbortAsync()).Message;
     }
 
-    private string AbortLoses(MergeOperation operation, string name)
+    /// <summary>The person's files an abort, and a skip of a rebase's commit, puts back: those whose conflicts are solved, and the others changed.</summary>
+    private async Task<(string[] Solved, string[] Edited)> TakenByAbortOrSkipAsync()
     {
         string[] solved = [.. Vcs.SolvedConflicts];
-        HashSet<string> unsaved = new(documents.Values.Where(d => d.IsModified).Select(d => d.Path), PathNames.Comparer);
-        string[] edited = [.. Vcs.Changes.Where(c => c.Staged is StagedState.Part || (c.Staged is StagedState.Whole && unsaved.Contains(c.Path)))
-            .Select(c => c.Path).Except(solved, PathNames.Comparer)];
+        string[] unsaved = [.. documents.Values.Where(d => d.IsModified).Select(d => d.Path)];
+        return (solved, [.. (await Vcs.AbortTakesAsync(unsaved)).Except(solved, PathNames.Comparer)]);
+    }
+
+    private async Task<string> AbortLosesAsync(string name)
+    {
+        (string[] solved, string[] edited) = await TakenByAbortOrSkipAsync();
         string asked = $"Abort the {name}? Its files go back to how they were before it began.";
         if (solved.Length + edited.Length == 0)
         {
             return asked;
         }
-        string gone = solved.Length == 0 ? $"What you changed since in {Few(edited)}"
-            : $"{Plural.Of(solved.Length, "solved conflict")}, in {Few(solved)}{(edited.Length == 0 ? string.Empty : $", and what you changed since in {Few(edited)}")}";
+        string gone = solved.Length == 0 ? $"What you changed since in {FewFiles(edited)}"
+            : $"{Plural.Of(solved.Length, "solved conflict")}, in {FewFiles(solved)}{(edited.Length == 0 ? string.Empty : $", and what you changed since in {FewFiles(edited)}")}";
         return $"{asked}\n\n{gone}, {(solved.Length + edited.Length == 1 ? "is" : "are")} lost. This cannot be undone.";
-
-        static string Few(string[] paths) => FilesNamed([.. paths.Select(p => Path.GetFileName(p))]);
     }
+
+    private static string FewFiles(string[] paths) => FilesNamed([.. paths.Select(p => Path.GetFileName(p))]);
 
     /// <summary>VCS Operations: the Git menu's actions that can run where it was asked, in the menu's order with
     /// their keys, in a popup narrowed as words are typed; the one chosen runs there. The popup shown, for
