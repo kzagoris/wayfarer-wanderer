@@ -1,4 +1,4 @@
-// From Passenger 32c967849 src/Passenger.App/Database/NetezzaConnections.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger b9682dc5b src/Passenger.App/Database/NetezzaConnections.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using JustyBase.NetezzaDriver;
 using Passenger.Core;
@@ -10,7 +10,7 @@ internal static class NetezzaConnections
 {
     /// <summary>The driver's version whose every way to a file of this machine's is known to be refused, as its tests against
     /// a server asking for one passed with it: written here only once they pass with another.</summary>
-    internal const string Proven = "2.0.0";
+    internal const string Proven = "2.2.1";
 
     /// <summary>A Netezza connection's string, opened without pooling as every other here; through an SSH tunnel to the
     /// server named <paramref name="through"/>, that name the one TLS presents and a certificate's host name is checked

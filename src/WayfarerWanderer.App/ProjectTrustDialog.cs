@@ -41,11 +41,13 @@ public sealed class ProjectTrustDialog : IdeWindow
         string primaryParentLabel,
         string? safeModeLabel,
         string cancelLabel,
-        bool isActionPrompt)
+        bool isActionPrompt,
+        IReadOnlyList<LinkAway>? away = null)
     {
-        Folder = PathNames.Canonical(folder);
+        Folder = FoundPaths.Canonical(folder);
+        Away = away ?? [];
         Trusting = WorkspaceTrust.FolderToTrust(Folder);
-        ParentFolder = SafeParentOf(Trusting);
+        ParentFolder = Away.Count > 0 ? null : SafeParentOf(Trusting);
         IsActionPrompt = isActionPrompt;
         this.primaryProjectLabel = primaryProjectLabel;
         this.primaryParentLabel = primaryParentLabel;
@@ -117,6 +119,15 @@ public sealed class ProjectTrustDialog : IdeWindow
         paragraphs.Add(explanation);
         spoken.Add(body);
 
+        if (Away.Count > 0)
+        {
+            string linkWarning = FormatLinksAway(Away);
+            TextBlock linkText = DialogFooter.Paragraph(linkWarning);
+            linkText.Bind(TextBlock.ForegroundProperty, linkText.GetResourceObservable(TokenKeys.Warning));
+            paragraphs.Add(linkText);
+            spoken.Add(linkWarning);
+        }
+
         if (ParentFolder is { } parent)
         {
             ParentCheckBox = new CheckBox
@@ -153,10 +164,10 @@ public sealed class ProjectTrustDialog : IdeWindow
         FirstKeys = CancelButton;
     }
 
-    /// <summary>Asks before opening an unfamiliar project folder.</summary>
-    public static ProjectTrustDialog ForOpen(string folder)
+    /// <summary>Asks before opening an unfamiliar project folder, or one whose links lead to other computers.</summary>
+    public static ProjectTrustDialog ForOpen(string folder, IReadOnlyList<LinkAway>? away = null)
     {
-        string canonical = PathNames.Canonical(folder);
+        string canonical = FoundPaths.Canonical(folder);
         string trusting = WorkspaceTrust.FolderToTrust(canonical);
         string name = NameOf(trusting);
         return new ProjectTrustDialog(
@@ -167,7 +178,22 @@ public sealed class ProjectTrustDialog : IdeWindow
             primaryParentLabel: TrustFolderLabel,
             safeModeLabel: SafeModeLabel,
             cancelLabel: "Cancel",
-            isActionPrompt: false);
+            isActionPrompt: false,
+            away: away);
+    }
+
+    /// <summary>Formats the warning naming the remote computers that a folder's links point to.</summary>
+    internal static string FormatLinksAway(IReadOnlyList<LinkAway> away)
+    {
+        string[] distinct = [.. away.Select(link => link.Address).Distinct(StringComparer.OrdinalIgnoreCase)];
+        string addresses = string.Join(", ", distinct.Take(4));
+        if (distinct.Length > 4)
+        {
+            addresses += ", …";
+        }
+        return away.Count == 1
+            ? $"A link in this folder leads to another computer ({addresses}). Opening it may contact that computer before anything runs."
+            : $"{away.Count} links in this folder lead to other computers ({addresses}). Opening it may contact those computers before anything runs.";
     }
 
     /// <summary>Asks when the person triggers Build, Run, Debug, or Run Tests while the project is open in Safe Mode.</summary>
@@ -189,6 +215,9 @@ public sealed class ProjectTrustDialog : IdeWindow
 
     /// <summary>The folder asked about, canonical.</summary>
     public string Folder { get; }
+
+    /// <summary>The folder's links to other computers that this prompt warns about before opening; empty otherwise.</summary>
+    public IReadOnlyList<LinkAway> Away { get; }
 
     /// <summary>The folder trusted if the person chooses Trust Project: <see cref="Folder"/>, or the top of its enclosing Git repository.</summary>
     public string Trusting { get; }

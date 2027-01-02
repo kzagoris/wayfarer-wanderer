@@ -357,7 +357,7 @@ public static class McpHost
             window.Show();
             if (launch.Folder is { } folder)
             {
-                IdeErrors.Observe(window.OpenWorkspaceAsync(folder));
+                IdeErrors.Observe(window.OpenHeadlessWorkspaceAsync(folder));
             }
             ready.TrySetResult((window, new WayfarerTools(window, connection)));
         }
@@ -461,7 +461,7 @@ public static class McpHost
         window.Show();
         if (launch.Folder is { } folder)
         {
-            IdeErrors.Observe(window.OpenWorkspaceAsync(folder));
+            IdeErrors.Observe(window.OpenHeadlessWorkspaceAsync(folder));
         }
 
         // Not held: it waits for the end of the input, which its starter's own end closes.

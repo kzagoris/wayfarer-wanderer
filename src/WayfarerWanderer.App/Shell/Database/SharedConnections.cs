@@ -288,9 +288,18 @@ internal static class SharedConnections
     {
         return OverPaths(kind, connection, written =>
         {
-            string top = PathNames.Canonical(root);
-            string? full = Path.IsPathRooted(written) || written.AsSpan().ContainsAny(['\\', ':', '|', '\0']) ? null : PathNames.Canonical(Path.GetFullPath(written, top));
-            return full is not null && PathNames.IsUnder(full, top) ? full : throw new FormatException("a file it names is not in the project folder");
+            string top = FoundPaths.Canonical(root);
+            if (Path.IsPathRooted(written) || written.AsSpan().ContainsAny(['\\', ':', '|', '\0']))
+            {
+                throw new FormatException("a file it names is not in the project folder");
+            }
+            string candidate = Path.GetFullPath(written, top);
+            if (!FoundPaths.Askable(candidate, [top]) || LinksAway.Is(candidate))
+            {
+                throw new FormatException("a file it names is not in the project folder");
+            }
+            string full = PathNames.Canonical(candidate);
+            return PathNames.IsUnder(full, top) ? full : throw new FormatException("a file it names is not in the project folder");
         });
     }
 
@@ -316,11 +325,14 @@ internal static class SharedConnections
     /// asked as it opens, as a link may have been put in its place since the file was read.</summary>
     public static bool IsContained(DatabaseSource source)
     {
-        string top = PathNames.Canonical(source.Folder);
+        string top = FoundPaths.Canonical(source.Folder);
         string? authority = source.Engine.SslOffered ? source.Engine.SslOf(source.ConnectionString).Authority : null;
-        return (string.IsNullOrEmpty(authority) || PathNames.IsUnder(PathNames.Canonical(Path.GetFullPath(authority, top)), top))
-            && (source.FileOpened is { } file ? PathNames.IsUnder(PathNames.Canonical(file), top)
+        return (string.IsNullOrEmpty(authority) || InsideLocally(Path.GetFullPath(authority, top), top))
+            && (source.FileOpened is { } file ? InsideLocally(file, top)
                 : !source.Engine.IsFile || source.Engine.FileOf(source.ConnectionString) is "" or ":memory:");
+
+        static bool InsideLocally(string candidate, string top) =>
+            FoundPaths.Askable(candidate, [top]) && !LinksAway.Is(candidate) && PathNames.IsUnder(PathNames.Canonical(candidate), top);
     }
 
     /// <summary>A connection as its shared entry and the person's own part of it make it here.</summary>

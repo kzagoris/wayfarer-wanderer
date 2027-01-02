@@ -833,36 +833,36 @@
       "passenger.dap": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.9, )"
+          "Passenger.Core": "[0.5.14, )"
         }
       },
       "passenger.editor": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.2, )",
-          "Passenger.Core": "[0.5.9, )",
-          "Passenger.Text": "[0.5.9, )"
+          "Passenger.Core": "[0.5.14, )",
+          "Passenger.Text": "[0.5.14, )"
         }
       },
       "passenger.terminal": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.2, )",
-          "Passenger.Editor": "[0.5.9, )",
+          "Passenger.Editor": "[0.5.14, )",
           "Porta.Pty": "[2.2.6, )"
         }
       },
       "passenger.text": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.9, )"
+          "Passenger.Core": "[0.5.14, )"
         }
       },
       "passenger.vcs": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.9, )",
-          "Passenger.Text": "[0.5.9, )"
+          "Passenger.Core": "[0.5.14, )",
+          "Passenger.Text": "[0.5.14, )"
         }
       },
       "wayfarerwanderer.app": {
@@ -886,7 +886,7 @@
           "DuckDB.NET.Data.Full": "[1.5.6.1, )",
           "HarfBuzzSharp": "[15.0.0.100, )",
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
-          "JustyBase.NetezzaDriver": "[2.0.0, )",
+          "JustyBase.NetezzaDriver": "[2.2.1, )",
           "K4os.Compression.LZ4": "[1.3.10, )",
           "Meziantou.Framework.Mermaid": "[1.0.18, )",
           "Microsoft.Azure.Cosmos": "[3.65.0, )",
@@ -896,11 +896,11 @@
           "Microsoft.Identity.Client": "[4.94.0, )",
           "ModelContextProtocol.Core": "[2.5.0, )",
           "MongoDB.Driver": "[3.14.2, )",
-          "MySqlConnector": "[3.1.0, )",
+          "MySqlConnector": "[3.1.1, )",
           "Npgsql": "[11.0.0, )",
-          "Passenger.Editor": "[0.5.9, )",
-          "Passenger.Terminal": "[0.5.9, )",
-          "Passenger.Vcs": "[0.5.9, )",
+          "Passenger.Editor": "[0.5.14, )",
+          "Passenger.Terminal": "[0.5.14, )",
+          "Passenger.Vcs": "[0.5.14, )",
           "SSH.NET": "[2026.0.1, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
@@ -915,8 +915,8 @@
       "wayfarerwanderer.jvm": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.9, )",
-          "Passenger.Dap": "[0.5.9, )"
+          "Passenger.Core": "[0.5.14, )",
+          "Passenger.Dap": "[0.5.14, )"
         }
       },
       "Avalonia": {
@@ -1129,9 +1129,9 @@
       },
       "JustyBase.NetezzaDriver": {
         "type": "CentralTransitive",
-        "requested": "[2.0.0, )",
-        "resolved": "2.0.0",
-        "contentHash": "j/XjWMDDPVKs2TRzbx0z4Koqb9vB0PRBC8resoLhW4GFogRmLZaXKMW3Kice5EcbL75C/7ffFCgPEE0Ih6JPkA=="
+        "requested": "[2.2.1, )",
+        "resolved": "2.2.1",
+        "contentHash": "KUoVXkB47fTb/LLeauHnxbia3ahtrEaWGqXL+5OTEH0ZzPcDFSiQ8euhXnVDqxKtyRTKWGULzG5ql8Fm6rnTsQ=="
       },
       "K4os.Compression.LZ4": {
         "type": "CentralTransitive",
@@ -1242,9 +1242,9 @@
       },
       "MySqlConnector": {
         "type": "CentralTransitive",
-        "requested": "[3.1.0, )",
-        "resolved": "3.1.0",
-        "contentHash": "XFQCENSOKRnell5F7eY42dTDbQra5g7PMVmjhSwXF61y0E0P2MIbCJTJD99pMpQ4jFBowqyT0fLO7H85VOLkMQ=="
+        "requested": "[3.1.1, )",
+        "resolved": "3.1.1",
+        "contentHash": "gHebAKYctQGKjgHybSQIuHqVVNy+hsq3zypKG6z2ziASI8xx9NQqzCcopQmLensaXlTImyA3SC1aZOBfYrQyXA=="
       },
       "Npgsql": {
         "type": "CentralTransitive",

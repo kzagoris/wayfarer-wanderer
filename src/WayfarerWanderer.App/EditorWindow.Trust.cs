@@ -67,6 +67,7 @@ public sealed partial class EditorWindow
         WorkspaceTrust.Changed += changed;
         Closed += (_, _) =>
         {
+            StopLookingLinks();
             WorkspaceTrust.Changed -= changed;
             LinkedBuilds?.Dispose();
         };
@@ -139,10 +140,23 @@ public sealed partial class EditorWindow
     /// IDEA's Open does.</summary>
     private static readonly string[] BuildFileNames = ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"];
 
+    /// <summary>What the person was told of folders' links in a window that keeps no state.</summary>
+    private Shell.State.TrustState linksTold = new();
+
+    /// <summary>Ends any <see cref="LinksAway"/> scan under way when the window closes or another open begins.</summary>
+    private CancellationTokenSource? lookingLinks;
+
+    private void StopLookingLinks()
+    {
+        lookingLinks?.Cancel();
+        lookingLinks?.Dispose();
+        lookingLinks = null;
+    }
+
     /// <summary>The project folder a path names: the folder holding it for a build file (pom.xml, build.gradle), else the
-    /// path itself.</summary>
+    /// path itself. Never probes an unaskable share or device path before trust.</summary>
     public static string ProjectFolderOf(string path) =>
-        File.Exists(path) && BuildFileNames.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+        FoundPaths.Askable(path) && File.Exists(path) && BuildFileNames.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
             ? Path.GetDirectoryName(Path.GetFullPath(path))!
             : path;
 
@@ -185,11 +199,86 @@ public sealed partial class EditorWindow
         }
     }
 
+    /// <summary>The links of a folder not trusted that lead to computers the person has not been told of, each logged.</summary>
+    private async Task<IReadOnlyList<LinkAway>> LinksNotToldAsync(string folder, CancellationToken cancel)
+    {
+        if (WorkspaceTrust.Trusts(folder))
+        {
+            return [];
+        }
+        StopLookingLinks();
+        CancellationTokenSource own = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        lookingLinks = own;
+        Shell.State.TrustState answers = EditorApplication.State?.Trust.Value ?? linksTold;
+        try
+        {
+            return await BackgroundWork.Run<IReadOnlyList<LinkAway>>(() =>
+            {
+                string trusting = WorkspaceTrust.FolderToTrust(folder);
+                LinkAway[] away = [.. LinksAway.Under(folder, own.Token).Where(link => !answers.Told(trusting, link.Computer))];
+                foreach (LinkAway link in away)
+                {
+                    IdeErrors.Write($"{folder} is not trusted, and its {link.Link} leads to another computer, {link.Address}");
+                }
+                return away;
+            }, own.Token);
+        }
+        catch (OperationCanceledException) when (closing && !cancel.IsCancellationRequested)
+        {
+            return [];
+        }
+        finally
+        {
+            if (lookingLinks == own)
+            {
+                lookingLinks = null;
+            }
+            own.Dispose();
+        }
+    }
+
+    /// <summary>Opens <paramref name="folder"/> for an unattended headless (--mcp) window, refusing an untrusted folder
+    /// whose links lead to other computers (<see cref="LinksAway"/>) before anything of it is read.</summary>
+    internal async Task OpenHeadlessWorkspaceAsync(string folder, CancellationToken cancellationToken = default)
+    {
+        folder = ProjectFolderOf(folder);
+        string canonical = FoundPaths.Canonical(folder);
+        IReadOnlyList<LinkAway> away = await LinksNotToldAsync(canonical, cancellationToken);
+        if (closing || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        if (away.Count > 0)
+        {
+            StatusText = LinksAwayRefusal(canonical, away);
+            return;
+        }
+        await OpenWorkspaceAsync(folder, cancellationToken);
+    }
+
+    /// <summary>Records that the person was told of a folder's links leading to other computers.</summary>
+    private void KeepLinksTold(string trusting, IReadOnlyList<LinkAway> away)
+    {
+        string[] computers = [.. away.Select(link => link.Computer)];
+        if (EditorApplication.State is { } state)
+        {
+            state.Trust.Set(state.Trust.Value.Telling(trusting, computers));
+        }
+        else
+        {
+            linksTold = linksTold.Telling(trusting, computers);
+        }
+    }
+
+    /// <summary>Why a folder with links to other computers cannot be opened without asking the person.</summary>
+    private static string LinksAwayRefusal(string folder, IReadOnlyList<LinkAway> away) =>
+        $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))} was not opened: {ProjectTrustDialog.FormatLinksAway(away)}";
+
     /// <summary><see cref="OpenWorkspaceInteractiveAsync"/>'s open itself, under its one-at-a-time guard.</summary>
     private async Task<bool> OpenWorkspaceInteractiveCoreAsync(string root, CancellationToken cancellationToken = default, Mcp.AgentConnection? opener = null)
     {
         root = ProjectFolderOf(root);
-        string canonical = PathNames.Canonical(root);
+        string canonical = FoundPaths.Canonical(root);
         ProjectSession? sessionAtStart = Session;
         if (FirstStart is { } firstStart)
         {
@@ -234,16 +323,40 @@ public sealed partial class EditorWindow
             }
         }
 
-        if (!WorkspaceTrust.Trusts(canonical) && EditorApplication.State?.Trust.Value.Answered(canonical) != true)
+        IReadOnlyList<LinkAway> away = await LinksNotToldAsync(canonical, cancellationToken);
+        if (closing)
         {
-            ProjectTrustDialog dialog = ProjectTrustDialog.ForOpen(canonical);
+            return false;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        bool needsTrustPrompt = !WorkspaceTrust.Trusts(canonical) && EditorApplication.State?.Trust.Value.Answered(canonical) != true;
+        if (away.Count > 0 || needsTrustPrompt)
+        {
+            if (away.Count > 0 && (opener is not null || IsAgentsOwn || AgentsUnattended))
+            {
+                string refused = LinksAwayRefusal(canonical, away);
+                StatusText = refused;
+                throw new Shell.Database.RefusedException(refused);
+            }
+            if (away.Count > 0 && TrustPromptRunner is null && (!IsVisible || AnswersForWorktree))
+            {
+                StatusText = LinksAwayRefusal(canonical, away);
+                return false;
+            }
+            ProjectTrustDialog dialog = ProjectTrustDialog.ForOpen(canonical, away);
             ProjectTrustDecision decision = await RunTrustPromptAsync(dialog, cancellationToken);
             // Given up while the question showed: whatever closed it, nothing is opened or trusted.
             cancellationToken.ThrowIfCancellationRequested();
+            if (decision == ProjectTrustDecision.Cancel)
+            {
+                return false;
+            }
+            if (away.Count > 0)
+            {
+                KeepLinksTold(dialog.Trusting, away);
+            }
             switch (decision)
             {
-                case ProjectTrustDecision.Cancel:
-                    return false;
                 case ProjectTrustDecision.SafeMode:
                     EditorApplication.State?.Trust.Set(EditorApplication.State.Trust.Value.Declined(canonical));
                     break;

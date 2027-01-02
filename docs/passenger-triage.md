@@ -8,10 +8,10 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 
 | Field | Value |
 |---|---|
-| Vendored copy (`vendor/passenger.json`) | `32c967849db0276f3a747be89519fbb65e3e63ab` |
+| Vendored copy (`vendor/passenger.json`) | `b9682dc5b305f2469d19aa7aa537a69fead17ef3` |
 | Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
-| Last commit triage | `cafc75d1f` (2026-12-30, `main`; v0.5.11 and v0.5.12, two security releases, ported below; the rest .NET, German text or the website) |
-| Last look at the unreleased `1.0.0` | `cc00f2c5b` (2026-12-30; its own commits filtered by path and title, not read one by one; the 38 since `72381699e` by title) |
+| Last commit triage | `b9682dc5b` (2027-01-02, `main`; v0.5.13 and v0.5.14 security releases ported below; the rest German tool-window reviews, website/previews page, Windows Forms guide, or first-start shots) |
+| Last look at the unreleased `1.0.0` | `6da701feb` (2027-01-02; 582 non-merge commits since `cc00f2c5b`, filtered by title; `c0b299f17` already included via `b9682dc5b` in `Libc.Folders.cs`/`LinksAway.cs`) |
 | Last targeted review (databases) | `7a4897f90` (2026-12-27, v0.5.10 + 4 commits) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
@@ -22,6 +22,9 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Vendor update to `b9682dc5b` + v0.5.13 & v0.5.14 security releases (2027-01-02)** — Updated `vendor/passenger` from `32c967849` to `b9682dc5b` (preserving Wayfarer's `Git`, `GitPointers`, `UntrustedGit`, `ComposedKeys`, `FoldersUp.OwnerOf`, and `PathNames.resolvedOnThread` edits) and bumped `MySqlConnector` to `3.1.1` and `JustyBase.NetezzaDriver` to `2.2.1` (`NetezzaConnections.Proven`).
+  - **v0.5.13 DB Deck TLS verification (`bbaa3f116`, `d1e531298`, `f56b10fea`, `930546a16`; `GHSA-3436-wg79-hm48`, `GHSA-cwmm-6395-fr7q`, `GHSA-96hm-wrxx-6rmm`)** — `DatabaseSsl` now checks server-auth EKU (`1.3.6.1.5.5.7.3.1`), matches DNS SANs for IPv4/IPv6 addresses consistently across OSes, centralizes `Authorities`/`Asked`/`Verified`, and surfaces unreadable CA files before connecting; wired into `MySqlEngine.Driver.cs` (preserving `DeferCertificateValidation = false`) and `NpgsqlEngine.Driver.cs` (including `PGSSLROOTCERT` and PostgreSQL's `root.crt`). Covered by `DatabaseSslTests`.
+  - **v0.5.14 pre-trust remote share & symlink guards (`6c3ec4196`, `1b829c048`, plus `c0b299f17` raw Linux symlink bytes already included in `b9682dc5b`; `GHSA-px7p-rq8p-5h57`)** — Vendored `NamedPaths`, `LinksAway`, `Libc.Folders`, `FoldersUp.Links`, `PathNames.Found`, and `FoundPaths.StandInShare`/`ComputerOf`/`Canonical`. Ported `FoundPaths.Canonical` into `DuckDbEngine.Driver.cs` and `SqliteEngine.Driver.cs`; added `LinksTold` to `TrustState.cs`, remote-link warnings (hiding `ParentCheckBox`) to `ProjectTrustDialog.cs`, and pre-open link checks / agent refusal to `EditorWindow.Trust.cs` (`ProjectFolderOf` guarded with `FoundPaths.Askable`). Hardened Wayfarer's `DatabaseDiscovery.cs`, `DatabaseFiles.cs`, and `SharedConnections.cs` against remote-share symlinks. Covered by `NamedPathsAndLinksAwayTests`. Left out `.NET`/solution/MSBuild/XAML/`YarnPnp`/`ContainerConfigurations` parts not present in Wayfarer.
 - **Agents in several worktrees over one connection (`d0f3e6ce7`, `92c0fbf23`, 2027-01-01)** — A call that names a place in another worktree of the open repository is answered about it, by the person's window there or a headless Wayfarer. Differences: that Wayfarer ends once a window opens on its worktree, keeps Gradle and Kotlin daemons of its own, counts as 8 GB and takes back an edit it can't save; `--no-mcp` closes a worktree to `--mcp` agents too; a module's folder names a worktree for `build`, `tests_run`, `library_add` and `project_structure`; tests are not debugged in another worktree. `962deaf76` does not apply (no solution-wide analysis). Decisions in [the plan](archive/plans/2026-12-31-agents-per-worktree.md).
 - **Git in a folder not trusted (`c5af3f4e4`, `a9a976f79`, v0.5.11, a security release, 2026-12-30)** — Git runs there only by settings that can be answered for whole, and a repository's own file pointers (`GitPointers`) are read as text first. Rebases, Continue, Skip, worktrees added or removed and an abort that restores changes set aside wait for trust. Limits in [`docs/todo.md`](todo.md).
 - **A clone asks for trust (`1d06aa04e`, v0.5.11, 2026-12-30)** — as any folder does. Wayfarer's own beside it: a worktree the person declined is no longer trusted along with its repository.
@@ -158,6 +161,11 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Windows program input encoding (`667a31c16`)** — Not applicable: Wayfarer runs programs in a pseudoconsole (`TerminalSession`), never over a redirected standard input.
 - **WinForms guide's package version (`ebff048d9`)** — .NET only.
 
+### Reviewed in `cafc75d1f..b9682dc5b` (2027-01-02)
+- **German ToolWindows reviews (`#3860`/`6b3b66c9e`, `#3861`/`5d5a68b5a`)** — Wayfarer uses English literals directly.
+- **Website previews page, share cards, Windows Forms guide updates, first-start shots, licence year bump (`cc857346f`, `1e728ebde`, `2310ef21b`, `60efe4788`, `87a83f028`, `4cf53be90`, `fb38d7f68`, `da34053ab`, `b9682dc5b`, release notes/version pins)** — upstream website, .NET WinForms guide, or release housekeeping.
+- **v0.5.14 `.NET`/solution/container callers (`ContainerConfigurations`, `Dotnet`, `GlobalJsonSdk`, `ProjectEdits`, `SharedProjects`, `SolutionEdits`, `SolutionFilter`, `SolutionModel`, `WorkspaceModel`, `YarnPnp`, `ProjectInputs`, `ExplorerTree` solution items, `MainWindow.BreakpointFiles`, `MainWindow.Requests`)** — not present in Wayfarer (JVM IDE; Wayfarer's `FileIndex` already skips reparse points).
+
 ### Reviewed in `33a182be9..cafc75d1f` (2026-12-30)
 - **JSON schemas and stylesheets from the web wait for trust (`a0dad6078`)** — Wayfarer downloads neither: HTML is withheld in an untrusted folder, and Markdown and SVG previews load local files alone. Apply it with the first feature that fetches one.
 - **MSBuild project files and C# programs of other folders (`28ba2d1ae`, `f2440c026`)** — .NET only.
@@ -185,9 +193,13 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 ### Vendored, waiting for its window wiring
 Vim engine work (`439ca3273`, `8362fdac7`, `43aaf6a5b`, `0335960da`, `51d02f2fe`, `8a0dee19f`, `9a15fa938`, `4e10a9d41`, `baecc1933`, `588e8354d`, `90dbf4271`, `9faa14e3b`, `9e8bab3c2`, `12fd7623b`) is in the vendor copy since `32c967849` and shows nothing until Vim mode is wired.
 
-### Left on the unreleased `1.0.0` (2026-12-30)
+### Left on the unreleased `1.0.0` (2027-01-02)
 
-Its database, editor, Git and run features picked on 2026-12-29 are ported (Section 1). The rest of the branch was filtered by path and title alone.
+Its database, editor, Git and run features picked on 2026-12-29 are ported (Section 1). Between `cc00f2c5b` and `6da701feb` there are 582 non-merge commits (mostly `.NET`/WinForms/WPF/ASP.NET/AOT/NuGet/Unity 7/F#/VB/Step-Back); `c0b299f17` (raw Linux symlink bytes) is already included via `b9682dc5b`. High-value bugfix cherry-picks queued for the next sync pass:
+- **Git/VCS:** partial-line staging/unstaging (`441ae182c`), pre-commit hook index sync (`41eaf0fe9`), non-UTF-8 partial staging (`d4781a3c9`), Amend target guard (`9148f8f83`), multi-repo Commit actions (`64a960a19`, `809f7bbb2`), quit waiting on Git lock (`77d8817fb`), Abort Rebase/Skip Commit lists (`af65c0e38`, `56c006a44`), rollback/merge Undo fidelity (`3ab80a473`, `be31d0826`, `79fd4c12a`, `d65de0aff`, `4679f463b`), branch-vs-tag names (`7cb50dcd8`, `3f1ba8f48`).
+- **DB Deck:** CSV import encoding/date parsing (`368a4536d`, `28b649257`), >28-digit decimals & `datetime2`/offset fidelity (`6610bb728`, `50230c3d1`, `edd1af6e4`), console close/transaction lifecycle (`136f78c7c`, `fefcb398d`, `437b9aa3f`, `854072aca`), POSIX `fcntl` lock guard (`a982aa4ff`), SQL quoting & tree filter (`563c7dfb6`, `1cd22c6d2`).
+- **HTTP, Containers, Editor, Debugging & MCP:** binary HTTP bodies (`95904012b`), sticky HTTP env (`1529b0e68`), `.env` parsing (`f15dcb5e3`), Container Pull/Scale timeout removal (`7875469af`), diff whitespace & scroll bounds (`f24b2aef5`, `8be227c87`), scaled hover/completion cards (`d1ca62963`), line-range links (`4a12ffa7d`), agent focus stealing & bounded log tails (`fe0437b18`, `2497ae9ad`, `477a20202`), multi-file close/Undo safety (`ebef8872e`, `871e4fe63`, `f58cd21a3`), plus `Porta.Pty 2.2.7` (`041f86f54`) and `Meziantou.Framework.Mermaid 1.0.23` (`4ddd1872a`).
+- **Deferred larger `1.0.0` features (require dedicated plans):** Agent UI inspection (`ui_show`, #3851), MCP tool consolidation & `code_usages` (#3435/#3436), `.passenger` shared settings/state layout (#2893/#3872), Go to Declaration → Usages (`fe53d1a0e`), edit-tracking Coverage/Profiler marks (`1d19afa95`, `461ec23ef`).
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.

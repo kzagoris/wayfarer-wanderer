@@ -93,7 +93,17 @@ public static class DatabaseFiles
         return (databases, tableFiles);
 
         // A file's canonical path where it lies in the folder once its links are followed, as DuckDB judges what it reads.
-        string? Inside(string relative) => PathNames.Canonical(Path.Join(top, relative)) is var file && PathNames.IsUnder(file, top) ? file : null;
+        // Never follow a link leading to another computer before trust.
+        string? Inside(string relative)
+        {
+            string candidate = Path.Join(top, relative);
+            if (!FoundPaths.Askable(candidate, [top]) || (!WorkspaceTrust.Trusts(top) && LinksAway.Is(candidate)))
+            {
+                return null;
+            }
+            string file = PathNames.Canonical(candidate);
+            return PathNames.IsUnder(file, top) ? file : null;
+        }
     }
 
     /// <summary>A database file of the folder as a connection found there, named by its path from the folder.</summary>

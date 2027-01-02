@@ -1,4 +1,4 @@
-// From Passenger 49530c75e src/Passenger.App/Database/Engines/SqliteEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger b9682dc5b src/Passenger.App/Database/Engines/SqliteEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using System.Data.Common;
 using System.Globalization;
@@ -95,7 +95,7 @@ public sealed partial class SqliteEngine
         {
             throw new RefusedException("Choose an existing SQLite database file");
         }
-        sqlite.DataSource = PathNames.Canonical(Path.GetFullPath(sqlite.DataSource, folder));
+        sqlite.DataSource = FoundPaths.Canonical(Path.GetFullPath(sqlite.DataSource, folder));
         return sqlite.ConnectionString;
     }
 
@@ -135,7 +135,7 @@ public sealed partial class SqliteEngine
         {
             return null;
         }
-        sqlite.DataSource = PathNames.Canonical(Path.GetFullPath(sqlite.DataSource, folder));
+        sqlite.DataSource = FoundPaths.Canonical(Path.GetFullPath(sqlite.DataSource, folder));
         return sqlite.ConnectionString;
     }
 }

@@ -232,7 +232,6 @@ internal static class UntrustedGit
         }
         return commits;
     }
-
     /// <summary>The working tree a repository's own settings name (core.worktree) where it is not the folder its .git is
     /// in, as git names it; null where they name none, or that folder, or git cannot say.</summary>
     public static async Task<string?> WorkTreeNamedAsync(string git, string folder, CancellationToken cancel = default)

@@ -1,6 +1,7 @@
-// From Passenger 32c967849 src/Passenger.App/Database/Engines/NpgsqlEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger b9682dc5b src/Passenger.App/Database/Engines/NpgsqlEngine.Driver.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words.
 using System.Data.Common;
+using System.Security.Cryptography.X509Certificates;
 using Npgsql;
 
 namespace WayfarerWanderer.App.Shell.Database;
@@ -30,16 +31,50 @@ public abstract partial class NpgsqlEngine
 
     public override string InDatabase(string connection, string database) => new NpgsqlConnectionStringBuilder(connection) { Database = database }.ConnectionString;
 
+    /// <summary>A connection whose server's certificate is verified here where a file names its authority, against that and the
+    /// server's own name, else by the driver against the system's.</summary>
     internal sealed override DbConnection Connect(SqlOpening opening)
     {
         // An array holding a NULL reads as one of a nullable type, as one holding none still reads.
-        NpgsqlConnection connection = Connect(new NpgsqlConnectionStringBuilder(opening.Whole) { Pooling = false, ArrayNullabilityMode = ArrayNullabilityMode.PerInstance },
-            opening.ReadOnly);
-        if (opening.Through is { } through)
+        NpgsqlConnectionStringBuilder pg = new(opening.Whole) { Pooling = false, ArrayNullabilityMode = ArrayNullabilityMode.PerInstance };
+        bool named = pg.SslMode == SslMode.VerifyFull, revoked = pg.CheckCertificateRevocation;
+        X509Certificate2Collection? authorities = pg.SslMode is SslMode.VerifyCA or SslMode.VerifyFull && AuthorityOf(pg) is { } file ? DatabaseSsl.Authorities(file) : null;
+        if (authorities is not null)
         {
-            connection.SslClientAuthenticationOptionsCallback = options => options.TargetHost = through;
+            pg.SslMode = SslMode.Require;
+            pg.RootCertificate = null;
+        }
+        NpgsqlConnection connection = Connect(pg, opening.ReadOnly);
+        string? through = opening.Through;
+        if (through is not null || authorities is not null)
+        {
+            connection.SslClientAuthenticationOptionsCallback = options =>
+            {
+                options.TargetHost = through ?? options.TargetHost;
+                if (authorities is not null)
+                {
+                    options.RemoteCertificateValidationCallback = (sender, certificate, chain, errors) =>
+                        DatabaseSsl.Verified(certificate, chain, errors, named ? DatabaseSsl.Asked(sender, through) : null, authorities, revoked, told: true);
+                }
+            };
         }
         return connection;
+    }
+
+    /// <summary>The file of a connection's authority, as its driver finds one: the string's, PGSSLROOTCERT's, else PostgreSQL's
+    /// own in the person's folder where it is there.</summary>
+    private static string? AuthorityOf(NpgsqlConnectionStringBuilder pg)
+    {
+        if (pg.RootCertificate is { Length: > 0 } configured)
+        {
+            return configured;
+        }
+        if (Environment.GetEnvironmentVariable("PGSSLROOTCERT") is { Length: > 0 } env)
+        {
+            return env;
+        }
+        string? home = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "APPDATA" : "HOME");
+        return home is not null && Path.Combine(home, OperatingSystem.IsWindows() ? "postgresql" : ".postgresql", "root.crt") is var own && File.Exists(own) ? own : null;
     }
 
     /// <summary>A server before PostgreSQL 12 rounds the text of its floating-point numbers unless told otherwise, and results

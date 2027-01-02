@@ -27,8 +27,13 @@ internal static class DatabaseDiscovery
         foreach (string relative in listed.Where(ConfiguredDatabases.Is).Take(MostSettings))
         {
             cancel.ThrowIfCancellationRequested();
-            // A link leading out of the folder names nothing of it.
-            string file = PathNames.Canonical(Path.Join(root, relative));
+            // A link leading out of the folder names nothing of it, and one to another computer is never followed.
+            string candidate = Path.Join(root, relative);
+            if (!FoundPaths.Askable(candidate, [root]) || (!WorkspaceTrust.Trusts(root) && LinksAway.Is(candidate)))
+            {
+                continue;
+            }
+            string file = PathNames.Canonical(candidate);
             if (!PathNames.IsUnder(file, root))
             {
                 continue;
