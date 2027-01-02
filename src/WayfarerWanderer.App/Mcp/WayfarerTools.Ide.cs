@@ -418,6 +418,8 @@ public sealed partial class WayfarerTools
         passed = [.. passed.Distinct()];
 
         Dictionary<string, PartialCommit> partial = new(PathNames.Comparer);
+        // Each file whose every change the lines name: whole, but where a part of it is staged, which would go in alone.
+        Dictionary<string, PartialCommit> whole = new(PathNames.Comparer);
         Dictionary<FileChange, PartialCommit> parts = [];
         List<string> left = [.. passed.Select(c => $"{Relative(c.Path)} ({c.Uncommittable?.English})")];
         foreach ((string given, string ranges) in lines ?? [])
@@ -433,7 +435,12 @@ public sealed partial class WayfarerTools
             {
                 chosen.Add(change);
             }
-            if (await ChosenChangesAsync(vcs, change, ranges) is { } some)
+            PartialCommit some = await ChosenChangesAsync(vcs, change, ranges);
+            if (some.Hunks.SequenceEqual(some.Diff.Hunks))
+            {
+                whole[full] = some;
+            }
+            else
             {
                 partial[full] = some;
                 parts[change] = some;
@@ -469,6 +476,10 @@ public sealed partial class WayfarerTools
                     left.Add($"{Plural.Of(kept.Count, "change")} of {Relative(change.Path)} (held back in the Commit window)");
                 }
             }
+        }
+        foreach (FileChange change in chosen.Where(c => vcs.GoesInAsStaged(c, partial) && whole.ContainsKey(c.Path)))
+        {
+            partial[change.Path] = whole[change.Path];
         }
         // A file staged in part goes in as the index holds it, as the Commit window commits it, the rest left.
         left.AddRange(chosen.Where(c => c.Staged == StagedState.Part && vcs.GoesInAsStaged(c, partial)).Select(c => $"{Relative(c.Path)}'s changes not staged"));
@@ -537,7 +548,7 @@ public sealed partial class WayfarerTools
         return said.Count == 0 ? "Nothing to stage" : string.Join("; ", said);
     }
 
-    private async Task<PartialCommit?> ChosenChangesAsync(VcsController vcs, FileChange change, string ranges)
+    private async Task<PartialCommit> ChosenChangesAsync(VcsController vcs, FileChange change, string ranges)
     {
         string name = Relative(change.Path);
         if (change.Kind is not (ChangeKind.Modified or ChangeKind.Renamed) || change.Mode is not null || change.Submodule != SubmoduleChange.None
@@ -550,7 +561,7 @@ public sealed partial class WayfarerTools
         FileDiff diff = await BackgroundWork.Run(() => FileDiff.Compare(head, text));
         (IReadOnlyList<DiffHunk> hunks, string? why) = PartialCommit.Touched(diff, ranges);
         return why is not null ? throw new ArgumentException($"{name}: {why}")
-            : hunks.SequenceEqual(diff.Hunks) ? null : new PartialCommit(diff, hunks, change.From);
+            : new PartialCommit(diff, hunks, change.From);
     }
 
     [McpServerTool(Name = McpTools.VcsCheckout, Title = "Check out a branch", Destructive = true), Description(
@@ -802,10 +813,12 @@ public sealed partial class WayfarerTools
         }
         // A line wider than the terminal comes whole, its rows joined where it wrapped.
         List<string> lines = [.. screen.TextOf(Math.Max(before, screen.FirstLine), screen.ScreenTop + screen.CursorRow).Select(l => l.TrimEnd())];
-        string printed = TailLines(lines, lines.Count).TrimEnd();
+        string printed = string.Join('\n', lines).TrimEnd();
+        (string shown, int left) = AgentAnswers.LastLines(printed, AgentAnswers.MostCharacters - WordsRoom);
+        string output = left == 0 ? shown : $"{AgentAnswers.More(left, "line", AgentAnswers.RunAgain)}\n{shown}";
         return ended || !shell.IsRunning
-            ? printed
-            : $"{printed}\nStill running after {Durations.Said(limit)}: {McpTools.Output} of terminal shows what it prints from here, and the next {McpTools.TerminalRun}'s line goes to it";
+            ? output
+            : $"{output}\nStill running after {Durations.Said(limit)}: {McpTools.Output} of terminal shows what it prints from here, and the next {McpTools.TerminalRun}'s line goes to it";
     }
 
     /// <summary>How long a commit's subject vcs_log gives.</summary>
@@ -1059,13 +1072,20 @@ public sealed partial class WayfarerTools
             }
         }, handledEventsToo: true);
         string? why;
+        string? keysRefused;
         try
         {
+            using AgentAsks.ActionScope act = AgentAsks.Act();
             why = registry.Run(action);
+            keysRefused = act.Refused;
         }
         finally
         {
             heard.Ran();
+        }
+        if (keysRefused is not null)
+        {
+            throw new InvalidOperationException(keysRefused);
         }
         if (why is not null)
         {

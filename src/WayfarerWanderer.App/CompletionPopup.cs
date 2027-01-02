@@ -68,7 +68,7 @@ public sealed class CompletionPopup
         body.Children.Add(scroller);
         frame = new Border
         {
-            Classes = { StyleClasses.Popup }, MinWidth = 360, MaxWidth = 680, Child = body, Focusable = false, IsVisible = false,
+            Classes = { StyleClasses.Popup }, MinWidth = 360, MaxWidth = PopupFrame.ForCode(680, editor is CodeEditor code ? code.FontSize : PopupFrame.OwnCodeSize), Child = body, Focusable = false, IsVisible = false,
         };
         // Dark, light or another theme in force recolors the rows and marks as they stand, as it does the editor's.
         Tokens.Follow(editor, () =>
@@ -144,6 +144,7 @@ public sealed class CompletionPopup
         lastLineHeight = lineHeight;
         lastTyped = typed;
         shown = choices.Count > MostRows ? [.. choices.Take(MostRows)] : choices;
+        frame.MaxWidth = PopupFrame.ForCode(680, editor is CodeEditor code ? code.FontSize : PopupFrame.OwnCodeSize);
         Look look = new(this);
         rowHeight = look.RowHeight;
         scroller.MaxHeight = RowsShown * rowHeight;

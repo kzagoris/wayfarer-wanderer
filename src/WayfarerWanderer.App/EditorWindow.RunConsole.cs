@@ -323,7 +323,7 @@ public sealed partial class EditorWindow
         session.Paused += pause => { if (Session == session && pause.Reason == "exception") ShowException(pause); };
         session.Resumed += () =>
         {
-            if (SearchShown is Debugging.ExceptionCard) CloseSearch(focusEditor: true);
+            if (SearchShown is Debugging.ExceptionCard) CloseSearch(focusEditor: !Shell.AgentAsks.Beside);
             breakpointMarks.MarkExecution(null, 0);
             UpdateToolbar();
         };

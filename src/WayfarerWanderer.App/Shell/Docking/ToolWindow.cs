@@ -72,6 +72,9 @@ public sealed class ToolWindow(string id, string title, string icon, Func<Contro
         }
     }
 
+    /// <summary>Whether this window's built view currently holds keyboard focus, without building a lazy view.</summary>
+    internal bool HasKeys => content is { IsKeyboardFocusWithin: true };
+
     private void FollowKeys(Control view) =>
         view.AddHandler(InputElement.GotFocusEvent, (_, e) =>
         {

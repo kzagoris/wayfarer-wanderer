@@ -86,14 +86,15 @@ public sealed class HttpClientView : DockPanel
 
     public ComboBox EnvironmentBox => environments;
 
-    /// <summary>Lists the environments the file shown has, the one chosen kept where it is among them.</summary>
+    /// <summary>Lists the environments the file shown has, the one chosen kept where it is among them. One no file names now
+    /// (a half-written file) leaves nothing chosen until it is back, rather than choosing another or clearing it.</summary>
     public void ShowEnvironments(IReadOnlyList<string> names, string? chosen)
     {
         filling = true;
         try
         {
             environments.ItemsSource = (string[])[NoEnvironment, .. names];
-            environments.SelectedIndex = chosen is null ? 0 : names.ToList().IndexOf(chosen) + 1;
+            environments.SelectedIndex = chosen is null ? 0 : names.ToList().IndexOf(chosen) is >= 0 and int at ? at + 1 : -1;
             environments.IsEnabled = names.Count > 0;
             ToolTip.SetTip(environments, names.Count > 0 ? null : $"No {HttpVariables.PublicFile} is beside the file or over it");
             ToolTip.SetShowOnDisabled(environments, true);

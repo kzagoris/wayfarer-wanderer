@@ -438,25 +438,25 @@ public sealed class AgentConnectTests : IDisposable
             offered.NotNow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await McpWindowTests.Pumped(() => window.AgentsOffered is null);
             Assert.Null(window.AgentsOffered);
-            Assert.Equal(["codex"], window.AgentOffersKept!.Value.Offered);
+            Assert.Equal(["codex#folder"], window.AgentOffersKept!.Value.Offered);
             Assert.False(File.Exists(Path.Combine(home, ".codex", "config.toml")));
 
             // Offered once: the same agents are not offered again.
             await window.OfferAgentsForTestAsync();
             Assert.Null(window.AgentsOffered);
 
-            // A new agent found brings the offer back; Connect writes the ticked agents' entries.
+            // A new agent found brings the offer back for the new agent alone; Connect writes the ticked agents' entries.
             Directory.CreateDirectory(Path.Combine(home, ".gemini", "antigravity"));
             await window.OfferAgentsForTestAsync();
             AgentsFoundDialog again = Assert.IsType<AgentsFoundDialog>(window.AgentsOffered);
-            Assert.Equal(["codex", "antigravity"], again.Offered);
-            again.Boxes["antigravity"].IsChecked = false;
+            Assert.Equal(["antigravity"], again.Offered);
             again.Connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await McpWindowTests.Pumped(() => window.AgentsOffered is null && window.AgentsConnected.IsCompleted);
             await window.AgentsConnected;
-            Assert.Contains("[mcp_servers.wayfarer]", File.ReadAllText(Path.Combine(home, ".codex", "config.toml")), StringComparison.Ordinal);
-            Assert.False(File.Exists(Path.Combine(home, ".gemini", "config", "mcp_config.json")));
-            Assert.Equal("Connected Codex: Wayfarer Wanderer's tools are there from an agent's next session", window.StatusText);
+            string gravityConfig = Path.Combine(project, ".agents", "mcp_config.json");
+            Assert.Contains("\"wayfarer\"", File.ReadAllText(gravityConfig), StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(home, ".codex", "config.toml")));
+            Assert.Equal("Connected Antigravity: Wayfarer Wanderer's tools are there from an agent's next session", window.StatusText);
 
             // Don't Ask Again: never again, a new agent or not.
             Directory.CreateDirectory(Path.Combine(home, ".t3", "userdata"));

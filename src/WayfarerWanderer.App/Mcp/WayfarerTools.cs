@@ -311,19 +311,18 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         document.Reload();
         TextSnapshot text = document.Text.Snapshot;
         string eol = document.Text.LineEnding;
-        string needle = LineEndings.In(oldText, eol);
-        List<int> found = [.. text.Occurrences(needle)];
+        // A file's breaks can differ, and editor_text shows them alike: a line is found whichever ends it.
+        List<TextRange> found = [.. LineEndings.Occurrences(text, oldText)];
         if (found.Count == 0)
         {
             throw new InvalidOperationException($"{name} has no \"{AgentAnswers.Cut(oldText, 121)}\" as written (case, spaces and line breaks included), so nothing changed; editor_text shows the file as the editor has it");
         }
         if (found.Count > 1 && !all)
         {
-            int[] lines = [.. found.Select(o => text.GetLineFromOffset(o) + 1).Distinct()];
+            int[] lines = [.. found.Select(o => text.GetLineFromOffset(o.Start) + 1).Distinct()];
             throw new InvalidOperationException($"{name} has \"{AgentAnswers.Cut(oldText, 121)}\" {Numbers.Said(found.Count)} times (lines {string.Join(", ", lines.Take(10))}{(lines.Length > 10 ? ", …" : string.Empty)}), so nothing changed: give more of the text around the one to change, or all true for every one");
         }
-        string written = LineEndings.In(newText ?? string.Empty, eol);
-        List<TextEdit> edits = [.. found.Select(o => new TextEdit(o, needle.Length, written))];
+        List<TextEdit> edits = [.. found.Select(o => new TextEdit(o.Start, o.Length, LineEndings.Through(text.GetText(o), newText ?? string.Empty, eol)))];
         window.ApplyEditsAsOneUndo(document, edits);
         (string? refused, string? converted) = window.SaveDocumentForAgent(document);
         if (refused is not null && window.AnswersForWorktree && !document.IsModified)
@@ -339,9 +338,9 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         foreach (TextEdit edit in edits)
         {
             int start = edit.Start + moved;
-            moved += written.Length - needle.Length;
+            moved += edit.Text.Length - edit.Length;
             int first = after.GetLineFromOffset(start);
-            int last = after.GetLineFromOffset(Math.Min(after.Length, start + written.Length));
+            int last = after.GetLineFromOffset(Math.Min(after.Length, start + edit.Text.Length));
             spans.Add((first, last));
         }
         const int mostEditLines = 40;
@@ -459,6 +458,7 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
             {
                 // Ended while it waited its turn (its agent shut out as the window left the folder): it does nothing in the next.
                 cancel.ThrowIfCancellationRequested();
+                using AgentAsks.Scope _ = AgentAsks.Begin(Beside);
                 if (McpHost.CurrentCall.Value is { } active)
                 {
                     await window.RefreshAgentSettingsAsync(cancel);

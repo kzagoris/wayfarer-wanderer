@@ -100,6 +100,36 @@ public static partial class HttpVariables
         return new HttpVariableSet(variables, problems);
     }
 
+    /// <summary>Why a request's texts can't be filled in now: they need a value that is none of its file's own, and an env
+    /// file of it does not read (half written), whose values may be missing or stand over another's. Reads the disk.</summary>
+    public static string? WhyUnread(HttpFile file, string root, FileRequests requests, IEnumerable<string> texts, IReadOnlyDictionary<string, string>? typed = null)
+    {
+        Dictionary<string, HttpVariable> ownVariables = new(StringComparer.Ordinal);
+        foreach ((string key, string value) in file.Variables)
+        {
+            ownVariables[key] = new HttpVariable(value, RequestSecrets.Named(key));
+        }
+        Filling own = new() { Requests = requests };
+        foreach (string text in texts)
+        {
+            Resolve(text, ownVariables, own);
+        }
+        if (own.Unresolved.Count == 0)
+        {
+            return null;
+        }
+        List<string> problems = [];
+        foreach (string envFile in FilesFor(file.Path, root))
+        {
+            Read(envFile, root, typed, problems);
+            if (problems.Count > 0)
+            {
+                return problems[0];
+            }
+        }
+        return null;
+    }
+
     private static Dictionary<string, Dictionary<string, string>> Read(string envFile, string root, IReadOnlyDictionary<string, string>? typed, List<string>? problems)
     {
         Dictionary<string, Dictionary<string, string>> environments = new(StringComparer.Ordinal);

@@ -53,6 +53,17 @@ public static class PopupFrame
     /// <summary>Every width a popup may have.</summary>
     public static IReadOnlyList<double> Widths { get; } = [Narrow, Medium, Wide, Widest];
 
+    /// <summary>The code font size Wayfarer's popup widths (<see cref="Medium"/>, <see cref="Wide"/>) are calibrated for.</summary>
+    public const double OwnCodeSize = 13;
+
+    /// <summary>The most a card or a list of code at <paramref name="codeSize"/> is wide: one of the widths, grown with the
+    /// code's size in force, so a line breaks where it did however large it is read.</summary>
+    public static double ForCode(double width, double codeSize) =>
+        codeSize > 0 ? width * Math.Max(1, codeSize / OwnCodeSize) : width;
+
+    /// <summary>The most a card's words are wide beside its code, a width they read at whatever the code's size.</summary>
+    public static double CardWords => Medium - CardInset.Left - CardInset.Right;
+
     /// <summary>The narrowest of the widths up to <paramref name="widest"/> that holds <paramref name="natural"/>, else
     /// <paramref name="widest"/>: the width of a popup sized by what it holds.</summary>
     public static double Fitting(double natural, double widest = Wide) =>

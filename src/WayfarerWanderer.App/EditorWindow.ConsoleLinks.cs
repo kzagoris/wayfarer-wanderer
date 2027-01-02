@@ -463,6 +463,10 @@ public sealed partial class EditorWindow
         {
             case FileLink file:
                 NavigateTo(file.Path, file.Position);
+                if (file.Last is { } last && SourcePath is { } active && PathNames.Same(active, file.Path))
+                {
+                    Editor.ShowLines(file.Position.Line, last);
+                }
                 break;
             case SeveralFilesLink several:
                 IdeErrors.Observe(ListSeveralAsync(several));
@@ -480,7 +484,7 @@ public sealed partial class EditorWindow
                 FollowLink(web);
                 break;
             case ProgramFileLink program:
-                IdeErrors.Observe(OpenProgramFileLinkAsync(program.Path));
+                IdeErrors.Observe(OpenProgramFileLinkAsync(program.Path, program.Lines));
                 break;
             case WrittenFileLink:
                 FollowLink(target);
@@ -601,7 +605,7 @@ public sealed partial class EditorWindow
     /// are captured on the UI thread before the off-thread probe: a callback landing after the workspace was
     /// closed or switched does nothing — neither opens a file nor overwrites the status line. A path a share's,
     /// a device's or an automount's is never asked of the disk at all.</summary>
-    internal async Task OpenProgramFileLinkAsync(string path)
+    internal async Task OpenProgramFileLinkAsync(string path, Shell.ToolWindows.LinkedLines? lines = null)
     {
         CancellationToken lifetime = semanticLifetime.Token;
         int request = workspaceRequest;
@@ -618,17 +622,28 @@ public sealed partial class EditorWindow
         }
         ManualResetEventSlim? gate = ProgramFileLinkProbeGateForTests;
         ManualResetEventSlim? entered = ProgramFileLinkProbeEnteredForTests;
-        (string? file, bool folder) = await BackgroundWork.Run(() =>
+        (string? file, bool folder, Shell.ToolWindows.LinkedLines? foundLines) = await BackgroundWork.Run(() =>
         {
             entered?.Set();
             gate?.Wait(TimeSpan.FromSeconds(30));
-            if (!FoundPaths.Askable(full) && !FoundPaths.Askable(full, trusted))
+            if (FoundPaths.Askable(full) || FoundPaths.Askable(full, trusted))
             {
-                return ((string?)null, false);
+                if (File.Exists(full))
+                {
+                    return (PathNames.Canonical(full), false, lines);
+                }
+                if (Directory.Exists(full))
+                {
+                    return ((string?)null, true, (Shell.ToolWindows.LinkedLines?)null);
+                }
             }
-            return File.Exists(full)
-                ? (PathNames.Canonical(full), false)
-                : ((string?)null, Directory.Exists(full));
+            if (lines is null && Shell.ToolWindows.LinkedLines.After(full) is ({ } before, { } after)
+                && (FoundPaths.Askable(before) || FoundPaths.Askable(before, trusted))
+                && File.Exists(before))
+            {
+                return (PathNames.Canonical(before), false, after);
+            }
+            return ((string?)null, false, (Shell.ToolWindows.LinkedLines?)null);
         });
         if (lifetime.IsCancellationRequested || request != workspaceRequest || closing
             || !string.Equals(Session?.Root, root, StringComparison.Ordinal))
@@ -637,7 +652,11 @@ public sealed partial class EditorWindow
         }
         if (file is not null)
         {
-            NavigateTo(file, new TextPosition(0, 0));
+            NavigateTo(file, foundLines?.From ?? new TextPosition(0, 0));
+            if (foundLines?.Last is { } last && SourcePath is { } active && PathNames.Same(active, file))
+            {
+                Editor.ShowLines(foundLines.Value.From.Line, last);
+            }
         }
         else if (folder)
         {

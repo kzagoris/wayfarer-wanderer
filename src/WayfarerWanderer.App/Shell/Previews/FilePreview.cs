@@ -121,9 +121,12 @@ public abstract class FilePreview : Border
             heading?.Invoke(written[1..]);
             return;
         }
-        if (FileOf(written.Split('#')[0], forClick: true) is { } file)
+        int hash = written.IndexOf('#');
+        string target = hash >= 0 ? written[..hash] : written;
+        string fragment = hash >= 0 ? written[hash..] : string.Empty;
+        if (FileOf(target, forClick: true) is { } file)
         {
-            FileLinkClicked?.Invoke(this, file);
+            FileLinkClicked?.Invoke(this, fragment.Length > 0 && ToolWindows.LinkedLines.OfFragment(fragment) is not null ? $"{file}{fragment}" : file);
         }
     }
 

@@ -237,6 +237,11 @@ public sealed partial class EditorWindow
         string? environment = httpEnvironment;
         (HttpCall? call, string? problem) = await BackgroundWork.Run(() =>
         {
+            IEnumerable<string> texts = [request.Url, request.Body, .. request.Headers.SelectMany(h => (string[])[h.Key, h.Value])];
+            if (HttpVariables.WhyUnread(file, session.Root, requests, texts, typed) is { } unread)
+            {
+                return ((HttpCall?)null, unread);
+            }
             HttpVariableSet variables = HttpVariables.For(file, environment, session.Root, typed);
             (HttpCall? made, string? why) = HttpCall.Prepare(request, variables.Values, session.Root, requests);
             // A file of variables that could not be read is why one of them has no value.

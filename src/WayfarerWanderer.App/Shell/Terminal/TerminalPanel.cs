@@ -417,7 +417,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         FollowRuns(tab);
         tabs.Add(tab);
         Show(tab, focus);
-        session.Exited += (_, _) => Close(tab);
+        session.Exited += (_, _) => Close(tab, keys: view.IsFocused);
         session.CommandEnded += (_, status) =>
         {
             if (status != 0)
@@ -441,16 +441,22 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         return session;
     }
 
-    /// <summary>Runs a command (a container's shell, Compose) in a tab of its own, shown with the keys. Its tab closes as it
-    /// ends, or stays with its last words and exit code where <paramref name="stays"/> says.</summary>
+    /// <summary>Runs a command (a container's shell, Compose) in a tab of its own, shown with the keys; an attached agent's
+    /// comes behind the tab the person has the keys in, else without them. Its tab closes as it ends, or stays with its last
+    /// words and exit code where <paramref name="stays"/> says.</summary>
     public async Task<TerminalSession> RunAsync(string name, ProcessStartInfo start, bool stays)
     {
         UiThread.Check();
+        bool byAgent = AgentAsks.Beside;
+        TerminalTab? held = byAgent && view.IsFocused ? ActiveTab : null;
         TerminalSession session = new(view.Session?.Screen.Columns ?? 120, view.Session?.Screen.Rows ?? 30);
         string startFolder = string.IsNullOrEmpty(start.WorkingDirectory) ? folder() : start.WorkingDirectory;
         TerminalTab tab = new(session, name, startFolder);
         tabs.Add(tab);
-        Show(tab, focus: true);
+        if (held is null)
+        {
+            Show(tab, focus: !byAgent);
+        }
         session.Exited += (_, code) =>
         {
             if (stays)
@@ -459,7 +465,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
             }
             else
             {
-                Close(tab);
+                Close(tab, keys: view.IsFocused);
             }
         };
         try
@@ -518,7 +524,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         session.Exited += (_, exited) =>
         {
             code = exited;
-            Close(tab);
+            Close(tab, keys: false);
         };
         Task<(TerminalSession, string?)> ready = StartAsync();
         agents = (tab, ready, generation);
@@ -617,7 +623,8 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         return true;
     }
 
-    private void Close(TerminalTab tab)
+    /// <summary>Closes a tab, the one beside it shown in its place, with the keys as <paramref name="keys"/> says.</summary>
+    private void Close(TerminalTab tab, bool keys = true)
     {
         int index = tabs.IndexOf(tab);
         if (index < 0)
@@ -639,7 +646,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         }
         if (tab.IsActive)
         {
-            Show(tabs[Math.Min(index, tabs.Count - 1)]);
+            Show(tabs[Math.Min(index, tabs.Count - 1)], keys);
         }
     }
 

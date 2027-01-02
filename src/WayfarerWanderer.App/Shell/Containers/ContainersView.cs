@@ -486,7 +486,7 @@ public sealed class ContainersView : DockPanel
             {
                 try
                 {
-                    ChildResult result = await engine.RunAsync(words, ContainerEngine.AskLimit * 15, working.Stopping);
+                    ChildResult result = await engine.RunAsync(words, ContainerCommands.LimitOf(action), working.Stopping);
                     return result.Succeeded ? null : ContainerEngine.Said(result);
                 }
                 catch (OperationCanceledException)

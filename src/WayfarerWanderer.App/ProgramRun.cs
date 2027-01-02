@@ -201,8 +201,15 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
         base.Begin(operation, configuration);
         LastPause = null;
         SyncHeld = false;
+        Driven();
         Start ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
+
+    /// <summary>Whether the attached agent beside the person last started or resumed this session, so stops come behind.</summary>
+    internal bool AgentBeside { get; private set; } = App.Shell.AgentAsks.Beside;
+
+    /// <summary>Records whoever last set this program going or asked it to stop.</summary>
+    internal void Driven() => AgentBeside = App.Shell.AgentAsks.Beside;
 
     /// <summary>The debugger is let go of: nothing is paused any more.</summary>
     public void LetGo()
@@ -227,6 +234,7 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
     /// <summary>It runs on: what was shown of the stop is gone.</summary>
     private void RunOn()
     {
+        Driven();
         IsPaused = false;
         LastPause = null;
         Window.ShowRunning();
@@ -380,6 +388,7 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
     public async Task PauseAsync()
     {
         if (IsPaused || Debugger is not { IsReady: true } active) return;
+        Driven();
         try { await active.PauseAsync(); }
         catch (Exception error) when (active == Debugger) { Say(error.Message); }
     }
@@ -399,6 +408,7 @@ internal sealed class DebugRun(ProjectSession session, bool isBeside, Func<Debug
     public async Task DropFrameAsync(int frameId, bool throwOnError)
     {
         if (Debugger is not { } active) return;
+        Driven();
         try { await active.DropFrameAsync(frameId); }
         catch (Exception error) when (active == Debugger)
         {

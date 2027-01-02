@@ -664,6 +664,18 @@ public sealed partial class EditorWindow
     private void OpenFrame(JvmDebugFrame frame)
     {
         if (frame.Path is not { } path || !File.Exists(path) || frame.Line < 1) return;
+        if (Shell.AgentAsks.Beside)
+        {
+            if (ShownFile is null || !PathNames.Same(ShownFile.Path, path))
+            {
+                OpenDocumentBehind(path);
+            }
+            else if (!Editor.IsKeyboardFocusWithin)
+            {
+                Editor.GoTo(new TextPosition(frame.Line - 1, 0));
+            }
+            return;
+        }
         OpenSource(path);
         Editor.GoTo(new TextPosition(frame.Line - 1, 0));
     }

@@ -520,6 +520,27 @@ public sealed partial class CodeEditor : Control
     /// without, a long line cut at the edge.</summary>
     public bool ShowScrollBars { get; set; } = true;
 
+    /// <summary>How far the view scrolls down in place of its own end, as whoever keeps several views level says for each;
+    /// null for its own.</summary>
+    public Func<double>? ScrollsDownTo { get; set; }
+
+    /// <summary>What <see cref="ScrollsDownTo"/> says has changed: the view is brought back within it, and its bar follows.</summary>
+    public void ScrollEndMoved()
+    {
+        if (scroll.Y > MaxScrollY)
+        {
+            ScrollTo(scroll);
+        }
+        else
+        {
+            UpdateScrollBars();
+        }
+    }
+
+    /// <summary>The view's top that puts the last line at the bottom, clear of the sideways bar drawn over the view's foot;
+    /// zero where the text fits.</summary>
+    public double LastAtFoot => Math.Max(0, (RowCount * metrics.LineHeight) - Viewport.Height + horizontal.DesiredSize.Height);
+
     /// <summary>Scrolls so the last line sits at the bottom of the view, as output follows its end; not yet laid out (a
     /// console written to while its window is hidden), once it is.</summary>
     public void ScrollToEnd()
@@ -704,6 +725,65 @@ public sealed partial class CodeEditor : Control
         ScrollTo(new Vector(Math.Max(0, Math.Min(start - (LeadIn * metrics.CharWidth), last + (metrics.CharWidth * 4) - width)), scroll.Y));
     }
 
+    /// <summary>How long the lines a link named stay marked.</summary>
+    private static readonly TimeSpan ShownLinesMarked = TimeSpan.FromSeconds(3);
+
+    /// <summary>The lines a link named, marked for a moment as the caret's line is; null for none.</summary>
+    private (int First, int Last)? shownLines;
+
+    private DispatcherTimer? shownLinesEnd;
+
+    /// <summary>The lines marked as a link's, while they are (<see cref="ShowLines"/>).</summary>
+    public (int First, int Last)? ShownLines => shownLines;
+
+    /// <summary>After a jump to a link's first line: as many of the lines to its last as fit brought into view, the first never out
+    /// of it, and all of them marked for a moment, without a selection that typing would replace; an edit ends the mark.</summary>
+    public void ShowLines(int first, int last)
+    {
+        last = Math.Min(last, document.Snapshot.LineCount - 1);
+        if (last <= first)
+        {
+            return;
+        }
+        shownLines = (first, last);
+        shownLinesEnd ??= new DispatcherTimer(ShownLinesMarked, DispatcherPriority.Background, (_, _) => LetGoOfShownLines());
+        shownLinesEnd.Stop();
+        shownLinesEnd.Start();
+        if (pendingGoTo is null)
+        {
+            BringLines(first, last);
+        }
+        RedrawChanged();
+    }
+
+    private void LetGoOfShownLines()
+    {
+        shownLinesEnd?.Stop();
+        if (shownLines is not null)
+        {
+            shownLines = null;
+            RedrawChanged();
+        }
+    }
+
+    /// <summary>Scrolls down until the last line's end is in sight, or the first is the first one seen.</summary>
+    private void BringLines(int first, int last)
+    {
+        TextSnapshot text = document.Snapshot;
+        int from = text.GetLineStart(first);
+        int end = text.GetLine(last).End;
+        double top = RowOfOffset(text, from, LeansBack(from)).Row * metrics.LineHeight;
+        double foot = (RowOfOffset(text, end, LeansBack(end)).Row + 1) * metrics.LineHeight;
+        double y = Math.Min(foot - (Viewport.Height - horizontal.DesiredSize.Height), top);
+        Span<int> lines = stackalloc int[MostStickyLines];
+        // The headings pinned over the view's first rows would stand on the first line.
+        y = Math.Min(y, top - (StickyAt(y, lines) * metrics.LineHeight));
+        if (y > scroll.Y)
+        {
+            ScrollTo(new Vector(scroll.X, y));
+        }
+    }
+
     /// <summary>Raised as <see cref="GoTo(TextPosition)"/> takes the caret to a place, with its offset, for a view laid over the text to
     /// show that place too.</summary>
     public event EventHandler<int>? WentTo;
@@ -794,6 +874,7 @@ public sealed partial class CodeEditor : Control
     /// decorations, which every editor showing it reads, or with ones of this editor's own.</summary>
     public void Show(TextDocument shown, SelectionSet carets, Vector offset, bool wrapped = false, DocumentDecorations? decorated = null)
     {
+        LetGoOfShownLines();
         ShowText(shown, decorated);
         softWrap = wrapped;
         if (!wrapped)
@@ -994,6 +1075,10 @@ public sealed partial class CodeEditor : Control
                 int length = document.Snapshot.Length;
                 ScrollToPlace(Math.Min(waiting.Start, length));
                 BringAcross(TextRange.FromBounds(Math.Min(waiting.Start, length), Math.Min(waiting.End, length)));
+                if (shownLines is { } named)
+                {
+                    BringLines(named.First, Math.Min(named.Last, document.Snapshot.LineCount - 1));
+                }
             });
         }
         // The gutter's width, and with it the caret's x, follows the text's line count and the font.
@@ -1046,6 +1131,7 @@ public sealed partial class CodeEditor : Control
         base.OnDetachedFromVisualTree(e);
         blink.Stop();
         hover?.Stop();
+        shownLinesEnd?.Stop();
         keysHeard?.RemoveHandler(KeyDownEvent, HeardKeys);
         keysHeard?.RemoveHandler(KeyUpEvent, HeardKeys);
         keysHeard = null;
@@ -1167,6 +1253,7 @@ public sealed partial class CodeEditor : Control
     private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
     {
         FollowLineShape(e);
+        LetGoOfShownLines();
         guides.Edited(e.Edits.Count > 0 ? e.Edits[0].Start : 0);
         sought.Edited(e.Edits.Count > 0 ? e.Edits[0].Start : 0);
         codeMap.Follow(e);
@@ -1312,8 +1399,9 @@ public sealed partial class CodeEditor : Control
         updatingBars = false;
     }
 
-    /// <summary>How far the view scrolls down: to where the last row stands at its top.</summary>
-    private double MaxScrollY => Math.Max(0, (RowCount - 1) * metrics.LineHeight);
+    /// <summary>How far the view scrolls down: to where the last row stands at its top, or as far as
+    /// <see cref="ScrollsDownTo"/> says.</summary>
+    private double MaxScrollY => ScrollsDownTo is { } end ? Math.Max(0, end()) : Math.Max(0, (RowCount - 1) * metrics.LineHeight);
 
     /// <summary>A scroll's height brought within the rows: from past the last, to where the last stands at the view's foot,
     /// so as many show as fit; as it is while soft wrap waits for the width that makes them.</summary>

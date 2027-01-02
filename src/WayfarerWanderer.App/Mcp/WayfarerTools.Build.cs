@@ -260,18 +260,18 @@ public sealed partial class WayfarerTools
         {
             "build" => window.BuildTool.Output.Count == 0
                 ? "The Build console is empty"
-                : TailLines([.. window.BuildTool.Output], lines),
+                : EndOf(string.Join('\n', window.BuildTool.Output.TakeLast(lines)), AgentAnswers.ConsoleHolds),
             "run" => window.RunTool.Console.Text is { Length: > 0 } runText
-                ? TailText(runText, lines)
+                ? EndOf(LastOfText(runText, lines), AgentAnswers.ConsoleHolds)
                 : "Run has produced no console output yet",
             "debug" => window.DebugTool.Console.Text is { Length: > 0 } debugText
-                ? TailText(debugText, lines)
+                ? EndOf(LastOfText(debugText, lines), AgentAnswers.ConsoleHolds)
                 : "Debug has produced no console output yet",
             "terminal" => window.TerminalPanel.ActiveTab is { } shell
-                ? TailTerminal(shell.Session, lines)
+                ? EndOf(TerminalText(shell.Session, lines), AgentAnswers.ConsoleHolds)
                 : throw new InvalidOperationException("The terminal has no shell running"),
             _ => window.ProgramCalled(target) is { } named
-                ? window.ConsoleOf(named).Text is { Length: > 0 } namedText ? TailText(namedText, lines) : $"{named.Name} has produced no console output yet"
+                ? window.ConsoleOf(named).Text is { Length: > 0 } namedText ? EndOf(LastOfText(namedText, lines), AgentAnswers.ConsoleHolds) : $"{named.Name} has produced no console output yet"
                 : throw new ArgumentException($"No console '{of}'; there are run, debug, build and terminal", nameof(of)),
         };
         return Task.FromResult(text);
@@ -810,7 +810,21 @@ public sealed partial class WayfarerTools
         return string.Join('\n', kept);
     }
 
-    private static string TailTerminal(Passenger.Terminal.TerminalSession session, int maxLines)
+    private static string LastOfText(string text, int maxLines)
+    {
+        string[] all = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        return string.Join('\n', all.Skip(Math.Max(0, all.Length - maxLines)));
+    }
+
+    /// <summary>The end of what was written, within an answer's room or its part of it <paramref name="among"/> several, after
+    /// words of how much was left out and <paramref name="how"/> to read it.</summary>
+    internal static string EndOf(string text, string how, int among = 1)
+    {
+        (string shown, int left) = AgentAnswers.LastLines(text, (AgentAnswers.MostCharacters - WordsRoom) / Math.Max(1, among), Size);
+        return left == 0 ? shown : $"{AgentAnswers.More(left, "line", how)}\n{shown}";
+    }
+
+    private static string TerminalText(Passenger.Terminal.TerminalSession session, int maxLines)
     {
         // A line wider than the terminal comes whole, its rows joined where it wrapped.
         Passenger.Terminal.TerminalScreen screen = session.Screen;
@@ -819,7 +833,7 @@ public sealed partial class WayfarerTools
         {
             all.RemoveAt(all.Count - 1);
         }
-        return TailLines(all, maxLines);
+        return string.Join('\n', all.Skip(Math.Max(0, all.Count - maxLines)));
     }
 }
 

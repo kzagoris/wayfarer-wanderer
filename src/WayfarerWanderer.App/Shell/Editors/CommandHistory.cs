@@ -35,9 +35,34 @@ public sealed class CommandHistory
     /// <summary>Whether a put is under way: puts are serialized, one at a time, so a second Undo asked while one runs
     /// is refused rather than interleaving its moves and writes with the first's.</summary>
     private bool putting;
+    private string? puttingName;
+    private TaskCompletionSource? rested;
 
     /// <summary>Whether a multi-file command is being recorded or put back right now.</summary>
     public bool IsMaking => making is not null || putting;
+
+    /// <summary>The name of the multi-file change currently being made or put back; null for none.</summary>
+    public string? UnderWay => making?.Name ?? puttingName;
+
+    /// <summary>Done once no multi-file change is under way (<see cref="UnderWay"/>).</summary>
+    public async Task RestedAsync()
+    {
+        while (rested is { } waiting && !waiting.Task.IsCompleted)
+        {
+            await waiting.Task;
+        }
+    }
+
+    private void BeginWork() => rested ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private void EndWorkIfIdle()
+    {
+        if (making is null && !putting && rested is { } waiting)
+        {
+            rested = null;
+            waiting.TrySetResult();
+        }
+    }
 
     /// <summary>Whether any recorded multi-file command stands to be taken back (or done again with <paramref name="redo"/>).</summary>
     public bool HasPending(bool redo) => (redo ? undone : done).Count > 0;
@@ -50,6 +75,7 @@ public sealed class CommandHistory
     {
         Recording recording = new(this, name);
         making = recording;
+        BeginWork();
         return recording;
     }
 
@@ -64,6 +90,7 @@ public sealed class CommandHistory
         undone.Clear();
         making = null;
         generation++;
+        EndWorkIfIdle();
     }
 
     /// <summary>The latest command (taken back, given true) a file's editor reaches over its own steps: the step the
@@ -141,6 +168,11 @@ public sealed class CommandHistory
             bool leavingAbsent = (part.Created && redo) || (part.Deleted && !redo);
             string wanted = redo ? part.Before : part.After;
             OpenDocument? open = openNow is not null ? openNow.Invoke(part) : part.Document;
+            // Opened since (the command wrote it closed): its tab would keep unsaved edits over what this writes.
+            if (part.Document is null && open is { IsModified: true })
+            {
+                return $"{Path.GetFileName(part.Path)} has edits not saved";
+            }
             string? standing = open is { } doc ? doc.Text.Snapshot.ToString()
                 : File.Exists(part.Path) ? FileText.Load(part.Path)?.Text : null;
             if (leavingAbsent)
@@ -203,6 +235,8 @@ public sealed class CommandHistory
             return "another undo is under way";
         }
         putting = true;
+        puttingName = command.Name;
+        BeginWork();
         long began = Stopwatch.GetTimestamp();
         long atGeneration = generation;
         bool movesApplied = false;
@@ -251,6 +285,8 @@ public sealed class CommandHistory
         finally
         {
             putting = false;
+            puttingName = null;
+            EndWorkIfIdle();
         }
 
         static async Task RollBackMovesAsync(Command command, bool redo,
@@ -417,6 +453,8 @@ public sealed class CommandHistory
             this.name = name;
         }
 
+        internal string Name => name;
+
         /// <summary>Watches an open file the command changes: its text as it stands now against as it stands when the
         /// recording ends (or where <see cref="AfterApplying"/> took it); <paramref name="saved"/> where the command
         /// writes it saved, <paramref name="created"/> where the command created the file (Undo takes it away).</summary>
@@ -492,6 +530,7 @@ public sealed class CommandHistory
             if (ReferenceEquals(history.making, this))
             {
                 history.making = null;
+                history.EndWorkIfIdle();
             }
             List<TextPart> texts = [.. closed];
             foreach ((string path, Watched watched) in watching)

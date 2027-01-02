@@ -437,14 +437,36 @@ public static partial class ContainerSecrets
     /// and how many characters before it are left out.</summary>
     public static (string Shown, int LeftOut) EndOf(string written, int most)
     {
+        (string shown, int from, _) = EndOfCore(written, most, keepTrailingNewline: false);
+        return (shown, from);
+    }
+
+    /// <summary>As <see cref="EndOf"/>, keeping any trailing line break and counting the lines before the cut directly on
+    /// the secret-masked text so secret masking cannot skew the line count.</summary>
+    public static (string Shown, int LeftLines) EndLinesOf(string written, int most)
+    {
+        (string shown, _, int leftLines) = EndOfCore(written, most, keepTrailingNewline: true);
+        return (shown, leftLines);
+    }
+
+    private static (string Shown, int LeftChars, int LeftLines) EndOfCore(string written, int most, bool keepTrailingNewline)
+    {
         // The known secrets first, in all of it: one of several lines is not known again once cut.
-        string bare = KnownMasked(null, null)(written).TrimEnd('\n');
+        string masked = KnownMasked(null, null)(written);
+        bool trailing = keepTrailingNewline && masked.EndsWith('\n');
+        string bare = masked.TrimEnd('\n');
         int from = 0;
         if (bare.Length > most)
         {
             from = bare.IndexOf('\n', bare.Length - most) is var line and >= 0 ? line + 1 : bare.LastIndexOf('\n') + 1;
         }
-        return (InLines(bare[from..], bounded: true), from);
+        int leftLines = from == 0 ? 0 : bare.AsSpan(0, from).Count('\n');
+        string shown = InLines(bare[from..], bounded: true);
+        if (trailing && shown.Length > 0 && !shown.EndsWith('\n'))
+        {
+            shown += '\n';
+        }
+        return (shown, from, leftLines);
     }
 
     /// <summary>A command line as Wayfarer logs or shows it (<see cref="ChildProcesses.Shown"/>): each word masked on its own
@@ -720,27 +742,127 @@ public static partial class ContainerSecrets
                 yield return value;
             }
         }
-        string[] lines = [];
+        string? envText = null;
         try
         {
-            if (folder is not null && File.Exists(Path.Combine(folder, ".env")))
+            const int mostEnvChars = 2 * 1024 * 1024;
+            string? envFile = folder is not null ? Path.Combine(folder, ".env") : null;
+            if (envFile is not null && File.Exists(envFile))
             {
-                lines = File.ReadAllLines(Path.Combine(folder, ".env"));
+                using Stream stream = HeldFiles.OpenRead(envFile);
+                using StreamReader reader = new(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                StringBuilder text = new();
+                char[] chunk = new char[8192];
+                int read;
+                while (text.Length < mostEnvChars && (read = reader.Read(chunk, 0, Math.Min(chunk.Length, mostEnvChars - text.Length))) > 0)
+                {
+                    text.Append(chunk, 0, read);
+                }
+                envText = text.ToString();
             }
         }
         catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
         {
             // One that cannot be read now gave Compose nothing either.
         }
-        foreach (string line in lines)
+        foreach ((string key, string value) in DotEnvReadings(envText))
         {
-            if (EnvLine().Match(line) is { Success: true } entry && Secret(entry.Groups["name"].Value))
+            if (Secret(key))
             {
-                string value = entry.Groups["value"].Value.Trim();
-                yield return value.Length > 1 && value[0] is '"' or '\'' && value[^1] == value[0] ? value[1..^1]
-                    : value.IndexOf(" #", StringComparison.Ordinal) is int comment and >= 0 ? value[..comment].TrimEnd() : value;
+                yield return value;
             }
         }
+    }
+
+    /// <summary>What a loader may take for each variable's value in a .env file, by its name, for what masks them in a
+    /// program's words: as Compose reads it (multi-line quotes too, unknown backslash escapes kept), as written, with each
+    /// backslash escape stripped as other loaders read it, each line of a multi-line value, and each line read by itself.</summary>
+    public static IEnumerable<(string Key, string Value)> DotEnvReadings(string? text)
+    {
+        foreach ((string key, string value, string written) in ReadDotEnv(text))
+        {
+            string[] readings = [value, written, UnescapeDotEnv(written, unknown: false)];
+            foreach (string reading in readings.Distinct(StringComparer.Ordinal))
+            {
+                yield return (key, reading);
+                if (reading.Contains('\n', StringComparison.Ordinal))
+                {
+                    foreach (string line in reading.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        yield return (key, line);
+                    }
+                }
+            }
+        }
+        foreach (Match line in EnvLine().Matches(text ?? string.Empty))
+        {
+            yield return (line.Groups["name"].Value, UnquoteDotEnv(line.Groups["value"].Value.Trim()));
+        }
+    }
+
+    /// <summary>A .env file's variables as Compose reads them: each <c>KEY=value</c>, after an <c>export</c> or not, a
+    /// quoted value running across lines up to its closing quote, an unquoted one up to a <c> #</c> comment or line end.</summary>
+    public static IEnumerable<(string Key, string Value)> DotEnvValues(string? text) =>
+        ReadDotEnv(text).Select(entry => (entry.Key, entry.Value));
+
+    private static IEnumerable<(string Key, string Value, string Written)> ReadDotEnv(string? text)
+    {
+        text ??= string.Empty;
+        int next = 0;
+        while (EnvLine().Match(text, next) is { Success: true } line)
+        {
+            Group name = line.Groups["name"], value = line.Groups["value"];
+            int from = value.Index + (value.Length - value.Value.TrimStart().Length);
+            int end = from < text.Length && text[from] is '"' or '\'' ? DotEnvQuoteEnd(text, from) : 0;
+            string written = end > 0 ? text[(from + 1)..end] : UnquoteDotEnv(value.Value.Trim());
+            string read = end == 0 ? written : text[from] is '"' ? UnescapeDotEnv(written, unknown: true) : written.Replace("\\'", "'", StringComparison.Ordinal);
+            yield return (name.Value, read, written);
+            next = end > 0 ? end + 1 : value.Index + value.Length;
+        }
+    }
+
+    private static string UnquoteDotEnv(string value)
+    {
+        if (value.Length > 1 && value[0] is '"' or '\'' && DotEnvQuoteEnd(value, 0) is int end and > 0)
+        {
+            return value[1..end];
+        }
+        return value.IndexOf(" #", StringComparison.Ordinal) is int comment and >= 0 ? value[..comment].TrimEnd() : value;
+    }
+
+    private static string UnescapeDotEnv(string written, bool unknown)
+    {
+        if (!written.Contains('\\', StringComparison.Ordinal))
+        {
+            return written;
+        }
+        StringBuilder read = new(written.Length);
+        for (int i = 0; i < written.Length; i++)
+        {
+            if (written[i] is not '\\' || i + 1 == written.Length)
+            {
+                read.Append(written[i]);
+                continue;
+            }
+            char escaped = written[++i];
+            char? known = escaped switch { 'n' => '\n', 'r' => '\r', 't' => '\t', 'a' => '\a', 'b' => '\b', 'f' => '\f', 'v' => '\v', '\\' or '"' or '$' => escaped, _ => null };
+            read.Append(known is null && unknown ? "\\" : string.Empty).Append(known ?? escaped);
+        }
+        return read.ToString();
+    }
+
+    private static int DotEnvQuoteEnd(string text, int quote)
+    {
+        for (int i = quote + 1; i < text.Length; i++)
+        {
+            if (text[i] == text[quote])
+            {
+                return i;
+            }
+            i += text[i] is '\\' ? 1 : 0;
+        }
+        int next = text[quote] is '\'' ? text.IndexOfAny(['\'', '\n'], quote + 1) : -1;
+        return next > 0 && text[next] is '\'' ? next : 0;
     }
 
     /// <summary>A public navigable HTTP URL, without user information, secret query values, or fragments.</summary>
@@ -979,7 +1101,7 @@ public static partial class ContainerSecrets
     private static partial Regex UrlUser();
 
     /// <summary>A .env file's line: <c>KEY=value</c>, after an <c>export</c> or not.</summary>
-    [GeneratedRegex(@"^\s*(?:export\s+)?(?<name>[A-Za-z_][A-Za-z0-9_.\-]*)\s*=(?<value>.*)$")]
+    [GeneratedRegex(@"^[ \t]*(?:export[ \t]+)?(?<name>[A-Za-z_][A-Za-z0-9_.\-]*)[ \t]*=(?<value>[^\r\n]*)", RegexOptions.Multiline)]
     private static partial Regex EnvLine();
 
     [GeneratedRegex(@"^[^\s/@]*@")]

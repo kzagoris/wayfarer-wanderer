@@ -682,6 +682,10 @@ public sealed partial class EditorWindow
         {
             tableFile.ShowTable(false);
         }
+        if (AgentAsks.Beside && ShownFile is { } shown && PathNames.Same(shown.Path, path) && Editor.IsKeyboardFocusWithin)
+        {
+            return;
+        }
         Editor.GoTo(position);
         // A file left is kept by the switch itself; a jump within the file is kept here.
         if (from is { } left && PathNames.Same(left.Path, SourcePath!)
@@ -690,7 +694,10 @@ public sealed partial class EditorWindow
             history.Left(left.Path, left.Offset);
             RememberPlaceLeft(left.Path, left.Offset);
         }
-        Editor.Focus();
+        if (!AgentAsks.Beside)
+        {
+            Editor.Focus();
+        }
     }
 
     /// <summary>Opens a file to go to, saying in the status line why one cannot be (a binary file, one gone).</summary>

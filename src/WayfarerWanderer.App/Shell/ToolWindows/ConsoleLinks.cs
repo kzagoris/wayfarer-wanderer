@@ -14,7 +14,11 @@ namespace WayfarerWanderer.App.Shell.ToolWindows;
 public abstract record LinkTarget;
 
 /// <summary>A file on this machine, opened in the editor at a zero-based position.</summary>
-public sealed record FileLink(string Path, TextPosition Position) : LinkTarget;
+public sealed record FileLink(string Path, TextPosition Position) : LinkTarget
+{
+    /// <summary>The last line of the range it names (File.java:240-263), from zero; null for one place.</summary>
+    public int? Last { get; init; }
+}
 
 /// <summary>A class in the JDK or a dependency jar, opened as library source: its qualified class name, the file the
 /// frame named, the frame's one-based line, and where known the <c>jdt://</c> address the language server gave
@@ -28,8 +32,8 @@ public sealed record FolderLink(string Path) : LinkTarget;
 public sealed record WebLink(Uri Address) : LinkTarget;
 
 /// <summary>A path on this machine a program linked in the terminal (OSC 8), as it named it: its file opens in the
-/// editor, or its folder in the file manager, whichever the disk has once it is clicked.</summary>
-public sealed record ProgramFileLink(string Path) : LinkTarget;
+/// editor, or its folder in the file manager, whichever the disk has once it is clicked, at the lines its address names, if any.</summary>
+public sealed record ProgramFileLink(string Path, LinkedLines? Lines = null) : LinkTarget;
 
 /// <summary>A class that several of the builds in the folder have, and nothing tells which of them wrote its name: the file of each, at one place.</summary>
 public sealed record SeveralFilesLink(string ClassName, IReadOnlyList<string> Files, TextPosition Position) : LinkTarget;
@@ -273,7 +277,7 @@ public sealed partial class ConsoleLinks : IHighlighter
         return address.Scheme switch
         {
             "http" or "https" => new WebLink(address),
-            "file" when Remote?.Invoke() != true => FilePathOf(address) is { } path ? new ProgramFileLink(path) : null,
+            "file" when Remote?.Invoke() != true => FilePathOf(address) is { } path ? new ProgramFileLink(path, LinkedLines.OfFragment(address.Fragment)) : null,
             _ => null,
         };
     }
@@ -441,6 +445,7 @@ public sealed partial class ConsoleLinks : IHighlighter
             Group pathGroup = place.Groups["path"];
             Group lineGroup = FirstGroup(place, "line", "line2");
             Group columnGroup = FirstGroup(place, "column", "column2");
+            Group lastGroup = place.Groups["last"];
             string named = pathGroup.Value;
             int pathLength = named.Length;
             if (!lineGroup.Success)
@@ -457,13 +462,22 @@ public sealed partial class ConsoleLinks : IHighlighter
                 continue;
             }
             TextPosition position = default;
+            int? last = null;
             if (lineGroup.Success && int.TryParse(lineGroup.ValueSpan, out int lineNumber) && lineNumber >= 1)
             {
                 int column = columnGroup.Success && int.TryParse(columnGroup.ValueSpan, out int parsed) && parsed > 0 ? parsed - 1 : 0;
                 position = new TextPosition(lineNumber - 1, column);
+                if (lastGroup.Success && int.TryParse(lastGroup.ValueSpan, out int lastNumber) && lastNumber > lineNumber)
+                {
+                    last = lastNumber - 1;
+                }
             }
             if (ResolvePathCandidates(PathsOf(named), position, pending, out LinkTarget? target) && target is not null)
             {
+                if (last is { } endLine && target is FileLink fileLink)
+                {
+                    target = fileLink with { Last = endLine };
+                }
                 int length = lineGroup.Success ? place.Length : pathGroup.Index + pathLength - place.Index;
                 Claim(found, new FoundLink(place.Index, length, target, Hidden: true));
             }
@@ -1083,8 +1097,7 @@ public sealed partial class ConsoleLinks : IHighlighter
     [GeneratedRegex(@"^\s*(?:Caused by:|Exception in thread\s+""[^""]*""|Suppressed:)\s+(?<cls>[A-Za-z_$][\w.$]*)")]
     private static partial Regex ExceptionClass();
 
-    /// <summary>A path, absolute or relative, and what may follow it: ":12", ":12:5", ":12-14" ran together here as
-    /// ":12[:5]", or "(12,5)".</summary>
-    [GeneratedRegex(@"(?<![\w.~/\\@+\-$])(?<path>(?:[A-Za-z]:[\\/]|~?[\\/]|\.{1,2}[\\/])?[\w.@+\-$]+(?:[\\/][\w.@+\-$]+)*[\\/]?)(?:(?::(?<line>\d{1,9})(?::(?<column>\d{1,9}))?(?:-\d{1,9})?)|\s?\((?<line2>\d{1,9})(?:,\s?(?<column2>\d{1,9}))?\))?(?![\w\\/])")]
+    /// <summary>A path, absolute or relative, and what may follow it: ":12", ":12:5", ":12-14", "#L12-L14" or "(12,5)".</summary>
+    [GeneratedRegex(@"(?<![\w.~/\\@+\-$])(?<path>(?:[A-Za-z]:[\\/]|~?[\\/]|\.{1,2}[\\/])?[\w.@+\-$]+(?:[\\/][\w.@+\-$]+)*[\\/]?)(?:(?::(?<line>\d{1,9})(?::(?<column>\d{1,9}))?(?:-(?<last>\d{1,9}))?)|#L(?<line>\d{1,9})(?:C(?<column>\d{1,9}))?(?:-L?(?<last>\d{1,9})(?:C\d{1,9})?)?|\s?\((?<line2>\d{1,9})(?:,\s?(?<column2>\d{1,9}))?\))?(?![\w\\/])")]
     private static partial Regex AnyPath();
 }

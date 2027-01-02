@@ -193,6 +193,7 @@ public sealed partial class EditorWindow
     private async Task TransferPointsAsync(bool export)
     {
         var model = Breakpoints.Model;
+        var session = Session;
         try
         {
             if (export)
@@ -206,8 +207,43 @@ public sealed partial class EditorWindow
                 var file = (await StorageProvider.OpenFilePickerAsync(new() { Title = "Import Breakpoints" })).FirstOrDefault();
                 if (file == null) return;
                 await using var stream = await file.OpenReadAsync();
-                var points = await JsonSerializer.DeserializeAsync<JvmBreakpoint[]>(stream, StateFile.Options) ?? throw new JsonException();
-                if (model != Breakpoints.Model) return;
+                string? root = session?.Root;
+                JvmBreakpoint[] points = await BackgroundWork.Run(async () =>
+                {
+                    const int maxBytes = 16 * 1024 * 1024;
+                    Stream source = stream;
+                    MemoryStream? bounded = null;
+                    if (stream.CanSeek)
+                    {
+                        if (stream.Length > maxBytes) throw new IOException("The breakpoints file is too large.");
+                    }
+                    else
+                    {
+                        bounded = new MemoryStream();
+                        byte[] chunk = new byte[64 * 1024];
+                        int total = 0, readCount;
+                        while ((readCount = await stream.ReadAsync(chunk)) > 0)
+                        {
+                            total += readCount;
+                            if (total > maxBytes) throw new IOException("The breakpoints file is too large.");
+                            bounded.Write(chunk, 0, readCount);
+                        }
+                        bounded.Position = 0;
+                        source = bounded;
+                    }
+                    await using (bounded)
+                    {
+                        JvmBreakpoint[] read = await JsonSerializer.DeserializeAsync<JvmBreakpoint[]>(source, StateFile.Options) ?? throw new JsonException();
+                        return read.Select(p =>
+                        {
+                            if (p is null || p.Path is not { Length: > 0 } raw) return p;
+                            string at = Path.IsPathRooted(raw) || root is null ? raw : Path.Combine(root, raw);
+                            if (FoundPaths.WhyNotAsked(at) is FoundPathRefusal.Malformed) return p with { Path = null };
+                            return p with { Path = FoundPaths.Canonical(Path.GetFullPath(at)) };
+                        }).OfType<JvmBreakpoint>().ToArray();
+                    }
+                });
+                if (closing || model != Breakpoints.Model || !ReferenceEquals(Session, session)) return;
                 int added = model.Import(points);
                 StatusText = $"Imported {added} breakpoint(s)";
             }

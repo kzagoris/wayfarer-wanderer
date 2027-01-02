@@ -91,11 +91,11 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(asking);
             return;
         }
-        else if (AsksOfGit(quit))
+        else if (LeftHalfDone(quit) is { } work)
         {
             e.Cancel = true;
             bool quitting = quit || IsLastWindow;
-            IdeErrors.Observe(gitWaits is { } waits ? StopGitAskedAsync(waits, quitting) : GitFinishedAsync(quitting));
+            IdeErrors.Observe(closeWaits is { } waits ? StopAskedAsync(work, waits.Stops, quitting) : HalfDoneFinishedAsync(work, quitting));
             return;
         }
         // Nothing has been let go of until here: what closes with the window now is kept for no leave.
@@ -249,41 +249,76 @@ public sealed partial class EditorWindow
         Close();
     }
 
+    /// <summary>Work of the window's that closing would leave half done: Git changing the repository, or a multi-file change writing files.</summary>
+    private sealed record HalfDone(Func<bool, bool> IsUnderWay, Func<Task> Finished, Func<bool, string> Leaves, string Title, Func<string> Asked);
+
     /// <summary>The repository root captured as this window starts closing, so shutdown waits for any Git operation running in it.</summary>
     private string? closingGitRoot;
 
-    /// <summary>Whether the person agreed to stop Git as the window closes, for the whole of that close alone.</summary>
-    private bool gitAgreed;
+    /// <summary>One waiting for the person's own answer (a passphrase) ends by itself; another window's Wayfarer runs on with Git.</summary>
+    private HalfDone? byGit;
+    private HalfDone ByGit => byGit ??= new(
+        quit => (quit || IsLastWindow) && Vcs is { IsBusy: true, AsksPerson: false },
+        () => Vcs?.Idle ?? Task.CompletedTask,
+        quit => quit ? $"{Product.Name} exits once Git has finished. Exit again to stop Git."
+            : "The window closes once Git has finished. Close it again to stop Git.",
+        "Stop Git?",
+        () =>
+        {
+            string extra = OperatingSystem.IsWindows() ? " If Git then says that another of its processes is running, delete .git/index.lock." : string.Empty;
+            return $"Git is still changing the repository. Stopped now, it leaves what it began half done: a commit not made, or the files of two branches mixed.{extra}";
+        });
 
-    /// <summary>What the window's close waits for while Git changes the repository: true to stop it, false to stay open; null while none waits.</summary>
-    private TaskCompletionSource<bool>? gitWaits;
+    /// <summary>A multi-file change belongs to this window, whether another window stays open or not.</summary>
+    private HalfDone? byWrites;
+    private HalfDone ByWrites => byWrites ??= new(
+        _ => Commands.UnderWay is not null,
+        Commands.RestedAsync,
+        quit =>
+        {
+            string change = Commands.UnderWay ?? "the change";
+            return quit ? $"{Product.Name} exits once {change} has finished. Exit again to stop it."
+                : $"The window closes once {change} has finished. Close it again to stop it.";
+        },
+        "Stop Writing Files?",
+        () => $"{Commands.UnderWay ?? "A change"} is still writing files. Stopped now, it leaves some files changed and the rest as they were.");
 
-    /// <summary>Whether the question whether to stop Git is shown.</summary>
-    private bool askingOfGit;
+    /// <summary>What the person agreed to stop as the window closes, for the whole of that close alone.</summary>
+    private readonly HashSet<HalfDone> stopAgreed = [];
 
-    /// <summary>Whether closing this window would end a git changing the repository; one waiting for the person's own answer (a passphrase) ends by itself.</summary>
-    private bool AsksOfGit(bool quit) => !gitAgreed && (quit || IsLastWindow) && Vcs is { IsBusy: true, AsksPerson: false };
+    /// <summary>What the window's close waits for: true to stop it, false to stay open; null while none waits.</summary>
+    private (HalfDone Work, TaskCompletionSource<bool> Stops)? closeWaits;
 
-    /// <summary>The window closed while Git changes the repository: closes once Git finishes, or stops as the person closes it again and agrees.</summary>
-    private async Task GitFinishedAsync(bool quit)
+    /// <summary>Whether the question whether to stop is shown.</summary>
+    private bool askingToStop;
+
+    /// <summary>What closing this window would leave half done; null for nothing.</summary>
+    private HalfDone? LeftHalfDone(bool quit) => closeWaits?.Work ?? new[] { ByGit, ByWrites }.FirstOrDefault(work => !stopAgreed.Contains(work) && work.IsUnderWay(quit));
+
+    /// <summary>The window closed while work would be left half done: closes once it finishes, or stops as the person closes it again and agrees.</summary>
+    private async Task HalfDoneFinishedAsync(HalfDone work, bool quit)
     {
-        TaskCompletionSource<bool> waits = gitWaits = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        StatusText = quit ? $"{Product.Name} exits once Git has finished. Exit again to stop Git."
-            : "The window closes once Git has finished. Close it again to stop Git.";
-        Task finished = Vcs.Idle;
+        TaskCompletionSource<bool> stops = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        closeWaits = (work, stops);
+        StatusText = work.Leaves(quit);
+        Task finished = work.Finished();
         bool proceed;
         try
         {
-            if (await Task.WhenAny(finished, waits.Task) == finished)
+            if (await Task.WhenAny(finished, stops.Task) == finished)
             {
                 proceed = true;
             }
             else
             {
-                proceed = await waits.Task;
-                gitAgreed = proceed;
-                if (!proceed)
+                proceed = await stops.Task;
+                if (proceed)
                 {
+                    stopAgreed.Add(work);
+                }
+                else
+                {
+                    stopAgreed.Clear();
                     closeAnswered = false;
                     StatusText = null;
                 }
@@ -291,7 +326,7 @@ public sealed partial class EditorWindow
         }
         finally
         {
-            gitWaits = null;
+            closeWaits = null;
         }
         if (proceed && !closing && !closed)
         {
@@ -301,30 +336,29 @@ public sealed partial class EditorWindow
             }
             finally
             {
-                gitAgreed = false;
+                if (closeWaits is null)
+                {
+                    stopAgreed.Clear();
+                }
             }
         }
     }
 
-    private async Task StopGitAskedAsync(TaskCompletionSource<bool> waits, bool quit)
+    private async Task StopAskedAsync(HalfDone work, TaskCompletionSource<bool> stops, bool quit)
     {
-        if (askingOfGit)
+        if (askingToStop)
         {
             return;
         }
-        askingOfGit = true;
+        askingToStop = true;
         try
         {
-            string extra = OperatingSystem.IsWindows() ? " If Git then says that another of its processes is running, delete .git/index.lock." : string.Empty;
-            ConfirmDialog question = new("Stop Git?",
-                $"Git is still changing the repository. Stopped now, it leaves what it began half done: a commit not made, or the files of two branches mixed.{extra}",
-                quit ? "Stop and Exit" : "Stop and Close",
-                lasting: true);
-            waits.TrySetResult(await question.ShowDialog<bool>(this));
+            ConfirmDialog question = new(work.Title, work.Asked(), quit ? "Stop and Exit" : "Stop and Close", lasting: true);
+            stops.TrySetResult(await question.ShowDialog<bool>(this));
         }
         finally
         {
-            askingOfGit = false;
+            askingToStop = false;
         }
     }
 }

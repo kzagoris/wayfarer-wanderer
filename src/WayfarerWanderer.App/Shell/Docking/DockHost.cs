@@ -768,12 +768,30 @@ public sealed class DockHost : Grid
         _ => ToolAnchor.BottomLeft,
     };
 
+    private bool HasKeys(ToolWindow window) => window.IsShown && window.HasKeys;
+
+    /// <summary>Shows a window behind as an agent asks for it by name, the agent told where it waits behind one the person has
+    /// the keys in.</summary>
+    internal void ShowForAgent(string id)
+    {
+        ShowBehind(id);
+        AgentAsks.LeavesKeys(held: this[id] is { IsShown: false, Unserved: null });
+    }
+
     private void Show(string id, bool forward)
     {
         ToolWindow window = this[id];
         // One serving nothing here has nothing to show, and the window in its place stays.
         if (window.Unserved is not null)
         {
+            return;
+        }
+        // What an agent starts waits behind the window the person has the keys in, its own button the way to it.
+        if (AgentAsks.Beside && window is { IsShown: false, Mode: ToolMode.Docked } && windows.Any(w => w != window && w.Anchor == window.Anchor && w.Mode == ToolMode.Docked && HasKeys(w)))
+        {
+            window.IsClosed = false;
+            Layout();
+            Tell();
             return;
         }
         Shown(window);
@@ -811,9 +829,14 @@ public sealed class DockHost : Grid
     }
 
     /// <summary>Brings a window into view as the person asks for it (<see cref="Bring"/>) and gives it the keys
-    /// (<see cref="ToolWindow.TakeKeys"/>).</summary>
+    /// (<see cref="ToolWindow.TakeKeys"/>); for an attached agent's call, only shows it behind, the keys left where they are.</summary>
     public void Activate(string id)
     {
+        if (AgentAsks.Beside)
+        {
+            ShowForAgent(id);
+            return;
+        }
         if (this[id].Unserved is not null)
         {
             return;
@@ -829,6 +852,11 @@ public sealed class DockHost : Grid
     /// place, as <see cref="Show"/> does. For an attached agent's call, it is shown behind, never over the editors.</summary>
     public void Bring(string id)
     {
+        if (AgentAsks.Beside)
+        {
+            ShowForAgent(id);
+            return;
+        }
         if (PeeksAt(this[id]))
         {
             Peek(id);
@@ -850,6 +878,11 @@ public sealed class DockHost : Grid
     /// <see cref="Show"/> shows it; for an agent's input into the window, it comes without the keys.</summary>
     public void Peek(string id)
     {
+        if (AgentAsks.Beside)
+        {
+            ShowForAgent(id);
+            return;
+        }
         ToolWindow window = this[id];
         if (!PeeksAt(window))
         {
@@ -1089,6 +1122,10 @@ public sealed class DockHost : Grid
     {
         if (this[id] is { IsShown: true } window)
         {
+            if (AgentAsks.LeavesKeys(HasKeys(window)))
+            {
+                return;
+            }
             Remember();
             if (maximized?.Window == window)
             {

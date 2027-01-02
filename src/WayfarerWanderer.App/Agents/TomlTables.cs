@@ -10,11 +10,13 @@ namespace WayfarerWanderer.App.Agents;
 /// said as <see cref="WrittenOtherwise"/>, so nothing is changed around an entry this does not read.</summary>
 public static class TomlTables
 {
-    /// <summary>Where the table a path of keys names stands, from its header's line to the next header that is no table
-    /// under it, or the text's end; null where the text has no such header.</summary>
+    /// <summary>Where the table a path of keys names stands, from its header's line to its own last line, those of the tables
+    /// and arrays under it with it: what stands above the next header (a comment, an empty line) is that one's. Null where
+    /// the text has no such header.</summary>
     public static (int Start, int End)? Find(string text, params string[] path)
     {
         int? start = null;
+        int next = text.Length;
         foreach ((int at, IReadOnlyList<string> keys, bool array) in Headers(text))
         {
             bool under = keys.Count >= path.Length && keys.Take(path.Length).SequenceEqual(path, StringComparer.Ordinal);
@@ -23,12 +25,25 @@ public static class TomlTables
                 start = at;
             }
             // Wayfarer: an array of tables' header ends the table as any other header does, unless it is an array under it.
-            else if (start is { } from && !(under && (!array || keys.Count > path.Length)))
+            else if (start is not null && !(under && (!array || keys.Count > path.Length)))
             {
-                return (from, at);
+                next = at;
+                break;
             }
         }
-        return start is { } found ? (found, text.Length) : null;
+        return start is { } found ? (found, found + OwnLength(text[found..next])) : null;
+    }
+
+    /// <summary>How much of a table's text is its own, up to the last line that holds something.</summary>
+    private static int OwnLength(string table)
+    {
+        int at = 0, own = 0;
+        foreach (string line in Lines(table))
+        {
+            at = Math.Min(at + line.Length + 1, table.Length);
+            own = line.Trim() is { Length: > 0 } said && said[0] != '#' ? at : own;
+        }
+        return own;
     }
 
     /// <summary>Whether the text names the path's last key, or any key on the path to it, in a form <see cref="Find"/> does

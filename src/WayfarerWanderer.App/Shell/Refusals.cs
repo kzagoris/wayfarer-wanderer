@@ -21,6 +21,9 @@ public static class Refusals
     /// <summary>The editor shows no file.</summary>
     public const string NoFile = "No file is open";
 
+    /// <summary>An attached agent asked to hide or replace a tool window holding the person's typing focus.</summary>
+    public const string PersonsKeys = "The person has the keys in that window";
+
     /// <summary>Copy Path with Line on a diff's side or merge's pane whose lines belong to no file or Git version.</summary>
     public const string LinesOfNoFile = "These lines are not in a file or a Git version";
 

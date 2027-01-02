@@ -236,7 +236,7 @@ public sealed class QuickDocCard
         // The room in the card's own units, since it is drawn at the interface's scale.
         Size room = (TopLevel.GetTopLevel(editor)?.ClientSize ?? OverlayLayer.GetOverlayLayer(editor)?.Bounds.Size ?? new Size(800, 600))
             / InterfaceScale.Factor;
-        double maxWidth = Math.Clamp(room.Width - (Gaps.Group * 2), MinCardWidth, PopupFrame.Medium);
+        double maxWidth = Math.Clamp(room.Width - (Gaps.Group * 2), MinCardWidth, PopupFrame.ForCode(PopupFrame.Medium, editor.FontSize));
         frame.MaxWidth = maxWidth;
         scroller.MaxHeight = tallest = Math.Clamp(room.Height * 0.58, 180, MaxCardHeight);
 
@@ -337,7 +337,7 @@ public sealed class QuickDocCard
     {
         // Hidden, it would measure as nothing.
         frame.IsVisible = true;
-        frame.MaxWidth = Math.Min(width, PopupFrame.Medium);
+        frame.MaxWidth = Math.Min(width, PopupFrame.ForCode(PopupFrame.Medium, editor.FontSize));
         Size size = Measured(tallest);
         return size.Height <= height ? size : Measured(Math.Max(3 * DocLineHeight, scroller.DesiredSize.Height - (size.Height - height)));
 

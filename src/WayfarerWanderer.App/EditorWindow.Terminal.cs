@@ -97,8 +97,9 @@ public sealed partial class EditorWindow
         panel.CommandFailed += (_, _) => Cue(SoundCue.TerminalCommandFailed);
         panel.Emptied += (_, _) =>
         {
+            bool had = panel.IsKeyboardFocusWithin;
             ToolDock.Hide(ToolWindowIds.Terminal);
-            if (Editor.IsVisible)
+            if (had && Editor.IsVisible)
             {
                 Editor.Focus();
             }

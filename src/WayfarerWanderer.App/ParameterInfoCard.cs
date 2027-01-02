@@ -233,7 +233,7 @@ public sealed class ParameterInfoCard
         double under = room.Height - below.Y;
         // Never occupy the list's side of the line. Reduce to the selected signature before waiting.
         bool? useAbove = completionTop is double y ? y >= top.Y : null;
-        frame.MaxWidth = Math.Min(PopupFrame.Medium, room.Width / scale);
+        frame.MaxWidth = Math.Min(PopupFrame.ForCode(PopupFrame.Medium, editor.FontSize), room.Width / scale);
         for (int count = Math.Min(signatures.Count, MostRows); count >= 0; count--)
         {
             Render(Math.Max(1, count), showCount: count > 0);

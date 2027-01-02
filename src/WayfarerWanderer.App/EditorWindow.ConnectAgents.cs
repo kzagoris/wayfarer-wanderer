@@ -73,9 +73,10 @@ public partial class EditorWindow
         !AgentsUnattended && SettingsKept.Value.OfferAgents && agents == 0 && agentQuestions.Count == 0
         && (!trustAsked || Session is { IsTrusted: true, Snapshot.Modules.Count: > 0 });
 
-    /// <summary>Offers the agents installed and not connected, where the state has not named each of them already or
-    /// <paramref name="anew"/> asks whatever it named; <paramref name="again"/> asked once the agents are read, as the
-    /// window may have been distrusted, or an agent come onto it, meanwhile.</summary>
+    /// <summary>Offers the agents installed and not connected that no offer has named as they are now
+    /// (<see cref="AgentOffers.Asks"/>), or each of them where <paramref name="anew"/> asks whatever was named;
+    /// <paramref name="again"/> asked once the agents are read, as the window may have been distrusted, or an agent come onto
+    /// it, meanwhile.</summary>
     private async Task OfferAgentsAsync(string? folder, bool anew, Func<bool>? again = null)
     {
         StateDocument<AgentOffersState>? state = AgentOffersKept;
@@ -84,9 +85,13 @@ public partial class EditorWindow
         {
             return;
         }
-        AgentOffer[] offers = [.. (await Connector.ReadAsync()).Where(offer => offer.Offered)];
-        if (Folder != folder || agentsOffered is not null || offers.Length == 0 || again?.Invoke() == false
-            || (!anew && (!SettingsKept.Value.OfferAgents || offers.All(offer => kept.Offered.Contains(AgentOffersState.KeyOf(offer.State), StringComparer.Ordinal)))))
+        IReadOnlyList<AgentOffer> found = await Connector.ReadAsync();
+        if (state is not null && AgentOffers.Missing(kept.Offered, found.Select(offer => offer.State)) is { Count: > 0 } missing)
+        {
+            state.Set(state.Value with { Offered = [.. state.Value.Offered.Union(missing, StringComparer.Ordinal)] });
+        }
+        AgentOffer[] offers = [.. found.Where(offer => offer.Offered && (anew || AgentOffers.Asks(kept.Offered, offer.State)))];
+        if (Folder != folder || agentsOffered is not null || offers.Length == 0 || again?.Invoke() == false || (!anew && !SettingsKept.Value.OfferAgents))
         {
             return;
         }
@@ -99,7 +104,7 @@ public partial class EditorWindow
             {
                 state.Set(state.Value with
                 {
-                    Offered = [.. state.Value.Offered.Union(offers.Select(offer => AgentOffersState.KeyOf(offer.State)), StringComparer.Ordinal)],
+                    Offered = [.. state.Value.Offered.Union(offers.Select(offer => AgentOffers.KeyOf(offer.State)), StringComparer.Ordinal)],
                     Never = state.Value.Never || asking.Answered == AgentsAnswer.Never,
                 });
             }

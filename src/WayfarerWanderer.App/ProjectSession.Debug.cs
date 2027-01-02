@@ -186,6 +186,8 @@ public sealed partial class ProjectSession
         active.Ended += () => ended.TrySetResult();
         active.Paused += pause => IfCurrent(() =>
         {
+            // Heard in the flow of whoever last set the program going: an attached agent's stop stays behind.
+            using Shell.AgentAsks.Scope _ = Shell.AgentAsks.Begin(run.AgentBeside);
             // One that stands paused is being looked at: this one's tab says that it stopped too.
             if (SelectedDebug != run && !SelectedDebug.IsPaused) Select(run);
             run.Pause(pause);

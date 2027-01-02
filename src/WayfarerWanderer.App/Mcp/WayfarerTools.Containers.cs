@@ -14,9 +14,6 @@ namespace WayfarerWanderer.App.Mcp;
 /// and containers, a container's log, a command run in one, and the window's start, stop, restart and remove.</summary>
 public sealed partial class WayfarerTools
 {
-    /// <summary>The most of a log or a command's output an answer holds, its end kept.</summary>
-    private const int MostContainerOutput = 30_000;
-
     // A container's log is this tool's with container: a tool of its own cost every session's list more.
     [McpServerTool(Name = McpTools.Containers, Title = "The container engine", ReadOnly = true), Description(
         "The container engine (Docker, Podman or WSL Containers) of the person's current context: its name, its status (with what to do when it cannot serve), its Compose " +
@@ -63,7 +60,8 @@ public sealed partial class WayfarerTools
             throw new InvalidOperationException($"{engine.Words(words)} failed: {ContainerEngine.Said(result)}");
         }
         // A container's log is its output and its errors, which docker logs gives back on each of its own.
-        return LastOf(row.Container is null ? result.Output : string.Join('\n', new[] { result.Output.TrimEnd('\n'), result.Error.TrimEnd('\n') }.Where(s => s.Length > 0)));
+        string log = row.Container is null ? result.Output : string.Join('\n', new[] { result.Output.TrimEnd('\n'), result.Error.TrimEnd('\n') }.Where(s => s.Length > 0));
+        return await BackgroundWork.Unheld(() => Task.FromResult(LastLogOf(log, AgentAnswers.LogHolds)), cancel);
     });
 
     [McpServerTool(Name = McpTools.ContainerExec, Title = "Run a command in a container", Destructive = true), Description(
@@ -78,8 +76,18 @@ public sealed partial class WayfarerTools
         ContainerEngine engine = window.Engine;
         AgentCall.Say($"Running in {one.Name}: {ContainerSecrets.InOutput(command)}");
         ChildResult result = await RanAsync(() => engine.RunAsync(["exec", one.Id, "sh", "-c", command], TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600)), cancel), cancel);
-        return new ContainerExecuted(result.ExitCode, LastOf(result.Output), result.Error.Length > 0 ? LastOf(result.Error) : null);
+        return await BackgroundWork.Unheld(() => Task.FromResult(HeldExec(result.ExitCode, result.Output, result.Error.Length > 0 ? result.Error : null)), cancel);
     });
+
+    /// <summary>A command's answer, the end of what it wrote to its output and to its errors, masked and sharing the room
+    /// where both are long, its exit code always there.</summary>
+    internal static ContainerExecuted HeldExec(int exitCode, string output, string? errors)
+    {
+        int[] shares = AgentAnswers.Shares([Size(output), errors is null ? 0 : Size(errors)], AgentAnswers.MostCharacters - WordsRoom);
+        (string kept, int left) = MaskedLast(output, shares[0]);
+        (string? wrong, int leftWrong) = errors is null ? (null, 0) : MaskedLast(errors, shares[1]);
+        return new ContainerExecuted(exitCode, kept, wrong) { More = left + leftWrong == 0 ? null : AgentAnswers.More(left + leftWrong, "line", AgentAnswers.RunAgain) };
+    }
 
     [McpServerTool(Name = McpTools.ContainerAction, Title = "Start, stop, restart or remove a container", Destructive = true), Description(
         "As the Containers window's buttons, action start, stop, restart or remove on a container (its name or id), a Compose " +
@@ -156,11 +164,19 @@ public sealed partial class WayfarerTools
         }
     }
 
-    /// <summary>What a container or a command wrote, its secrets masked and its end kept where it is long.</summary>
-    private static string LastOf(string written)
+    /// <summary>What a container or a command wrote, its secrets masked across the full text before cutting and its end kept
+    /// within <paramref name="room"/> characters (JSON-escaped size), with how many lines before it were left out.</summary>
+    private static (string Shown, int Left) MaskedLast(string written, int room)
     {
-        (string shown, int left) = ContainerSecrets.EndOf(written, MostContainerOutput);
-        return left == 0 ? shown : $"({Numbers.Said(left)} characters before this left out: ask for fewer lines, or since a later time)\n{shown}";
+        (string tail, int leftBefore) = ContainerSecrets.EndLinesOf(written, room);
+        (string shown, int leftMore) = AgentAnswers.LastLines(tail, room, Size);
+        return (shown, leftBefore + leftMore);
+    }
+
+    internal static string LastLogOf(string written, string how)
+    {
+        (string shown, int left) = MaskedLast(written, AgentAnswers.MostCharacters - WordsRoom);
+        return left == 0 ? shown : $"{AgentAnswers.More(left, "line", how)}\n{shown}";
     }
 }
 
@@ -178,4 +194,8 @@ public sealed record ContainerSummary(string Name, string Id, string Image, stri
     IReadOnlyList<string> Ports, bool? Testcontainers);
 
 /// <summary>A command run in a container: its exit code, output and errors.</summary>
-public sealed record ContainerExecuted(int ExitCode, string Output, string? Errors);
+public sealed record ContainerExecuted(int ExitCode, string Output, string? Errors)
+{
+    /// <summary>How many lines before those given were left out, and how to read them; null for none.</summary>
+    public string? More { get; init; }
+}

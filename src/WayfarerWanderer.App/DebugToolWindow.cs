@@ -220,6 +220,10 @@ public sealed class DebugToolWindow : UserControl
 
     public void ShowTab(bool console)
     {
+        if (Shell.AgentAsks.Beside && IsKeyboardFocusWithin)
+        {
+            return;
+        }
         variablesTab.IsChecked = !console;
         consoleTab.IsChecked = console;
         body.Content = console ? Console : threadsAndVariables;

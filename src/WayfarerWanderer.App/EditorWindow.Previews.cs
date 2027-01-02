@@ -287,19 +287,41 @@ public sealed partial class EditorWindow
         string? source = SourcePath;
         string? folder = Session?.Root;
         CancellationToken lifetime = semanticLifetime.Token;
-        (string? target, bool directory) = await BackgroundWork.Run(() =>
+        (string? target, bool directory, Shell.ToolWindows.LinkedLines? lines) = await BackgroundWork.Run(() =>
         {
-            if (lifetime.IsCancellationRequested || !FoundPaths.Askable(path))
+            if (lifetime.IsCancellationRequested)
             {
-                return ((string?)null, false);
+                return ((string?)null, false, (Shell.ToolWindows.LinkedLines?)null);
             }
-            string canonical = PathNames.Canonical(path);
-            if (folder is not null && !PathNames.Within(canonical, PathNames.Canonical(folder)))
+            if (FoundPaths.Askable(path))
             {
-                return (null, false);
+                string canonical = PathNames.Canonical(path);
+                if (folder is null || PathNames.Within(canonical, PathNames.Canonical(folder)))
+                {
+                    if (File.Exists(canonical))
+                    {
+                        return (canonical, false, (Shell.ToolWindows.LinkedLines?)null);
+                    }
+                    if (folder is not null && Directory.Exists(canonical))
+                    {
+                        return (canonical, true, (Shell.ToolWindows.LinkedLines?)null);
+                    }
+                }
             }
-            return File.Exists(canonical) ? (canonical, false)
-                : folder is not null && Directory.Exists(canonical) ? (canonical, true) : (null, false);
+            int hash = path.IndexOf('#');
+            if (hash >= 0 && Shell.ToolWindows.LinkedLines.OfFragment(path[hash..]) is { } parsed)
+            {
+                string raw = path[..hash];
+                if (FoundPaths.Askable(raw))
+                {
+                    string canonical = PathNames.Canonical(raw);
+                    if ((folder is null || PathNames.Within(canonical, PathNames.Canonical(folder))) && File.Exists(canonical))
+                    {
+                        return (canonical, false, parsed);
+                    }
+                }
+            }
+            return ((string?)null, false, (Shell.ToolWindows.LinkedLines?)null);
         });
         if (click != previewLink || workspace != workspaceRequest || closing || lifetime.IsCancellationRequested
             || SourcePath != source || !Shows(editor, document) || folder != Session?.Root)
@@ -319,7 +341,18 @@ public sealed partial class EditorWindow
         {
             try
             {
-                OpenSource(target);
+                if (lines is { } named)
+                {
+                    NavigateTo(target, named.From);
+                    if (named.Last is { } last && SourcePath is { } active && PathNames.Same(active, target))
+                    {
+                        Editor.ShowLines(named.From.Line, last);
+                    }
+                }
+                else
+                {
+                    OpenSource(target);
+                }
             }
             catch (InvalidDataException)
             {
